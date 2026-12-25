@@ -305,6 +305,22 @@ class MacRowDelegate : public QStyledItemDelegate
 
     void set_inset(int where) { inset = where; }
 
+    // How tall a row is: a Mac's table sets fourteen points of text with two
+    // points between the rows, sixteen in all (SPWindow.nib). None leaves the
+    // height to the style, which is what a window without a Mac number to hand
+    // gets.
+    void set_row_height(int height) { row_height = height; }
+
+    QSize sizeHint(const QStyleOptionViewItem& option, const QModelIndex& index) const override
+    {
+        QSize hint = QStyledItemDelegate::sizeHint(option, index);
+        if (row_height > 0)
+        {
+            hint.setHeight(row_height);
+        }
+        return hint;
+    }
+
     void paint(QPainter* painter, const QStyleOptionViewItem& option, const QModelIndex& index) const override
     {
         painter->save();
@@ -432,6 +448,7 @@ class MacRowDelegate : public QStyledItemDelegate
     int step;
     bool triangle;
     bool stripes;
+    int row_height = 0;
 };
 
 // A list that greys the row it stands on while it is not the list taking keys,
@@ -480,6 +497,12 @@ SystemInformationWindow::SystemInformationWindow(const Session& session) : sessi
     QFont small = QApplication::font();
     const int body = small.pixelSize() > 0 ? small.pixelSize() : qRound(small.pointSizeF() * 4.0 / 3.0);
     small.setPixelSize(qMax(9, qRound(body * 11.0 / 13.0)));
+    // A Mac's table sets fourteen points of text a row with two points between
+    // them, and seventeen over the columns (SPWindow.nib). Read off a Mac's own
+    // thirteen-point body, they come to sixteen points a row here and seventeen
+    // over it.
+    const int row_pitch = qMax(11, qRound(body * 16.0 / 13.0));
+    const int header_depth = qMax(12, qRound(body * 17.0 / 13.0));
 
     auto* middle = new QSplitter(Qt::Horizontal, this);
     middle->setChildrenCollapsible(false);
@@ -502,6 +525,9 @@ SystemInformationWindow::SystemInformationWindow(const Session& session) : sessi
     sidebar->setFont(small);
     auto* section_rows = new MacRowDelegate(20, 16, true, false);
     section_rows->setParent(sidebar);
+    // A Mac sets the sections of this list sixteen points apart, as it sets
+    // every table's rows.
+    section_rows->set_row_height(row_pitch);
     sidebar->setItemDelegate(section_rows);
 
     auto* right = new QSplitter(Qt::Vertical, middle);
@@ -518,6 +544,9 @@ SystemInformationWindow::SystemInformationWindow(const Session& session) : sessi
     contents->setHeaderLabels({session.word("contents", "Contents")});
     // The room past the last column is the last column's own, so the band of a
     // chosen row and the header run on to the list's edge as a Mac's do.
+    // The band over the columns is as deep as a Mac's own header view, which
+    // takes seventeen points of the window's height and no more.
+    contents->header()->setFixedHeight(header_depth);
     contents->header()->setStretchLastSection(true);
     // A click on a column's name sorts the list by that column, so the names
     // have to take a click. The arrow Qt would draw for the sorted column is
@@ -537,6 +566,7 @@ SystemInformationWindow::SystemInformationWindow(const Session& session) : sessi
     // sets the delegate that far in when it fills the list.
     auto* item_rows = new MacRowDelegate(column_inset, item_step, false, true);
     item_rows->setParent(contents);
+    item_rows->set_row_height(row_pitch);
     contents->setItemDelegate(item_rows);
     contents_rows = item_rows;
 
@@ -1223,7 +1253,7 @@ QString SystemInformationWindow::saveReport()
     const QString folder = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
     const QString name = session.word("report_file", "System Report.txt");
     const QString path = QFileDialog::getSaveFileName(const_cast<SystemInformationWindow*>(this),
-        session.word("menu_save", "Save Report…"), folder.isEmpty() ? name : folder + QLatin1Char('/') + name,
+        session.word("menu_save", "Save…"), folder.isEmpty() ? name : folder + QLatin1Char('/') + name,
         QStringLiteral("Text (*.txt *.spx)"));
     if (path.isEmpty())
     {

@@ -184,6 +184,14 @@ QString size_text(qint64 bytes)
     return text + QLatin1String(" GB");
 }
 
+// The energy a battery holds, in watt hours, from the microwatt hours the
+// kernel reports.
+QString watt_hours(const QString& micro_watt_hours)
+{
+    const qint64 value = micro_watt_hours.toLongLong();
+    return value > 0 ? QString::number(value / 1000000) + QLatin1String(" Wh") : QString();
+}
+
 // A small size (a cache) in kilobytes or megabytes, as a Mac writes one.
 QString cache_text(qint64 bytes)
 {
@@ -581,20 +589,19 @@ Report::Report(const Session& session)
     add_row(overview.rows, word("model_identifier", "Model Identifier"), board_fact("product_version"));
     add_row(overview.rows, word("processor_name", "Processor Name"), processor_name());
     add_row(overview.rows, word("processor_speed", "Processor Speed"), speed_text(processor_gigahertz()));
-    if (processor_sockets() > 1)
-    {
-        add_row(overview.rows, word("number_of_processors", "Number of Processors"),
-            QString::number(processor_sockets()));
-    }
+    // A Mac names its socket count even when there is but one, as a MacBook
+    // Air's own overview does.
+    add_row(
+        overview.rows, word("number_of_processors", "Number of Processors"), QString::number(processor_sockets()));
     add_row(overview.rows, word("total_cores", "Total Number of Cores"),
         QString::number(QThread::idealThreadCount()));
     add_row(overview.rows, word("l2_cache", "L2 Cache (per Core)"), cache_of_level(QStringLiteral("2")));
     add_row(overview.rows, word("l3_cache", "L3 Cache"), cache_of_level(QStringLiteral("3")));
     add_row(overview.rows, word("memory", "Memory"), total_memory());
-    add_row(overview.rows, word("serial_number", "Serial Number (system)"), board_fact("product_serial"));
+    add_row(overview.rows, word("serial_number_system", "Serial Number (system)"), board_fact("product_serial"));
     add_row(overview.rows, word("hardware_uuid", "Hardware UUID"), board_fact("product_uuid"));
-    add_row(overview.rows, word("system_firmware", "System Firmware Version"), board_fact("bios_version"));
-    add_row(overview.rows, word("firmware_vendor", "Firmware Vendor"), board_fact("bios_vendor"));
+    add_row(overview.rows, word("boot_rom_version", "Boot ROM Version"), board_fact("bios_version"));
+    add_row(overview.rows, word("boot_rom_vendor", "Boot ROM Vendor"), board_fact("bios_vendor"));
     if (!overview.rows.isEmpty())
     {
         hardware.overview.append(overview);
@@ -867,28 +874,40 @@ Report::Report(const Session& session)
             {
                 battery.name = word("battery", "Battery Information");
             }
-            const auto microvolts = [&](const char* key) {
+            // A Mac sets a battery's charge and voltage in the units its own
+            // reporter uses: milliampere hours and millivolts.
+            const auto milli = [&](const char* key) {
                 const qint64 value = file_text(base + QLatin1Char('/') + QLatin1String(key)).toLongLong();
-                return value > 0 ? QStringLiteral("%1 V").arg(QString::number(value / 1000000.0, 'f', 2)) : QString();
+                return value > 0 ? QString::number(value / 1000) : QString();
             };
             add_row(battery.rows, word("manufacturer", "Manufacturer"), file_text(base + QStringLiteral("/manufacturer")));
             add_row(battery.rows, word("model", "Model"), file_text(base + QStringLiteral("/model_name")));
             add_row(battery.rows, word("serial_number", "Serial Number"), file_text(base + QStringLiteral("/serial_number")));
             add_row(battery.rows, word("firmware_version", "Firmware Version"), file_text(base + QStringLiteral("/technology")));
-            add_row(battery.rows, word("charge_remaining", "Charge Remaining"),
-                file_text(base + QStringLiteral("/capacity")).isEmpty()
+            // A battery that counts its charge in ampere hours, as a Mac's do,
+            // says so in mAh; one that counts it in watt hours says that in Wh,
+            // and the percentage stands in where a machine says neither.
+            const QString charge = milli("charge_now");
+            const QString charge_full = milli("charge_full");
+            add_row(battery.rows,
+                charge.isEmpty() ? word("charge_remaining", "Charge Remaining")
+                                 : word("charge_remaining_mah", "Charge Remaining (mAh)"),
+                !charge.isEmpty() ? charge
+                    : file_text(base + QStringLiteral("/capacity")).isEmpty()
                     ? QString()
                     : file_text(base + QStringLiteral("/capacity")) + QStringLiteral("%"));
-            add_row(battery.rows, word("full_charge_capacity", "Full Charge Capacity"),
-                size_text(file_text(base + QStringLiteral("/energy_full")).toLongLong() * 1000));
+            add_row(battery.rows,
+                charge_full.isEmpty() ? word("full_charge_capacity", "Full Charge Capacity")
+                                      : word("full_charge_capacity_mah", "Full Charge Capacity (mAh)"),
+                !charge_full.isEmpty() ? charge_full : watt_hours(base + QStringLiteral("/energy_full")));
             const qint64 cycles = file_text(base + QStringLiteral("/cycle_count")).toLongLong();
             if (cycles > 0)
             {
                 add_row(battery.rows, word("cycle_count", "Cycle Count"), QString::number(cycles));
             }
-            add_row(battery.rows, word("voltage", "Voltage"), microvolts("voltage_now"));
+            add_row(battery.rows, word("voltage_mv", "Voltage (mV)"), milli("voltage_now"));
             add_row(battery.rows, word("condition", "Condition"),
-                file_text(base + QStringLiteral("/status")) == QLatin1String("Full") ? word("good", "Good")
+                file_text(base + QStringLiteral("/status")) == QLatin1String("Full") ? word("normal", "Normal")
                                                                                      : file_text(base + QStringLiteral("/status")));
             power.items.append(battery);
         }
@@ -1197,16 +1216,19 @@ Report::Report(const Session& session)
             {
                 continue;
             }
-            add_row(item.rows, word("service_name", "Service Name"), interface.humanReadableName());
+            // A Mac names the interface by the name the kernel gives it, under
+            // the word its own network reporter keeps for it.
+            add_row(item.rows, word("bsd_device_name", "BSD Device Name"), interface.name());
             add_row(item.rows, word("type", "Type"), kind);
-            add_row(item.rows, word("hardware_address", "Hardware Address"),
+            add_row(item.rows, interface.type() == QNetworkInterface::Wifi ? word("mac_address", "MAC Address")
+                                                                 : word("ethernet_address", "Ethernet Address"),
                 interface.hardwareAddress() == QLatin1String("00:00:00:00:00:00") ? QString()
                                                                                  : interface.hardwareAddress());
             for (const QNetworkAddressEntry& entry : interface.addressEntries())
             {
                 if (entry.ip().protocol() == QAbstractSocket::IPv4Protocol)
                 {
-                    add_row(item.rows, word("ipv4_address", "IPv4 Address"), entry.ip().toString());
+                    add_row(item.rows, word("ipv4_addresses", "IPv4 Addresses"), entry.ip().toString());
                     add_row(item.rows, word("subnet_mask", "Subnet Mask"), entry.netmask().toString());
                     add_row(item.rows, word("broadcast_address", "Broadcast Address"), entry.broadcast().toString());
                 }
@@ -1220,18 +1242,19 @@ Report::Report(const Session& session)
                 up ? word("active", "Active") : word("inactive", "Inactive"));
             if (!routers.isEmpty())
             {
-                add_row(item.rows, word("router", "Router"), routers.join(QStringLiteral(", ")));
+                add_row(item.rows, word("router_address", "Router Address"), routers.join(QStringLiteral(", ")));
             }
             if (!servers.isEmpty())
             {
-                add_row(item.rows, word("dns_servers", "DNS Servers"), servers.join(QStringLiteral(", ")));
+                add_row(item.rows, word("domain_name_servers", "Domain Name Servers"),
+                    servers.join(QStringLiteral(", ")));
             }
             add_row(item.rows, word("interface_name", "Interface Name"), interface.name());
 
             ReportPart& part = kinds[part_name];
             part.name = part_name;
             part.column = word("interface", "Interface");
-            part.extra_columns = {word("ipv4_address", "IPv4 Address")};
+            part.extra_columns = {word("ipv4_addresses", "IPv4 Addresses")};
             part.items.append(item);
         }
         for (const QString& kind : kinds.keys())
@@ -1265,8 +1288,11 @@ Report::Report(const Session& session)
         add_row(system.rows, word("computer_name", "Computer Name"), QSysInfo::machineHostName());
         add_row(system.rows, word("user_name", "User Name"), qEnvironmentVariable("USER"));
         add_row(system.rows, word("time_since_boot", "Time since boot"), uptime_text());
-        add_row(system.rows, word("kernel_architecture", "Kernel Architecture"),
-            QSysInfo::buildAbi().split(QLatin1Char('-')).value(0));
+        add_row(system.rows, word("kernel_64_bit", "64-bit Kernel and Extensions"),
+            QSysInfo::buildAbi().startsWith(QLatin1String("x86_64")) ||
+                    QSysInfo::buildAbi().startsWith(QLatin1String("aarch64"))
+                ? word("yes", "Yes")
+                : word("no", "No"));
         const QString cmdline = file_text(QStringLiteral("/proc/cmdline"));
         const bool safe = cmdline.contains(QLatin1String(" single")) || cmdline.contains(QLatin1String(" emergency"));
         add_row(system.rows, word("boot_mode", "Boot Mode"),
