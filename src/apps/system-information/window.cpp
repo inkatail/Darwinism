@@ -16,6 +16,8 @@
 
 #include <algorithm>
 #include <QClipboard>
+#include <QDir>
+#include <QFile>
 #include <QFileDialog>
 #include <QFont>
 #include <QHBoxLayout>
@@ -25,6 +27,7 @@
 #include <QLinearGradient>
 #include <QMenu>
 #include <QMenuBar>
+#include <QMessageBox>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QInputDialog>
@@ -109,6 +112,70 @@ QLabel* path_separator(QWidget* parent)
     auto* separator = new QLabel(QStringLiteral("\u203a"), parent);
     separator->setEnabled(false);
     return separator;
+}
+
+// The name the desktop's menu bar sets over this program's own menu: the name
+// the program's desktop entry carries where the desktop has one for it, and
+// where it has none, the name the menu bar makes out of the program's id
+// ("Darwinism System Information" for "darwinism-system-information"). Only a
+// menu titled with that name is the one the menu bar folds under the program's
+// name; a menu titled anything else stands beside the name as a second menu,
+// which is what a Mac never shows.
+QString menu_bar_name(const Session& session)
+{
+    // Where the desktop looks for the programs on it, in the order it looks.
+    const QString id = QGuiApplication::desktopFileName();
+    QStringList folders;
+    const QString home = QString::fromLocal8Bit(qgetenv("XDG_DATA_HOME"));
+    folders.append(
+        (home.isEmpty() ? QDir::homePath() + QStringLiteral("/.local/share") : home) + QStringLiteral("/applications"));
+    for (const QString& data_dir :
+        QString::fromLocal8Bit(qgetenv("XDG_DATA_DIRS")).split(QLatin1Char(':'), Qt::SkipEmptyParts))
+    {
+        folders.append(data_dir + QStringLiteral("/applications"));
+    }
+    for (const QString& folder : folders)
+    {
+        QFile entry(folder + QLatin1Char('/') + id + QStringLiteral(".desktop"));
+        if (!entry.open(QIODevice::ReadOnly | QIODevice::Text))
+        {
+            continue;
+        }
+        const QStringList lines = QString::fromUtf8(entry.readAll()).split(QLatin1Char('\n'));
+        for (const QString& line : lines)
+        {
+            if (!line.startsWith(QLatin1String("Name=")))
+            {
+                continue;
+            }
+            // A program the desktop has an entry for is named by the name set
+            // for it in Settings, else by the one its theme gives it, else by
+            // the entry's own — the same three, in the same order, that the
+            // menu bar asks, so that the two names meet.
+            const QString entry_name = line.mid(int(qstrlen("Name="))).trimmed();
+            const QString chosen = session.value(QStringLiteral("app_names"), id).toString().trimmed();
+            if (!chosen.isEmpty())
+            {
+                return chosen;
+            }
+            const QString themed = session.themeTable(QStringLiteral("apps"))
+                                       .value(QStringLiteral("names"))
+                                       .toMap()
+                                       .value(id)
+                                       .toString()
+                                       .trimmed();
+            return themed.isEmpty() ? entry_name : themed;
+        }
+    }
+    // No entry: the menu bar has only the program's id to go on, and makes a
+    // name out of it, word for word, so the two still meet.
+    QStringList words =
+        id.section(QLatin1Char('.'), -1).split(QRegularExpression(QStringLiteral("[-_]+")), Qt::SkipEmptyParts);
+    for (QString& one : words)
+    {
+        one[0] = one.at(0).toUpper();
+    }
+    return words.isEmpty() ? id : words.join(QLatin1Char(' '));
 }
 
 // The colours a Mac gives the row a list is standing on: the blue of a list that
@@ -199,20 +266,20 @@ class MacHeader : public QHeaderView
         {
             const bool sorted = section == sorted_column;
             const QRectF band(rect.left(), rect.top(), rect.width(), rect.height() - 1);
+            // Two stops and no more, as a Mac's own style draws a table's
+            // header: AquaTheme's mavericks colours run white into 236 for a
+            // column at rest, and 189,217,242 into 143,194,240 for the column
+            // the list is sorted by.
             QLinearGradient gradient(band.topLeft(), band.bottomLeft());
             if (sorted && isActiveWindow())
             {
-                gradient.setColorAt(0.0, QColor(0xbd, 0xd9, 0xf2));
-                gradient.setColorAt(0.45, QColor(0xab, 0xcd, 0xee));
-                gradient.setColorAt(0.55, QColor(0xa4, 0xcb, 0xf0));
-                gradient.setColorAt(1.0, QColor(0x8f, 0xc2, 0xf0));
+                gradient.setColorAt(0.0, QColor(189, 217, 242));
+                gradient.setColorAt(1.0, QColor(143, 194, 240));
             }
             else
             {
-                gradient.setColorAt(0.0, QColor(0xff, 0xff, 0xff));
-                gradient.setColorAt(0.45, QColor(0xf4, 0xf4, 0xf4));
-                gradient.setColorAt(0.55, QColor(0xec, 0xec, 0xec));
-                gradient.setColorAt(1.0, QColor(0xf1, 0xf1, 0xf1));
+                gradient.setColorAt(0.0, QColor(255, 255, 255));
+                gradient.setColorAt(1.0, QColor(236, 236, 236));
             }
             painter->fillRect(band, gradient);
             painter->fillRect(QRectF(rect.left(), band.bottom(), rect.width(), 1), QColor(0xd4, 0xd4, 0xd4));
@@ -664,11 +731,10 @@ SystemInformationWindow::SystemInformationWindow(const Session& session) : sessi
 void SystemInformationWindow::buildMenus()
 {
     // A Mac's menus for this window, in Mavericks' own order and under its own
-    // words (SPApp.nib): File, Edit, Window, Help. The application's own menu,
-    // which a Mac sets before File, is left to the desktop: Darwinism names
-    // every window's program in the menu bar itself, and sets Quit and the rest
-    // of that menu there, so a program that added one of its own would say its
-    // name twice over.
+    // words (SPApp.nib): the program's own menu, File, Edit, Window, Help. The
+    // menu bar sets that first menu under the program's name, as a Mac folds an
+    // application's menu under its name, and sets Quit under that name itself,
+    // after a separator — which is why Quit is not among the items below.
     const auto word = [this](const char* key, const char* fallback) { return session.word(key, fallback); };
     // The keys each item answers to, as the nib sets them out: what a Mac calls
     // Command is this desktop's Ctrl.
@@ -694,6 +760,30 @@ void SystemInformationWindow::buildMenus()
         }
         return entry;
     };
+
+    QMenu* application = menuBar()->addMenu(menu_bar_name(session));
+    item(application, session.word("menu_about", "About System Information"), QKeySequence(), [this, &word]() {
+        QMessageBox::about(this, word("menu_about", "About System Information"),
+            word("about_body", "%1 %2\n\nOS X 10.9's System Profiler, as Darwinism draws it.")
+                .arg(session.name(), QApplication::applicationVersion()));
+    });
+    application->addSeparator();
+    // A Mac fills Services from the applications that offer any; this desktop
+    // has none to offer, so the menu stands empty rather than absent.
+    application->addMenu(word("menu_services", "Services"));
+    application->addSeparator();
+    item(application, session.word("menu_hide", "Hide System Information"), keys(Qt::NoModifier, Qt::Key_H),
+        [this]() { showMinimized(); });
+    item(application, session.word("menu_hide_others", "Hide Others"), keys(Qt::ALT, Qt::Key_H),
+        std::function<void()>());
+    item(application, session.word("menu_show_all", "Show All"), QKeySequence(), [this]() {
+        if (isMinimized())
+        {
+            showNormal();
+        }
+        raise();
+        activateWindow();
+    });
 
     QMenu* file = menuBar()->addMenu(word("menu_file", "File"));
     // The window shows the report itself, so this brings the report back in

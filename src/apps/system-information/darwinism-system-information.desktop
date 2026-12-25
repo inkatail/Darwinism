@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=System Information
+GenericName=System Profiler
+Comment=See what this computer is made of
+Exec=darwinism-system-information
+Icon=preferences-system
+Terminal=false
+Categories=System;
+Keywords=hardware;memory;devices;usb;report;profiler;
+StartupWMClass=darwinism-system-information

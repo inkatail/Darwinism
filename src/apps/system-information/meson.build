@@ -16,3 +16,11 @@ executable(
     install: true,
     install_dir: darwinism_bindir,
 )
+
+# The desktop's entry for this program, as every other program of the desktop
+# has one: without it the menu bar has no name to set over the window but the
+# one it makes out of the program's id.
+install_data(
+    'darwinism-system-information.desktop',
+    install_dir: get_option('datadir') / 'applications',
+)
