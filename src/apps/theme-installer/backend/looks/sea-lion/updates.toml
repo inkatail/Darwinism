@@ -381,3 +381,66 @@ darwinism-font-book = "Font Book"
 darwinism-messages = "Messages"
 darwinism-preview = "Preview"
 startup_disk = "Macintosh HD"
+
+# Settings' window draws its toolbar with OS X's own toolbar pictures: Back and
+# Forward in the one capsule with a line between its halves, Show All as a
+# segment of that capsule, and the toolbar's rounded search field, all at
+# Mavericks' sizes. (A theme imported before this gets them at login.)
+[[update]]
+revision = 15
+themes = ["sea-lion"]
+
+[update.settings."settings.toolbar"]
+height = 32
+margin = 8
+gap = 8
+text_size = 13
+back_forward_size = [53, 22]
+back_forward = { image = "images/controls/toolbar-segments.png", slice = [0, 5, 0, 5] }
+back_forward_pressed = { image = "images/controls/toolbar-segments-pressed.png", slice = [0, 5, 0, 5] }
+back_forward_inactive = { image = "images/controls/toolbar-segments-inactive.png", slice = [0, 5, 0, 5] }
+separator = { image = "images/controls/toolbar-segments-separator.png" }
+separator_width = 1
+separator_inset = [1, 2]
+show_all_size = [80, 22]
+back_glyph = "images/app_store/back.png"
+back_glyph_disabled = "images/app_store/back-disabled.png"
+forward_glyph = "images/app_store/forward.png"
+forward_glyph_disabled = "images/app_store/forward-disabled.png"
+arrow_color = "#2d2d2d"
+show_all_text_color = "#000000"
+search_field_size = [167, 22]
+search_field = { image = "images/controls/toolbar-search-field.png", slice = [0, 11, 0, 11] }
+search_icon = "images/app_store/search.png"
+search_text_color = "#000000"
+
+# The same controls for the dark theme: the app's own greys instead of the
+# light pictures, with the arrows and magnifier painted light (images/app_store
+# holds those already for the App Store).
+[[update]]
+revision = 15
+themes = ["sea-lion-dark"]
+
+[update.settings."settings.toolbar"]
+height = 32
+margin = 8
+gap = 8
+text_size = 13
+back_forward_size = [53, 22]
+back_forward = { gradient = ["#555555", "#454545"], radius = 4, border = { color = "#1e1e1e", width = 1 } }
+back_forward_pressed = { gradient = ["#3a3a3a", "#303030"], radius = 4, border = { color = "#1e1e1e", width = 1 } }
+back_forward_inactive = { gradient = ["#444444", "#3a3a3a"], radius = 4, border = { color = "#262626", width = 1 } }
+separator = { color = "#1e1e1e" }
+separator_width = 1
+separator_inset = [1, 1]
+show_all_size = [80, 22]
+back_glyph = "images/app_store/back.png"
+back_glyph_disabled = "images/app_store/back-disabled.png"
+forward_glyph = "images/app_store/forward.png"
+forward_glyph_disabled = "images/app_store/forward-disabled.png"
+arrow_color = "#acacac"
+show_all_text_color = "#c8c8c8"
+search_field_size = [167, 22]
+search_field = { color = "#2b2b2b", radius = 11, border = { color = "#1e1e1e", width = 1 } }
+search_icon = "images/app_store/search.png"
+search_text_color = "#c8c8c8"

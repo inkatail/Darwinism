@@ -17,6 +17,7 @@ executable(
         'main.cpp',
         'choices.cpp',
         'settings-window.cpp',
+        'settings-toolbar.cpp',
         'overview.cpp',
         'dock-pane.cpp',
         'desktop-pane.cpp',

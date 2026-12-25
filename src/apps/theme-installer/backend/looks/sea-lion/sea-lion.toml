@@ -290,6 +290,7 @@ defaults_web = "Default web browser:"
 defaults_mail = "Default email reader:"
 dock_minimize_into_app_icon = "Minimize windows into application icon"
 show_all = "Show All"
+# OS X's toolbar search field shows nothing but its magnifier until you type.
 search = ""
 menu_view = "View"
 menu_back = "Back"

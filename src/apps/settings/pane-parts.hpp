@@ -39,6 +39,14 @@ QString in_lines_of(const QString& text, const QFontMetrics& metrics, int widest
 
 QFont scaled_font(const QFont& font, double scale);
 
+// Pop-up menus and fields in a pane's forms as wide as OS X draws them: the
+// Sound pane's output menu is 262 wide in its 642-wide page, and the password
+// sheet's fields are 225. Panes that fix a width keep it.
+void widen_fields(QWidget* pane);
+
+inline constexpr int aqua_popup_width_px = 262;
+inline constexpr int aqua_field_width_px = 225;
+
 // A pane with a list and the chosen item's details beside it, inside the
 // window's 20 px margin.
 inline const QSize source_list_size(232, 361);

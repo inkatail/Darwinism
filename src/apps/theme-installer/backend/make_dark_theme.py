@@ -62,7 +62,7 @@ DESKTOP_PICTURE = "wallpapers/Galaxy.jpg"
 # out: the rule would turn their white text dark.
 RULE_TABLES = [
     "dialog", "about", "settings.overview", "search", "search.clear_button", "search.box", "theme_installer",
-    "lock.box", "lock.field", "app_store", "music",
+    "lock.box", "lock.field", "app_store", "settings.toolbar", "music",
 ]
 
 # Light colours under keys with these words are text on something coloured
@@ -813,6 +813,28 @@ def change_app_store(theme, prokit):
         theme.set("app_store", key, value, "CHOSEN, the light theme's picture is AppKit's light artwork.")
 
 
+# The Settings window's toolbar controls, which the light theme takes from the
+# same pictures: the app's own greys instead, and the arrows and magnifier
+# painted light with the App Store's (images/app_store).
+SETTINGS_TOOLBAR_CONTROLS = {
+    "back_forward": APP_STORE_CONTROLS["back_forward"],
+    "back_forward_pressed": APP_STORE_CONTROLS["back_forward_pressed"],
+    "back_forward_inactive": APP_STORE_CONTROLS["back_forward_inactive"],
+    "separator": APP_STORE_CONTROLS["back_forward_separator"],
+    "separator_width": APP_STORE_CONTROLS["back_forward_separator_width"],
+    "separator_inset": APP_STORE_CONTROLS["back_forward_separator_inset"],
+    "search_field": APP_STORE_CONTROLS["search_field"],
+}
+
+
+def change_settings_toolbar(theme):
+    """Runs after change_programs, so these values aren't turned by the rule
+    again. updates.toml's Sea Lion Dark update was made with it, too."""
+    for key, value in SETTINGS_TOOLBAR_CONTROLS.items():
+        theme.set("settings.toolbar", key, value,
+                  "CHOSEN, the light theme's picture is AppKit's light artwork.")
+
+
 def paint_app_store_glyphs(work_dir, images_dir):
     """The App Store's arrows, magnifier and tab icons, painted light for the
     dark toolbar."""
@@ -1057,6 +1079,7 @@ def build(work_dir, light_dir, output_dir):
     change_desktop(theme)
     change_programs(theme)
     change_app_store(theme, prokit)
+    change_settings_toolbar(theme)
     paint_app_store_glyphs(work_dir, images_dir)
     change_music(theme, prokit)
     make_music_pictures(prokit, images_dir / "music")

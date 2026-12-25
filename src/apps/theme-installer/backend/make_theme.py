@@ -1753,6 +1753,39 @@ stripe_alternate = "#e5e5e5"
 line_colors = ["#d4d4d4", "#cdcdcd"]
 light_line_colors = ["#efefef", "#f4f4f4"]
 
+# The window's toolbar, drawn from AppKit's own toolbar pictures: the capsule
+# Back and Forward share with a line between its halves, Show All as one
+# segment of that capsule with its words in it, and the toolbar's rounded
+# search field. [app_store] reads the same pictures and sizes. The numbers are
+# the ones a Mavericks window measures, in points: 53 for the pair, 8 between
+# it and Show All, 80 for Show All, 167 for the field, all 22 tall, 8 from the
+# window's edge to the controls at its ends, and 32 for the bar under the title
+# bar: 2 above the controls, the 22 they are tall, and the 8 OS X leaves below
+# them.
+[settings.toolbar]
+height = 32
+margin = 8
+gap = 8
+text_size = 13
+back_forward_size = [53, 22]
+back_forward = {{ image = "images/controls/toolbar-segments.png", slice = [0, 5, 0, 5] }}
+back_forward_pressed = {{ image = "images/controls/toolbar-segments-pressed.png", slice = [0, 5, 0, 5] }}
+back_forward_inactive = {{ image = "images/controls/toolbar-segments-inactive.png", slice = [0, 5, 0, 5] }}
+separator = {{ image = "images/controls/toolbar-segments-separator.png" }}
+separator_width = 1
+separator_inset = [1, 2]
+show_all_size = [80, 22]
+back_glyph = "images/app_store/back.png"
+back_glyph_disabled = "images/app_store/back-disabled.png"
+forward_glyph = "images/app_store/forward.png"
+forward_glyph_disabled = "images/app_store/forward-disabled.png"
+arrow_color = "#2d2d2d"
+show_all_text_color = "#000000"
+search_field_size = [167, 22]
+search_field = {{ image = "images/controls/toolbar-search-field.png", slice = [0, 11, 0, 11] }}
+search_icon = "images/app_store/search.png"
+search_text_color = "#000000"
+
 # AppKit's own timing for a window resizing: 0.2 s for 150 points.
 [animation.settings_page]
 kind = "resize"

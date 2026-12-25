@@ -14,12 +14,18 @@
 
 class Choices;
 class Overview;
+class QAbstractButton;
 class QAction;
 class QLineEdit;
 class QPixmap;
 class QVariantAnimation;
 class QStackedWidget;
 class QToolButton;
+
+namespace settings_toolbar
+{
+class HistoryPair;
+}
 
 class SettingsWindow : public QMainWindow
 {
@@ -81,10 +87,15 @@ class SettingsWindow : public QMainWindow
     void showPlace();
 
     Overview* overview = nullptr;
+    // The theme's own toolbar controls ([settings.toolbar]); else the
+    // toolkit's buttons.
+    settings_toolbar::HistoryPair* history_pair = nullptr;
+    QAbstractButton* show_all_button = nullptr;
     QToolButton* back_button = nullptr;
     QToolButton* forward_button = nullptr;
     QAction* back_action = nullptr;
     QAction* forward_action = nullptr;
+    QAction* show_all_action = nullptr;
     QLineEdit* search = nullptr;
     QStringList history;
     int history_place = -1;

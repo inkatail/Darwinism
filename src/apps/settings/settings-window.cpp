@@ -15,6 +15,7 @@
 #include <QPainterPath>
 #include <QPixmap>
 #include <QStackedWidget>
+#include <QStyle>
 #include <QPropertyAnimation>
 #include <QPushButton>
 #include <QRegularExpression>
@@ -43,6 +44,7 @@
 #include "keyboard-pane.hpp"
 #include "locale-pane.hpp"
 #include "security-pane.hpp"
+#include "settings-toolbar.hpp"
 #include "sharing-pane.hpp"
 #include "sound-pane.hpp"
 #include "spotlight-pane.hpp"
@@ -51,6 +53,7 @@
 #include "display-pane.hpp"
 #include "energy-pane.hpp"
 #include "overview.hpp"
+#include "pane-parts.hpp"
 #include "pane-resets.hpp"
 #include "extensions-pane.hpp"
 #include "theme-pane.hpp"
@@ -347,6 +350,11 @@ SettingsWindow::SettingsWindow(Choices& choices) : choices(choices)
 
     const bool seaLion = choices.runningDesktop().startsWith(QLatin1String("sea-lion"))
         || choices.themeDirectory().section(QLatin1Char('/'), -1).startsWith(QLatin1String("sea-lion"));
+    // A theme that draws the toolbar's own controls ([settings.toolbar]).
+    const settings_toolbar::Looks toolbar_looks = settings_toolbar::looks_from(
+        choices.themeTable(QStringLiteral("settings")).value(QStringLiteral("toolbar")).toMap(),
+        choices.themeDirectory());
+    const bool theme_toolbar = toolbar_looks.present;
     if (!seaLion)
     {
         setWindowFlags(Qt::Window | Qt::FramelessWindowHint);
@@ -364,146 +372,232 @@ SettingsWindow::SettingsWindow(Choices& choices) : choices(choices)
         tool_bar->setStyleSheet(QStringLiteral("QToolBar { background: transparent; border: none; }"));
         tool_bar->installEventFilter(this);
     }
+    else if (theme_toolbar && toolbar_looks.height > 0)
+    {
+        // The bar's height under the title bar, as the theme measured it.
+        tool_bar->setFixedHeight(toolbar_looks.height);
+    }
 
     // Room between the window's sides and the controls at its ends, as on a
-    // Mac (the style adds a little of its own).
-    const auto add_end_room = [tool_bar]() {
-        const int end_room_px = 6;
+    // Mac. The theme measures it from the window's edge, and the style keeps a
+    // little room of its own around the bar's items, so only the rest is ours
+    // to add.
+    const int style_room_px = theme_toolbar ? tool_bar->style()->pixelMetric(QStyle::PM_ToolBarItemMargin) +
+            tool_bar->style()->pixelMetric(QStyle::PM_ToolBarFrameWidth)
+                                           : 0;
+    const int end_room_px = qMax(0, (theme_toolbar ? toolbar_looks.margin : 6) - style_room_px);
+
+    // OS X draws a window's toolbar controls at the top of the bar, not in the
+    // middle of it, so the theme's own controls go in a bar of their own: the
+    // style's room around an item is its own, and the room the controls leave
+    // below them is the theme's.
+    QWidget* control_bar = nullptr;
+    QHBoxLayout* control_layout = nullptr;
+    if (theme_toolbar)
+    {
+        control_bar = new QWidget;
+        control_bar->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        control_layout = new QHBoxLayout(control_bar);
+        control_layout->setSpacing(0);
+        const int tallest_px = qMax(toolbar_looks.back_forward_size.height(),
+            qMax(toolbar_looks.show_all_size.height(), toolbar_looks.search_field_size.height()));
+        const int content_px = qMax(tallest_px, toolbar_looks.height - 2 * style_room_px);
+        control_bar->setFixedHeight(content_px);
+        control_layout->setContentsMargins(0, 0, 0, content_px - tallest_px);
+        tool_bar->addWidget(control_bar);
+    }
+    // Where a control goes: the bar of its own, or the toolbar itself.
+    const auto place = [tool_bar, control_layout](QWidget* widget) {
+        if (control_layout)
+        {
+            control_layout->addWidget(widget);
+        }
+        else
+        {
+            tool_bar->addWidget(widget);
+        }
+    };
+
+    const auto add_end_room = [place, end_room_px]() {
         auto* room = new QWidget;
         room->setFixedWidth(end_room_px);
-        tool_bar->addWidget(room);
+        place(room);
     };
     add_end_room();
 
     const bool dark = palette().window().color().lightness() < 128;
     if (!seaLion)
     {
-        tool_bar->addWidget(new TrafficLightsWidget(choices.themeDirectory() + QStringLiteral("/images"), this));
+        place(new TrafficLightsWidget(choices.themeDirectory() + QStringLiteral("/images"), this));
         auto* gapLights = new QWidget;
         gapLights->setFixedWidth(6);
-        tool_bar->addWidget(gapLights);
+        place(gapLights);
     }
 
-    back_button = new QToolButton;
-    forward_button = new QToolButton;
-    const QColor navActive = back_button->palette().color(QPalette::ButtonText);
-    const QColor navDisabled = back_button->palette().color(QPalette::Disabled, QPalette::ButtonText);
-    back_button->setIcon(navArrowIcon(false, seaLion, navActive, navDisabled));
-    forward_button->setIcon(navArrowIcon(true, seaLion, navActive, navDisabled));
-    back_button->setIconSize(QSize(16, 16));
-    forward_button->setIconSize(QSize(16, 16));
-    connect(back_button, &QToolButton::clicked, this, [this]() { stepInHistory(-1); });
-    connect(forward_button, &QToolButton::clicked, this, [this]() { stepInHistory(1); });
-    if (!seaLion)
+    if (theme_toolbar)
     {
-        // tool-button.png carries transparent outer padding (2px dark, 1px light),
-        // so position Back and Forward directly with the exact overlap that leaves
-        // a 1px visual hairline gap between the two painted button edges.
-        const int edgePad = dark ? 2 : 1;
-        const int overlap = 2 * edgePad - 1;
-        const QSize btnSize = back_button->sizeHint().expandedTo(forward_button->sizeHint());
-        auto* nav_pair = new QWidget;
-        back_button->setParent(nav_pair);
-        forward_button->setParent(nav_pair);
-        back_button->setGeometry(0, 0, btnSize.width(), btnSize.height());
-        forward_button->setGeometry(btnSize.width() - overlap, 0, btnSize.width(), btnSize.height());
-        nav_pair->setFixedSize(btnSize.width() * 2 - overlap, btnSize.height());
-        tool_bar->addWidget(nav_pair);
+        // One capsule with a line between its halves, as OS X's toolbars
+        // have them, from the theme's own pictures of ProKit's.
+        auto* pair = new settings_toolbar::HistoryPair(toolbar_looks);
+        pair->setWords(words.value(QStringLiteral("menu_back"), QStringLiteral("Back")).toString(),
+            words.value(QStringLiteral("menu_forward"), QStringLiteral("Forward")).toString());
+        pair->backChosen = [this]() { stepInHistory(-1); };
+        pair->forwardChosen = [this]() { stepInHistory(1); };
+        history_pair = pair;
+        place(pair);
     }
     else
     {
-        // Pre-Yosemite Sea-Lion / Mavericks uses a single joined segmented control
-        // with a shared 1px vertical divider between Back and Forward.
-        auto* nav_pair = new QWidget;
-        nav_pair->setObjectName(QStringLiteral("seaLionNavPair"));
-        auto* nav_layout = new QHBoxLayout(nav_pair);
-        nav_layout->setContentsMargins(0, 0, 0, 0);
-        nav_layout->setSpacing(0);
-        const QString base = dark
-            ? QStringLiteral(
-                "QToolButton { background: qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #555558, stop:1 #3a3a3d);"
-                " border: 1px solid #232325; margin: 0; padding: 2px 6px; }"
-                "QToolButton:pressed { background: qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #2d2d30, stop:1 #444447); }")
-            : QStringLiteral(
-                "QToolButton { background: qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #f9f9f9, stop:1 #d7d7d7);"
-                " border: 1px solid #969696; margin: 0; padding: 2px 6px; }"
-                "QToolButton:pressed { background: qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #b9b9b9, stop:1 #d8d8d8); }");
-        const QString divider = dark ? QStringLiteral("#2a2a2d") : QStringLiteral("#a8a8a8");
-        back_button->setStyleSheet(base + QStringLiteral(
-            "QToolButton { border-top-left-radius: 4px; border-bottom-left-radius: 4px;"
-            " border-top-right-radius: 0px; border-bottom-right-radius: 0px; border-right: 1px solid %1; }").arg(divider));
-        forward_button->setStyleSheet(base + QStringLiteral(
-            "QToolButton { border-top-left-radius: 0px; border-bottom-left-radius: 0px;"
-            " border-top-right-radius: 4px; border-bottom-right-radius: 4px; border-left: none; }"));
-        nav_layout->addWidget(back_button);
-        nav_layout->addWidget(forward_button);
-        tool_bar->addWidget(nav_pair);
+        back_button = new QToolButton;
+        forward_button = new QToolButton;
+        const QColor navActive = back_button->palette().color(QPalette::ButtonText);
+        const QColor navDisabled = back_button->palette().color(QPalette::Disabled, QPalette::ButtonText);
+        back_button->setIcon(navArrowIcon(false, seaLion, navActive, navDisabled));
+        forward_button->setIcon(navArrowIcon(true, seaLion, navActive, navDisabled));
+        back_button->setIconSize(QSize(16, 16));
+        forward_button->setIconSize(QSize(16, 16));
+        connect(back_button, &QToolButton::clicked, this, [this]() { stepInHistory(-1); });
+        connect(forward_button, &QToolButton::clicked, this, [this]() { stepInHistory(1); });
+        if (!seaLion)
+        {
+            // tool-button.png carries transparent outer padding (2px dark, 1px light),
+            // so position Back and Forward directly with the exact overlap that leaves
+            // a 1px visual hairline gap between the two painted button edges.
+            const int edgePad = dark ? 2 : 1;
+            const int overlap = 2 * edgePad - 1;
+            const QSize btnSize = back_button->sizeHint().expandedTo(forward_button->sizeHint());
+            auto* nav_pair = new QWidget;
+            back_button->setParent(nav_pair);
+            forward_button->setParent(nav_pair);
+            back_button->setGeometry(0, 0, btnSize.width(), btnSize.height());
+            forward_button->setGeometry(btnSize.width() - overlap, 0, btnSize.width(), btnSize.height());
+            nav_pair->setFixedSize(btnSize.width() * 2 - overlap, btnSize.height());
+            place(nav_pair);
+        }
+        else
+        {
+            // Pre-Yosemite Sea-Lion / Mavericks uses a single joined segmented control
+            // with a shared 1px vertical divider between Back and Forward.
+            auto* nav_pair = new QWidget;
+            nav_pair->setObjectName(QStringLiteral("seaLionNavPair"));
+            auto* nav_layout = new QHBoxLayout(nav_pair);
+            nav_layout->setContentsMargins(0, 0, 0, 0);
+            nav_layout->setSpacing(0);
+            const QString base = dark
+                ? QStringLiteral(
+                    "QToolButton { background: qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #555558, stop:1 #3a3a3d);"
+                    " border: 1px solid #232325; margin: 0; padding: 2px 6px; }"
+                    "QToolButton:pressed { background: qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #2d2d30, stop:1 #444447); }")
+                : QStringLiteral(
+                    "QToolButton { background: qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #f9f9f9, stop:1 #d7d7d7);"
+                    " border: 1px solid #969696; margin: 0; padding: 2px 6px; }"
+                    "QToolButton:pressed { background: qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #b9b9b9, stop:1 #d8d8d8); }");
+            const QString divider = dark ? QStringLiteral("#2a2a2d") : QStringLiteral("#a8a8a8");
+            back_button->setStyleSheet(base + QStringLiteral(
+                "QToolButton { border-top-left-radius: 4px; border-bottom-left-radius: 4px;"
+                " border-top-right-radius: 0px; border-bottom-right-radius: 0px; border-right: 1px solid %1; }").arg(divider));
+            forward_button->setStyleSheet(base + QStringLiteral(
+                "QToolButton { border-top-left-radius: 0px; border-bottom-left-radius: 0px;"
+                " border-top-right-radius: 4px; border-bottom-right-radius: 4px; border-left: none; }"));
+            nav_layout->addWidget(back_button);
+            nav_layout->addWidget(forward_button);
+            place(nav_pair);
+        }
     }
 
     // A gap between the pair and "Show All", so that a style which joins
     // neighbouring tool buttons into one control joins only the pair.
-    const int gap_between_buttons_px = 8;
+    const int gap_between_buttons_px = theme_toolbar ? toolbar_looks.gap : 8;
     auto* gap = new QWidget;
     gap->setFixedWidth(gap_between_buttons_px);
-    tool_bar->addWidget(gap);
+    place(gap);
 
     // A tool button: themes draw tool bar buttons differently
     // (`[controls.tool_button]`).
-    auto* show_all = new QToolButton;
     const QString showAllLabel = words.value(QStringLiteral("show_all"), QStringLiteral("Show All")).toString();
-    if (seaLion)
+    if (theme_toolbar)
     {
+        // One segment of the same capsule with the words in it, as Mavericks
+        // draws Show All; greyed while all the panes are shown.
+        auto* show_all = new settings_toolbar::ShowAllButton(toolbar_looks);
         show_all->setText(showAllLabel);
+        show_all->setToolTip(showAllLabel);
+        connect(show_all, &QAbstractButton::clicked, this, &SettingsWindow::showOverview);
+        show_all_button = show_all;
+        place(show_all);
     }
     else
     {
-        show_all->setIcon(showAllGridIcon(show_all->palette().color(QPalette::ButtonText)));
-        show_all->setIconSize(QSize(16, 14));
-        show_all->setToolTip(showAllLabel);
-        show_all->setAccessibleName(showAllLabel);
-        show_all->setFixedSize(34, 22);
+        auto* show_all = new QToolButton;
+        if (seaLion)
+        {
+            show_all->setText(showAllLabel);
+        }
+        else
+        {
+            show_all->setIcon(showAllGridIcon(show_all->palette().color(QPalette::ButtonText)));
+            show_all->setIconSize(QSize(16, 14));
+            show_all->setToolTip(showAllLabel);
+            show_all->setAccessibleName(showAllLabel);
+            show_all->setFixedSize(34, 22);
+        }
+        show_all->setAutoRaise(false);
+        show_all->setFocusPolicy(Qt::TabFocus);
+        connect(show_all, &QToolButton::clicked, this, &SettingsWindow::showOverview);
+        show_all_button = show_all;
+        place(show_all);
     }
-    show_all->setAutoRaise(false);
-    show_all->setFocusPolicy(Qt::TabFocus);
-    connect(show_all, &QToolButton::clicked, this, &SettingsWindow::showOverview);
-    tool_bar->addWidget(show_all);
 
     auto* spring = new QWidget;
     spring->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
-    tool_bar->addWidget(spring);
+    place(spring);
 
     // Search field in the tool bar: capsule pill in Sea Lion/Mavericks, rounded rect in Mojave.
-    search = new QLineEdit;
-    search->setPlaceholderText(words.value(QStringLiteral("search"), QStringLiteral("Search")).toString());
-    search->setClearButtonEnabled(true);
-    const QColor phColor = seaLion
-        ? QColor(125, 125, 130)
-        : (dark ? QColor(154, 154, 158) : QColor(115, 115, 120));
-    QPalette sp = search->palette();
-    sp.setColor(QPalette::PlaceholderText, phColor);
-    search->setPalette(sp);
-    search->addAction(magnifyingGlass(phColor), QLineEdit::LeadingPosition);
-    const int search_width = 164;
-    const int search_height = 22;
-    search->setFixedSize(search_width, search_height);
-    if (seaLion)
+    if (theme_toolbar)
     {
-        search->setStyleSheet(QStringLiteral(
-            "QLineEdit { background: #ffffff; border: 1px solid #9a9a9e;"
-            " border-top-color: #7c7c80; border-radius: 11px; padding: 0 4px; }"
-            "QLineEdit:focus { border-color: #4a90d9; }"));
+        // The theme's own picture of ProKit's toolbar field, with its
+        // magnifier at the field's left end.
+        auto* field = new settings_toolbar::SearchField(toolbar_looks);
+        field->setSearchWord(words.value(QStringLiteral("search"), QStringLiteral("Search")).toString());
+        field->setFixedSize(toolbar_looks.search_field_size);
+        search = field;
+        place(search);
+        add_end_room();
     }
     else
     {
-        search->setStyleSheet(QStringLiteral(
-            "QLineEdit { background: %1; border: 1px solid %2;"
-            " border-radius: 5px; padding: 0 4px; }"
-            "QLineEdit:focus { border-color: palette(highlight); }")
-                .arg(dark ? QStringLiteral("#262628") : QStringLiteral("#ffffff"),
-                     dark ? QStringLiteral("#48484a") : QStringLiteral("#c2c2c6")));
+        search = new QLineEdit;
+        search->setPlaceholderText(words.value(QStringLiteral("search"), QStringLiteral("Search")).toString());
+        search->setClearButtonEnabled(true);
+        const QColor phColor = seaLion
+            ? QColor(125, 125, 130)
+            : (dark ? QColor(154, 154, 158) : QColor(115, 115, 120));
+        QPalette sp = search->palette();
+        sp.setColor(QPalette::PlaceholderText, phColor);
+        search->setPalette(sp);
+        search->addAction(magnifyingGlass(phColor), QLineEdit::LeadingPosition);
+        const int search_width = 164;
+        const int search_height = 22;
+        search->setFixedSize(search_width, search_height);
+        if (seaLion)
+        {
+            search->setStyleSheet(QStringLiteral(
+                "QLineEdit { background: #ffffff; border: 1px solid #9a9a9e;"
+                " border-top-color: #7c7c80; border-radius: 11px; padding: 0 4px; }"
+                "QLineEdit:focus { border-color: #4a90d9; }"));
+        }
+        else
+        {
+            search->setStyleSheet(QStringLiteral(
+                "QLineEdit { background: %1; border: 1px solid %2;"
+                " border-radius: 5px; padding: 0 4px; }"
+                "QLineEdit:focus { border-color: palette(highlight); }")
+                    .arg(dark ? QStringLiteral("#262628") : QStringLiteral("#ffffff"),
+                         dark ? QStringLiteral("#48484a") : QStringLiteral("#c2c2c6")));
+        }
+        place(search);
+        add_end_room();
     }
-    tool_bar->addWidget(search);
-    add_end_room();
 
     pages = new QStackedWidget;
     setCentralWidget(pages);
@@ -572,6 +666,10 @@ SettingsWindow::SettingsWindow(Choices& choices) : choices(choices)
                     qPrintable(name));
                 continue;
             }
+
+            // As OS X draws a pane's forms: menus and fields as wide as the
+            // form, not as wide as their longest choice.
+            widen_fields(pane);
 
             const KnownPane* known = nullptr;
             for (const KnownPane& candidate : known_panes)
@@ -764,7 +862,7 @@ void SettingsWindow::makeMenus(const QVariantMap& words)
         word("menu_back", "Back"), QKeySequence(Qt::CTRL | Qt::Key_BracketLeft), this, [this]() { stepInHistory(-1); });
     forward_action = view->addAction(word("menu_forward", "Forward"), QKeySequence(Qt::CTRL | Qt::Key_BracketRight),
         this, [this]() { stepInHistory(1); });
-    view->addAction(
+    show_all_action = view->addAction(
         word("menu_show_all", "Show All"), QKeySequence(Qt::CTRL | Qt::Key_L), this, &SettingsWindow::showOverview);
     view->addAction(word("menu_search", "Search"), QKeySequence::Find, this, [this]() {
         search->setFocus();
@@ -980,10 +1078,23 @@ void SettingsWindow::showPlace()
     {
         overview->setFocus();
     }
-    back_button->setEnabled(history_place > 0);
-    forward_button->setEnabled(history_place + 1 < history.size());
-    back_action->setEnabled(back_button->isEnabled());
-    forward_action->setEnabled(forward_button->isEnabled());
+    const bool can_go_back = history_place > 0;
+    const bool can_go_forward = history_place + 1 < history.size();
+    if (history_pair)
+    {
+        history_pair->setCanGoBack(can_go_back);
+        history_pair->setCanGoForward(can_go_forward);
+    }
+    if (back_button)
+    {
+        back_button->setEnabled(can_go_back);
+    }
+    if (forward_button)
+    {
+        forward_button->setEnabled(can_go_forward);
+    }
+    back_action->setEnabled(can_go_back);
+    forward_action->setEnabled(can_go_forward);
 
     // The window takes the page's height: every page but the one shown
     // gives up its claim to room, else the highest page would decide.

@@ -47,6 +47,46 @@ light_line_colors = ["#fafafa", "#fafafa"]
 
 If your theme leaves the table out, it gets these numbers. All the text in the window uses `[fonts] interface`.
 
+### The toolbar's controls
+
+The toolbar above the pages holds Back and Forward, Show All and the search field. A theme can draw them as OS X draws a window's toolbar, with its own pictures, instead of the toolkit's buttons. Sea Lion does: Back and Forward in the one capsule with a line between its halves, Show All as a segment of that same capsule with its words in it, and the toolbar's rounded search field with its magnifier at its left end.
+
+The table takes the same names as the App Store's toolbar (`[app_store]`), so a look describes its toolbars once. A theme without it gets the toolkit's ordinary buttons.
+
+```toml
+[settings.toolbar]
+height = 32                  # the bar under the title bar; leave it out for the toolkit's own height
+margin = 6                   # from the window's edge to the controls at the bar's ends
+gap = 8                      # between the pair and Show All
+text_size = 13               # the words in Show All, and the field's own text, in pixels
+
+back_forward_size = [52, 22]  # the pair's size
+back_forward = { image = "images/controls/toolbar-segments.png", slice = [0, 5, 0, 5] }
+back_forward_pressed = { image = "images/controls/toolbar-segments-pressed.png", slice = [0, 5, 0, 5] }
+back_forward_inactive = { image = "images/controls/toolbar-segments-inactive.png", slice = [0, 5, 0, 5] }
+separator = { image = "images/controls/toolbar-segments-separator.png" }  # the line between the halves
+separator_width = 1
+separator_inset = [1, 2]      # from the capsule's top and bottom to the line's ends
+back_glyph = "images/app_store/back.png"          # the arrows; `arrow_color` draws them instead
+back_glyph_disabled = "images/app_store/back-disabled.png"
+forward_glyph = "images/app_store/forward.png"
+forward_glyph_disabled = "images/app_store/forward-disabled.png"
+arrow_color = "#2d2d2d"
+
+show_all_size = [52, 22]      # Show All, in the same capsule unless given its own fills
+show_all = { image = "images/controls/toolbar-segments.png", slice = [0, 5, 0, 5] }
+show_all_pressed = { image = "images/controls/toolbar-segments-pressed.png", slice = [0, 5, 0, 5] }
+show_all_inactive = { image = "images/controls/toolbar-segments-inactive.png", slice = [0, 5, 0, 5] }
+show_all_text_color = "#000000"
+
+search_field_size = [148, 23]
+search_field = { image = "images/controls/toolbar-search-field.png", slice = [0, 11, 0, 11] }
+search_icon = "images/app_store/search.png"      # the magnifier; without it one is drawn
+search_text_color = "#000000"
+```
+
+A half of the pair that has nowhere to go is greyed and can't be pressed, and its arrow is the theme's `_disabled` picture. While the window isn't the active one the capsule is `back_forward_inactive` and both arrows are greyed. Show All stays black on the overview too, as OS X draws it: pressing it there does nothing. The word in the search field while it is empty follows the magnifier.
+
 How the window goes from one page to the next is up to `[animation.settings_page]`:
 
 ```toml

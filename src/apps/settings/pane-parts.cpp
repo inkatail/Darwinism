@@ -1,13 +1,40 @@
 #include "pane-parts.hpp"
 
 #include <QCheckBox>
+#include <QComboBox>
+#include <QFormLayout>
 #include <QHBoxLayout>
+#include <QLineEdit>
 #include <QFontMetrics>
 #include <QLabel>
 #include <QStringList>
 #include <QSlider>
 #include <QTimer>
 #include <QVBoxLayout>
+
+void widen_fields(QWidget* pane)
+{
+    for (QFormLayout* form : pane->findChildren<QFormLayout*>())
+    {
+        for (int row = 0; row < form->rowCount(); row++)
+        {
+            QLayoutItem* item = form->itemAt(row, QFormLayout::FieldRole);
+            QWidget* field = item != nullptr ? item->widget() : nullptr;
+            if (field == nullptr || field->minimumWidth() >= aqua_popup_width_px)
+            {
+                continue;
+            }
+            if (auto* menu = qobject_cast<QComboBox*>(field))
+            {
+                menu->setMinimumWidth(aqua_popup_width_px);
+            }
+            else if (auto* words = qobject_cast<QLineEdit*>(field))
+            {
+                words->setMinimumWidth(aqua_field_width_px);
+            }
+        }
+    }
+}
 
 QFont scaled_font(const QFont& font, double scale)
 {
