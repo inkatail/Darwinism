@@ -343,6 +343,39 @@ int main(int argc, char** argv)
     CHECK(vertical->sizes().at(0) > vertical->sizes().at(1));
     CHECK(std::abs(double(vertical->sizes().at(0)) / vertical->sizes().at(1) - 275.0 / 192.0) < 0.03);
 
+    // SPWindow.nib uses divider style 3 here: AppKit's 10-point CoreUI
+    // RodMail gradient and 4x4 dimple, not QStyle's flat, wide grip.
+    QSplitterHandle* divider_handle = vertical->handle(1);
+    CHECK(divider_handle != nullptr);
+    CHECK(divider_handle->property("dividerStyle").toInt() == 3);
+    const QImage divider = divider_handle->grab().toImage();
+    CHECK(divider.height() == 10);
+    CHECK(divider.pixelColor(4, 0) == QColor(0xb1, 0xb1, 0xb1));
+    CHECK(divider.pixelColor(4, 1) == QColor(0xfa, 0xfa, 0xfa));
+    CHECK(divider.pixelColor(4, 2) == QColor(0xf8, 0xf8, 0xf8));
+    CHECK(divider.pixelColor(4, 7) == QColor(0xea, 0xea, 0xea));
+    CHECK(divider.pixelColor(4, 8) == QColor(0xe8, 0xe8, 0xe8));
+    CHECK(divider.pixelColor(4, 9) == QColor(0xb1, 0xb1, 0xb1));
+    const int divider_x = divider.width() / 2;
+    const int divider_y = divider.height() / 2;
+    CHECK(divider.pixelColor(divider_x - 10, divider_y) == QColor(0xf0, 0xf0, 0xf0));
+    CHECK(divider.pixelColor(divider_x, divider_y) != QColor(0xf0, 0xf0, 0xf0));
+
+    QSplitter* horizontal = nullptr;
+    for (QSplitter* splitter : window.findChildren<QSplitter*>())
+    {
+        if (splitter->orientation() == Qt::Horizontal)
+        {
+            horizontal = splitter;
+        }
+    }
+    CHECK(horizontal != nullptr);
+    QSplitterHandle* thin_handle = horizontal->handle(1);
+    CHECK(thin_handle != nullptr);
+    CHECK(thin_handle->property("dividerStyle").toInt() == 2);
+    CHECK(thin_handle->width() == 1);
+    CHECK(thin_handle->grab().toImage().pixelColor(0, 0) == QColor(0xcc, 0xcc, 0xcc));
+
     QAction* detail = action(window, QStringLiteral("Show Less Information"));
     CHECK(detail && detail->isEnabled());
     detail->trigger();

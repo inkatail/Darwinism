@@ -1,6 +1,6 @@
-# System Information, the port of OS X 10.9's SystemProfiler: Qt's ordinary
-# widgets, laid out as Mavericks lays its report window out. It draws nothing
-# itself: the session makes Qt programs follow the desktop's theme.
+# System Information, the port of OS X 10.9's SystemProfiler: Qt widgets with
+# Mavericks' metrics and custom Aqua facets where QStyle differs. The session
+# makes the remaining widgets follow the desktop's theme.
 
 qt_printsupport = dependency('qt6', modules: ['PrintSupport'])
 qt_text_to_speech = dependency('qt6', modules: ['TextToSpeech'], required: false)

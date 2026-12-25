@@ -45,6 +45,28 @@ REA evidence retained during the audit:
 | `ev_db763cdf677c320477eeb996c9c7cddf6df8604c3ea9db32496f8d90e4e92e78` | find actions first make the report text view the responder |
 | `ev_eaec5f7ed177362687276ddedf754fa78d8b9dec9fbacac7043f6a03cfd476dc` | Jump to Selection centers the report selection |
 
+### Why some items are placeholders
+
+The current port's `item()` helper receives an empty `std::function<void()>` for an unimplemented action and calls `setEnabled(false)`. This is honest about the missing implementation, but it is **not** evidence that Mavericks greys the item. The English `SPApp.nib` decode (REA parent `ev_df61a6bd53f047aef20417211512668a4acf025bc0b221ef7aa68f630105c188`) shows a real selector for every item below.
+
+| Item | Shipped Mavericks behavior | Current port | What 1:1 requires |
+|---|---|---|---|
+| Open… | `openDocument:`; `Info.plist` declares `.spx` as an editable System Report and `.spreporter` as a viewer | Disabled placeholder | Document controller, open panel, `.spx` reader and file-backed window state |
+| Open Recent / Clear Menu | `clearRecentDocuments:` and `_openRecentDocument:`; AppKit validates Clear Menu from the recent-record count | Clear Menu disabled; the submenu itself is enabled while empty | Recent-document storage and menu population. Clear Menu grey when empty matches AppKit; the empty submenu's own enabled state remains unverified, so do not change it by guesswork |
+| Send to Apple… | `showUploadSheet:`; `SPWindowController::validateMenuItem:` returns true for this otherwise-unhandled selector | Disabled placeholder | The 461×195 upload sheet, report serialization, compression and upload flow, plus explicit privacy/network authorization |
+| Network Utility | `openNetworkUtility:` launches bundle id `com.apple.NetworkUtility` and logs if launch fails (`ev_ef3c6ba23406f55e524a475dcdfeb7d8a6b81c85b703e93850ec77d6411f913b`) | Disabled placeholder | A Darwinism Network Utility or a compatible external launcher; there is currently no such app in the tree |
+| System Information Help | `showHelp:`; `Info.plist` declares `CFBundleHelpBookName = com.apple.SystemInformation.help` and folder `SystemInformation.help` | Disabled placeholder | The actual help bundle and a Help Viewer/local help window |
+
+Send to Apple is not merely a missing button callback. REA evidence `ev_98d862e1014ff6b1007236c29fc1c59ec366194ba7162575658afb051ea5ac32` shows `startUpload:` reading the `uploadURL` and `compressUploads` defaults and dispatching work. Blocks `ev_19b82bd87d194e80fb9587ca3f9066f61560255a6807bd3aa38e350980267185` and `ev_f846d9e80eb81bcb0907a109f66c18769a29a221fb731ef489dca0e2d9d21e32` reach `uploadToURL:usingCompression:`. String evidence `ev_7354e7730e47de7b7345c8cdf60d7dc33ad1f91af878ed985dc09e7c95be3a59` contains `https://depot.info.apple.com/profile/`. A report can contain hardware identifiers, so implementing or testing that upload needs separate, explicit authorization; it must not be enabled silently.
+
+Not every grey item is a placeholder:
+
+- No Services Apply is correct when no process provides a service.
+- Cut/Copy/Paste/Delete and Use Selection for Find are initially grey because of the responder and selection, not because their callbacks are absent.
+- Speak Serial Number is grey without a real serial or a working speech engine; this matches the validation inputs, although Mavericks normally has a system synthesizer.
+- Hide Others is grey when the foreign-toplevel protocol is unavailable.
+- Show Spelling and Grammar is different: AppKit enables it for this selectable rich-text view, so its grey state remains a real port mismatch.
+
 Deliberate limitations must remain visible in the port and its report:
 
 - Open/Open Recent and real `.spx` document I/O are not implemented; Save currently writes plain text.
@@ -195,6 +217,10 @@ The original iTunes.app was absent from both inspected BaseSystem and Essentials
 ## 6. Window and path-control details worth reusing
 
 - `SPWindow.nib`'s path bar is 20 points high in the reference metrics.
+- The English nib has two different splitters: outer object 186 has `NSDividerStyle = 2`, inner object 185 has `NSDividerStyle = 3` (REA parent `ev_df61a6bd53f047aef20417211512668a4acf025bc0b221ef7aa68f630105c188`). In AppKit 10.9 (SHA-256 `4d2ea9611cd3a0d54924901e0a4333cd839647781bed2d924ce34c4d026a4f37`), `-[NSSplitView dividerThickness]` at `0x112c17` returns 1.0 for style 2 and 10.0 for style 3. Style 1 returns 9.0.
+- `-[NSSplitView _currentDividerDimpleVariant]` at `0x11ed7e` selects `_kCUIVariantDividerSplitterRodMail` for style 3; `-[NSSplitView _drawDividerDimpleInRect:indicatorOnly:]` at `0x121e20` uses `_kCUIWidgetDividerSplitter`. The corresponding CoreUI `ArtFile.bin` (SHA-256 `6be5c006ed828eeabdcaea80d94e3c0d581413dd05e5c49242b4a98e4bc00dbd`) contains the 12×10 horizontal mail-variant tile (image 1987) and 4×4 mail-variant dimple (image 1984). The tile has B1 hairlines and rows `FA F8 F5 F2 F0 ED EA E8`; style 2 uses the single-line CC artifact.
+- The port now has `MacSplitterHandle`: style 2 is constrained to an actual 1-pixel widget (QStyle otherwise imposes a 5-pixel minimum), and style 3 paints the CoreUI rows as a nine-patch with the small alpha dimple. Tests inspect the rendered pixels, including the gradient, B1 edges, CC thin line and centered dimple. Do not stretch the whole 12×10 bitmap: that incorrectly scales its one-pixel side edges into wide bands.
+- Verified scope is the normal light facet at the tested scale. Active/inactive, pressed/hover, color-managed and HiDPI variants still need reference captures; the dark palette deliberately falls back to QStyle.
 - `NSPathCell` shrinks middle components, largest first, rather than hiding them or adding scroll arrows. The current/last component keeps its full width. Account for the computer chrome, separators and layout gaps before calculating overflow, and recompute on resize.
 - Contents stripe parity must be assigned after `expandAll()`. Numbering while branches are collapsed leaves child rows with stale parity when signals are blocked.
 - Wayland's foreign-toplevel protocol has no separate application-hidden state. Hide Others currently borrows minimized state. Track only windows hidden by this process; Show All must not restore every window the user minimized manually. A private two-client check confirmed that Hide Others → Show All restores the hidden client while a manually minimized client stays minimized.
@@ -219,6 +245,20 @@ export QT_QPA_PLATFORM=wayland
 Exercise every enabled menu action in a fresh process, and check disabled actions separately. Test the actual context-menu event, keyboard selection, first-responder routing and modal-panel cancellation. `QWidget::grab()` is useful for inspecting the exact menu rendering; a programmatically opened popup can be dismissed by a compositor and should not automatically be diagnosed as an application bug.
 
 Keep tests hardware-independent. Do not require a GeForce device, a particular GPU, a serial number or a working audio daemon unless the test explicitly supplies a mock for that dependency.
+
+## 8. Remaining route to 1:1
+
+| Area | Feasibility and next evidence-based step |
+|---|---|
+| Divider | Normal light style 2/3 facets are now implemented and pixel-tested. Capture the remaining appearance states before calling every state 1:1 |
+| Rich print | Feasible in the port. Build one shared rich `QTextDocument` representation for screen and print instead of calling `setPlainText(report.as_text())`; compare the resulting tabs and recursion with `richTextRepresentationForDataTypes:` |
+| Recursive report layout | Feasible but structural. Preserve recursive object/group identity in `ReportRow` or `ReportItem`, measure each group separately and encode the observed +20/+40 paths instead of inferring everything from one indentation integer |
+| Plain-text Save / `--text` | Feasible. Resolve the remaining CFString formats in `_stringForItem:` and compare representative rows byte-for-byte; do not reuse the rich-text tab rules here |
+| Open / Open Recent / `.spx` | Feasible as a larger document-controller project. Start with the declared document types and `SPDocument` read/write procedures, then add file-backed validation and recent-document menu population |
+| Help | Feasible as a separate component. Locate and inspect the real `SystemInformation.help` bundle before implementing its viewer; the app bundle's `Info.plist` alone does not supply the help content |
+| Network Utility | Requires a separate application port or an explicitly supported external equivalent. The original selector only launches `com.apple.NetworkUtility` |
+| Send to Apple | UI and serialization are portable; the real upload is an external privacy/network operation. Keep it disabled until the endpoint, data and user authorization are explicit |
+| Aqua panels and speech | Font/Color panels can be approximated with shared Darwinism Aqua widgets. Spelling and real speech need actual backend implementations; grey placeholders and Qt's mock speech engine are not 1:1 |
 
 ## Definition of done for another port
 

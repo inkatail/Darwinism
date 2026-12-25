@@ -35,6 +35,7 @@
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QIcon>
+#include <QImage>
 #include <QLabel>
 #include <QLinearGradient>
 #include <QMap>
@@ -85,6 +86,132 @@ enum RowData
     ItemRole = Qt::UserRole + 2,
     TrailRole = Qt::UserRole + 3,
     RowNumberRole = Qt::UserRole + 4,
+};
+
+// SPWindow.nib uses NSSplitViewDividerStyleThin (2) for the sidebar and
+// NSSplitViewDividerStylePaneSplitter (3) between Contents and the report.
+// AppKit 10.9 makes those 1 and 10 points thick respectively. The latter is
+// CoreUI's DividerSplitter/RodMail facet, not QStyle's wide flat splitter grip.
+class MacSplitterHandle : public QSplitterHandle
+{
+  public:
+    MacSplitterHandle(Qt::Orientation orientation, int divider_style, QSplitter* parent)
+        : QSplitterHandle(orientation, parent), divider_style(divider_style)
+    {
+        setProperty("dividerStyle", divider_style);
+        if (divider_style == 2)
+        {
+            // QStyle's default handle has a 5-pixel minimum even when the
+            // splitter's handleWidth is 1. AppKit's thin divider has no such
+            // minimum, so constrain the actual widget as well as the layout.
+            const int thickness = qMax(1, parent->handleWidth());
+            if (orientation == Qt::Horizontal)
+            {
+                setFixedWidth(thickness);
+            }
+            else
+            {
+                setFixedHeight(thickness);
+            }
+        }
+    }
+
+  protected:
+    void paintEvent(QPaintEvent* event) override
+    {
+        if (palette().color(QPalette::Base).lightness() < 128)
+        {
+            QSplitterHandle::paintEvent(event);
+            return;
+        }
+        if (divider_style != 2 && divider_style != 3)
+        {
+            QSplitterHandle::paintEvent(event);
+            return;
+        }
+        QPainter painter(this);
+        if (divider_style == 2)
+        {
+            painter.fillRect(rect(), QColor(0xcc, 0xcc, 0xcc));
+            return;
+        }
+
+        // Paint the 12x10 CoreUI horizontal RodMail facet as a nine-patch:
+        // only its middle is stretched. Scaling the whole bitmap would turn
+        // the one-pixel side edges into wide grey bands.
+        static const uchar rows[10] = {0xb1, 0xfa, 0xf8, 0xf5, 0xf2, 0xf0, 0xed, 0xea, 0xe8, 0xb1};
+        QImage canvas(orientation() == Qt::Vertical ? size() : QSize(height(), width()),
+            QImage::Format_ARGB32_Premultiplied);
+        canvas.fill(Qt::transparent);
+        QPainter facet(&canvas);
+        const qreal scale = canvas.height() / 10.0;
+        const int edge = qMax(1, qRound(scale));
+        for (int y = 0; y < 10; ++y)
+        {
+            const int top = qRound(y * scale);
+            const int bottom = qRound((y + 1) * scale);
+            const QColor colour(rows[y], rows[y], rows[y]);
+            facet.fillRect(QRect(0, top, canvas.width(), bottom - top), colour);
+            if (y > 0 && y < 9)
+            {
+                const QColor border(0xb1, 0xb1, 0xb1);
+                facet.fillRect(QRect(0, top, edge, bottom - top), border);
+                facet.fillRect(QRect(canvas.width() - edge, top, edge, bottom - top), border);
+            }
+        }
+
+        // The matching 4x4 mail-variant dimple, including its original alpha.
+        // It is a small centered dot, not the 30-pixel-wide QStyle grip that
+        // the old handle showed in the user's screenshot.
+        static const uchar dimple[4][4][4] = {
+            {{0xa7, 0xa7, 0xa7, 0x49}, {0xab, 0xab, 0xab, 0xe3}, {0xab, 0xab, 0xab, 0xe3}, {0xa7, 0xa7, 0xa7, 0x49}},
+            {{0xb4, 0xb4, 0xb4, 0xe3}, {0xcf, 0xcf, 0xcf, 0xff}, {0xcf, 0xcf, 0xcf, 0xff}, {0xb4, 0xb4, 0xb4, 0xe3}},
+            {{0xbe, 0xbe, 0xbe, 0xe3}, {0xdc, 0xdc, 0xdc, 0xff}, {0xdc, 0xdc, 0xdc, 0xff}, {0xbe, 0xbe, 0xbe, 0xe3}},
+            {{0xca, 0xca, 0xca, 0x49}, {0xca, 0xca, 0xca, 0xe3}, {0xca, 0xca, 0xca, 0xe3}, {0xca, 0xca, 0xca, 0x49}},
+        };
+        QImage dot(4, 4, QImage::Format_ARGB32);
+        for (int y = 0; y < 4; ++y)
+        {
+            for (int x = 0; x < 4; ++x)
+            {
+                const auto& rgba = dimple[y][x];
+                dot.setPixelColor(x, y, QColor(rgba[0], rgba[1], rgba[2], rgba[3]));
+            }
+        }
+        const QSizeF dot_size(dot.width() * scale, dot.height() * scale);
+        const QRectF target(QPointF((canvas.width() - dot_size.width()) / 2.0,
+                                  (canvas.height() - dot_size.height()) / 2.0), dot_size);
+        facet.setRenderHint(QPainter::SmoothPixmapTransform, true);
+        facet.drawImage(target, dot);
+        facet.end();
+        if (orientation() != Qt::Vertical)
+        {
+            canvas = canvas.transformed(QTransform().rotate(90.0));
+        }
+        painter.drawImage(0, 0, canvas);
+    }
+
+  private:
+    int divider_style;
+};
+
+class MacSplitter : public QSplitter
+{
+  public:
+    MacSplitter(Qt::Orientation orientation, int divider_style, QWidget* parent)
+        : QSplitter(orientation, parent), divider_style(divider_style)
+    {
+        setProperty("dividerStyle", divider_style);
+    }
+
+  protected:
+    QSplitterHandle* createHandle() override
+    {
+        return new MacSplitterHandle(orientation(), divider_style, this);
+    }
+
+  private:
+    int divider_style;
 };
 
 // The bar along the window's bottom edge: a light gradient under a hairline,
@@ -780,9 +907,9 @@ SystemInformationWindow::SystemInformationWindow(const Session& session) : sessi
     const int row_pitch = qMax(11, qRound(body * 16.0 / 13.0));
     const int header_depth = qMax(12, qRound(body * 17.0 / 13.0));
 
-    auto* middle = new QSplitter(Qt::Horizontal, this);
+    auto* middle = new MacSplitter(Qt::Horizontal, 2, this);
     middle->setChildrenCollapsible(false);
-    middle->setHandleWidth(1);
+    middle->setHandleWidth(qMax(1, qRound(body / 13.0)));
 
     // The sections, as the window's own outline view lists them. A Mac's list
     // steps a row in by itself and marks a group with the small triangle before
@@ -807,7 +934,7 @@ SystemInformationWindow::SystemInformationWindow(const Session& session) : sessi
     section_rows->set_row_height(row_pitch);
     sidebar->setItemDelegate(section_rows);
 
-    auto* right = new QSplitter(Qt::Vertical, middle);
+    auto* right = new MacSplitter(Qt::Vertical, 3, middle);
     right->setChildrenCollapsible(false);
     // The nib puts ten points between the 275-point Contents list and the
     // 192-point report, with the small dimple in that divider.
