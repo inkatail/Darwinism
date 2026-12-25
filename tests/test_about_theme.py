@@ -85,7 +85,9 @@ class AboutThemeTest(unittest.TestCase):
     def test_reference_overview_uses_the_silver_cinema_display(self):
         self.assertEqual(make_theme.ABOUT_PICTURE, "com.apple.cinema-display.icns")
         self.assertEqual(make_theme.ABOUT_DISPLAY_PICTURE, "com.apple.led-cinema-display-27.icns")
-        self.assertEqual(make_theme.ABOUT_FONT_FAMILY, "System Font")
+        self.assertEqual(make_theme.ABOUT_FONT_FAMILY, "Lucida Grande")
+        source = (BACKEND / "make_theme.py").read_text()
+        self.assertIn('window_title = {{ family = "{TITLE_FONT_FAMILY}", size = {TITLE_FONT_SIZE}, bold = true }}', source)
 
     def test_overview_values_follow_their_own_labels(self):
         qml = (BACKEND.parents[3] / "src/apps/about/qml/Mavericks.qml").read_text()

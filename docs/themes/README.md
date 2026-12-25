@@ -161,6 +161,8 @@ theme_installer_heading = { family = "Lucida Grande", size = 15, bold = true }
 theme_installer_text    = { family = "Lucida Grande", size = 13 }
 ```
 
+`window_title` also accepts `bold = true`; omitting it keeps the title regular. Sea Lion uses the bold title required by its Mavericks reference.
+
 Sizes are in **logical pixels**, like every other length in a theme, not in points. To Linux toolkits a "point" is 1/72 inch, but to some other systems it's one screen pixel. So "13 pt" could mean two different sizes depending on who reads it. Pixels only mean one thing. (For reference, 13 pixels is what Linux toolkits call 9.75 pt at the usual 96 dots per inch.)
 
 *Not settled yet:* text rendering options (hinting, subpixel, weight adjustment) and how far each toolkit can honour them.

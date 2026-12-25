@@ -66,9 +66,10 @@ TITLE_INACTIVE_OPACITY = 0.63
 
 # The system's interface face in LucidaGrande.ttc.
 TITLE_FONT_FAMILY = "Lucida Grande"
-# SPInfoSystemView.nib uses .LucidaGrandeUI for About's fields. Fontconfig
-# exposes that face in the same collection under this family name.
-ABOUT_FONT_FAMILY = "System Font"
+# The reference About window's glyph metrics match the Lucida Grande faces
+# in LucidaGrande.ttc. The fontconfig "System Font" alias selects the wider
+# .LucidaGrandeUI faces instead, so don't use that alias for this window.
+ABOUT_FONT_FAMILY = "Lucida Grande"
 
 # The App Store, as OS X 10.9.5's draws it (measured from its window): a grey
 # toolbar that carries on the title bar (sea-lion.toml joins the two), a
@@ -1582,7 +1583,7 @@ format = 0
 
 [fonts]
 interface    = {{ family = "{TITLE_FONT_FAMILY}", size = {TITLE_FONT_SIZE} }}
-window_title = {{ family = "{TITLE_FONT_FAMILY}", size = {TITLE_FONT_SIZE} }}
+window_title = {{ family = "{TITLE_FONT_FAMILY}", size = {TITLE_FONT_SIZE}, bold = true }}
 panel        = {{ family = "{TITLE_FONT_FAMILY}", size = {PANEL_FONT_SIZE} }}
 dock_label   = {{ family = "{TITLE_FONT_FAMILY}", size = 14, bold = true }}
 notification_list = {{ family = "Helvetica", size = 13 }}

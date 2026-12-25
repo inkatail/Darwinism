@@ -144,6 +144,7 @@ struct window_theme_t
     int title_padding = 0;
     std::string title_font_family;
     double title_font_size = 0.0;
+    bool title_font_bold = false;
 
     /* Buttons */
     int button_width  = 0;

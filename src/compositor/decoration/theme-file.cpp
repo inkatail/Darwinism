@@ -423,9 +423,18 @@ window_theme_t load_window_theme(const std::string& theme_directory)
     /* [fonts] */
     const toml::table& fonts = require_table(document, "fonts", "");
     const toml::table& title_font = require_table(fonts, "window_title", "fonts");
-    reject_unknown_keys(title_font, "fonts.window_title", {"family", "size"});
+    reject_unknown_keys(title_font, "fonts.window_title", {"family", "size", "bold"});
     theme.title_font_family  = require_string(title_font, "family", "fonts.window_title");
     theme.title_font_size = require_number(title_font, "size", "fonts.window_title");
+    if (title_font.contains("bold"))
+    {
+        const auto bold = title_font["bold"].value<bool>();
+        if (!bold)
+        {
+            throw problem("fonts.window_title.bold", "must be true or false");
+        }
+        theme.title_font_bold = *bold;
+    }
 
     const toml::table& window = require_table(document, "window", "");
     // "snap_preview" is not the frame's: the session reads it for the

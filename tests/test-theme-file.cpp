@@ -53,6 +53,17 @@ class TestThemeFile : public QObject
         QVERIFY(read.titlebar_height > 0);
         QVERIFY(read.button_width > 0);
         QVERIFY(!read.close.looks.empty());
+        QVERIFY(!read.title_font_bold);
+    }
+
+    void the_title_font_weight_is_read()
+    {
+        QTemporaryDir folder;
+        const QString theme = changed_plain_theme(folder,
+            QStringLiteral("window_title = { family = \"DejaVu Sans\", size = 13 }"),
+            QStringLiteral("window_title = { family = \"DejaVu Sans\", size = 13, bold = true }"));
+        const themed::window_theme_t read = themed::load_window_theme(theme.toStdString());
+        QVERIFY(read.title_font_bold);
     }
 
     void a_misspelt_key_is_refused_by_name()
