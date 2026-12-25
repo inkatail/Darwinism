@@ -73,10 +73,18 @@ class OverviewCell : public QAbstractButton
         painter.setOpacity(strength);
 
         const int icon_left = (width() - looks.icon_size) / 2;
-        // Icon themes seldom have the exact size, and an enlarged smaller
-        // one is blurred: take twice the size and scale down.
-        const int taken_size = looks.icon_size * 2;
-        QPixmap picture = icon().pixmap(QSize(taken_size, taken_size), devicePixelRatioF());
+        // Icon themes hold whole sizes (16, 32, 64, 128…, seldom the one
+        // drawn) and an enlarged smaller one is blurred, so ask for the icon
+        // in the screen's own pixels: the toolkit takes the nearest size above
+        // that and scales it once, where asking for a larger one and scaling
+        // it down again would go through two scalings.
+        const qreal ratio = devicePixelRatioF();
+        const int taken_px = qRound(looks.icon_size * ratio);
+        QPixmap picture = icon().pixmap(QSize(taken_px, taken_px));
+        if (!picture.isNull())
+        {
+            picture.setDevicePixelRatio(qreal(taken_px) / looks.icon_size);
+        }
         painter.setRenderHint(QPainter::SmoothPixmapTransform);
         if (isDown())
         {
