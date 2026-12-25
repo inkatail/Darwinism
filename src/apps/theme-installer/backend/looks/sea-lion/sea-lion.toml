@@ -422,6 +422,11 @@ critical_text = "Your computer will sleep soon unless plugged into a power outle
 # OS X's search field shows nothing until you type.
 search = ""
 
+[system_information]
+# System Information, Mavericks' SystemProfiler: its picture is the one the
+# installer's own icon theme already carries for it.
+icon = "com.apple.SystemProfiler"
+
 [about]
 # The About This Computer window (darwinism-about): the original's About This
 # Mac, on a PC. Its name is the window's title and the program's name in the
