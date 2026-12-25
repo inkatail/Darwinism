@@ -58,6 +58,7 @@ The table takes the same names as the App Store's toolbar (`[app_store]`), so a 
 height = 32                  # the bar under the title bar; leave it out for the toolkit's own height
 margin = 6                   # from the window's edge to the controls at the bar's ends
 gap = 8                      # between the pair and Show All
+controls_top = 2             # from the bar's top to the controls, as OS X puts them
 text_size = 13               # the words in Show All, and the field's own text, in pixels
 
 back_forward_size = [52, 22]  # the pair's size
@@ -85,7 +86,7 @@ search_icon = "images/app_store/search.png"      # the magnifier; without it one
 search_text_color = "#000000"
 ```
 
-A half of the pair that has nowhere to go is greyed and can't be pressed, and its arrow is the theme's `_disabled` picture. While the window isn't the active one the capsule is `back_forward_inactive` and both arrows are greyed. Show All stays black on the overview too, as OS X draws it: pressing it there does nothing. The word in the search field while it is empty follows the magnifier.
+A half of the pair that has nowhere to go is greyed and can't be pressed, and its arrow is the theme's `_disabled` picture. While the window isn't the active one the capsule is `back_forward_inactive` and both arrows are greyed. Show All stays black on the overview too, as OS X draws it: pressing it there does nothing. The word in the search field while it is empty follows the magnifier. The window opens with the field holding the keyboard and its rim lit, as System Preferences does; `focus_color` is that rim's colour, else the palette's highlight.
 
 How the window goes from one page to the next is up to `[animation.settings_page]`:
 

@@ -42,6 +42,7 @@ class SettingsWindow : public QMainWindow
     // A pane that grows or shrinks while shown (a row appearing later) refits the window.
     bool eventFilter(QObject* watched, QEvent* event) override;
     void paintEvent(QPaintEvent* event) override;
+    void showEvent(QShowEvent* event) override;
 
   private:
     // The window takes the shown page's height.
@@ -97,6 +98,9 @@ class SettingsWindow : public QMainWindow
     QAction* forward_action = nullptr;
     QAction* show_all_action = nullptr;
     QLineEdit* search = nullptr;
+    // The search field takes the keyboard once, when the window opens, as
+    // System Preferences' does; Show All later leaves it with the panes.
+    bool search_took_keyboard = false;
     QStringList history;
     int history_place = -1;
 };

@@ -394,6 +394,7 @@ themes = ["sea-lion"]
 height = 32
 margin = 8
 gap = 8
+controls_top = 2
 text_size = 13
 back_forward_size = [53, 22]
 back_forward = { image = "images/controls/toolbar-segments.png", slice = [0, 5, 0, 5] }
@@ -425,6 +426,7 @@ themes = ["sea-lion-dark"]
 height = 32
 margin = 8
 gap = 8
+controls_top = 2
 text_size = 13
 back_forward_size = [53, 22]
 back_forward = { gradient = ["#555555", "#454545"], radius = 4, border = { color = "#1e1e1e", width = 1 } }

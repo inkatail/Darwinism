@@ -1759,13 +1759,13 @@ light_line_colors = ["#efefef", "#f4f4f4"]
 # search field. [app_store] reads the same pictures and sizes. The numbers are
 # the ones a Mavericks window measures, in points: 53 for the pair, 8 between
 # it and Show All, 80 for Show All, 167 for the field, all 22 tall, 8 from the
-# window's edge to the controls at its ends, and 32 for the bar under the title
-# bar: 2 above the controls, the 22 they are tall, and the 8 OS X leaves below
-# them.
+# window's edge to the controls at its ends, 2 from the bar's top to them, and
+# 32 for the bar under the title bar, which leaves the 8 OS X leaves below.
 [settings.toolbar]
 height = 32
 margin = 8
 gap = 8
+controls_top = 2
 text_size = 13
 back_forward_size = [53, 22]
 back_forward = {{ image = "images/controls/toolbar-segments.png", slice = [0, 5, 0, 5] }}

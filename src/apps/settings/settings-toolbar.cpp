@@ -126,6 +126,7 @@ Looks looks_from(const QVariantMap& table, const QString& directory)
     looks.height = integer("height", 0);
     looks.margin = integer("margin", 6);
     looks.gap = integer("gap", 8);
+    looks.controls_top = integer("controls_top", 2);
     looks.text_size = integer("text_size", 11);
     // A size the theme leaves out, or writes as nothing, keeps the usual one.
     const auto sized = [](const QSize& size, const QSize& otherwise) {
@@ -683,17 +684,24 @@ void SearchField::paintEvent(QPaintEvent* event)
     QPainter painter(this);
     painter.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
     paint_fill(painter, QRectF(rect()), looks.search_field, looks.directory);
-    // NSSearchField shows a ring while it has the keyboard.
+    // NSSearchField lights its rim while it has the keyboard: a soft glow, the
+    // blue line itself, and a paler edge inside it.
     if (hasFocus() && window_active())
     {
-        QColor ring = looks.focus_color.isValid() ? looks.focus_color : palette().color(QPalette::Highlight);
-        ring.setAlpha(230);
-        const qreal width = 3.0;
+        const QColor ring = looks.focus_color.isValid() ? looks.focus_color : palette().color(QPalette::Highlight);
         const qreal radius = looks.search_field.radius > 0 ? looks.search_field.radius : height() / 2.0;
-        const QRectF box = QRectF(rect()).adjusted(width / 2, width / 2, -width / 2, -width / 2);
         painter.setBrush(Qt::NoBrush);
-        painter.setPen(QPen(ring, width, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-        painter.drawRoundedRect(box, radius - width / 2, radius - width / 2);
+        const auto stroke = [&painter, this, &ring, radius](qreal inset, qreal width, int alpha) {
+            QColor colour = ring;
+            colour.setAlpha(alpha);
+            const QRectF box = QRectF(rect()).adjusted(inset, inset, -inset, -inset);
+            const qreal corner = qMax<qreal>(0.0, radius - inset - width / 2);
+            painter.setPen(QPen(colour, width, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            painter.drawRoundedRect(box, corner, corner);
+        };
+        stroke(2.0, 4.0, 60);
+        stroke(1.5, 2.5, 235);
+        stroke(3.0, 1.5, 110);
     }
     painter.end();
 

@@ -17,6 +17,7 @@
 #include <QStackedWidget>
 #include <QStyle>
 #include <QPropertyAnimation>
+#include <QProxyStyle>
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QScreen>
@@ -90,6 +91,27 @@ static QIcon magnifyingGlass(const QColor& colour)
     }
     return icon;
 }
+
+// OS X keeps 2 points between a window's title bar and the controls of its
+// tool bar, and the room they leave below them is the theme's. The toolkit's
+// style keeps room of its own around every item of a bar, which would set the
+// controls lower than that; the Settings window's bar takes none of it and
+// asks for the theme's room itself.
+class SettingsToolBarStyle : public QProxyStyle
+{
+  public:
+    explicit SettingsToolBarStyle(QStyle* base) : QProxyStyle(base) {}
+
+    int pixelMetric(PixelMetric metric, const QStyleOption* option = nullptr,
+        const QWidget* widget = nullptr) const override
+    {
+        if (metric == PM_ToolBarItemMargin || metric == PM_ToolBarFrameWidth)
+        {
+            return 0;
+        }
+        return QProxyStyle::pixelMetric(metric, option, widget);
+    }
+};
 
 class TrafficLightsWidget : public QWidget
 {
@@ -376,6 +398,9 @@ SettingsWindow::SettingsWindow(Choices& choices) : choices(choices)
     {
         // The bar's height under the title bar, as the theme measured it.
         tool_bar->setFixedHeight(toolbar_looks.height);
+        // The style's room around a bar's items is not OS X's: the theme says
+        // where the controls go.
+        tool_bar->setStyle(new SettingsToolBarStyle(tool_bar->style()));
     }
 
     // Room between the window's sides and the controls at its ends, as on a
@@ -401,9 +426,12 @@ SettingsWindow::SettingsWindow(Choices& choices) : choices(choices)
         control_layout->setSpacing(0);
         const int tallest_px = qMax(toolbar_looks.back_forward_size.height(),
             qMax(toolbar_looks.show_all_size.height(), toolbar_looks.search_field_size.height()));
-        const int content_px = qMax(tallest_px, toolbar_looks.height - 2 * style_room_px);
-        control_bar->setFixedHeight(content_px);
-        control_layout->setContentsMargins(0, 0, 0, content_px - tallest_px);
+        const int bar_px = qMax(tallest_px, toolbar_looks.height);
+        control_bar->setFixedHeight(bar_px);
+        // The controls sit `controls_top` under the bar's top, as OS X draws
+        // them, and the room they leave below them fills the rest.
+        const int top_px = qBound(0, toolbar_looks.controls_top, bar_px - tallest_px);
+        control_layout->setContentsMargins(0, top_px, 0, bar_px - top_px - tallest_px);
         tool_bar->addWidget(control_bar);
     }
     // Where a control goes: the bar of its own, or the toolbar itself.
@@ -1237,6 +1265,24 @@ bool SettingsWindow::eventFilter(QObject* watched, QEvent* event)
         QTimer::singleShot(0, this, &SettingsWindow::fitHeight);
     }
     return QMainWindow::eventFilter(watched, event);
+}
+
+// System Preferences opens with its toolbar's search field as the window's
+// first responder, the ring showing round it, and the panes waiting for the
+// mouse or for Tab. Only the first time: Show All after that leaves the panes
+// the keyboard, so their arrows move about them.
+void SettingsWindow::showEvent(QShowEvent* event)
+{
+    QMainWindow::showEvent(event);
+    if (search_took_keyboard)
+    {
+        return;
+    }
+    search_took_keyboard = true;
+    if (search != nullptr && pages->currentIndex() == 0)
+    {
+        search->setFocus(Qt::OtherFocusReason);
+    }
 }
 
 void SettingsWindow::paintEvent(QPaintEvent* event)

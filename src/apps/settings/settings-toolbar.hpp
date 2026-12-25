@@ -60,6 +60,9 @@ struct Looks
     // Show All.
     int margin = 6;
     int gap = 8;
+    // From the top of the bar to the controls: OS X puts them near the title
+    // bar rather than in the middle of the bar.
+    int controls_top = 2;
     // The size of the controls' words, in pixels.
     int text_size = 11;
 
