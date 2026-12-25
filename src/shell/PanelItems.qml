@@ -63,7 +63,7 @@ Row {
         if (window === null) {
             return ""
         }
-        return ApplicationName.of(activeEntry, panel.choices) ?? formatAppId(window.appId)
+        return ApplicationName.of(activeEntry, panel.choices, window.appId) ?? formatAppId(window.appId)
     }
 
     // While no window is active, prefer Finder's exported DesktopMenu over

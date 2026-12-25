@@ -2515,6 +2515,8 @@ darwinism-activity-monitor = "Activity Monitor"
 darwinism-font-book = "Font Book"
 darwinism-messages = "Messages"
 darwinism-preview = "Preview"
+darwinism-about = "About This Mac"
+darwinism-about-classic = "About This Mac"
 startup_disk = "Macintosh HD"
 """
     (output / "theme.toml").write_text(theme_text)

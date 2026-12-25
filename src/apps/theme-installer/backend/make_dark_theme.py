@@ -61,7 +61,8 @@ DESKTOP_PICTURE = "wallpapers/Galaxy.jpg"
 # Turned dark by dark_counterpart(). Overlays that are already dark are left
 # out: the rule would turn their white text dark.
 RULE_TABLES = [
-    "dialog", "about", "settings.overview", "search", "search.clear_button", "search.box", "theme_installer",
+    "dialog", "about", "about_classic", "settings.overview", "search", "search.clear_button", "search.box",
+    "theme_installer",
     "lock.box", "lock.field", "app_store", "settings.toolbar", "music",
 ]
 
@@ -435,10 +436,10 @@ def make_inactive_button_pictures(images_dir):
             Image.merge("RGBA", (red, green, blue, alpha)).save(path)
 
 
-# The About window's separate OS picture has the system name under its logo:
+# The About windows' shared OS picture has the system name under its logo:
 # one dark grey, below the first empty rows. It is painted in the rule's dark
 # counterpart of that grey; the logo above it and the computer picture are
-# left as they are.
+# left as they are. The classic panel and Mavericks' Support page use it.
 ABOUT_WORDMARK_COLOUR = "#262626"
 
 
@@ -748,12 +749,16 @@ def change_controls(theme, prokit):
 
 
 def change_dialog_and_about(theme):
+    available = theme.table_names()
     for key in ("button", "button_pressed", "button_default", "button_default_pressed"):
         theme.substitute("dialog", key, r"slice = \[[^\]]*\]", f"slice = {BUTTON_SLICE}",
                          "PROKIT, the picture is ProKit's PushButton_RG_HUD; its caps are 14 wide.")
-    for key in ("button", "button_pressed", "button_disabled"):
-        theme.substitute("about", key, r"slice = \[[^\]]*\]", f"slice = {SMALL_BUTTON_SLICE}",
-                         "PROKIT, the picture is ProKit's PushButton_SM_HUD; its caps are 14 wide.")
+    for table in ("about", "about_classic"):
+        if table not in available:
+            continue
+        for key in ("button", "button_pressed", "button_disabled"):
+            theme.substitute(table, key, r"slice = \[[^\]]*\]", f"slice = {SMALL_BUTTON_SLICE}",
+                             "PROKIT, the picture is ProKit's PushButton_SM_HUD; its caps are 14 wide.")
     for key in ("large_button", "large_button_pressed", "large_button_disabled"):
         theme.substitute("about", key, r"slice = \[[^\]]*\]", f"slice = {BUTTON_SLICE}",
                          "PROKIT, the regular button's 14-pixel caps.")
@@ -764,10 +769,13 @@ def change_dialog_and_about(theme):
               "PROKIT, the height of PushButton_RG_HUD, drawn at its own size.")
     theme.set("dialog", "button_text_baseline_row", str(DIALOG_BUTTON_TEXT_ROW),
               "PROKIT, the 15th row of the button's visible body, which starts on the picture's 3rd.")
-    theme.set("about", "button_height", str(SMALL_BUTTON_HEIGHT),
-              "PROKIT, the height of PushButton_SM_HUD, drawn at its own size.")
-    theme.set("about", "button_text_baseline_row", str(SMALL_BUTTON_TEXT_ROW),
-              "PROKIT, the 13th row of the button's visible body, which starts on the picture's 3rd.")
+    for table in ("about", "about_classic"):
+        if table not in available:
+            continue
+        theme.set(table, "button_height", str(SMALL_BUTTON_HEIGHT),
+                  "PROKIT, the height of PushButton_SM_HUD, drawn at its own size.")
+        theme.set(table, "button_text_baseline_row", str(SMALL_BUTTON_TEXT_ROW),
+                  "PROKIT, the 13th row of the button's visible body, which starts on the picture's 3rd.")
     # The Mavericks pages also use the regular button and its cropped box.
     note = "PROKIT, the button heights and label rows used by the Mavericks pages."
     theme.set("about", "large_button_height", str(DIALOG_BUTTON_HEIGHT), note)

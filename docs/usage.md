@@ -115,7 +115,7 @@ Anything that isn't in Settings is in the desktop's config. See [configuration](
 
 ## About This Mac
 
-Sea Lion's logo menu opens About This Mac as OS X 10.9 draws it: the computer picture and its model on Overview, then Displays, Storage and Memory, with Support and Service at the toolbar's right. The window changes height with the page, as the original does. **System Report…** opens System Information, **Software Update…** opens Settings' update pane, and **Displays Preferences…** opens the display pane. Actions without a local equivalent, such as Disk Utility and Apple's service pages, stay visible but greyed.
+OS X 10.9 has two About This Mac windows, and Sea Lion keeps both. The logo menu's **About This Mac** opens the original panel with the OS X logo, Processor, Memory and Startup Disk rows, **Software Update…** and **More Info…**. System Information's **Window → About This Mac** (Command-I) opens the other one: the computer picture and its model on Overview, then Displays, Storage and Memory, with Support and Service at the toolbar's right. That window changes height with the page, as the original does. **System Report…** opens System Information, **Software Update…** opens Settings' update pane, and **Displays Preferences…** opens the display pane. Actions without a local equivalent, such as Disk Utility and Apple's service pages, stay visible but greyed.
 
 ## System Information
 

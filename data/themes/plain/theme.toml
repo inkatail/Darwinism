@@ -17,6 +17,8 @@ darwinism-activity-monitor = "System Monitor"
 darwinism-font-book = "Fonts"
 darwinism-messages = "Chat"
 darwinism-preview = "Viewer"
+darwinism-about = "About This Computer"
+darwinism-about-classic = "About This Computer"
 startup_disk = "Startup Disk"
 
 [fonts]

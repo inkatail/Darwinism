@@ -4,14 +4,17 @@
 //   darwinism-about
 //   darwinism-about --facts     prints every fact it can find and ends
 //                              (for trying it on a new machine)
+//   darwinism-about --classic   opens the original OS X logo panel when the
+//                               theme provides an [about_classic] table
 //   darwinism-about --tab NAME  opens the Mavericks layout on overview,
 //                              displays, storage, memory, support or service
 //
 // Its look is QML (qml/Main.qml), which takes every colour, size and
-// picture from the desktop theme's [about] table and every word from the
-// desktop config's [about] table. Both reach it the way they reach the
-// shell: as the JSON file named by DESKTOP_SHELL_SETTINGS, written by
-// make_shell_config.py when the session starts.
+// picture from the theme's [about] table and every word from the config's
+// [about] table; --classic uses their [about_classic] counterparts. Both
+// reach it the way they reach the shell: as the JSON file named by
+// DESKTOP_SHELL_SETTINGS, written by make_shell_config.py when the session
+// starts.
 
 #include <QFile>
 #include <QGuiApplication>
@@ -73,6 +76,7 @@ int main(int argc, char** argv)
     }
 
     int start_tab = 0;
+    bool classic = arguments.size() == 2 && arguments.at(1) == QLatin1String("--classic");
     if (arguments.size() == 3 && arguments.at(1) == QLatin1String("--tab"))
     {
         const QStringList tabs = {QStringLiteral("overview"), QStringLiteral("displays"), QStringLiteral("storage"),
@@ -84,17 +88,19 @@ int main(int argc, char** argv)
             return 1;
         }
     }
-    else if (arguments.size() != 1)
+    else if (arguments.size() != 1 && !classic)
     {
-        std::fprintf(stderr,
-            "usage: darwinism-about [--facts | --tab overview|displays|storage|memory|support|service]\n");
+        std::fprintf(stderr, "usage: darwinism-about [--facts | --classic | --tab "
+                             "overview|displays|storage|memory|support|service]\n");
         return 1;
     }
 
     QGuiApplication application(argc, argv);
     // The name by which the dock and the panel recognise the program's
-    // window: that of its desktop entry.
-    QGuiApplication::setDesktopFileName(QStringLiteral("darwinism-about"));
+    // window. The classic panel has another id so the compositor does not
+    // join its title bar to the Mavericks toolbar.
+    QGuiApplication::setDesktopFileName(
+        classic ? QStringLiteral("darwinism-about-classic") : QStringLiteral("darwinism-about"));
 
     const QVariantMap settings = read_settings();
 
@@ -105,6 +111,8 @@ int main(int argc, char** argv)
     engine.rootContext()->setContextProperty(QStringLiteral("settings"), settings);
     engine.rootContext()->setContextProperty(QStringLiteral("machine"), &machine);
     engine.rootContext()->setContextProperty(QStringLiteral("startTab"), start_tab);
+    engine.rootContext()->setContextProperty(QStringLiteral("aboutVariant"), classic ? QStringLiteral("classic")
+                                                                                       : QStringLiteral("default"));
     engine.load(QStringLiteral(QML_DIRECTORY "/Main.qml"));
     if (engine.rootObjects().isEmpty())
     {

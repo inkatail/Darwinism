@@ -13,6 +13,7 @@ joined_tool_bar_apps = [
     "darwinism-settings", "darwinism-app-store", "darwinism-about",
     "bandstand", "org.kde.dolphin", "org.kde.konsole",
 ]
+# darwinism-about-classic stays out: the original About panel has no toolbar.
 
 # GTK header bars draw the same traffic lights, so they go where the
 # compositor's do, not where plain.toml's [gtk] puts them.
@@ -26,7 +27,7 @@ right = ["tray", "bluetooth", "volume", "network", "battery", "clock", "search",
 translucent_menu_bar = true
 quit_label = "Quit %1"
 logo_menu = [
-    { label = "About This Mac", command = ["darwinism-about"] },
+    { label = "About This Mac", command = ["darwinism-about", "--classic"] },
     { separator = true },
     { label = "System Preferences…", command = ["darwinism-settings"] },
     { label = "App Store…", command = ["darwinism-app-store"] },
@@ -498,6 +499,27 @@ hardware_support = "Hardware Support"
 service_status = "Check my service and support coverage status"
 service_options = "Show my service and repair options"
 service_plan = "Tell me more about the AppleCare Protection Plan"
+
+# The other About This Mac in OS X 10.9: the original OS X logo panel from
+# the Apple menu. System Information's Window menu opens the Mavericks one.
+[about_classic]
+name = "About This Mac"
+version_lines = ["{os_name}", "Version {os_version}", "Kernel {kernel}", "{host_name}"]
+rows = ["processor", "memory", "startup_disk"]
+more_rows = []
+footer = ["Darwinism", "A desktop for Linux, after OS X 10.9"]
+keep_idle_buttons = true
+more_command = ["darwinism-system-information"]
+update_command = ["darwinism-settings", "update"]
+
+[about_classic.words]
+processor = "Processor"
+memory = "Memory"
+startup_disk = "Startup Disk"
+graphics = "Graphics"
+computer = "Computer"
+update = "Software Update…"
+more = "More Info…"
 
 # The menu bar and shelf can blur what is behind them; checkboxes in the Dock
 # & Menu Bar pane (menu_bar, dock_shelf) switch it on, off at first.

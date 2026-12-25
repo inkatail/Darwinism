@@ -1009,8 +1009,8 @@ void SystemInformationWindow::buildMenus()
         }
     });
     window->addSeparator();
-    // A Mac reaches the About This Mac window from this menu; the desktop has an
-    // application of its own for it.
+    // A Mac reaches the Mavericks About This Mac window from this menu (Command-I).
+    // The Apple menu's same-named item opens the separate classic OS X logo panel.
     const QString about_program = QStandardPaths::findExecutable(QStringLiteral("darwinism-about"));
     item(window, session.word("menu_about_mac", "About This Mac"), keys(Qt::NoModifier, Qt::Key_I),
         about_program.isEmpty() ? std::function<void()>() : std::function<void()>([about_program]() {

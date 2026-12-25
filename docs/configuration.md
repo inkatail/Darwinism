@@ -256,9 +256,9 @@ You can rename the desktop in Settings, Desktop ("Name in the menu bar"), for ex
 
 ## About This Computer
 
-`darwinism-about` opens a window that tells you about your computer: its processor, memory, graphics, model, serial number and system. Plain uses the classic vertical layout; Sea Lion uses OS X 10.9's About This Mac, with the computer picture and Overview, Displays, Storage, Memory, Support and Service pages. You'll find it in plain's Desktop menu and in Sea Lion's logo menu as "About This Mac".
+`darwinism-about` opens a window that tells you about your computer: its processor, memory, graphics, model, serial number and system. Plain uses the classic vertical layout; Sea Lion uses OS X 10.9's About This Mac, with the computer picture and Overview, Displays, Storage, Memory, Support and Service pages. Sea Lion also keeps the original OS X logo panel: its logo menu runs `darwinism-about --classic`, while System Information's Window menu opens the default Mavericks window with Command-I.
 
-What it shows, and every word in it, is set under `[about]`. How it looks is up to the theme's `[about]` (see `docs/themes/programs.md`).
+What the default window shows, and every word in it, is set under `[about]`. How it looks is up to the theme's `[about]` (see `docs/themes/programs.md`). `--classic` reads the independent `[about_classic]` config and theme tables when they exist, so changing one About does not change the other.
 
 ```toml
 [about]

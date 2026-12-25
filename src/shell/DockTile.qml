@@ -308,7 +308,7 @@ Item {
         if (minimizedWindow !== null) {
             return minimizedWindow.title
         }
-        return ApplicationName.of(entry, choices) ?? appId
+        return ApplicationName.of(entry, choices, appId) ?? appId
     }
     // Set by the dock, which tracks the pointer across all tiles for
     // magnification; a hover handler here would hide it from the dock.

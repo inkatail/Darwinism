@@ -4,6 +4,7 @@ import os
 import struct
 import sys
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 
@@ -81,8 +82,38 @@ class AboutThemeTest(unittest.TestCase):
             with Image.open(output / "about.png") as picture:
                 self.assertEqual(picture.getpixel((0, 0)), (1, 2, 3, 255))
 
+    def test_both_about_windows_have_their_own_settings(self):
+        classic = tomllib.loads(make_theme.about_classic_table())["about_classic"]
+        self.assertEqual(classic["layout"], "plain")
+        self.assertEqual(classic["width"], 307)
+        self.assertEqual(classic["picture"], "images/about-os.png")
+        self.assertEqual(classic["picture_size"], [214, 124])
+
+        config = tomllib.loads((BACKEND / "looks/sea-lion/sea-lion.toml").read_text())
+        apple_about = config["panel"]["logo_menu"][0]
+        self.assertEqual(apple_about["label"], "About This Mac")
+        self.assertEqual(apple_about["command"], ["darwinism-about", "--classic"])
+        self.assertEqual(config["about"]["name"], "About This Mac")
+        self.assertEqual(config["about_classic"]["name"], "About This Mac")
+        self.assertEqual(config["about"]["more_command"], ["darwinism-system-information"])
+        self.assertEqual(config["about_classic"]["more_command"], ["darwinism-system-information"])
+        self.assertNotIn("darwinism-about-classic", config["window"]["joined_tool_bar_apps"])
+
+    def test_theme_names_cover_windows_without_desktop_entries(self):
+        repository = BACKEND.parents[3]
+        plain = tomllib.loads((repository / "data/themes/plain/theme.toml").read_text())
+        self.assertEqual(plain["apps"]["names"]["darwinism-about"], "About This Computer")
+        self.assertEqual(plain["apps"]["names"]["darwinism-about-classic"], "About This Computer")
+        for generator in ("make_theme.py", "make_mojave_theme.py"):
+            with self.subTest(generator=generator):
+                source = (BACKEND / generator).read_text()
+                self.assertIn('darwinism-about = "About This Mac"', source)
+                self.assertIn('darwinism-about-classic = "About This Mac"', source)
+        application_name = (repository / "src/shell/ApplicationName.js").read_text()
+        self.assertIn("const id = entry?.id ?? appId", application_name)
+
     def test_dark_button_transform(self):
-        theme = make_dark_theme.ThemeText("""[dialog]
+        theme_text = """[dialog]
 button = { slice = [12, 20, 8, 20] }
 button_pressed = { slice = [12, 20, 8, 20] }
 button_default = { slice = [12, 20, 8, 20] }
@@ -105,7 +136,14 @@ large_button_height = 32
 large_button_text_baseline_row = 19
 mini_button_height = 20
 mini_button_text_baseline_row = 14
-""")
+[about_classic]
+button = { slice = [0, 17, 0, 17] }
+button_pressed = { slice = [0, 17, 0, 17] }
+button_disabled = { slice = [0, 17, 0, 17] }
+button_height = 27
+button_text_baseline_row = 16
+"""
+        theme = make_dark_theme.ThemeText(theme_text)
         make_dark_theme.change_dialog_and_about(theme)
         tables = {name: lines for name, lines in theme.tables}
         about = "\n".join(tables["about"])
@@ -115,6 +153,14 @@ mini_button_text_baseline_row = 14
         self.assertIn("mini_button_text_baseline_row = 15", about)
         self.assertIn("slice = [10, 14, 10, 14]", about)
         self.assertIn("slice = [5, 14, 5, 14]", about)
+        classic = "\n".join(tables["about_classic"])
+        self.assertIn("button_height = 22", classic)
+        self.assertIn("button_text_baseline_row = 15", classic)
+        self.assertIn("slice = [0, 14, 0, 14]", classic)
+
+        # Themes made before the second About have no [about_classic].
+        old_theme = make_dark_theme.ThemeText(theme_text.split("[about_classic]", 1)[0])
+        make_dark_theme.change_dialog_and_about(old_theme)
 
     def test_installer_lists_every_new_source(self):
         needed = (BACKEND / "looks/sea-lion/needed-files.txt").read_text()

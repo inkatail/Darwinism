@@ -16,6 +16,8 @@ darwinism-activity-monitor = "System Monitor"
 darwinism-font-book = "Fonts"
 darwinism-messages = "Chat"
 darwinism-preview = "Viewer"
+darwinism-about = "About This Computer"
+darwinism-about-classic = "About This Computer"
 startup_disk = "Startup Disk"
 ```
 
@@ -220,9 +222,18 @@ button_disabled_text_color = "#a0a0a0"
 button_text_baseline_row = 16
 ```
 
+The second About panel borrows every key of the classic layout:
+
+```toml
+[about_classic] # any key of [about]
+layout = "plain"
+```
+
 If the first button is left out (the config has nothing for it to start and doesn't keep idle buttons), the rows start at `update_button_top`.
 
 For `layout = "mavericks"`, `width` is 586 and the page heights are fixed at 290, 387, 494, 413, 310 and 372 pixels. `toolbar_height` is 20; `toolbar`, `toolbar_inactive` and their border colours continue the compositor's title bar, so the desktop config should list `darwinism-about` in `joined_tool_bar_apps`. `tab_selected`, `tab_selected_inactive` and `tab_pressed` draw the toolbar's chosen page. `picture` is the 248×248 computer, with `display_picture`, `disk_picture`, `os_picture`, `service_picture` and `applecare_picture` for the other pages. Overview uses `button*`; Displays and Storage use `large_button*` and `large_button_height`; Memory, Support and Service use `mini_button*` and `mini_button_height`. `storage_used_color` and `storage_free_color` colour the capacity bar.
+
+Sea Lion also has an `[about_classic]` table with the same keys as the classic `[about]` layout. `darwinism-about --classic` uses it together with the config's `[about_classic]`; this is the original OS X logo panel from the Apple menu, independent of the Mavericks window in `[about]`. Its app id is `darwinism-about-classic`, which stays out of `joined_tool_bar_apps` because the classic panel has no toolbar. Both ids have `apps.names` entries, so the panel, Dock and program switcher call them About This Mac without desktop entries that would add them to the app grid or search.
 
 ## App Store
 

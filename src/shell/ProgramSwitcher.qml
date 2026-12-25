@@ -436,7 +436,8 @@ PanelWindow {
                     Text {
                         id: label
                         anchors.centerIn: parent
-                        text: ApplicationName.of(programItem.entry, switcher.choices) ?? programItem.appId
+                        text: ApplicationName.of(programItem.entry, switcher.choices, programItem.appId)
+                              ?? programItem.appId
                         color: ThemeValues.color(parent.name.color ?? "#ffffff")
                         readonly property var face: switcher.fonts.program_switcher ?? switcher.fonts.interface
                         font.family: face.family

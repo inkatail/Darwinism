@@ -19,11 +19,17 @@ import "../../../shell/ThemeValues.js" as ThemeValues
 Window {
     id: window
 
-    // `settings`, `machine` and `launcher` come from main.cpp.
+    // `settings`, `machine`, `launcher` and `aboutVariant` come from main.cpp.
     readonly property var theme: settings.theme
-    readonly property var looks: theme.about ?? ({})
+    // Sea Lion has two About windows. --classic selects the original OS X
+    // logo panel; the default is the computer picture and its six pages.
+    readonly property var looks: aboutVariant === "classic"
+        ? (theme.about_classic ?? theme.about ?? ({}))
+        : (theme.about ?? ({}))
     readonly property var fonts: theme.fonts
-    readonly property var wishes: settings.config.about ?? ({})
+    readonly property var wishes: aboutVariant === "classic"
+        ? (settings.config.about_classic ?? settings.config.about ?? ({}))
+        : (settings.config.about ?? ({}))
     readonly property var words: wishes.words ?? ({})
     readonly property string themeDirectory: settings.theme_directory
 

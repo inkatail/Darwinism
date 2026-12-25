@@ -657,8 +657,9 @@ DIALOG_PICTURES = {
 }
 DIALOG_ICON_SIZE = 64
 
-# The About window's computer picture, and the separate OS wordmark that
-# Support uses. The latter's file holds it at 428 by 248 and at 214 by 124.
+# The Mavericks About window's computer picture, and the separate OS wordmark
+# that the classic panel and Support use. The latter's file holds it at
+# 428 by 248 and at 214 by 124.
 ABOUT_PICTURE = "com.apple.imac-iSight-24.icns"
 ABOUT_PICTURE_SIZE = (248, 248)
 ABOUT_OS_PICTURE = "MacOSX.tiff"
@@ -1513,6 +1514,43 @@ def button_tables(picture_width):
     return "\n".join(lines)
 
 
+def about_classic_table():
+    """The original About This Mac panel, kept beside the Mavericks window."""
+    return f"""[about_classic]
+# Apple menu's About This Mac: the OS X logo and the original vertical rows.
+# System Information's Window menu opens the Mavericks window in [about].
+layout = "plain"
+width = 307
+background = "{CONTROL_WINDOW_COLOR}"
+text_color = "#000000"
+version_color = "#808080"
+footer_color = "#5f5f5f"
+picture = "images/about-os.png"
+picture_size = [{ABOUT_OS_PICTURE_SIZE[0]}, {ABOUT_OS_PICTURE_SIZE[1]}]
+picture_top = 29
+version_top = 148
+update_button_top = 169
+rows_top = 209
+row_pitch = 29
+row_height = 14
+row_gap = 9
+side_margin = 20
+more_button_gap = 7
+footer_gap = 10
+footer_pitch = 13
+bottom_gap = 13
+button_height = 27
+button_width = 133
+button_padding = 17
+button_text_baseline_row = 16
+button = {{ image = "images/controls/button-small.png", slice = {ABOUT_BUTTON_SLICE} }}
+button_pressed = {{ image = "images/controls/button-small-pressed.png", slice = {ABOUT_BUTTON_SLICE} }}
+button_disabled = {{ image = "images/controls/button-small-disabled.png", slice = {ABOUT_BUTTON_SLICE} }}
+button_disabled_text_color = "#00000060"
+
+"""
+
+
 def build_theme_text(colors, picture_size, status_icons, dialog_icons, banner_backgrounds):
     picture_width, picture_height = picture_size
 
@@ -1747,6 +1785,7 @@ mini_button = {{ image = "images/controls/button-box.png", slice = {CONTROL_BUTT
 mini_button_pressed = {{ image = "images/controls/button-pressed-box.png", slice = {CONTROL_BUTTON_BOX_SLICE} }}
 mini_button_disabled = {{ image = "images/controls/button-disabled-box.png", slice = {CONTROL_BUTTON_BOX_SLICE} }}
 
+{about_classic_table()}
 {APP_STORE_TABLE}{APP_STORE_PICTURES}
 {MUSIC_TABLE}
 [theme_installer]
@@ -2597,6 +2636,8 @@ darwinism-activity-monitor = "Activity Monitor"
 darwinism-font-book = "Font Book"
 darwinism-messages = "Messages"
 darwinism-preview = "Preview"
+darwinism-about = "About This Mac"
+darwinism-about-classic = "About This Mac"
 startup_disk = "Macintosh HD"
 """
     (arguments.output / "theme.toml").write_text(theme_text)
