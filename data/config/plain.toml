@@ -534,7 +534,8 @@ icon = "preferences-system"
 # the window and its menus, under the words and in the order Mavericks' own
 # System Information has (SPApp.nib)
 menu_about = "About System Information"
-about_body = "%1 %2\n\nOS X 10.9's System Profiler, as Darwinism draws it."
+about_version = "Version %1"
+about_body = "OS X 10.9's System Profiler, as Darwinism draws it."
 menu_services = "Services"
 menu_hide = "Hide System Information"
 menu_hide_others = "Hide Others"

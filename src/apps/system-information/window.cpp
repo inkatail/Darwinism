@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <QClipboard>
 #include <QContextMenuEvent>
+#include <QDialog>
 #include <QDir>
 #include <QFile>
 #include <QFileDialog>
@@ -28,11 +29,11 @@
 #include <QLinearGradient>
 #include <QMenu>
 #include <QMenuBar>
-#include <QMessageBox>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QInputDialog>
 #include <QPalette>
+#include <QPointer>
 #include <QProcess>
 #include <QProxyStyle>
 #include <QShowEvent>
@@ -113,6 +114,92 @@ QLabel* path_separator(QWidget* parent)
     auto* separator = new QLabel(QStringLiteral("\u203a"), parent);
     separator->setEnabled(false);
     return separator;
+}
+
+// The panel a program's own menu answers About with, drawn as the About panel
+// of the desktop's other programs is (AquaWidgets::showAbout): the program's
+// picture over its name, the version below that, and a line of its own in the
+// small grey face under both. A Mac keeps one such panel for a program and
+// raises the one already open rather than standing a second beside it.
+class AboutPanel : public QDialog
+{
+  public:
+    AboutPanel(const QString& name, const QString& version, const QIcon& icon, const QString& line, QWidget* parent)
+        : QDialog(parent)
+    {
+        // A Mac's About panel carries no title of its own; the menu bar names the
+        // program while the panel stands.
+        setWindowTitle(QString());
+        setAttribute(Qt::WA_DeleteOnClose);
+        // The three sizes of the panel's words: fourteen points for the name,
+        // the program's own face for the version, ten for the line below, all
+        // read off the desktop's body size so a larger face keeps them in step.
+        const QFont face = QApplication::font();
+        const int body = face.pixelSize() > 0 ? face.pixelSize() : qRound(face.pointSizeF() * 4.0 / 3.0);
+        const auto sized = [body](qreal points, bool bold) {
+            QFont one = QApplication::font();
+            one.setPixelSize(qMax(8, qRound(body * points / 13.0)));
+            one.setBold(bold);
+            return one;
+        };
+
+        auto* body_widget = new QWidget(this);
+        auto* column = new QVBoxLayout(body_widget);
+        column->setContentsMargins(24, 14, 24, 18);
+        column->setSpacing(6);
+
+        auto* picture = new QLabel(body_widget);
+        picture->setPixmap(icon.pixmap(64, 64));
+        picture->setAlignment(Qt::AlignCenter);
+        column->addWidget(picture);
+
+        auto* name_line = new QLabel(name, body_widget);
+        name_line->setFont(sized(14, true));
+        name_line->setAlignment(Qt::AlignCenter);
+        column->addWidget(name_line);
+
+        auto* version_line = new QLabel(version, body_widget);
+        version_line->setFont(sized(11, false));
+        version_line->setAlignment(Qt::AlignCenter);
+        column->addWidget(version_line);
+
+        column->addSpacing(12);
+
+        auto* note = new QLabel(line, body_widget);
+        note->setFont(sized(10, false));
+        note->setAlignment(Qt::AlignCenter);
+        note->setWordWrap(true);
+        // The line stands in the grey a Mac sets it in, taken from the palette
+        // the desktop gives an unspoken word.
+        QPalette grey = note->palette();
+        grey.setColor(QPalette::WindowText, grey.color(QPalette::Disabled, QPalette::WindowText));
+        note->setPalette(grey);
+        column->addWidget(note);
+
+        auto* whole = new QVBoxLayout(this);
+        whole->setContentsMargins(0, 0, 0, 0);
+        whole->addWidget(body_widget);
+        // The room the panel's own reference takes, icon and all.
+        resize(290, 230);
+    }
+};
+
+// The panel itself, kept while it stands so a second About raises the first.
+void show_about(QWidget* parent, const Session& session)
+{
+    static QPointer<AboutPanel> panel;
+    if (panel)
+    {
+        panel->show();
+        panel->raise();
+        panel->activateWindow();
+        return;
+    }
+    const QString note = session.word("about_body", "OS X 10.9's System Profiler, as Darwinism draws it.");
+    const QString version = session.word("about_version", "Version %1").arg(QApplication::applicationVersion());
+    panel = new AboutPanel(session.name(), version,
+        QIcon::fromTheme(session.iconName(), QIcon::fromTheme(QStringLiteral("preferences-system"))), note, parent);
+    panel->show();
 }
 
 // The report's text view. A right-click in it asks for the menu the window sets
@@ -791,17 +878,15 @@ void SystemInformationWindow::buildMenus()
     };
 
     QMenu* application = menuBar()->addMenu(menu_bar_name(session));
-    // The words are asked for again when the item is chosen: a lambda kept from
-    // this frame would be read after the frame is gone.
-    item(application, session.word("menu_about", "About System Information"), QKeySequence(), [this]() {
-        QMessageBox::about(this, session.word("menu_about", "About System Information"),
-            session.word("about_body", "%1 %2\n\nOS X 10.9's System Profiler, as Darwinism draws it.")
-                .arg(session.name(), QApplication::applicationVersion()));
-    });
+    // The words are asked for by the panel itself when the item is chosen: a
+    // lambda kept from this frame would be read after the frame is gone.
+    item(application, session.word("menu_about", "About System Information"), QKeySequence(),
+        [this]() { show_about(this, session); });
     application->addSeparator();
-    // A Mac fills Services from the applications that offer any; this desktop
-    // has none to offer, so the menu stands empty rather than absent.
-    application->addMenu(word("menu_services", "Services"));
+    // A Mac fills Services from the applications that offer one; nothing on
+    // this desktop offers any, so the item stands greyed rather than opening a
+    // menu with nothing in it, as the items this desktop cannot carry out do.
+    application->addMenu(word("menu_services", "Services"))->setEnabled(false);
     application->addSeparator();
     item(application, session.word("menu_hide", "Hide System Information"), keys(Qt::NoModifier, Qt::Key_H),
         [this]() { showMinimized(); });
