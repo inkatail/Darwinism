@@ -699,9 +699,13 @@ void SearchField::paintEvent(QPaintEvent* event)
             painter.setPen(QPen(colour, width, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
             painter.drawRoundedRect(box, corner, corner);
         };
-        stroke(2.0, 4.0, 60);
-        stroke(1.5, 2.5, 235);
-        stroke(3.0, 1.5, 110);
+        // OS X 10.9 lights the rim with a hairline of blue and a paler edge
+        // inside it that fades into the field's white, so the rim reads as a
+        // thin line in a soft glow rather than as a band of blue.
+        stroke(0.5, 1.0, 220);
+        stroke(1.5, 1.0, 140);
+        stroke(2.5, 1.0, 85);
+        stroke(3.5, 1.0, 45);
     }
     painter.end();
 
