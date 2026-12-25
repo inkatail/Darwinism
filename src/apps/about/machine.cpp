@@ -198,6 +198,29 @@ static double usable_memory_gigabytes()
 
 QString Machine::memory() const
 {
+    const QVariantMap stats = memoryStats();
+    const double gigabytes = stats.value(QStringLiteral("total_gb")).toDouble();
+    if (gigabytes <= 0)
+    {
+        return QString();
+    }
+
+    QString line = short_number(gigabytes) + QStringLiteral(" GB");
+    const QString kind = stats.value(QStringLiteral("kind")).toString();
+    if (kind.isEmpty() || kind == QLatin1String("Unknown") || kind == QLatin1String("Other"))
+    {
+        return line + QStringLiteral(" RAM");
+    }
+    const QString speed = stats.value(QStringLiteral("speed")).toString();
+    if (!speed.isEmpty())
+    {
+        line += QStringLiteral(" ") + speed + QStringLiteral(" MHz");
+    }
+    return line + QStringLiteral(" ") + kind;
+}
+
+QVariantMap Machine::memoryStats() const
+{
     const QMap<QString, QString> notes = memory_module_notes();
 
     // The modules' sizes together, and the kind and speed of the first
@@ -206,10 +229,14 @@ QString Machine::memory() const
     double module_bytes = 0;
     QString kind;
     QString speed;
+    int slot_count = 0;
+    int used = 0;
+    QVariantList modules;
     for (int module = 0; module < most_modules; module++)
     {
         const QString prefix = QStringLiteral("MEMORY_DEVICE_%1_").arg(module);
-        module_bytes += notes.value(prefix + QStringLiteral("SIZE")).toDouble();
+        const double bytes = notes.value(prefix + QStringLiteral("SIZE")).toDouble();
+        module_bytes += bytes;
         if (kind.isEmpty())
         {
             kind = notes.value(prefix + QStringLiteral("TYPE"));
@@ -217,24 +244,39 @@ QString Machine::memory() const
             speed = notes.value(
                 prefix + QStringLiteral("CONFIGURED_SPEED_MTS"), notes.value(prefix + QStringLiteral("SPEED_MTS")));
         }
+        if (!notes.contains(prefix + QStringLiteral("SIZE")))
+        {
+            continue;
+        }
+        ++slot_count;
+        if (bytes > 0)
+        {
+            ++used;
+        }
+
+        QVariantMap description;
+        description.insert(QStringLiteral("name"),
+            notes.value(prefix + QStringLiteral("BANK"),
+                notes.value(prefix + QStringLiteral("LOCATOR"), QStringLiteral("DIMM %1").arg(module))));
+        description.insert(QStringLiteral("size_gb"), bytes / bytes_in_a_gigabyte);
+        description.insert(QStringLiteral("kind"), notes.value(prefix + QStringLiteral("TYPE")));
+        description.insert(QStringLiteral("speed"),
+            notes.value(prefix + QStringLiteral("CONFIGURED_SPEED_MTS"),
+                notes.value(prefix + QStringLiteral("SPEED_MTS"))));
+        description.insert(QStringLiteral("empty"), bytes <= 0);
+        modules.append(description);
     }
 
-    const double gigabytes = module_bytes > 0 ? module_bytes / bytes_in_a_gigabyte : usable_memory_gigabytes();
-    if (gigabytes <= 0)
-    {
-        return QString();
-    }
-
-    QString line = short_number(gigabytes) + QStringLiteral(" GB");
-    if (kind.isEmpty() || kind == QLatin1String("Unknown") || kind == QLatin1String("Other"))
-    {
-        return line + QStringLiteral(" RAM");
-    }
-    if (!speed.isEmpty())
-    {
-        line += QStringLiteral(" ") + speed + QStringLiteral(" MHz");
-    }
-    return line + QStringLiteral(" ") + kind;
+    QVariantMap stats;
+    stats.insert(QStringLiteral("total_gb"),
+        module_bytes > 0 ? module_bytes / bytes_in_a_gigabyte : usable_memory_gigabytes());
+    stats.insert(QStringLiteral("kind"), kind);
+    stats.insert(QStringLiteral("speed"), speed);
+    stats.insert(QStringLiteral("slots"), slot_count);
+    stats.insert(QStringLiteral("used"), used);
+    stats.insert(QStringLiteral("available"), slot_count - used);
+    stats.insert(QStringLiteral("modules"), modules);
+    return stats;
 }
 
 // --- Graphics ----------------------------------------------------------------------
@@ -395,6 +437,17 @@ QString Machine::computer() const
     return parts.join(QLatin1Char(' '));
 }
 
+QString Machine::serialNumber() const
+{
+    const QString serial = file_text(QStringLiteral("/sys/class/dmi/id/product_serial"));
+    // Virtual machines and boards often fill this in with a placeholder.
+    if (serial == QLatin1String("0") || !says_something(serial))
+    {
+        return QString();
+    }
+    return serial;
+}
+
 // --- The disk the system started from -------------------------------------------------
 
 QString Machine::startupDisk() const
@@ -476,6 +529,25 @@ QString Machine::hostName() const
     return QSysInfo::machineHostName();
 }
 
+QString Machine::software() const
+{
+    // The same shape as a Mac's "OS X 10.9 (13A598)": the system's name
+    // and version, then the build it is running. A rolling release has no
+    // version number, so its kernel is the only build it can name.
+    QString line = osName();
+    const QString version = osVersion();
+    if (!version.isEmpty())
+    {
+        line += QLatin1Char(' ') + version;
+    }
+    const QString build = kernel();
+    if (!build.isEmpty())
+    {
+        line += QStringLiteral(" (") + build + QLatin1Char(')');
+    }
+    return line;
+}
+
 QString Machine::fact(const QString& name) const
 {
     if (name == QLatin1String("processor"))
@@ -496,5 +568,9 @@ QString Machine::fact(const QString& name) const
         return kernel();
     if (name == QLatin1String("host_name"))
         return hostName();
+    if (name == QLatin1String("serial_number"))
+        return serialNumber();
+    if (name == QLatin1String("software"))
+        return software();
     return QString();
 }

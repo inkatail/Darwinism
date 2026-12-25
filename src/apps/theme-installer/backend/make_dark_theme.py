@@ -184,15 +184,6 @@ DIALOG_BUTTON_TEXT_ROW = 3 + 14
 SMALL_BUTTON_SLICE = [0, BUTTON_CAP, 0, BUTTON_CAP]
 SMALL_BUTTON_HEIGHT = 22
 SMALL_BUTTON_TEXT_ROW = 3 + 12
-# The About window places its buttons by their pictures' top rows, and its
-# closing lines under the second button's picture. ProKit's small body
-# starts one row nearer its picture's top than the light one's, and its
-# picture is 5 rows shorter, so the light theme's places (169, 7 and 10)
-# take one row more before each button and 5 more after the second, to keep
-# the buttons' bodies and the closing lines on the same rows.
-ABOUT_UPDATE_BUTTON_TOP = 170
-ABOUT_MORE_BUTTON_GAP = 8
-ABOUT_FOOTER_GAP = 14
 
 
 def make_button_pictures(prokit, controls_dir):
@@ -444,16 +435,17 @@ def make_inactive_button_pictures(images_dir):
             Image.merge("RGBA", (red, green, blue, alpha)).save(path)
 
 
-# The About picture's system name under the logo: one dark grey, below the
-# first empty rows. It is painted in the rule's dark counterpart of that
-# grey; the logo above it is left as it is.
+# The About window's separate OS picture has the system name under its logo:
+# one dark grey, below the first empty rows. It is painted in the rule's dark
+# counterpart of that grey; the logo above it and the computer picture are
+# left as they are.
 ABOUT_WORDMARK_COLOUR = "#262626"
 
 
 def make_about_picture(images_dir):
     colour = parse_colour(dark_counterpart(ABOUT_WORDMARK_COLOUR, "about.heading_color"))[:3]
     for suffix in ("", "@2x"):
-        path = images_dir / f"about{suffix}.png"
+        path = images_dir / f"about-os{suffix}.png"
         picture = Image.open(path).convert("RGBA")
         alpha = picture.getchannel("A")
         first_row = alpha.getbbox()[1]
@@ -762,6 +754,12 @@ def change_dialog_and_about(theme):
     for key in ("button", "button_pressed", "button_disabled"):
         theme.substitute("about", key, r"slice = \[[^\]]*\]", f"slice = {SMALL_BUTTON_SLICE}",
                          "PROKIT, the picture is ProKit's PushButton_SM_HUD; its caps are 14 wide.")
+    for key in ("large_button", "large_button_pressed", "large_button_disabled"):
+        theme.substitute("about", key, r"slice = \[[^\]]*\]", f"slice = {BUTTON_SLICE}",
+                         "PROKIT, the regular button's 14-pixel caps.")
+    for key in ("mini_button", "mini_button_pressed", "mini_button_disabled"):
+        theme.substitute("about", key, r"slice = \[[^\]]*\]", f"slice = [5, {BUTTON_CAP}, 5, {BUTTON_CAP}]",
+                         "PROKIT, the cropped button's 14-pixel caps.")
     theme.set("dialog", "button_height", str(DIALOG_BUTTON_HEIGHT),
               "PROKIT, the height of PushButton_RG_HUD, drawn at its own size.")
     theme.set("dialog", "button_text_baseline_row", str(DIALOG_BUTTON_TEXT_ROW),
@@ -770,10 +768,12 @@ def change_dialog_and_about(theme):
               "PROKIT, the height of PushButton_SM_HUD, drawn at its own size.")
     theme.set("about", "button_text_baseline_row", str(SMALL_BUTTON_TEXT_ROW),
               "PROKIT, the 13th row of the button's visible body, which starts on the picture's 3rd.")
-    note = "PROKIT, so that the shorter picture's body stays on the light theme's rows (see ABOUT_UPDATE_BUTTON_TOP)."
-    theme.set("about", "update_button_top", str(ABOUT_UPDATE_BUTTON_TOP), note)
-    theme.set("about", "more_button_gap", str(ABOUT_MORE_BUTTON_GAP), note)
-    theme.set("about", "footer_gap", str(ABOUT_FOOTER_GAP), note)
+    # The Mavericks pages also use the regular button and its cropped box.
+    note = "PROKIT, the button heights and label rows used by the Mavericks pages."
+    theme.set("about", "large_button_height", str(DIALOG_BUTTON_HEIGHT), note)
+    theme.set("about", "large_button_text_baseline_row", str(DIALOG_BUTTON_TEXT_ROW), note)
+    theme.set("about", "mini_button_height", str(SMALL_BUTTON_HEIGHT), note)
+    theme.set("about", "mini_button_text_baseline_row", str(SMALL_BUTTON_TEXT_ROW), note)
 
 
 def change_desktop(theme):

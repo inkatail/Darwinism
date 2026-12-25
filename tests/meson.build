@@ -78,6 +78,15 @@ test(
 )
 
 test(
+    'about-theme',
+    python,
+    args: [files('test_about_theme.py')],
+    env: {
+        'ABOUT_THEME_BACKEND_DIR': meson.project_source_root() / 'src' / 'apps' / 'theme-installer' / 'backend',
+    },
+)
+
+test(
     'app-store',
     python,
     args: [files('test_app_store.py')],

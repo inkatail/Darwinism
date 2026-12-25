@@ -20,6 +20,8 @@ from pathlib import Path
 
 from PIL import Image
 
+from make_app_assets import CORETYPES_RESOURCES, extract_icns_image
+
 # --- Window buttons -------------------------------------------------------------
 # Picture numbers in ArtFile.bin. The file's state names for the theme's states:
 # normal "active", hover "rollover", pressed "pressed", inactive "inactive",
@@ -655,10 +657,15 @@ DIALOG_PICTURES = {
 }
 DIALOG_ICON_SIZE = 64
 
-# The About window's picture, the logo over the system's name, in the same
-# folder: one file holding it at 428 by 248 and at 214 by 124.
-ABOUT_PICTURE = "MacOSX.tiff"
-ABOUT_PICTURE_SIZE = (214, 124)
+# The About window's computer picture, and the separate OS wordmark that
+# Support uses. The latter's file holds it at 428 by 248 and at 214 by 124.
+ABOUT_PICTURE = "com.apple.imac-iSight-24.icns"
+ABOUT_PICTURE_SIZE = (248, 248)
+ABOUT_OS_PICTURE = "MacOSX.tiff"
+ABOUT_OS_PICTURE_SIZE = (214, 124)
+ABOUT_DISPLAY_PICTURE = "com.apple.led-cinema-display-27.icns"
+ABOUT_DISK_PICTURE = "SidebarInternalDisk.icns"
+SYSTEM_INFORMATION_RESOURCES = "Applications/Utilities/System Information.app/Contents/Resources"
 
 
 # --- Notifications -------------------------------------------------------------
@@ -1275,20 +1282,52 @@ def make_dialog_pictures(root, images_dir):
     return icons
 
 
-def copy_about_picture(root, images_dir):
-    """Writes the About window's picture at both densities, unchanged."""
-    source = root / DIALOG_PICTURES_DIR / ABOUT_PICTURE
+def copy_about_pictures(root, images_dir):
+    """Writes the Mavericks About window's pictures at both densities.
+
+    The computer, display and disk come from CoreTypes' own icons. The OS
+    wordmark stays separate: the dark theme repaints its name, not the computer.
+    """
+    for source_name, output_name, size in (
+        (ABOUT_PICTURE, "about", ABOUT_PICTURE_SIZE[0]),
+        (ABOUT_DISPLAY_PICTURE, "about-display", 256),
+        (ABOUT_DISK_PICTURE, "about-disk", 80),
+    ):
+        source = root / CORETYPES_RESOURCES / source_name
+        for density, suffix in ((1, ""), (2, "@2x")):
+            side = size * density
+            # Ask for each density separately: the installer's large icons
+            # often hold a 1024-pixel form that a single 256-pixel read misses.
+            picture = extract_icns_image(source, side)
+            if picture is None:
+                fail(f"{source} holds no readable picture")
+            resized = picture.resize((side, side), Image.LANCZOS) if picture.size != (side, side) else picture
+            resized.save(images_dir / f"{output_name}{suffix}.png")
+
+    source = root / DIALOG_PICTURES_DIR / ABOUT_OS_PICTURE
     if not source.is_file():
         fail(f"{source} is missing")
-    pictures = Image.open(source)
-    width, height = ABOUT_PICTURE_SIZE
-    wanted = {(width, height): "about.png", (2 * width, 2 * height): "about@2x.png"}
-    for frame in range(getattr(pictures, "n_frames", 1)):
-        pictures.seek(frame)
-        if pictures.size in wanted:
-            pictures.convert("RGBA").save(images_dir / wanted.pop(pictures.size))
+    width, height = ABOUT_OS_PICTURE_SIZE
+    wanted = {(width, height): "about-os.png", (2 * width, 2 * height): "about-os@2x.png"}
+    with Image.open(source) as pictures:
+        for frame in range(getattr(pictures, "n_frames", 1)):
+            pictures.seek(frame)
+            if pictures.size in wanted:
+                pictures.convert("RGBA").save(images_dir / wanted.pop(pictures.size))
     if wanted:
         fail(f"{source} does not hold the picture at {sorted(wanted)}")
+
+    # Service uses System Information's own Apple and AppleCare pictures.
+    for file_name, output_name in (("MacOSX.png", "about-service"),
+                                   ("AppleCareBox.png", "about-applecare")):
+        source = root / SYSTEM_INFORMATION_RESOURCES / file_name
+        if not source.is_file():
+            fail(f"{source} is missing")
+        with Image.open(source) as opened:
+            picture = opened.convert("RGBA")
+        picture.save(images_dir / f"{output_name}.png")
+        picture.resize((2 * picture.width, 2 * picture.height), Image.LANCZOS).save(
+            images_dir / f"{output_name}@2x.png")
 
 
 def tiff_frame(source, width):
@@ -1659,25 +1698,36 @@ top_share = 0.22
 {status_icon_lines(dialog_icons)}
 
 [about]
-width = 307
+# OS X 10.9's About This Mac. The page heights and the overview's places
+# come from System Information.app's SPInfo*.nib files; Main.qml keeps the
+# other layouts for the other looks.
+layout = "mavericks"
+width = 586
 background = "{CONTROL_WINDOW_COLOR}"
 text_color = "#000000"
 version_color = "#808080"
 footer_color = "#5f5f5f"
+separator_color = "#c8c8c8"
 picture = "images/about.png"
 picture_size = [{ABOUT_PICTURE_SIZE[0]}, {ABOUT_PICTURE_SIZE[1]}]
-picture_top = 29
-version_top = 148
-update_button_top = 169
-rows_top = 209
-row_pitch = 29
-row_height = 14
-row_gap = 9
-side_margin = 20
-more_button_gap = 7
-footer_gap = 10
-footer_pitch = 13
-bottom_gap = 13
+display_picture = "images/about-display.png"
+disk_picture = "images/about-disk.png"
+os_picture = "images/about-os.png"
+service_picture = "images/about-service.png"
+applecare_picture = "images/about-applecare.png"
+# The compositor's 22-row title bar runs on into this 20-row toolbar.
+toolbar_height = 20
+toolbar = {{ gradient = ["#d1d1d1", "#b4b4b4"] }}
+toolbar_inactive = {{ gradient = ["#eeeeee", "#e1e1e1"] }}
+toolbar_border_color = "#6a6a6a"
+toolbar_border_color_inactive = "#a6a6a6"
+tab_selected = {{ image = "images/app_store/tab-selected.png", slice = [0, 2, 0, 2] }}
+tab_selected_inactive = {{ image = "images/app_store/tab-selected-inactive.png", slice = [0, 2, 0, 2] }}
+tab_pressed = {{ color = "#00000018", radius = 3 }}
+storage_used_color = "#e5a84b"
+storage_free_color = "#8bc49a"
+# Overview's buttons are the small size. Displays and Storage use the
+# regular button; Support, Service and Memory use its cropped, shorter box.
 button_height = 27
 button_width = 133
 button_padding = 17
@@ -1686,6 +1736,16 @@ button = {{ image = "images/controls/button-small.png", slice = {ABOUT_BUTTON_SL
 button_pressed = {{ image = "images/controls/button-small-pressed.png", slice = {ABOUT_BUTTON_SLICE} }}
 button_disabled = {{ image = "images/controls/button-small-disabled.png", slice = {ABOUT_BUTTON_SLICE} }}
 button_disabled_text_color = "#00000060"
+large_button_height = 32
+large_button_text_baseline_row = 19
+large_button = {{ image = "images/controls/button.png", slice = {CONTROL_BUTTON_SLICE} }}
+large_button_pressed = {{ image = "images/controls/button-pressed.png", slice = {CONTROL_BUTTON_SLICE} }}
+large_button_disabled = {{ image = "images/controls/button-disabled.png", slice = {CONTROL_BUTTON_SLICE} }}
+mini_button_height = 20
+mini_button_text_baseline_row = 14
+mini_button = {{ image = "images/controls/button-box.png", slice = {CONTROL_BUTTON_BOX_SLICE} }}
+mini_button_pressed = {{ image = "images/controls/button-pressed-box.png", slice = {CONTROL_BUTTON_BOX_SLICE} }}
+mini_button_disabled = {{ image = "images/controls/button-disabled-box.png", slice = {CONTROL_BUTTON_BOX_SLICE} }}
 
 {APP_STORE_TABLE}{APP_STORE_PICTURES}
 {MUSIC_TABLE}
@@ -2510,7 +2570,7 @@ def main():
     status_icons = make_status_pictures(root, images_dir)
     make_volume_display_pictures(root, images_dir)
     dialog_icons = make_dialog_pictures(root, images_dir)
-    copy_about_picture(root, images_dir)
+    copy_about_pictures(root, images_dir)
     banner_backgrounds = copy_notification_pictures(root, images_dir)
     copy_notification_list_pictures(root, images_dir)
     make_login_pictures(root, images_dir)

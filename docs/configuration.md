@@ -256,7 +256,7 @@ You can rename the desktop in Settings, Desktop ("Name in the menu bar"), for ex
 
 ## About This Computer
 
-`darwinism-about` opens a small window that tells you about your computer: its processor, memory, startup disk, graphics and model, plus the system's name and version. You'll find it in plain's Desktop menu, and in Sea Lion's logo menu as "About This PC".
+`darwinism-about` opens a window that tells you about your computer: its processor, memory, graphics, model, serial number and system. Plain uses the classic vertical layout; Sea Lion uses OS X 10.9's About This Mac, with the computer picture and Overview, Displays, Storage, Memory, Support and Service pages. You'll find it in plain's Desktop menu and in Sea Lion's logo menu as "About This Mac".
 
 What it shows, and every word in it, is set under `[about]`. How it looks is up to the theme's `[about]` (see `docs/themes/programs.md`).
 
@@ -264,6 +264,7 @@ What it shows, and every word in it, is set under `[about]`. How it looks is up 
 [about]
 name = "About This Computer"           # the window's title, and its name in the dock
 heading = "{os_name}"                  # in large type, when the theme has no picture
+model_line = ""                       # the smaller model line in the Mavericks layout
 # Shown below it, one at a time. Clicking shows the next one. A line that needs
 # a fact the computer doesn't tell us is left out.
 version_lines = ["Version {os_version}", "Kernel {kernel}", "{host_name}"]
@@ -272,6 +273,11 @@ more_rows = ["graphics", "computer"]   # shown by the second button while it has
 keep_idle_buttons = false              # true keeps a button with nothing to start, greyed out
 # update_command = ["…"]               # what the first button starts
 # more_command = ["…"]                 # what the second button starts
+# displays_command = ["…"]             # Displays Preferences… in the Mavericks layout
+# storage_command, memory_command, manual_command, help_command,
+# os_support_command, specifications_command, hardware_support_command,
+# service_command, service_status_command and service_plan_command name the
+# other pages' optional actions. Without a command their buttons stay greyed.
 footer = ["Darwinism"]
 
 [about.words]
@@ -288,7 +294,7 @@ more = "More…"
 # computer = "My own build"
 ```
 
-These are the facts you can put in braces: `{os_name}`, `{os_version}`, `{kernel}`, `{host_name}`, `{computer}`, `{processor}`, `{memory}`, `{graphics}`, `{startup_disk}`. They're read from files any user can read (`/proc`, `/sys`, udev's notes, `/etc/os-release`, and the `hwdata` list of graphics cards). Run `darwinism-about --facts` to see what it finds.
+These are the facts you can put in braces: `{os_name}`, `{os_version}`, `{kernel}`, `{host_name}`, `{computer}`, `{processor}`, `{memory}`, `{graphics}`, `{startup_disk}`, `{serial_number}`, `{software}`. They're read from files any user can read (`/proc`, `/sys`, udev's notes, `/etc/os-release`, and the `hwdata` list of graphics cards). Run `darwinism-about --facts` to see what it finds. `darwinism-about --tab memory` opens the Mavericks layout directly on Memory; the other names are `overview`, `displays`, `storage`, `support` and `service`.
 
 ## App Store
 

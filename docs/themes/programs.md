@@ -153,7 +153,7 @@ disabled_button_opacity = 0.45  # how faint a button is when it can't be pressed
 
 ## About This Computer
 
-This is the window that tells you what the computer is (`src/apps/about/`). From the top down, it shows a picture or a heading, one line about the system, a button, rows of a label and a fact, a second button, and some closing lines. The window is as tall as what it shows. The config's `[about]` decides the rows, the words, and whether a button with nothing to do is kept (`docs/configuration.md`).
+This is the window that tells you what the computer is (`src/apps/about/`). The classic layout shows a picture or a heading, one line about the system, a button, rows of a label and a fact, a second button, and some closing lines. `layout = "tabs"` is the later Yosemite-Catalina design. `layout = "mavericks"` is OS X 10.9's About This Mac: a computer picture, six text-only toolbar pages, and a separate height for each page, measured from System Information.app's nibs. The config's `[about]` decides the rows, the words, and whether a button with nothing to do is kept (`docs/configuration.md`).
 
 ```toml
 [fonts]
@@ -165,7 +165,7 @@ about_button  = { family = "DejaVu Sans", size = 12 }
 about_footer  = { family = "DejaVu Sans", size = 11 }                # the closing lines
 
 [about]
-layout = "tabs"                  # optional: "tabs" for Yosemite-Catalina tabbed layout
+layout = "tabs"                  # "tabs" (Yosemite-Catalina), "mavericks" (10.9), or classic
 width = 380
 height = 354                     # optional; used when layout = "tabs"
 background = "#f4f4f4"
@@ -221,6 +221,8 @@ button_text_baseline_row = 16
 ```
 
 If the first button is left out (the config has nothing for it to start and doesn't keep idle buttons), the rows start at `update_button_top`.
+
+For `layout = "mavericks"`, `width` is 586 and the page heights are fixed at 290, 387, 494, 413, 310 and 372 pixels. `toolbar_height` is 20; `toolbar`, `toolbar_inactive` and their border colours continue the compositor's title bar, so the desktop config should list `darwinism-about` in `joined_tool_bar_apps`. `tab_selected`, `tab_selected_inactive` and `tab_pressed` draw the toolbar's chosen page. `picture` is the 248×248 computer, with `display_picture`, `disk_picture`, `os_picture`, `service_picture` and `applecare_picture` for the other pages. Overview uses `button*`; Displays and Storage use `large_button*` and `large_button_height`; Memory, Support and Service use `mini_button*` and `mini_button_height`. `storage_used_color` and `storage_free_color` colour the capacity bar.
 
 ## App Store
 

@@ -4,6 +4,8 @@
 //   darwinism-about
 //   darwinism-about --facts     prints every fact it can find and ends
 //                              (for trying it on a new machine)
+//   darwinism-about --tab NAME  opens the Mavericks layout on overview,
+//                              displays, storage, memory, support or service
 //
 // Its look is QML (qml/Main.qml), which takes every colour, size and
 // picture from the desktop theme's [about] table and every word from the
@@ -48,8 +50,8 @@ static QVariantMap read_settings()
 // Prints every fact with its name, one a line.
 static void print_facts(const Machine& machine)
 {
-    const char* names[] = {
-        "os_name", "os_version", "kernel", "host_name", "computer", "processor", "memory", "graphics", "startup_disk"};
+    const char* names[] = {"os_name", "os_version", "kernel", "host_name", "computer", "processor", "memory",
+        "graphics", "startup_disk", "serial_number", "software"};
     for (const char* name : names)
     {
         std::printf("%-13s %s\n", name, qPrintable(machine.fact(QString::fromLatin1(name))));
@@ -59,10 +61,34 @@ static void print_facts(const Machine& machine)
 int main(int argc, char** argv)
 {
     Machine machine;
-    if (argc == 2 && QString::fromLocal8Bit(argv[1]) == QStringLiteral("--facts"))
+    QStringList arguments;
+    for (int index = 0; index < argc; ++index)
+    {
+        arguments.append(QString::fromLocal8Bit(argv[index]));
+    }
+    if (arguments.size() == 2 && arguments.at(1) == QLatin1String("--facts"))
     {
         print_facts(machine);
         return 0;
+    }
+
+    int start_tab = 0;
+    if (arguments.size() == 3 && arguments.at(1) == QLatin1String("--tab"))
+    {
+        const QStringList tabs = {QStringLiteral("overview"), QStringLiteral("displays"), QStringLiteral("storage"),
+            QStringLiteral("memory"), QStringLiteral("support"), QStringLiteral("service")};
+        start_tab = tabs.indexOf(arguments.at(2).toLower());
+        if (start_tab < 0)
+        {
+            std::fprintf(stderr, "darwinism-about: unknown tab \"%s\"\n", qPrintable(arguments.at(2)));
+            return 1;
+        }
+    }
+    else if (arguments.size() != 1)
+    {
+        std::fprintf(stderr,
+            "usage: darwinism-about [--facts | --tab overview|displays|storage|memory|support|service]\n");
+        return 1;
     }
 
     QGuiApplication application(argc, argv);
@@ -78,6 +104,7 @@ int main(int argc, char** argv)
     engine.rootContext()->setContextProperty(QStringLiteral("launcher"), &launcher);
     engine.rootContext()->setContextProperty(QStringLiteral("settings"), settings);
     engine.rootContext()->setContextProperty(QStringLiteral("machine"), &machine);
+    engine.rootContext()->setContextProperty(QStringLiteral("startTab"), start_tab);
     engine.load(QStringLiteral(QML_DIRECTORY "/Main.qml"));
     if (engine.rootObjects().isEmpty())
     {

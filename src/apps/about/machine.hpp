@@ -19,16 +19,20 @@ class Machine : public QObject
 
   public:
     // One fact by its name: "processor", "memory", "graphics", "computer",
-    // "startup_disk", "os_name", "os_version", "kernel", "host_name".
-    // Empty for a name that is not known or a fact that was not found.
+    // "startup_disk", "serial_number", "software", "os_name", "os_version",
+    // "kernel", "host_name". Empty for a name that is not known or a fact
+    // that was not found.
     Q_INVOKABLE QString fact(const QString& name) const;
     Q_INVOKABLE QVariantMap storageStats() const;
+    Q_INVOKABLE QVariantMap memoryStats() const;
 
     QString processor() const;
     QString memory() const;
     QString graphics() const;
     QString computer() const;
     QString startupDisk() const;
+    QString serialNumber() const;
+    QString software() const;
     QString osName() const;
     QString osVersion() const;
     QString kernel() const;

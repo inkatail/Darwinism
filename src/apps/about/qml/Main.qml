@@ -56,6 +56,14 @@ Window {
         return fixed !== undefined ? fixed : machine.fact(name)
     }
 
+    // Starts a program named by the config. The Mavericks layout lives in
+    // its own QML file and reaches the launcher through this function.
+    function runCommand(command) {
+        if ((command ?? []).length > 0) {
+            launcher.run(command)
+        }
+    }
+
     function filledLines(lines) {
         const result = []
         for (const line of lines ?? []) {
@@ -116,16 +124,31 @@ Window {
     title: wishes.name ?? "About"
     flags: tabbed ? (Qt.Window | Qt.FramelessWindowHint) : Qt.Window
     color: tabbed ? "transparent" : ThemeValues.color(looks.background ?? "#f4f4f4")
-    // The window cannot be resized: it is as large as what it shows.
-    // (The smallest and largest sizes are tied to what is wanted, not to
+    // The window cannot be resized by hand: it is as large as what it shows.
+    // Mavericks changes that size when another page is chosen, as the original
+    // does. (The smallest and largest sizes are tied to what is wanted, not to
     // `width` and `height`: those are also set by the compositor, and a
     // size it sets once would then stay for good.)
     readonly property bool tabbed: looks.layout === "tabs"
-    readonly property real wantedWidth: looks.width ?? (tabbed ? 586 : 320)
-    readonly property real wantedHeight: tabbed
-        ? (looks.height ?? 354)
-        : (footer.y + footerLines.length * footerPitch + (looks.bottom_gap ?? 16))
-    property int activeTab: 0
+    readonly property bool mavericks: looks.layout === "mavericks"
+    readonly property real wantedWidth: looks.width ?? ((tabbed || mavericks) ? 586 : 320)
+    readonly property real mavericksToolbarHeight: looks.toolbar_height ?? 20
+    readonly property var mavericksContentHeights: [290, 387, 494, 413, 310, 372]
+    readonly property real mavericksContentHeight: mavericksContentHeights[activeTab] ?? 290
+    readonly property real wantedHeight: mavericks
+        ? mavericksToolbarHeight + mavericksContentHeight
+        : (tabbed
+            ? (looks.height ?? 354)
+            : (footer.y + footerLines.length * footerPitch + (looks.bottom_gap ?? 16)))
+    property int activeTab: startTab
+    readonly property var mavericksTabNames: [
+        words.tab_overview ?? "Overview",
+        words.tab_displays ?? "Displays",
+        words.tab_storage ?? "Storage",
+        words.tab_memory ?? "Memory",
+        words.tab_support ?? "Support",
+        words.tab_service ?? "Service"
+    ]
     readonly property var tabNames: [
         words.tab_overview ?? "Overview",
         words.tab_displays ?? "Displays",
@@ -134,6 +157,7 @@ Window {
         words.tab_service ?? "Service"
     ]
     readonly property var storageInfo: machine.storageStats()
+    readonly property var memoryInfo: machine.memoryStats()
     width: wantedWidth
     height: wantedHeight
     minimumWidth: wantedWidth
@@ -694,9 +718,9 @@ Window {
         }
     }
 
-    // --- Classic vertical layout (Mavericks / Sea Lion) -------------------------
+    // --- Classic vertical layout -------------------------------------------------
     Item {
-        visible: !window.tabbed
+        visible: !window.tabbed && !window.mavericks
         anchors.fill: parent
 
     // The picture, where the theme has one.
@@ -867,5 +891,19 @@ Window {
             }
         }
     }
+    }
+
+    // --- Mavericks: a computer picture and a text-only toolbar ----------------
+    Loader {
+        id: mavericksLoader
+        visible: window.mavericks
+        anchors.fill: parent
+        Component.onCompleted: {
+            if (window.mavericks) {
+                // Initial properties reach the new item before its bindings
+                // run; assigning host in onLoaded would be too late.
+                setSource("Mavericks.qml", { "host": window })
+            }
+        }
     }
 }

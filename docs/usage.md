@@ -113,6 +113,10 @@ You can set up the dock, the desktop picture and which desktop you use, your dis
 
 Anything that isn't in Settings is in the desktop's config. See [configuration](configuration.md).
 
+## About This Mac
+
+Sea Lion's logo menu opens About This Mac as OS X 10.9 draws it: the computer picture and its model on Overview, then Displays, Storage and Memory, with Support and Service at the toolbar's right. The window changes height with the page, as the original does. **System Report…** opens System Information, **Software Update…** opens Settings' update pane, and **Displays Preferences…** opens the display pane. Actions without a local equivalent, such as Disk Utility and Apple's service pages, stay visible but greyed.
+
 ## System Information
 
 System Information is the desktop's answer to OS X 10.9's window of the same name: what this computer is made of, in the same sections and under the same names a Mac uses. It's in the app grid and the search, not in the dock.
