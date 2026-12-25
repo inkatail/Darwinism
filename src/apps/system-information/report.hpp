@@ -91,6 +91,9 @@ class Report
     // The model name Mavericks puts in the window title (for example MacBook
     // Pro), which is distinct from the computer's host name in the path bar.
     QString computerName() const;
+    // The board's serial number, without the placeholder strings that some
+    // boards and virtual machines report. Speak Serial Number uses this value.
+    QString serialNumber() const;
     // The report as text, as "System Report" saves and prints it. A nonnegative
     // section index limits it to that section; a nonnegative part index further
     // limits it to one reporter, as the print panel's Current section does.
@@ -99,4 +102,5 @@ class Report
   private:
     QList<ReportSection> built;
     QString machine_name;
+    QString serial_number;
 };

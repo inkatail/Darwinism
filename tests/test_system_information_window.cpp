@@ -8,9 +8,11 @@
 #include <QAction>
 #include <QApplication>
 #include <QClipboard>
+#include <QColorDialog>
 #include <QContextMenuEvent>
 #include <QDialog>
 #include <QFile>
+#include <QFontDialog>
 #include <QHeaderView>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -19,11 +21,14 @@
 #include <QPointer>
 #include <QPushButton>
 #include <QRadioButton>
+#include <QScrollBar>
 #include <QSplitter>
+#include <QStandardPaths>
 #include <QSysInfo>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTextEdit>
+#include <QTextBlock>
 #include <QTimer>
 #include <QToolButton>
 #include <QTreeWidget>
@@ -42,6 +47,25 @@ static QAction* action(SystemInformationWindow& window, const QString& text)
         if (candidate->text() == text)
         {
             return candidate;
+        }
+    }
+    return nullptr;
+}
+
+static QAction* menuAction(SystemInformationWindow& window, const QString& menu_title, const QString& text)
+{
+    for (QMenu* menu : window.findChildren<QMenu*>())
+    {
+        if (menu->title() != menu_title)
+        {
+            continue;
+        }
+        for (QAction* candidate : menu->actions())
+        {
+            if (candidate->text() == text)
+            {
+                return candidate;
+            }
         }
     }
     return nullptr;
@@ -87,6 +111,14 @@ static bool hasPart(const ReportSection* section, const QString& name)
     }
     return false;
 }
+
+struct SystemInformationWindowTestAccess
+{
+    static void showDetails(SystemInformationWindow& window, const ReportItem& item)
+    {
+        window.showDetails(item);
+    }
+};
 
 int main(int argc, char** argv)
 {
@@ -145,6 +177,155 @@ int main(int argc, char** argv)
     auto* path_bar = window.findChild<QWidget*>(QStringLiteral("pathBar"));
     CHECK(sidebar && contents && details && path_bar);
     CHECK(path_bar->height() == 20);
+    CHECK(details->isReadOnly());
+    CHECK(details->acceptRichText());
+    CHECK(details->textInteractionFlags() & Qt::TextSelectableByMouse);
+    CHECK(details->textInteractionFlags() & Qt::TextSelectableByKeyboard);
+
+    // Exercise real key input, not just the interaction flags. Command on the
+    // desktop is Ctrl, so these are the report's selection and clipboard keys.
+    details->setFocus();
+    QTextCursor keyboard_cursor = details->textCursor();
+    keyboard_cursor.movePosition(QTextCursor::Start);
+    details->setTextCursor(keyboard_cursor);
+    QTest::keyClick(details, Qt::Key_Right, Qt::ShiftModifier);
+    CHECK(details->textCursor().hasSelection());
+    CHECK(details->textCursor().selectedText().size() == 1);
+    QTest::keyClick(details, Qt::Key_End, Qt::ControlModifier | Qt::ShiftModifier);
+    CHECK(details->textCursor().selectionStart() == 0);
+    CHECK(details->textCursor().selectionEnd() == details->document()->characterCount() - 1);
+    const QString keyboard_text = details->toPlainText();
+    QTest::keyClicks(details, QStringLiteral("XYZ"));
+    CHECK(details->toPlainText() == keyboard_text);
+    application.processEvents();
+    QTest::keyClick(details, Qt::Key_C, Qt::ControlModifier);
+    QString keyboard_selection = details->textCursor().selectedText();
+    keyboard_selection.replace(QChar::ParagraphSeparator, QLatin1Char('\n'));
+    CHECK(QApplication::clipboard()->text() == keyboard_selection);
+    QTest::keyClick(details, Qt::Key_X, Qt::ControlModifier);
+    CHECK(details->toPlainText() == keyboard_text);
+    QTest::keyClick(details, Qt::Key_V, Qt::ControlModifier);
+    CHECK(details->toPlainText() == keyboard_text);
+    keyboard_cursor = details->textCursor();
+    keyboard_cursor.clearSelection();
+    keyboard_cursor.movePosition(QTextCursor::Start);
+    details->setTextCursor(keyboard_cursor);
+    QApplication::clipboard()->clear();
+
+    QTextCursor mouse_end = details->textCursor();
+    mouse_end.movePosition(QTextCursor::NextWord);
+    const QRect mouse_start_rect = details->cursorRect(keyboard_cursor);
+    const QRect mouse_end_rect = details->cursorRect(mouse_end);
+    const QPoint mouse_start = mouse_start_rect.center();
+    const QPoint mouse_end_point = mouse_end_rect.center();
+    QTest::mousePress(details->viewport(), Qt::LeftButton, Qt::NoModifier, mouse_start);
+    QTest::mouseMove(details->viewport(), mouse_end_point);
+    QTest::mouseRelease(details->viewport(), Qt::LeftButton, Qt::NoModifier, mouse_end_point);
+    application.processEvents();
+    CHECK(details->textCursor().hasSelection());
+    keyboard_cursor = details->textCursor();
+    keyboard_cursor.clearSelection();
+    details->setTextCursor(keyboard_cursor);
+
+    // SPDocument places every value at widest-key + indentation + 8 and uses
+    // a tab even for the longest key. Check the actual rendered X positions,
+    // including the two labels that used to fall back to a literal space.
+    window.selectPart(QStringLiteral("Software"));
+    application.processEvents();
+    QList<int> value_positions;
+    bool long_key_seen = false;
+    for (QTextBlock block = details->document()->begin(); block.isValid(); block = block.next())
+    {
+        const QString text = block.text();
+        const int tab = text.indexOf(QLatin1Char('\t'));
+        if (text.contains(QStringLiteral("64-bit Kernel and Extensions"))
+            || text.contains(QStringLiteral("Secure Virtual Memory")))
+        {
+            long_key_seen = true;
+            CHECK(tab >= 0);
+        }
+        if (tab < 0)
+        {
+            continue;
+        }
+        CHECK(text.startsWith(QStringLiteral("  ")));
+        QTextCursor value_cursor(details->document());
+        value_cursor.setPosition(block.position() + tab + 1);
+        value_positions.append(details->cursorRect(value_cursor).x());
+    }
+    CHECK(long_key_seen);
+    CHECK(value_positions.size() >= 7);
+    for (int position : value_positions)
+    {
+        CHECK(position == value_positions.first());
+    }
+
+    // Recursive SPDocument calls add 20 points of first-line indentation and
+    // measure the child's keys separately. Supply a synthetic item so this
+    // check does not depend on the machine having a GPU or a particular display.
+    ReportItem nested_item;
+    nested_item.name = QStringLiteral("Layout");
+    nested_item.rows = {
+        {QStringLiteral("Short"), QStringLiteral("one"), false, false, 0},
+        {QStringLiteral("A much longer key"), QStringLiteral("two"), false, false, 0},
+        {QStringLiteral("Child"), QString(), true, true, 1},
+        {QStringLiteral("X"), QStringLiteral("three"), false, false, 1},
+        {QStringLiteral("Longer child key"), QStringLiteral("four"), false, false, 1},
+    };
+    SystemInformationWindowTestAccess::showDetails(window, nested_item);
+    application.processEvents();
+    int parent_start = -1;
+    int parent_value = -1;
+    int child_start = -1;
+    int child_value = -1;
+    int row_count = 0;
+    for (QTextBlock block = details->document()->begin(); block.isValid(); block = block.next())
+    {
+        const QString text = block.text();
+        const int tab = text.indexOf(QLatin1Char('\t'));
+        if (tab < 0)
+        {
+            continue;
+        }
+        ++row_count;
+        CHECK(text.startsWith(QStringLiteral("  ")));
+        CHECK(block.blockFormat().tabPositions().size() == 1);
+        QTextCursor start_cursor(details->document());
+        start_cursor.setPosition(block.position());
+        QTextCursor value_cursor(details->document());
+        value_cursor.setPosition(block.position() + tab + 1);
+        const int start = details->cursorRect(start_cursor).x();
+        const int value = details->cursorRect(value_cursor).x();
+        // headIndent is the tab location, so wrapped lines continue under the
+        // value rather than under the key or at the window's left edge.
+        CHECK(std::abs(block.blockFormat().leftMargin()
+            - (value - details->document()->documentMargin())) <= 1.0);
+        if (text.contains(QStringLiteral("Longer child key")) || text.contains(QStringLiteral("X:")))
+        {
+            if (child_start < 0)
+            {
+                child_start = start;
+                child_value = value;
+            }
+            CHECK(start == child_start);
+            CHECK(value == child_value);
+        }
+        else
+        {
+            if (parent_start < 0)
+            {
+                parent_start = start;
+                parent_value = value;
+            }
+            CHECK(start == parent_start);
+            CHECK(value == parent_value);
+        }
+    }
+    CHECK(row_count == 4);
+    CHECK(parent_start >= 0 && child_start >= 0);
+    const qreal font_pixels = details->font().pixelSize() > 0 ? details->font().pixelSize()
+                                                               : details->font().pointSizeF() * 4.0 / 3.0;
+    CHECK(std::abs((child_start - parent_start) - font_pixels * 20.0 / 13.0) <= 1.0);
 
     window.selectPart(QStringLiteral("Graphics/Displays"));
     application.processEvents();
@@ -178,6 +359,19 @@ int main(int argc, char** argv)
     CHECK(software);
     CHECK(software->childCount() > 1);
 
+    // If the current reporter disappears at the reduced level, refresh keeps
+    // the section instead of jumping to buildSidebar's default Hardware root.
+    window.selectPart(QStringLiteral("Applications"));
+    application.processEvents();
+    CHECK(sidebar->currentItem() && sidebar->currentItem()->text(0) == QLatin1String("Applications"));
+    detail->trigger();
+    application.processEvents();
+    QTreeWidgetItem* current_software = sectionItem(sidebar, QStringLiteral("Software"));
+    CHECK(current_software && sidebar->currentItem() == current_software);
+    detail->trigger();
+    application.processEvents();
+    CHECK(detail->text() == QLatin1String("Show Less Information"));
+
     // Every root and reporter remains selectable after the detail-level round
     // trip, and a nonempty Contents selection still owns the displayed text.
     int selections = 0;
@@ -205,9 +399,19 @@ int main(int argc, char** argv)
     QAction* copy = action(window, QStringLiteral("Copy"));
     CHECK(copy && !copy->isEnabled());
     details->setFocus();
+    application.processEvents();
+    const QString read_only_text = details->toPlainText();
+    QTest::keyClick(details, Qt::Key_X);
+    CHECK(details->toPlainText() == read_only_text);
+    QAction* edit_cut = menuAction(window, QStringLiteral("Edit"), QStringLiteral("Cut"));
+    QAction* edit_paste = menuAction(window, QStringLiteral("Edit"), QStringLiteral("Paste"));
+    CHECK(edit_cut && !edit_cut->isEnabled());
+    CHECK(edit_paste && !edit_paste->isEnabled());
     details->selectAll();
     application.processEvents();
     CHECK(copy->isEnabled());
+    QAction* find_selection = action(window, QStringLiteral("Use Selection for Find"));
+    CHECK(find_selection && find_selection->isEnabled());
     QApplication::clipboard()->clear();
     copy->trigger();
     CHECK(QApplication::clipboard()->text() == details->toPlainText());
@@ -216,6 +420,33 @@ int main(int argc, char** argv)
     details->setTextCursor(unselected);
     application.processEvents();
     CHECK(!copy->isEnabled());
+    CHECK(!find_selection->isEnabled());
+
+    // SPWindow.nib allows multiple selection in Contents, but not in the
+    // sections outline. Select All follows the first responder accordingly.
+    QAction* select_all = action(window, QStringLiteral("Select All"));
+    CHECK(select_all);
+    CHECK(contents->selectionMode() == QAbstractItemView::ExtendedSelection);
+    CHECK(sidebar->selectionMode() == QAbstractItemView::SingleSelection);
+    contents->setFocus();
+    if (contents->topLevelItemCount() > 1)
+    {
+        contents->setCurrentItem(contents->topLevelItem(0));
+        select_all->trigger();
+        application.processEvents();
+        CHECK(contents->selectedItems().size() > 1);
+    }
+    sidebar->setFocus();
+    application.processEvents();
+    QTreeWidgetItem* section_current = sidebar->currentItem();
+    const int section_selected = sidebar->selectedItems().size();
+    select_all->trigger();
+    application.processEvents();
+    CHECK(sidebar->currentItem() == section_current);
+    CHECK(sidebar->selectedItems().size() == section_selected);
+    details->setFocus();
+    details->setTextCursor(unselected);
+    application.processEvents();
 
     for (QAction* candidate : window.findChildren<QAction*>())
     {
@@ -225,20 +456,74 @@ int main(int argc, char** argv)
         }
     }
 
-    // An exec'ing context menu owns key input. In particular, the window
-    // shortcuts must not close the report out from under that popup.
-    QPointer<QMenu> report_menu;
+    QAction* hide_others = action(window, QStringLiteral("Hide Others"));
+    QAction* show_all = action(window, QStringLiteral("Show All"));
+    QAction* about_mac = action(window, QStringLiteral("About This Mac"));
+    CHECK(hide_others && !hide_others->isEnabled()); // offscreen has no foreign-toplevel protocol
+    CHECK(show_all && show_all->isEnabled()); // the local half still works
+    CHECK(about_mac);
+    CHECK(about_mac->isEnabled()
+        == !QStandardPaths::findExecutable(QStringLiteral("darwinism-about")).isEmpty());
+    QMenu* window_menu = nullptr;
     for (QMenu* menu : window.findChildren<QMenu*>())
     {
-        const QList<QAction*> entries = menu->actions();
-        if (menu->title().isEmpty() && entries.size() == 2
-            && entries.at(0)->text() == QLatin1String("Copy")
-            && entries.at(1)->text() == QLatin1String("Select All"))
+        if (menu->title() == QLatin1String("Window"))
         {
-            report_menu = menu;
+            window_menu = menu;
+            break;
         }
     }
+    CHECK(window_menu);
+    QMetaObject::invokeMethod(window_menu, "aboutToShow", Qt::DirectConnection);
+    QAction* current_document = nullptr;
+    for (QAction* entry : window_menu->actions())
+    {
+        if (entry->text() == window.windowTitle())
+        {
+            current_document = entry;
+            break;
+        }
+    }
+    CHECK(current_document && current_document->isCheckable());
+
+    // An exec'ing context menu owns key input. In particular, the window
+    // shortcuts must not close the report out from under that popup.
+    QPointer<QMenu> report_menu = window.findChild<QMenu*>(QStringLiteral("reportContextMenu"));
     CHECK(report_menu);
+    const QList<QAction*> context_entries = report_menu->actions();
+    CHECK(context_entries.size() == 8);
+    CHECK(context_entries.at(0)->text() == QLatin1String("Cut"));
+    CHECK(context_entries.at(1)->text() == QLatin1String("Copy"));
+    CHECK(context_entries.at(2)->text() == QLatin1String("Paste"));
+    CHECK(context_entries.at(3)->isSeparator());
+    CHECK(context_entries.at(4)->text() == QLatin1String("Font"));
+    CHECK(context_entries.at(5)->text() == QLatin1String("Spelling and Grammar"));
+    CHECK(context_entries.at(6)->text() == QLatin1String("Substitutions"));
+    CHECK(context_entries.at(7)->text() == QLatin1String("Speech"));
+    for (QAction* entry : context_entries)
+    {
+        CHECK(entry->text() != QLatin1String("Select All"));
+    }
+    QMenu* font_menu = window.findChild<QMenu*>(QStringLiteral("reportFontMenu"));
+    QMenu* spelling_menu = window.findChild<QMenu*>(QStringLiteral("reportSpellingMenu"));
+    QMenu* substitutions_menu = window.findChild<QMenu*>(QStringLiteral("reportSubstitutionsMenu"));
+    QMenu* speech_menu = window.findChild<QMenu*>(QStringLiteral("reportSpeechMenu"));
+    CHECK(font_menu && font_menu->actions().size() == 7);
+    // NSTextView keeps the panel commands enabled for selectable rich text,
+    // but greys font-trait changes while the report is not editable.
+    CHECK(font_menu->actions().at(0)->isEnabled());
+    CHECK(!font_menu->actions().at(1)->isEnabled());
+    CHECK(!font_menu->actions().at(2)->isEnabled());
+    CHECK(!font_menu->actions().at(3)->isEnabled());
+    CHECK(!font_menu->actions().at(4)->isEnabled());
+    CHECK(font_menu->actions().at(5)->isEnabled());
+    CHECK(font_menu->actions().at(6)->isEnabled());
+    CHECK(spelling_menu && spelling_menu->actions().size() == 6);
+    CHECK(substitutions_menu && substitutions_menu->actions().size() == 8);
+    CHECK(speech_menu && speech_menu->actions().size() == 2);
+    CHECK(speech_menu->actions().at(0)->text() == QLatin1String("Start Speaking"));
+    CHECK(speech_menu->actions().at(1)->text() == QLatin1String("Stop Speaking"));
+    CHECK(!speech_menu->actions().at(1)->isEnabled());
     bool popup_seen = false;
     QObject::connect(report_menu, &QMenu::aboutToShow, [&]() {
         popup_seen = true;
@@ -263,6 +548,8 @@ int main(int argc, char** argv)
         }
     });
     context_timer.start();
+    // Offscreen QTest does not synthesize a context-menu event from a right
+    // click, so send the event directly to exercise the actual menu handler.
     QContextMenuEvent context_event(QContextMenuEvent::Mouse, QPoint(5, 5), details->mapToGlobal(QPoint(5, 5)));
     QApplication::sendEvent(details->viewport(), &context_event);
     context_timer.stop();
@@ -284,11 +571,46 @@ int main(int argc, char** argv)
     auto* next = panel->findChild<QPushButton*>(QStringLiteral("findNext"));
     auto* done = panel->findChild<QPushButton*>(QStringLiteral("findDone"));
     CHECK(field && next && done);
-    field->setText(QStringLiteral("GeForce"));
+    const QString selected_part = sidebar->currentItem() ? sidebar->currentItem()->text(0) : QString();
+    const QString needle = details->toPlainText().section(QLatin1Char('\n'), 0, 0).trimmed();
+    CHECK(!selected_part.isEmpty());
+    CHECK(!needle.isEmpty());
+    field->clear();
+    field->setFocus();
+    QTest::keyClicks(field, QStringLiteral("Test"));
+    CHECK(field->text() == QLatin1String("Test"));
+    QTest::keyClick(field, Qt::Key_A, Qt::ControlModifier);
+    CHECK(field->selectedText() == QLatin1String("Test"));
+    QTest::keyClick(field, Qt::Key_C, Qt::ControlModifier);
+    CHECK(QApplication::clipboard()->text() == QLatin1String("Test"));
+    const QString report_before_find_editing = details->toPlainText();
+    QTest::keyClick(field, Qt::Key_X, Qt::ControlModifier);
+    CHECK(field->text().isEmpty());
+    CHECK(details->toPlainText() == report_before_find_editing);
+    QTest::keyClick(field, Qt::Key_V, Qt::ControlModifier);
+    CHECK(field->text() == QLatin1String("Test"));
+    CHECK(details->toPlainText() == report_before_find_editing);
+    field->setText(needle);
+    field->setFocus();
+    field->selectAll();
+    application.processEvents();
+    QAction* edit_copy = menuAction(window, QStringLiteral("Edit"), QStringLiteral("Copy"));
+    QAction* edit_select_all = menuAction(window, QStringLiteral("Edit"), QStringLiteral("Select All"));
+    CHECK(edit_copy && edit_copy->isEnabled());
+    CHECK(edit_cut && edit_cut->isEnabled());
+    CHECK(edit_select_all && edit_select_all->isEnabled());
+    CHECK(find_selection && !find_selection->isEnabled());
+    QApplication::clipboard()->setText(QStringLiteral("clipboard"));
+    application.processEvents();
+    CHECK(edit_paste && edit_paste->isEnabled());
+    edit_copy->trigger();
+    CHECK(QApplication::clipboard()->text() == needle);
+    edit_select_all->trigger();
+    CHECK(field->selectedText() == needle);
     next->click();
     application.processEvents();
-    CHECK(details->textCursor().selectedText() == QLatin1String("GeForce"));
-    CHECK(sidebar->currentItem() && sidebar->currentItem()->text(0) == QLatin1String("Graphics/Displays"));
+    CHECK(details->textCursor().selectedText() == needle);
+    CHECK(sidebar->currentItem() && sidebar->currentItem()->text(0) == selected_part);
     done->click();
     application.processEvents();
     CHECK(!panel || !panel->isVisible());
@@ -312,6 +634,47 @@ int main(int argc, char** argv)
     application.processEvents();
     CHECK(computer_clicked);
     CHECK(sidebar->currentItem() && sidebar->currentItem()->text(0) == QLatin1String("Hardware"));
+
+    // NSPathCell shares a shortage between the middle components instead of
+    // hiding them or adding scroll arrows. The current (last) component keeps
+    // its full width, and a later resize restores all the full-size titles.
+    window.selectPart(QStringLiteral("Graphics/Displays"));
+    window.resize(400, 322);
+    application.processEvents();
+    CHECK(window.width() == 400);
+    const QList<QToolButton*> path_components = window.findChildren<QToolButton*>(QStringLiteral("pathComponent"));
+    CHECK(path_components.size() >= 2);
+    CHECK(!window.findChild<QToolButton*>(QStringLiteral("pathLeft")));
+    CHECK(!window.findChild<QToolButton*>(QStringLiteral("pathRight")));
+    auto* steps = window.findChild<QWidget*>(QStringLiteral("pathSteps"));
+    CHECK(steps);
+    bool narrowed_middle = false;
+    for (int index = 0; index < path_components.size(); ++index)
+    {
+        QToolButton* button = path_components.at(index);
+        CHECK(button->isVisible());
+        if (index == path_components.size() - 1)
+        {
+            CHECK(button->width() == button->sizeHint().width());
+            CHECK(button->x() + button->width() <= steps->width());
+        }
+        else if (index > 0 && button->width() < button->sizeHint().width())
+        {
+            narrowed_middle = true;
+        }
+    }
+    if (path_components.size() >= 4)
+    {
+        CHECK(narrowed_middle);
+    }
+    window.resize(1000, 498);
+    application.processEvents();
+    for (QToolButton* button : path_components)
+    {
+        CHECK(button->width() == button->sizeHint().width());
+    }
+    window.resize(751, 498);
+    application.processEvents();
 
     // Open and cancel the real print dialog offscreen. This checks the two
     // accessory choices without printing or requiring a physical printer.
@@ -347,6 +710,92 @@ int main(int argc, char** argv)
     application.processEvents();
     CHECK(print_seen);
     CHECK(print_choices_ok);
+
+    // The context menu's panel commands really format the selected rich text;
+    // they are not merely enabled placeholders. The report stays read-only.
+    details->setFocus();
+    details->selectAll();
+    application.processEvents();
+    const QFont old_font = details->currentFont();
+    QFont new_font = old_font;
+    new_font.setPointSize(18);
+    bool font_seen = false;
+    QTimer font_timer;
+    font_timer.setInterval(10);
+    int font_ticks = 0;
+    QObject::connect(&font_timer, &QTimer::timeout, [&]() {
+        if (auto* dialog = qobject_cast<QFontDialog*>(QApplication::activeModalWidget()))
+        {
+            font_seen = true;
+            dialog->setCurrentFont(new_font);
+            dialog->accept();
+            font_timer.stop();
+        }
+        else if (++font_ticks > 200)
+        {
+            font_timer.stop();
+        }
+    });
+    font_timer.start();
+    QAction* show_fonts = menuAction(window, QStringLiteral("Font"), QStringLiteral("Show Fonts"));
+    CHECK(show_fonts && show_fonts->isEnabled());
+    show_fonts->trigger();
+    font_timer.stop();
+    application.processEvents();
+    CHECK(font_seen);
+    CHECK(details->currentFont().pointSize() == new_font.pointSize());
+    CHECK(details->currentFont() != old_font);
+    CHECK(details->isReadOnly());
+
+    const QColor new_color(12, 34, 56);
+    bool color_seen = false;
+    QTimer color_timer;
+    color_timer.setInterval(10);
+    int color_ticks = 0;
+    QObject::connect(&color_timer, &QTimer::timeout, [&]() {
+        if (auto* dialog = qobject_cast<QColorDialog*>(QApplication::activeModalWidget()))
+        {
+            color_seen = true;
+            dialog->setCurrentColor(new_color);
+            dialog->accept();
+            color_timer.stop();
+        }
+        else if (++color_ticks > 200)
+        {
+            color_timer.stop();
+        }
+    });
+    color_timer.start();
+    QAction* show_colors = menuAction(window, QStringLiteral("Font"), QStringLiteral("Show Colors"));
+    CHECK(show_colors && show_colors->isEnabled());
+    show_colors->trigger();
+    color_timer.stop();
+    application.processEvents();
+    CHECK(color_seen);
+    CHECK(details->textColor() == new_color);
+    CHECK(details->isReadOnly());
+
+    // Real keyboard navigation scrolls the report and Ctrl+Home returns to its
+    // start. Widget-width wrapping must not create a horizontal scroll range.
+    window.resize(600, 400);
+    vertical->setSizes({120, 80});
+    application.processEvents();
+    QTextCursor scroll_cursor = details->textCursor();
+    scroll_cursor.movePosition(QTextCursor::Start);
+    details->setTextCursor(scroll_cursor);
+    details->setFocus();
+    CHECK(details->verticalScrollBar()->maximum() > 0);
+    CHECK(details->horizontalScrollBar()->maximum() == 0);
+    QTest::keyClick(details, Qt::Key_End, Qt::ControlModifier);
+    application.processEvents();
+    CHECK(details->textCursor().position() == details->document()->characterCount() - 1);
+    CHECK(details->verticalScrollBar()->value() > 0);
+    QTest::keyClick(details, Qt::Key_Home, Qt::ControlModifier);
+    application.processEvents();
+    CHECK(details->textCursor().position() == 0);
+    QTest::keyClick(details, Qt::Key_PageDown);
+    application.processEvents();
+    CHECK(details->textCursor().position() > 0 || details->verticalScrollBar()->value() > 0);
 
     std::fprintf(stderr, "System Information window interaction checks passed (%d selections)\n", selections);
     return 0;

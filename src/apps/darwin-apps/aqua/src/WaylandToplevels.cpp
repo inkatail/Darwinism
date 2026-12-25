@@ -26,6 +26,10 @@ struct Globals {
     wl_event_queue *queue = nullptr;
     zwlr_foreign_toplevel_manager_v1 *manager = nullptr;
     QList<Toplevel *> toplevels;
+    // Wayland has no separate hidden state, so Hide Others borrows minimized.
+    // Remember only the windows this process hid; Show All must not restore
+    // windows the user minimized manually.
+    QList<Toplevel *> hidden_by_us;
 };
 
 Globals &g()
@@ -60,6 +64,8 @@ void onState(void *, zwlr_foreign_toplevel_handle_v1 *h, wl_array *state)
     for (size_t i = 0; i < state->size / sizeof(uint32_t); ++i)
         if (s[i] == ZWLR_FOREIGN_TOPLEVEL_HANDLE_V1_STATE_MINIMIZED)
             t->minimized = true;
+    if (!t->minimized)
+        g().hidden_by_us.removeAll(t);
 }
 void onDone(void *, zwlr_foreign_toplevel_handle_v1 *) {}
 void onClosed(void *, zwlr_foreign_toplevel_handle_v1 *h)
@@ -68,6 +74,7 @@ void onClosed(void *, zwlr_foreign_toplevel_handle_v1 *h)
         t->closed = true;
         zwlr_foreign_toplevel_handle_v1_destroy(h);
         g().toplevels.removeAll(t);
+        g().hidden_by_us.removeAll(t);
         delete t;
     }
 }
@@ -141,8 +148,11 @@ void hideOthers()
     refresh();
     const QString own = QGuiApplication::desktopFileName();
     for (Toplevel *t : std::as_const(g().toplevels))
-        if (!t->minimized && !t->appId.isEmpty() && t->appId != own && t->appId != own + QLatin1String(".desktop"))
+        if (!t->minimized && !t->appId.isEmpty() && t->appId != own && t->appId != own + QLatin1String(".desktop")) {
+            if (!g().hidden_by_us.contains(t))
+                g().hidden_by_us.append(t);
             zwlr_foreign_toplevel_handle_v1_set_minimized(t->handle);
+        }
     wl_display_flush(g().display);
 }
 
@@ -151,7 +161,9 @@ void showAll()
     if (!init())
         return;
     refresh();
-    for (Toplevel *t : std::as_const(g().toplevels))
+    const QList<Toplevel *> hidden = g().hidden_by_us;
+    g().hidden_by_us.clear();
+    for (Toplevel *t : hidden)
         if (t->minimized)
             zwlr_foreign_toplevel_handle_v1_unset_minimized(t->handle);
     wl_display_flush(g().display);

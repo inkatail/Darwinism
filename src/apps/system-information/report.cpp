@@ -1837,7 +1837,8 @@ Report::Report(const Session& session)
     add_row(overview.rows, word("l2_cache", "L2 Cache (per Core)"), cache_of_level(QStringLiteral("2")));
     add_row(overview.rows, word("l3_cache", "L3 Cache"), cache_of_level(QStringLiteral("3")));
     add_row(overview.rows, word("memory", "Memory"), total_memory());
-    add_row(overview.rows, word("serial_number_system", "Serial Number (system)"), board_fact("product_serial"));
+    serial_number = board_fact("product_serial");
+    add_row(overview.rows, word("serial_number_system", "Serial Number (system)"), serial_number);
     add_row(overview.rows, word("hardware_uuid", "Hardware UUID"), board_fact("product_uuid"));
     add_row(overview.rows, word("boot_rom_version", "Boot ROM Version"), board_fact("bios_version"));
     if (!overview.rows.isEmpty())
@@ -2808,6 +2809,11 @@ QList<ReportSection> Report::sections(int detail_level) const
 QString Report::computerName() const
 {
     return machine_name;
+}
+
+QString Report::serialNumber() const
+{
+    return serial_number;
 }
 
 QString Report::as_text(int detail_level, int section_index, int part_index) const

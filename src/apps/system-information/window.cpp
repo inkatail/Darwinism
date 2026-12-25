@@ -14,15 +14,24 @@
 
 #include <QApplication>
 
+#ifdef HAVE_QT_TEXT_TO_SPEECH
+#include <QTextToSpeech>
+#endif
+#ifdef HAVE_WAYLAND_TOPLEVELS
+#include "../darwin-apps/aqua/src/WaylandToplevels.h"
+#endif
+
 #include <algorithm>
 #include <functional>
 #include <QClipboard>
+#include <QColorDialog>
 #include <QContextMenuEvent>
 #include <QDialog>
 #include <QDir>
 #include <QFile>
 #include <QFileDialog>
 #include <QFont>
+#include <QFontDialog>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QIcon>
@@ -42,17 +51,22 @@
 #include <QProcess>
 #include <QPushButton>
 #include <QRadioButton>
+#include <QScrollBar>
 #include <QProxyStyle>
 #include <QShowEvent>
 #include <QSignalBlocker>
+#include <QSizePolicy>
 #include <QSplitter>
 #include <QStandardPaths>
 #include <QStringConverter>
 #include <QStyledItemDelegate>
+#include <QStyleOptionToolButton>
 #include <QStyleOptionViewItem>
+#include <QTextBlockFormat>
 #include <QTextCursor>
 #include <QTextEdit>
 #include <QTextDocument>
+#include <QTextOption>
 #include <QTextStream>
 #include <QToolButton>
 #include <QTreeWidget>
@@ -106,10 +120,41 @@ class PathBar : public QWidget
     }
 };
 
-// A flat button for one step of the way, as NSPathControl draws one.
+// A flat button for one step of the way. NSPathComponentCell sets
+// NSLineBreakByClipping, so a narrow component cuts its title off rather than
+// adding the ellipsis QToolButton would otherwise draw.
+class PathComponentButton : public QToolButton
+{
+  public:
+    explicit PathComponentButton(QWidget* parent) : QToolButton(parent) {}
+
+  protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        QStyleOptionToolButton option;
+        initStyleOption(&option);
+        const QString title = option.text;
+        QRect text_rect = style()->subControlRect(QStyle::CC_ToolButton, &option, QStyle::SC_ToolButton, this);
+        option.text.clear();
+        QPainter painter(this);
+        style()->drawComplexControl(QStyle::CC_ToolButton, &option, &painter, this);
+        text_rect.adjust(6, 0, -6, 0);
+        if (text_rect.width() <= 0)
+        {
+            return;
+        }
+        painter.setFont(option.font);
+        const QPalette::ColorGroup group = option.state & QStyle::State_Enabled ? QPalette::Active : QPalette::Disabled;
+        painter.setPen(option.palette.color(group, QPalette::ButtonText));
+        painter.setClipRect(text_rect);
+        painter.drawText(text_rect, Qt::AlignLeft | Qt::AlignVCenter | Qt::TextSingleLine, title);
+    }
+};
+
 QToolButton* path_button(const QString& text, QWidget* parent)
 {
-    auto* button = new QToolButton(parent);
+    auto* button = new PathComponentButton(parent);
+    button->setObjectName(QStringLiteral("pathComponent"));
     button->setText(text);
     button->setAutoRaise(true);
     button->setFocusPolicy(Qt::NoFocus);
@@ -214,10 +259,9 @@ void show_about(QWidget* parent, const Session& session)
     panel->show();
 }
 
-// The report's text view. A right-click in it asks for the menu the window sets
-// for it — the two things a Mac's read-only report can do with what is written
-// there, Copy and Select All — rather than the desktop's own menu for a field
-// being written in, with its Cut, Paste and Delete.
+// The report's text view. A right-click asks AppKit's dynamic menu for the
+// read-only, selectable, rich-text view archived in SPWindow.nib; the window
+// supplies that menu rather than QTextEdit's editable-field menu.
 class MacReportText : public QTextEdit
 {
   public:
@@ -233,6 +277,9 @@ class MacReportText : public QTextEdit
             QTextEdit::contextMenuEvent(event);
             return;
         }
+        // A context click makes the report the first responder, including when
+        // the Find field was key a moment earlier.
+        setFocus(Qt::MouseFocusReason);
         const QTextCursor clicked = cursorForPosition(event->pos());
         const QTextCursor current = textCursor();
         const int selection_start = qMin(current.anchor(), current.position());
@@ -789,7 +836,9 @@ SystemInformationWindow::SystemInformationWindow(const Session& session) : sessi
     contents->header()->setSortIndicatorShown(false);
     contents->setRootIsDecorated(false);
     contents->setUniformRowHeights(true);
-    contents->setSelectionMode(QAbstractItemView::SingleSelection);
+    // SPWindow.nib sets allowsMultipleSelection on this outline (but not on
+    // the sections outline), so Select All and extended selection belong here.
+    contents->setSelectionMode(QAbstractItemView::ExtendedSelection);
     contents->setFrameShape(QFrame::NoFrame);
     contents->setIndentation(0);
     contents->setStyle(new MacListStyle(contents->style()));
@@ -807,6 +856,9 @@ SystemInformationWindow::SystemInformationWindow(const Session& session) : sessi
     details = new MacReportText(right);
     details->setObjectName(QStringLiteral("reportDetails"));
     details->setReadOnly(true);
+    // QTextEdit's read-only default does not include keyboard selection;
+    // SPWindow.nib's selectable NSTextView allows both mouse and keyboard.
+    details->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
     details->setFrameShape(QFrame::NoFrame);
     // The nib's text container tracks the view's width; long values wrap
     // instead of disappearing behind a horizontal scroll bar.
@@ -840,19 +892,26 @@ SystemInformationWindow::SystemInformationWindow(const Session& session) : sessi
     path_layout->setContentsMargins(6, 0, 6, 0);
     path_layout->setSpacing(4);
     auto* computer = new QLabel(path_bar);
+    computer->setObjectName(QStringLiteral("pathComputer"));
     computer->setPixmap(QIcon::fromTheme(QStringLiteral("computer")).pixmap(16, 16));
     path_layout->addWidget(computer);
     // The way itself, rebuilt as the person moves: a bar of its own keeps the
-    // computer's picture where it is.
+    // computer's picture where it is. No minimum-size constraint lets
+    // NSPathCell's width algorithm, rather than the window minimum size,
+    // decide how the components fit.
     auto* steps = new QWidget(path_bar);
     steps->setObjectName(QStringLiteral("pathSteps"));
+    steps->setMinimumWidth(0);
+    steps->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Preferred);
     auto* steps_layout = new QHBoxLayout(steps);
     steps_layout->setContentsMargins(0, 0, 0, 0);
     steps_layout->setSpacing(2);
-    path_layout->addWidget(steps, 0);
-    path_layout->addStretch(1);
+    steps_layout->setSizeConstraint(QLayout::SetNoConstraint);
+    path_layout->addWidget(steps, 1);
     this->path_bar = path_bar;
     this->path_steps = steps_layout;
+    this->path_computer = computer;
+    path_bar->installEventFilter(this);
 
     auto* central = new QWidget(this);
     auto* column = new QVBoxLayout(central);
@@ -913,6 +972,7 @@ void SystemInformationWindow::buildMenus()
     // The keys each item answers to, as the nib sets them out: what a Mac calls
     // Command is this desktop's Ctrl.
     const auto keys = [](int extra, Qt::Key key) { return QKeySequence(int(Qt::CTRL) | extra | int(key)); };
+    initializeSpeech();
     // Adds one item, with what it does and the keys that reach it; an item
     // without a way to be carried out stays greyed rather than going missing.
     const auto item = [this](QMenu* menu, const QString& name, const QKeySequence& shortcut,
@@ -951,16 +1011,50 @@ void SystemInformationWindow::buildMenus()
     services->addAction(word("menu_no_services", "No Services Apply"))->setEnabled(false);
     application->addSeparator();
     item(application, session.word("menu_hide", "Hide System Information"), keys(Qt::NoModifier, Qt::Key_H),
-        [this]() { hide(); });
-    item(application, session.word("menu_hide_others", "Hide Others"), keys(Qt::ALT, Qt::Key_H),
-        std::function<void()>());
-    item(application, session.word("menu_show_all", "Show All"), QKeySequence(), [this]() {
-        if (isMinimized() || isHidden())
+        [this]() {
+            // NSApplication's hide: takes every window of the application out
+            // of sight, including a floating find or About panel.
+            for (QWidget* window : QApplication::topLevelWidgets())
+            {
+                if (window->isWindow() && window->isVisible())
+                {
+                    window->hide();
+                }
+            }
+        });
+    const auto show_all_local = [this]() {
+        for (QWidget* window : QApplication::topLevelWidgets())
         {
-            showNormal();
+            if (window->isWindow() && window->isHidden() && !window->isMinimized())
+            {
+                window->showNormal();
+            }
         }
         raise();
         activateWindow();
+    };
+#ifdef HAVE_WAYLAND_TOPLEVELS
+    hide_others_action = item(application, session.word("menu_hide_others", "Hide Others"), keys(Qt::ALT, Qt::Key_H),
+        []() { WaylandToplevels::hideOthers(); });
+    show_all_action = item(application, session.word("menu_show_all", "Show All"), QKeySequence(),
+        [show_all_local]() {
+            WaylandToplevels::showAll();
+            show_all_local();
+        });
+#else
+    hide_others_action = item(application, session.word("menu_hide_others", "Hide Others"), keys(Qt::ALT, Qt::Key_H),
+        std::function<void()>());
+    // Showing this application's own hidden windows does not need compositor
+    // support, so this half of Show All remains useful on every platform.
+    show_all_action = item(application, session.word("menu_show_all", "Show All"), QKeySequence(), show_all_local);
+#endif
+    connect(application, &QMenu::aboutToShow, this, [this]() {
+#ifdef HAVE_WAYLAND_TOPLEVELS
+        hide_others_action->setEnabled(WaylandToplevels::available());
+#else
+        hide_others_action->setEnabled(false);
+#endif
+        show_all_action->setEnabled(true);
     });
     // Darwinism's app-name menu appends Quit itself (PanelItems.qml), so this
     // menu deliberately does not add a second Quit entry.
@@ -995,17 +1089,45 @@ void SystemInformationWindow::buildMenus()
         refreshReport();
         updateDetailAction();
     });
-    connect(file, &QMenu::aboutToShow, this, [this]() { updateDetailAction(); });
+    connect(file, &QMenu::aboutToShow, this, [this]() {
+        updateDetailAction();
+        updateFindActions();
+        updateSpeechActions();
+    });
     file->addSeparator();
     item(file, session.word("menu_send_to_apple", "Send to Apple…"), QKeySequence(), std::function<void()>());
-    item(file, session.word("menu_speak_serial", "Speak Serial Number"), keys(Qt::NoModifier, Qt::Key_4),
-        std::function<void()>());
+    speak_serial_action = item(file, session.word("menu_speak_serial", "Speak Serial Number"), keys(Qt::NoModifier, Qt::Key_4),
+        [this]() {
+            QString serial = report.serialNumber();
+            if (serial.isEmpty())
+            {
+                return;
+            }
+            QString spaced;
+            spaced.reserve(serial.size() * 2 - 1);
+            for (int index = 0; index < serial.size(); ++index)
+            {
+                if (index > 0)
+                {
+                    spaced.append(QLatin1Char(' '));
+                }
+                spaced.append(serial.at(index));
+            }
+            speakText(spaced);
+        });
     file->addSeparator();
     item(file, session.word("menu_print", "Print…"), QKeySequence::Print, [this]() { printReport(); });
 
     QMenu* edit = menuBar()->addMenu(word("menu_edit", "Edit"));
-    // The report cannot be written in, so only the items that read it answer.
-    item(edit, session.word("menu_cut", "Cut"), QKeySequence::Cut, std::function<void()>());
+    // Edit follows the first responder. The report itself cannot be written,
+    // but the Find panel's field can, so Cut/Copy/Paste belong to it while it
+    // is key instead of always operating on the report behind the panel.
+    cut_action = item(edit, session.word("menu_cut", "Cut"), QKeySequence::Cut, [this]() {
+        if (QLineEdit* line = editLine())
+        {
+            line->cut();
+        }
+    });
     const auto focused_list = [this]() -> QTreeWidget* {
         if (contents->hasFocus())
         {
@@ -1018,25 +1140,46 @@ void SystemInformationWindow::buildMenus()
         return list_with_focus;
     };
     copy_action = item(edit, session.word("menu_copy", "Copy"), QKeySequence::Copy, [this]() {
-        // Copy belongs to the report text view's responder, not to the two
-        // outline views. With no selected text the original item stays grey.
-        if (details->textCursor().hasSelection())
+        if (QLineEdit* line = editLine())
+        {
+            line->copy();
+        }
+        else if (report_with_focus && details->textCursor().hasSelection())
         {
             details->copy();
         }
     });
-    item(edit, session.word("menu_paste", "Paste"), QKeySequence::Paste, std::function<void()>());
-    item(edit, session.word("menu_delete", "Delete"), QKeySequence(), std::function<void()>());
+    paste_action = item(edit, session.word("menu_paste", "Paste"), QKeySequence::Paste, [this]() {
+        if (QLineEdit* line = editLine())
+        {
+            line->paste();
+        }
+    });
+    delete_action = item(edit, session.word("menu_delete", "Delete"), QKeySequence(), [this]() {
+        if (QLineEdit* line = editLine(); line && line->hasSelectedText())
+        {
+            line->del();
+        }
+    });
     select_all_action = item(edit, session.word("menu_select_all", "Select All"), QKeySequence::SelectAll,
         [this, focused_list]() {
-            if (QTreeWidget* list = focused_list())
+            if (QLineEdit* line = editLine())
             {
-                list->selectAll();
+                line->selectAll();
+                return;
             }
-            else
+            QTreeWidget* list = focused_list();
+            if (list == contents)
+            {
+                // The Contents outline allows multiple selection in the nib.
+                contents->selectAll();
+            }
+            else if (!list && report_with_focus)
             {
                 details->selectAll();
             }
+            // The sections outline is single-selection; NSTableView's
+            // selectAll: consequently leaves its one current row unchanged.
         });
     edit->addSeparator();
     QMenu* find = edit->addMenu(word("menu_find", "Find"));
@@ -1046,10 +1189,11 @@ void SystemInformationWindow::buildMenus()
         [this]() { findStep(true); });
     item(find, session.word("menu_find_previous", "Find Previous"), keys(Qt::SHIFT, Qt::Key_G),
         [this]() { findStep(false); });
-    item(
+    find_selection_action = item(
         find, session.word("menu_find_selection", "Use Selection for Find"), keys(Qt::NoModifier, Qt::Key_E), [this]() {
         // performFindPanelAction: first makes the report text view the first
         // responder; a row in either outline is not a find selection.
+        details->setFocus();
         const QString chosen_words = details->textCursor().selectedText();
         if (!chosen_words.isEmpty())
         {
@@ -1062,57 +1206,155 @@ void SystemInformationWindow::buildMenus()
                 }
             }
         }
+        updateFindActions();
     });
     item(find, session.word("menu_find_jump", "Jump to Selection"), keys(Qt::NoModifier, Qt::Key_J),
-        [this]() { details->ensureCursorVisible(); });
+        [this]() {
+            details->setFocus();
+            details->ensureCursorVisible();
+            QScrollBar* scroll = details->verticalScrollBar();
+            const int delta = details->cursorRect().center().y() - details->viewport()->height() / 2;
+            scroll->setValue(scroll->value() + delta);
+        });
 
-    // A Mac's report takes a right-click with the two things it can do and no
-    // more: copy what is chosen, and choose all of it. The lists take no
-    // right-click, as a Mac's lists take none.
-    //
-    // A Mac's context menu also names its items and no more: the keys that
-    // reach them stand in the menus along the top of the screen, not beside the
-    // words here, which is why these are items of their own rather than the
-    // Edit menu's. They do what those do and stand greyed when those do.
+    // NSTextView builds this menu dynamically. For the report's archived
+    // flags (selectable, not editable, rich text, usesFontPanel) Mavericks
+    // keeps Cut/Copy/Paste, Font, Spelling and Grammar, the remaining
+    // Substitutions and Speech; it removes Select All, Transformations,
+    // Writing Direction and Layout Orientation. The lists take no right-click.
     auto* report_menu = new QMenu(this);
+    report_menu->setObjectName(QStringLiteral("reportContextMenu"));
+    QAction* cut_here = report_menu->addAction(session.word("menu_cut", "Cut"));
+    cut_here->setEnabled(false);
     QAction* copy_here = report_menu->addAction(session.word("menu_copy", "Copy"));
-    QAction* select_here = report_menu->addAction(session.word("menu_select_all", "Select All"));
     connect(copy_here, &QAction::triggered, this, [this]() { copy_action->trigger(); });
-    connect(select_here, &QAction::triggered, this, [this]() { select_all_action->trigger(); });
-    connect(report_menu, &QMenu::aboutToShow, this, [this, copy_here, select_here]() {
+    QAction* paste_here = report_menu->addAction(session.word("menu_paste", "Paste"));
+    paste_here->setEnabled(false);
+    report_menu->addSeparator();
+
+    // AppKit keeps these submenus even where validation greys their items.
+    // Panel commands remain enabled for selectable rich text, while trait and
+    // substitution commands require an editable view. Darwinism has no Aqua
+    // Spelling or Substitutions panel, so only those entries stay grey.
+    const auto grey_item = [](QMenu* menu, const QString& title) {
+        QAction* entry = menu->addAction(title);
+        entry->setEnabled(false);
+        return entry;
+    };
+    QMenu* font_menu = report_menu->addMenu(word("menu_font", "Font"));
+    font_menu->setObjectName(QStringLiteral("reportFontMenu"));
+    const auto show_font_panel = [this](const QString& title) {
+        bool accepted = false;
+        const QFont chosen = QFontDialog::getFont(&accepted, details->currentFont(), this, title);
+        if (accepted)
+        {
+            // QTextEdit applies this to the selected rich-text range, as
+            // NSTextView's font panel does; without a selection it changes the
+            // current typing attributes only.
+            details->setCurrentFont(chosen);
+        }
+    };
+    QAction* show_fonts = font_menu->addAction(word("menu_show_fonts", "Show Fonts"));
+    connect(show_fonts, &QAction::triggered, this,
+        [this, show_font_panel, word]() { show_font_panel(word("menu_show_fonts", "Show Fonts")); });
+    grey_item(font_menu, word("menu_bold", "Bold"));
+    grey_item(font_menu, word("menu_italic", "Italic"));
+    grey_item(font_menu, word("menu_underline", "Underline"));
+    grey_item(font_menu, word("menu_outline", "Outline"));
+    QAction* styles = font_menu->addAction(word("menu_styles", "Styles…"));
+    connect(styles, &QAction::triggered, this,
+        [this, show_font_panel, word]() { show_font_panel(word("menu_styles", "Styles…")); });
+    QAction* show_colors = font_menu->addAction(word("menu_show_colors", "Show Colors"));
+    connect(show_colors, &QAction::triggered, this, [this, word]() {
+        const QColor chosen = QColorDialog::getColor(details->textColor(), this,
+            word("menu_show_colors", "Show Colors"));
+        if (chosen.isValid())
+        {
+            details->setTextColor(chosen);
+        }
+    });
+
+    QMenu* spelling_menu = report_menu->addMenu(word("menu_spelling_grammar", "Spelling and Grammar"));
+    spelling_menu->setObjectName(QStringLiteral("reportSpellingMenu"));
+    grey_item(spelling_menu, word("menu_show_spelling", "Show Spelling and Grammar"));
+    grey_item(spelling_menu, word("menu_check_document", "Check Document Now"));
+    spelling_menu->addSeparator();
+    grey_item(spelling_menu, word("menu_check_spelling_typing", "Check Spelling While Typing"));
+    grey_item(spelling_menu, word("menu_check_grammar", "Check Grammar With Spelling"));
+    grey_item(spelling_menu, word("menu_correct_spelling", "Correct Spelling Automatically"));
+
+    QMenu* substitutions_menu = report_menu->addMenu(word("menu_substitutions", "Substitutions"));
+    substitutions_menu->setObjectName(QStringLiteral("reportSubstitutionsMenu"));
+    grey_item(substitutions_menu, word("menu_show_substitutions", "Show Substitutions"));
+    substitutions_menu->addSeparator();
+    grey_item(substitutions_menu, word("menu_smart_copy_paste", "Smart Copy/Paste"));
+    grey_item(substitutions_menu, word("menu_smart_quotes", "Smart Quotes"));
+    grey_item(substitutions_menu, word("menu_smart_dashes", "Smart Dashes"));
+    grey_item(substitutions_menu, word("menu_smart_links", "Smart Links"));
+    grey_item(substitutions_menu, word("menu_data_detectors", "Data Detectors"));
+    grey_item(substitutions_menu, word("menu_text_replacement", "Text Replacement"));
+
+    QMenu* speech_menu = report_menu->addMenu(word("menu_speech", "Speech"));
+    speech_menu->setObjectName(QStringLiteral("reportSpeechMenu"));
+    context_start_speaking_action = speech_menu->addAction(word("menu_start_speaking", "Start Speaking"));
+    connect(context_start_speaking_action, &QAction::triggered, this, [this]() {
+        QString text = details->textCursor().hasSelection() ? details->textCursor().selectedText()
+                                                             : details->toPlainText();
+        text.replace(QChar::ParagraphSeparator, QLatin1Char('\n'));
+        speakText(text);
+    });
+    context_stop_speaking_action = speech_menu->addAction(word("menu_stop_speaking", "Stop Speaking"));
+    connect(context_stop_speaking_action, &QAction::triggered, this, [this]() { speakText(QString()); });
+    connect(report_menu, &QMenu::aboutToShow, this, [this, copy_here]() {
+        updateEditActions();
         copy_here->setEnabled(copy_action->isEnabled());
-        select_here->setEnabled(select_all_action->isEnabled());
+        updateSpeechActions();
     });
     static_cast<MacReportText*>(details)->set_report_menu(report_menu);
 
-    // Copy is there to take the words a person has chosen, and nothing else, as
-    // a Mac leaves it greyed.
-    const auto offer_copy = [this]() {
-        copy_action->setEnabled(details->textCursor().hasSelection());
-    };
-    connect(details, &QTextEdit::copyAvailable, this, [offer_copy](bool) { offer_copy(); });
-    connect(qApp, &QApplication::focusChanged, this, [this, offer_copy](QWidget*, QWidget* now) {
+    connect(details, &QTextEdit::copyAvailable, this, [this](bool) { updateEditActions(); });
+    connect(qApp, &QApplication::focusChanged, this, [this](QWidget*, QWidget* now) {
         if (now == contents || (now && contents->isAncestorOf(now)))
         {
             list_with_focus = contents;
+            line_with_focus = nullptr;
+            report_with_focus = false;
         }
         else if (now == sidebar || (now && sidebar->isAncestorOf(now)))
         {
             list_with_focus = sidebar;
+            line_with_focus = nullptr;
+            report_with_focus = false;
         }
         else if (now == details || (now && details->isAncestorOf(now)))
         {
             list_with_focus = nullptr;
+            line_with_focus = nullptr;
+            report_with_focus = true;
+        }
+        else if (auto* line = qobject_cast<QLineEdit*>(now))
+        {
+            list_with_focus = nullptr;
+            line_with_focus = line;
+            report_with_focus = false;
         }
         else if (!QApplication::activePopupWidget())
         {
-            // A menu popup preserves the list that was using the keys; an
+            // A menu popup preserves the responder that was using the keys; an
             // ordinary focus change away from it does not.
             list_with_focus = nullptr;
+            line_with_focus = nullptr;
+            report_with_focus = false;
         }
-        offer_copy();
+        updateEditActions();
     });
-    offer_copy();
+    updateEditActions();
+    connect(edit, &QMenu::aboutToShow, this, [this]() { updateEditActions(); });
+    connect(QApplication::clipboard(), &QClipboard::dataChanged, this, [this]() { updateEditActions(); });
+    connect(details, &QTextEdit::textChanged, this, [this]() {
+        updateEditActions();
+        updateSpeechActions();
+    });
 
     QMenu* window = menuBar()->addMenu(word("menu_window", "Window"));
     item(window, session.word("menu_minimize", "Minimize"), keys(Qt::NoModifier, Qt::Key_M),
@@ -1130,16 +1372,43 @@ void SystemInformationWindow::buildMenus()
     window->addSeparator();
     // A Mac reaches the Mavericks About This Mac window from this menu (Command-I).
     // The Apple menu's same-named item opens the separate classic OS X logo panel.
-    const QString about_program = QStandardPaths::findExecutable(QStringLiteral("darwinism-about"));
-    item(window, session.word("menu_about_mac", "About This Mac"), keys(Qt::NoModifier, Qt::Key_I),
-        about_program.isEmpty() ? std::function<void()>() : std::function<void()>([about_program]() {
-        QProcess::startDetached(about_program, {});
-    }));
+    about_mac_action = item(window, session.word("menu_about_mac", "About This Mac"), keys(Qt::NoModifier, Qt::Key_I),
+        []() {
+            const QString program = QStandardPaths::findExecutable(QStringLiteral("darwinism-about"));
+            if (!program.isEmpty())
+            {
+                QProcess::startDetached(program, {});
+            }
+        });
     item(window, session.word("menu_network_utility", "Network Utility"), QKeySequence(), std::function<void()>());
     window->addSeparator();
     item(window, session.word("menu_bring_all", "Bring All to Front"), QKeySequence(), [this]() {
         raise();
         activateWindow();
+    });
+    // _NSWindowsMenu gets its document list from AppKit after Bring All to
+    // Front. This port has one document window; floating panels do not belong.
+    QAction* window_list_start = window->addSeparator();
+    connect(window, &QMenu::aboutToShow, this, [this, window, window_list_start]() {
+        about_mac_action->setEnabled(
+            !QStandardPaths::findExecutable(QStringLiteral("darwinism-about")).isEmpty());
+        const QList<QAction*> entries = window->actions();
+        const int first_dynamic = entries.indexOf(window_list_start) + 1;
+        for (int index = entries.size() - 1; index >= first_dynamic; --index)
+        {
+            delete entries.at(index);
+        }
+        if (!windowTitle().isEmpty())
+        {
+            QAction* entry = window->addAction(windowTitle());
+            entry->setCheckable(true);
+            entry->setChecked(isActiveWindow());
+            connect(entry, &QAction::triggered, this, [this]() {
+                showNormal();
+                raise();
+                activateWindow();
+            });
+        }
     });
 
     QMenu* help = menuBar()->addMenu(word("menu_help", "Help"));
@@ -1154,6 +1423,16 @@ void SystemInformationWindow::buildMenus()
     connect(quit_shortcut, &QAction::triggered, qApp, []() { QApplication::closeAllWindows(); });
     addAction(quit_shortcut);
     updateDetailAction();
+    updateFindActions();
+    updateSpeechActions();
+    about_mac_action->setEnabled(
+        !QStandardPaths::findExecutable(QStringLiteral("darwinism-about")).isEmpty());
+#ifdef HAVE_WAYLAND_TOPLEVELS
+    hide_others_action->setEnabled(WaylandToplevels::available());
+#else
+    hide_others_action->setEnabled(false);
+#endif
+    show_all_action->setEnabled(true);
 }
 
 void SystemInformationWindow::updateDetailAction()
@@ -1167,7 +1446,137 @@ void SystemInformationWindow::updateDetailAction()
     const bool less = detail_level < 1;
     detail_action->setText(less ? session.word("menu_show_more", "Show More Information")
                                 : session.word("menu_show_less", "Show Less Information"));
-    detail_action->setEnabled(!less || detail_level < 1);
+    // Both available levels (0 and 1) have a valid opposite destination.
+    detail_action->setEnabled(true);
+}
+
+QLineEdit* SystemInformationWindow::editLine() const
+{
+    if (auto* line = qobject_cast<QLineEdit*>(QApplication::focusWidget()))
+    {
+        return line;
+    }
+    return line_with_focus.data();
+}
+
+void SystemInformationWindow::updateEditActions()
+{
+    QLineEdit* line = editLine();
+    const bool line_active = line && (line->hasFocus() || QApplication::activePopupWidget());
+    if (line_active)
+    {
+        const bool selected = line->hasSelectedText();
+        const bool writable = !line->isReadOnly();
+        cut_action->setEnabled(selected && writable);
+        copy_action->setEnabled(selected);
+        paste_action->setEnabled(writable && !QApplication::clipboard()->text().isEmpty());
+        delete_action->setEnabled(selected && writable);
+        select_all_action->setEnabled(!line->text().isEmpty());
+    }
+    else
+    {
+        const bool report_active = report_with_focus && !list_with_focus;
+        cut_action->setEnabled(false);
+        copy_action->setEnabled(report_active && details->textCursor().hasSelection());
+        paste_action->setEnabled(false);
+        delete_action->setEnabled(false);
+        select_all_action->setEnabled(report_active || list_with_focus);
+    }
+    updateFindActions();
+}
+
+void SystemInformationWindow::updateFindActions()
+{
+    if (!find_selection_action)
+    {
+        return;
+    }
+    // _NSFindPanelTextFinder refuses SetSearchString while its own panel is
+    // key; otherwise NSTextFinder enables it for a nonempty selected range.
+    const QLineEdit* field = find_panel
+        ? find_panel->findChild<QLineEdit*>(QStringLiteral("findField")) : nullptr;
+    const bool finding_in_panel = find_panel
+        && (find_panel->isActiveWindow() || (field && field->hasFocus()));
+    find_selection_action->setEnabled(details && details->textCursor().hasSelection() && !finding_in_panel);
+}
+
+void SystemInformationWindow::initializeSpeech()
+{
+#ifdef HAVE_QT_TEXT_TO_SPEECH
+    const QStringList available = QTextToSpeech::availableEngines();
+    // An installed plugin is not necessarily usable: its runtime library or
+    // speech daemon may be absent. Try the real offline and daemon engines and
+    // keep the first one that initializes; never use Qt's mock engine as a
+    // pretend voice. With neither working, Speech stays grey honestly.
+    for (const QString& engine : {QStringLiteral("flite"), QStringLiteral("speechd")})
+    {
+        if (!available.contains(engine))
+        {
+            continue;
+        }
+        auto* candidate = new QTextToSpeech(engine, this);
+        if (candidate->state() == QTextToSpeech::Error)
+        {
+            delete candidate;
+            continue;
+        }
+        speech = candidate;
+        break;
+    }
+    if (!speech)
+    {
+        return;
+    }
+    connect(speech, &QTextToSpeech::stateChanged, this,
+        [this](QTextToSpeech::State) { updateSpeechActions(); });
+    connect(speech, &QTextToSpeech::errorOccurred, this,
+        [this](QTextToSpeech::ErrorReason, const QString&) { updateSpeechActions(); });
+#endif
+}
+
+void SystemInformationWindow::updateSpeechActions()
+{
+    bool available = false;
+    bool busy = false;
+#ifdef HAVE_QT_TEXT_TO_SPEECH
+    available = speech && speech->state() != QTextToSpeech::Error;
+    busy = speech && (speech->state() == QTextToSpeech::Speaking
+                      || speech->state() == QTextToSpeech::Synthesizing);
+#endif
+    if (speak_serial_action)
+    {
+        // SPWindowController::validateMenuItem: requires a real serial and no
+        // speech already running anywhere in the application.
+        speak_serial_action->setEnabled(available && !busy && !report.serialNumber().isEmpty());
+    }
+    if (context_start_speaking_action)
+    {
+        // NSTextView validates Start Speaking from nonempty text; with no
+        // selection its action speaks the whole report.
+        context_start_speaking_action->setEnabled(available && details && !details->toPlainText().isEmpty());
+    }
+    if (context_stop_speaking_action)
+    {
+        context_stop_speaking_action->setEnabled(available && busy);
+    }
+}
+
+void SystemInformationWindow::speakText(const QString& text)
+{
+#ifdef HAVE_QT_TEXT_TO_SPEECH
+    if (!speech)
+    {
+        return;
+    }
+    speech->stop();
+    if (!text.isEmpty())
+    {
+        speech->say(text);
+    }
+    updateSpeechActions();
+#else
+    Q_UNUSED(text);
+#endif
 }
 
 void SystemInformationWindow::findInReport(bool forward)
@@ -1207,7 +1616,11 @@ void SystemInformationWindow::findInReport(bool forward)
         buttons->addWidget(done);
         column->addLayout(buttons);
 
-        connect(field, &QLineEdit::textChanged, this, [this](const QString& text) { find_term = text; });
+        connect(field, &QLineEdit::textChanged, this, [this](const QString& text) {
+            find_term = text;
+            updateEditActions();
+        });
+        connect(field, &QLineEdit::selectionChanged, this, [this]() { updateEditActions(); });
         connect(field, &QLineEdit::returnPressed, this, [this]() { findStep(true); });
         connect(next, &QPushButton::clicked, this, [this]() { findStep(true); });
         connect(previous, &QPushButton::clicked, this, [this]() { findStep(false); });
@@ -1412,7 +1825,8 @@ void SystemInformationWindow::showSection(QTreeWidgetItem* section)
     shown_note.clear();
     shown_items.clear();
     shown_columns.clear();
-    static_cast<MacHeader*>(contents->header())->set_sorted(0, Qt::AscendingOrder);
+    // Keep the chosen sort while the list is hidden; showPart validates the
+    // column when the contents return.
     const QSignalBlocker quiet(contents);
     contents->clear();
     contents->setColumnCount(1);
@@ -1493,7 +1907,6 @@ void SystemInformationWindow::showPart(QTreeWidgetItem* part)
         head->set_sorted(0, Qt::AscendingOrder);
     }
     contents->sortItems(head->sorted_section(), head->sorted_order());
-    numberRows();
     // Each column as wide as what it holds, now that it holds it: the widest
     // row of the column with the place its branch takes, its header included.
     const QFontMetrics measures(contents->font());
@@ -1523,6 +1936,9 @@ void SystemInformationWindow::showPart(QTreeWidgetItem* part)
         contents->setColumnWidth(column, widest + 14);
     }
     contents->expandAll();
+    // expandAll is deliberately inside the signal blocker above, so number the
+    // now-visible tree rows here rather than while every branch is collapsed.
+    numberRows();
     if (contents->topLevelItemCount() > 0)
     {
         QTreeWidgetItem* first = contents->topLevelItem(0);
@@ -1565,39 +1981,64 @@ void SystemInformationWindow::showDetails(const ReportItem& item)
     bold.setFontWeight(QFont::Bold);
     QTextCharFormat plain;
 
-    // One column for the values, a little past the widest label a Mac sets
-    // there: 110 points in at the report's own face, which comes to this much
-    // at ours. A label that runs past it takes its value along with it, one
-    // space after the label, as a Mac's own report does.
-    const QString step = QStringLiteral("   ");
+    // SPDocument measures every key, puts one NSTextTab at
+    // widest-key + indentation + 8, and formats every value with "\t%@\n".
+    // It also sets firstLineHeadIndent to the indentation and headIndent to
+    // the tab location; recursive children add 20 points. Qt can express the
+    // same paragraph geometry with a left margin, a negative first-line indent
+    // and a tab position relative to that first line. A fixed column, literal
+    // spaces or a missing tab for a long key would all diverge from Mavericks.
+    const QString key_prefix = QStringLiteral("  "); // SPSupport's key_format
     const QFontMetricsF measures(details->font());
     QFont bold_face = details->font();
     bold_face.setBold(true);
     const QFontMetricsF bold_measures(bold_face);
-    const qreal stop = measures.horizontalAdvance(QStringLiteral("        ")) * (110.0 / 26.5);
-    details->setTabStopDistance(qBound<qreal>(110.0, std::round(stop), 200.0));
+    QMap<int, qreal> widest_at_indent;
+    qreal widest = 0.0;
+    for (const ReportRow& row : item.rows)
+    {
+        if (row.heading)
+        {
+            continue;
+        }
+        const int indent = qMax(0, row.indent);
+        const QString label = key_prefix + row.label + QLatin1Char(':');
+        const qreal width = (row.bold ? bold_measures : measures).horizontalAdvance(label);
+        widest_at_indent[indent] = qMax(widest_at_indent.value(indent), width);
+        widest = qMax(widest, width);
+    }
+    const qreal font_pixels = details->font().pixelSize() > 0 ? details->font().pixelSize()
+                                                               : details->font().pointSizeF() * 4.0 / 3.0;
+    const qreal gap = qMax<qreal>(1.0, std::ceil(font_pixels * 8.0 / 13.0));
+    const qreal indentation_step = font_pixels * 20.0 / 13.0;
+    details->setTabStopDistance(qMax<qreal>(1.0, std::ceil(widest + gap)));
+    const auto paragraph_format = [&](int row_indent) {
+        const qreal indentation = qMax(0, row_indent) * indentation_step;
+        const qreal key_width = widest_at_indent.value(qMax(0, row_indent));
+        const qreal tab_location = indentation + key_width + gap;
+        QTextBlockFormat format;
+        format.setLeftMargin(tab_location); // AppKit's headIndent for wrapped lines
+        format.setTextIndent(indentation - tab_location); // firstLineHeadIndent
+        format.setTabPositions({QTextOption::Tab(key_width + gap, QTextOption::LeftTab)});
+        return format;
+    };
 
     cursor.setCharFormat(bold);
     cursor.insertText(item.name + QLatin1Char(':'));
     cursor.insertBlock();
 
-    // Three places in for each step under the item, as a Mac sets a display
-    // out under the card that drives it; the values keep to their column all
-    // the same.
     for (const ReportRow& row : item.rows)
     {
         cursor.setCharFormat(row.bold ? bold : plain);
+        cursor.setBlockFormat(paragraph_format(row.indent));
         if (row.heading)
         {
-            cursor.insertText(step.repeated(row.indent) + row.label + QLatin1Char(':'));
+            cursor.insertText(row.label + QLatin1Char(':'));
             cursor.insertBlock();
             continue;
         }
-        const QString label = step.repeated(row.indent) + row.label + QLatin1String(":");
-        cursor.insertText(label);
-        // Past the column already: one space is all a Mac leaves.
-        const bool past = (row.bold ? bold_measures : measures).horizontalAdvance(label) + 4.0 >= details->tabStopDistance();
-        cursor.insertText(past ? QStringLiteral(" ") : QStringLiteral("\t"));
+        cursor.insertText(key_prefix + row.label + QLatin1Char(':'));
+        cursor.insertText(QStringLiteral("\t"));
         cursor.insertText(row.value);
         cursor.insertBlock();
     }
@@ -1612,6 +2053,8 @@ void SystemInformationWindow::showPath(int index)
         delete step->widget();
         delete step;
     }
+    path_buttons.clear();
+    path_separators.clear();
     // Path components keep stable report indexes, not QTreeWidgetItem pointers.
     // A refresh clears those items; a captured pointer would then be dangling.
     const auto select_content = [this](int wanted) {
@@ -1651,7 +2094,13 @@ void SystemInformationWindow::showPath(int index)
     const auto add_step = [this](const QString& text, const std::function<void()>& action) {
         if (path_steps->count() > 0)
         {
-            path_steps->addWidget(path_separator(path_steps->parentWidget()));
+            auto* separator = path_separator(path_steps->parentWidget());
+            path_steps->addWidget(separator);
+            path_separators.append(separator);
+        }
+        else
+        {
+            path_separators.append(nullptr);
         }
         auto* button = path_button(text, path_steps->parentWidget());
         if (action)
@@ -1659,6 +2108,13 @@ void SystemInformationWindow::showPath(int index)
             connect(button, &QToolButton::clicked, this, [action]() { action(); });
         }
         path_steps->addWidget(button);
+        path_buttons.append(button);
+    };
+    const auto finish_path = [this]() {
+        // Keep the components to the left while their container takes all the
+        // width available after the computer's picture.
+        path_steps->addStretch(1);
+        updatePathWidths();
     };
 
     // The computer, as NSPathControl names it, then the section and the part.
@@ -1679,11 +2135,13 @@ void SystemInformationWindow::showPath(int index)
     }
     if (index < 0 || index >= shown_items.size())
     {
+        finish_path();
         return;
     }
     // A section has no list of its own: the way stops at the section.
     if (!list_shown)
     {
+        finish_path();
         return;
     }
 
@@ -1709,6 +2167,136 @@ void SystemInformationWindow::showPath(int index)
     {
         add_step(item.name, [select_content, index]() { select_content(index); });
     }
+    finish_path();
+}
+
+bool SystemInformationWindow::eventFilter(QObject* watched, QEvent* event)
+{
+    if (watched == path_bar && event->type() == QEvent::Resize)
+    {
+        updatePathWidths();
+    }
+    return QMainWindow::eventFilter(watched, event);
+}
+
+void SystemInformationWindow::updatePathWidths()
+{
+    if (!path_bar || !path_steps || !path_computer || path_buttons.isEmpty())
+    {
+        return;
+    }
+    auto* steps = path_steps->parentWidget();
+    const int count = path_buttons.size();
+    const double minimum_width = 32.0; // regular-size, standard-style NSPathComponentCell
+    const int outer_spacing = path_bar->layout()->spacing();
+    const int computer_width = path_computer->width() > 0 ? path_computer->width() : path_computer->sizeHint().width();
+    const double first_chrome = computer_width + outer_spacing;
+
+    // A separator belongs to the component before it, as the arrow in
+    // NSPathComponentCell does. The last component has no arrow of its own.
+    const auto trailing_width = [this, count](int index) {
+        if (index + 1 >= count)
+        {
+            return 0.0;
+        }
+        const QLabel* separator = path_separators.at(index + 1);
+        return 2.0 * path_steps->spacing() + (separator ? separator->sizeHint().width() : 0.0);
+    };
+    QList<double> full_widths;
+    QList<double> resized_widths;
+    double needed = 0.0;
+    for (int index = 0; index < count; ++index)
+    {
+        const double button = path_buttons.at(index)->sizeHint().width();
+        const double full = button + trailing_width(index) + (index == 0 ? first_chrome : 0.0);
+        full_widths.append(full);
+        resized_widths.append(full);
+        needed += full;
+    }
+    // QBoxLayout also budgets the gap before its trailing stretch; the
+    // per-component trailer accounting above contains every other gap.
+    needed += path_steps->spacing();
+
+    path_bar->layout()->activate();
+    path_steps->activate();
+    const double available = steps->width() + first_chrome;
+    double overflow = steps->width() > 0 ? needed - available : 0.0;
+
+    // NSPathCell._updateSizesForInteriorFrame first shares the shortage between
+    // the middle components, largest first. It never hides them and never
+    // adds scroll arrows. The last (current) component keeps its full width.
+    if (overflow > 0.5 && count >= 4)
+    {
+        QList<int> middle;
+        for (int index = 1; index <= count - 3; ++index)
+        {
+            middle.append(index);
+        }
+        std::sort(middle.begin(), middle.end(), [&full_widths](int left, int right) {
+            return full_widths.at(left) > full_widths.at(right);
+        });
+        int number = 0;
+        while (number < middle.size() && overflow > 0.5)
+        {
+            ++number;
+            const int first = middle.at(0);
+            double capacity = 0.0;
+            if (number == middle.size())
+            {
+                capacity = (resized_widths.at(first) - minimum_width) * number;
+            }
+            else
+            {
+                const int next = middle.at(number);
+                capacity = (resized_widths.at(first) - resized_widths.at(next)) * number;
+            }
+            capacity = qMax(0.0, capacity);
+            const double before = overflow;
+            const double shrink = qMin(overflow, capacity);
+            const double each = shrink / number;
+            for (int index = 0; index < number; ++index)
+            {
+                const int component = middle.at(index);
+                resized_widths[component] = qMax(minimum_width, resized_widths.at(component) - each);
+            }
+            overflow -= shrink;
+            if (capacity > before)
+            {
+                break;
+            }
+        }
+    }
+
+    // Any remainder comes off the first component and then the penultimate
+    // one, exactly as the AppKit sizing pass does; the current item is last.
+    const auto shrink_component = [&resized_widths, &overflow, minimum_width](int index) {
+        const double capacity = qMax(0.0, resized_widths.at(index) - minimum_width);
+        const double shrink = qMin(overflow, capacity);
+        resized_widths[index] -= shrink;
+        overflow -= shrink;
+    };
+    if (count >= 2 && overflow > 0.5)
+    {
+        shrink_component(0);
+        if (count >= 3 && overflow > 0.5)
+        {
+            shrink_component(count - 2);
+        }
+    }
+
+    for (int index = 0; index < count; ++index)
+    {
+        const double chrome = trailing_width(index) + (index == 0 ? first_chrome : 0.0);
+        const double width = resized_widths.at(index) - chrome;
+        path_buttons.at(index)->setFixedWidth(qMax(0, qFloor(width)));
+        path_buttons.at(index)->show();
+        if (path_separators.at(index))
+        {
+            path_separators.at(index)->show();
+        }
+    }
+    path_steps->activate();
+    path_bar->layout()->activate();
 }
 
 void SystemInformationWindow::refreshReport()
@@ -1772,14 +2360,23 @@ void SystemInformationWindow::refreshReport()
             sidebar->setCurrentItem(section_item);
             break;
         }
+        bool part_found = false;
         for (int part = 0; part < section_item->childCount(); ++part)
         {
             QTreeWidgetItem* part_item = section_item->child(part);
             if (part_item->text(0) == wanted_part)
             {
                 sidebar->setCurrentItem(part_item);
+                part_found = true;
                 break;
             }
+        }
+        // A reporter can disappear at the reduced detail level. Keep the
+        // person in the same section rather than leaving buildSidebar's
+        // default Hardware selection in place.
+        if (!part_found)
+        {
+            sidebar->setCurrentItem(section_item);
         }
         break;
     }
@@ -1801,6 +2398,8 @@ void SystemInformationWindow::refreshReport()
         }
     }
     numberRows();
+    updateEditActions();
+    updateSpeechActions();
 }
 
 void SystemInformationWindow::selectPart(const QString& name)
