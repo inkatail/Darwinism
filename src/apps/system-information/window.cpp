@@ -168,28 +168,55 @@ class MacHeader : public QHeaderView
   public:
     explicit MacHeader(QWidget* parent) : QHeaderView(Qt::Horizontal, parent) {}
 
+    // The column the list was last sorted by, and which way round, as a Mac
+    // keeps it while the person moves about the report. None until a column's
+    // name is clicked.
+    void set_sorted(int section, Qt::SortOrder order)
+    {
+        sorted_column = section;
+        sorted_direction = order;
+        update();
+    }
+    int sorted_section() const { return sorted_column; }
+    Qt::SortOrder sorted_order() const { return sorted_direction; }
+
   protected:
     void paintSection(QPainter* painter, const QRect& rect, int section) const override
     {
-        // A Mac sets a band of pale blue over a table's columns — deepest a
-        // little above its middle, paler at either edge — with a dark line
-        // under it and the column's name in a dark navy, as the reference
-        // windows of 10.8 and 10.9 show. A dark theme keeps the ground its own
-        // style gives it, so this stays a light window's band.
+        // A Mac sets a band of white, a shade deeper towards its bottom edge,
+        // over a table's columns; the column the list is sorted by is the one
+        // that turns blue, and only while the window is the one in front
+        // (AquaStyle draws a table's header the same way). A dark theme keeps
+        // the ground its own style gives it.
         const QPalette colours = palette();
         QColor ink = colours.color(QPalette::ButtonText);
         if (colours.color(QPalette::Base).lightness() >= 128)
         {
-            const QRectF band(rect.left(), rect.top(), rect.width(), rect.height() - 2);
+            const bool sorted = section == sorted_column;
+            const QRectF band(rect.left(), rect.top(), rect.width(), rect.height() - 1);
             QLinearGradient gradient(band.topLeft(), band.bottomLeft());
-            gradient.setColorAt(0.0, QColor(0xce, 0xe8, 0xff));
-            gradient.setColorAt(0.45, QColor(0x8f, 0xc0, 0xef));
-            gradient.setColorAt(0.55, QColor(0x91, 0xc2, 0xf7));
-            gradient.setColorAt(1.0, QColor(0xb8, 0xef, 0xff));
+            if (sorted && isActiveWindow())
+            {
+                gradient.setColorAt(0.0, QColor(0xbd, 0xd9, 0xf2));
+                gradient.setColorAt(0.45, QColor(0xab, 0xcd, 0xee));
+                gradient.setColorAt(0.55, QColor(0xa4, 0xcb, 0xf0));
+                gradient.setColorAt(1.0, QColor(0x8f, 0xc2, 0xf0));
+            }
+            else
+            {
+                gradient.setColorAt(0.0, QColor(0xff, 0xff, 0xff));
+                gradient.setColorAt(0.45, QColor(0xf4, 0xf4, 0xf4));
+                gradient.setColorAt(0.55, QColor(0xec, 0xec, 0xec));
+                gradient.setColorAt(1.0, QColor(0xf1, 0xf1, 0xf1));
+            }
             painter->fillRect(band, gradient);
-            painter->fillRect(QRectF(rect.left(), band.bottom(), rect.width(), 1), QColor(0x6e, 0xa2, 0xcc));
-            painter->fillRect(QRectF(rect.left(), band.bottom() + 1, rect.width(), 1), QColor(0x40, 0x70, 0xb9));
-            ink = QColor(0x0e, 0x2f, 0x4b);
+            painter->fillRect(QRectF(rect.left(), band.bottom(), rect.width(), 1), QColor(0xd4, 0xd4, 0xd4));
+            // The line after a column, all but the last, as a Mac draws it.
+            if (section < model()->columnCount() - 1)
+            {
+                painter->fillRect(QRectF(rect.right(), rect.top() + 2, 1, rect.height() - 4), QColor(0xde, 0xde, 0xde));
+            }
+            ink = QColor(0x00, 0x00, 0x00);
         }
         else
         {
@@ -216,6 +243,10 @@ class MacHeader : public QHeaderView
         painter->drawText(room, Qt::AlignLeft | Qt::AlignVCenter, words);
         painter->restore();
     }
+
+  private:
+    int sorted_column = -1;
+    Qt::SortOrder sorted_direction = Qt::AscendingOrder;
 };
 
 // Draws a row of one of the window's lists as a Mac draws it: a band across the
@@ -454,6 +485,9 @@ SystemInformationWindow::SystemInformationWindow(const Session& session) : sessi
     // The room past the last column is the last column's own, so the band of a
     // chosen row and the header run on to the list's edge as a Mac's do.
     contents->header()->setStretchLastSection(true);
+    // The column sorted by is named by the blue of its band, not by an arrow,
+    // as a Mac's own report list names it.
+    contents->header()->setSortIndicatorShown(false);
     contents->setRootIsDecorated(false);
     contents->setUniformRowHeights(true);
     contents->setSelectionMode(QAbstractItemView::SingleSelection);
@@ -537,6 +571,18 @@ SystemInformationWindow::SystemInformationWindow(const Session& session) : sessi
         {
             showSection(item);
         }
+    });
+    // A click on a column's name sorts the list by that column, and a second
+    // click turns the order round, as a Mac's own list does; the column sorted
+    // by is the one the header turns blue.
+    connect(contents->header(), &QHeaderView::sectionClicked, this, [this](int column) {
+        auto* head = static_cast<MacHeader*>(contents->header());
+        const Qt::SortOrder order = head->sorted_section() == column && head->sorted_order() == Qt::AscendingOrder
+                                        ? Qt::DescendingOrder
+                                        : Qt::AscendingOrder;
+        head->set_sorted(column, order);
+        contents->sortItems(column, order);
+        numberRows();
     });
     connect(contents, &QTreeWidget::currentItemChanged, this, [this](QTreeWidgetItem* item, QTreeWidgetItem*) {
         if (item)
@@ -819,6 +865,9 @@ void SystemInformationWindow::changeEvent(QEvent* event)
     {
         sidebar->viewport()->update();
         contents->viewport()->update();
+        // The band over the sorted column is blue only while this window is in
+        // front, so the header is asked to draw itself again.
+        contents->header()->viewport()->update();
     }
 }
 
@@ -829,7 +878,6 @@ void SystemInformationWindow::fillContents(const QList<ReportItem>& items, QTree
         auto* row = parent ? new QTreeWidgetItem(parent) : new QTreeWidgetItem(contents);
         row->setText(0, item.name);
         row->setData(0, ItemRole, shown_items.size());
-        row->setData(0, RowNumberRole, filled_rows++);
         // A Mac's list carries a column for some of an item's rows beside its
         // name: Type, Bus and Slot beside a video card.
         for (int column = 0; column < shown_columns.size(); ++column)
@@ -845,6 +893,15 @@ void SystemInformationWindow::fillContents(const QList<ReportItem>& items, QTree
         }
         shown_items.append(item);
         fillContents(item.children, row);
+    }
+}
+
+void SystemInformationWindow::numberRows()
+{
+    int number = 0;
+    for (QTreeWidgetItemIterator it(contents); *it; ++it)
+    {
+        (*it)->setData(0, RowNumberRole, number++);
     }
 }
 
@@ -865,8 +922,8 @@ void SystemInformationWindow::showSection(QTreeWidgetItem* section)
     contents->clear();
     contents->setColumnCount(1);
     contents->setHeaderLabels({session.word("contents", "Contents")});
-    filled_rows = 0;
     fillContents(sections[index].overview, nullptr);
+    numberRows();
     // A Mac shows a section's own overview with no list over it, the words
     // taking the whole side.
     contents->setVisible(false);
@@ -938,8 +995,15 @@ void SystemInformationWindow::showPart(QTreeWidgetItem* part)
     // does not open starts under it, and one of a list that does starts a step
     // further in, with its triangle in the step before it.
     rows->set_inset(column_inset + (opens ? item_step : 0));
-    filled_rows = 0;
     fillContents(chosen_part.items, nullptr);
+    // The order the person chose by clicking a column's name stays as they move
+    // from part to part, as it does in a Mac's report.
+    auto* head = static_cast<MacHeader*>(contents->header());
+    if (head->sorted_section() >= 0)
+    {
+        contents->sortItems(head->sorted_section(), head->sorted_order());
+    }
+    numberRows();
     // Each column as wide as what it holds, now that it holds it: the widest
     // row of the column with the place its branch takes, its header included.
     const QFontMetrics measures(contents->font());

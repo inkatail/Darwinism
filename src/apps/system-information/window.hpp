@@ -66,6 +66,9 @@ class SystemInformationWindow : public QMainWindow
     // Fills the Contents list with these items, a tree of them where they have
     // children, and remembers each by its place in shown_items.
     void fillContents(const QList<ReportItem>& items, QTreeWidgetItem* parent);
+    // Numbers the rows in the order they stand in the list, so that the stripes
+    // of a Mac's table fall on every second one however the list is sorted.
+    void numberRows();
     // Shows one item's rows under the Contents list, and the way to it.
     void showItem(int index);
     void showDetails(const ReportItem& item);
@@ -82,9 +85,6 @@ class SystemInformationWindow : public QMainWindow
     QStyledItemDelegate* contents_rows = nullptr;
     // What Find last looked for, and the Copy of the Edit menu, which is only
     // there when there is something chosen to copy.
-    // Where each row stands in the list, so that the stripes of a Mac's table
-    // fall on every second one; set as the list is filled.
-    int filled_rows = 0;
     QString find_term;
     QAction* copy_action = nullptr;
     QTextEdit* details = nullptr;
