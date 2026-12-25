@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <QClipboard>
+#include <QContextMenuEvent>
 #include <QDir>
 #include <QFile>
 #include <QFileDialog>
@@ -113,6 +114,33 @@ QLabel* path_separator(QWidget* parent)
     separator->setEnabled(false);
     return separator;
 }
+
+// The report's text view. A right-click in it asks for the menu the window sets
+// for it — the two things a Mac's read-only report can do with what is written
+// there, Copy and Select All — rather than the desktop's own menu for a field
+// being written in, with its Cut, Paste and Delete.
+class MacReportText : public QTextEdit
+{
+  public:
+    using QTextEdit::QTextEdit;
+
+    void set_report_menu(QMenu* menu) { report_menu = menu; }
+
+  protected:
+    void contextMenuEvent(QContextMenuEvent* event) override
+    {
+        if (report_menu == nullptr)
+        {
+            QTextEdit::contextMenuEvent(event);
+            return;
+        }
+        report_menu->exec(event->globalPos());
+        event->accept();
+    }
+
+  private:
+    QMenu* report_menu = nullptr;
+};
 
 // The name the desktop's menu bar sets over this program's own menu: the name
 // the program's desktop entry carries where the desktop has one for it, and
@@ -234,9 +262,10 @@ class MacHeader : public QHeaderView
   public:
     explicit MacHeader(QWidget* parent) : QHeaderView(Qt::Horizontal, parent) {}
 
-    // The column the list was last sorted by, and which way round, as a Mac
-    // keeps it while the person moves about the report. None until a column's
-    // name is clicked.
+    // The column the list is sorted by, and which way round, as a Mac keeps it
+    // while the person moves about the report. The first column and A to Z
+    // until another column's name is clicked: a Mac's report opens sorted by
+    // the name of what it lists, its band blue over that column's name.
     void set_sorted(int section, Qt::SortOrder order)
     {
         sorted_column = section;
@@ -346,7 +375,7 @@ class MacHeader : public QHeaderView
     }
 
   private:
-    int sorted_column = -1;
+    int sorted_column = 0;
     Qt::SortOrder sorted_direction = Qt::AscendingOrder;
 };
 
@@ -638,7 +667,7 @@ SystemInformationWindow::SystemInformationWindow(const Session& session) : sessi
     contents_rows = item_rows;
 
     // The chosen item's rows, as the report's own text view has them.
-    details = new QTextEdit(right);
+    details = new MacReportText(right);
     details->setReadOnly(true);
     details->setFrameShape(QFrame::NoFrame);
     details->setLineWrapMode(QTextEdit::NoWrap);
@@ -762,9 +791,11 @@ void SystemInformationWindow::buildMenus()
     };
 
     QMenu* application = menuBar()->addMenu(menu_bar_name(session));
-    item(application, session.word("menu_about", "About System Information"), QKeySequence(), [this, &word]() {
-        QMessageBox::about(this, word("menu_about", "About System Information"),
-            word("about_body", "%1 %2\n\nOS X 10.9's System Profiler, as Darwinism draws it.")
+    // The words are asked for again when the item is chosen: a lambda kept from
+    // this frame would be read after the frame is gone.
+    item(application, session.word("menu_about", "About System Information"), QKeySequence(), [this]() {
+        QMessageBox::about(this, session.word("menu_about", "About System Information"),
+            session.word("about_body", "%1 %2\n\nOS X 10.9's System Profiler, as Darwinism draws it.")
                 .arg(session.name(), QApplication::applicationVersion()));
     });
     application->addSeparator();
@@ -826,7 +857,7 @@ void SystemInformationWindow::buildMenus()
     });
     item(edit, session.word("menu_paste", "Paste"), QKeySequence::Paste, std::function<void()>());
     item(edit, session.word("menu_delete", "Delete"), QKeySequence(), std::function<void()>());
-    item(edit, session.word("menu_select_all", "Select All"), QKeySequence::SelectAll,
+    select_all_action = item(edit, session.word("menu_select_all", "Select All"), QKeySequence::SelectAll,
         [this]() { details->selectAll(); });
     edit->addSeparator();
     QMenu* find = edit->addMenu(word("menu_find", "Find"));
@@ -846,6 +877,15 @@ void SystemInformationWindow::buildMenus()
     });
     item(find, session.word("menu_find_jump", "Jump to Selection"), keys(Qt::NoModifier, Qt::Key_J),
         [this]() { details->ensureCursorVisible(); });
+
+    // A Mac's report takes a right-click with the two things it can do and no
+    // more: copy what is chosen, and choose all of it. The Edit menu's own items
+    // stand in it, so both are greyed while they cannot be carried out; the
+    // lists take no right-click, as a Mac's lists take none.
+    auto* report_menu = new QMenu(details);
+    report_menu->addAction(copy_action);
+    report_menu->addAction(select_all_action);
+    static_cast<MacReportText*>(details)->set_report_menu(report_menu);
 
     // Copy is there to take the words a person has chosen, and nothing else, as
     // a Mac leaves it greyed.

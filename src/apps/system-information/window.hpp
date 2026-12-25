@@ -87,6 +87,8 @@ class SystemInformationWindow : public QMainWindow
     // there when there is something chosen to copy.
     QString find_term;
     QAction* copy_action = nullptr;
+    QAction* select_all_action = nullptr;
+    // The report's text view, a MacReportText in window.cpp.
     QTextEdit* details = nullptr;
     QWidget* path_bar = nullptr;
     QBoxLayout* path_steps = nullptr;
