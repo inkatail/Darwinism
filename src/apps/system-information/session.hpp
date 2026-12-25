@@ -32,6 +32,9 @@ class Session
     int fontSize() const;
     // The icon theme the desktop uses, as [icons] or the theme names it.
     QString iconTheme() const;
+    // The desktop's extensions, by name: each { directory, manifest, looks,
+    // settings }, as the session found them.
+    QVariantMap extensions() const;
     // The picture this program is known by ([system_information] icon), which
     // the sea-lion desktop names after the original's own.
     QString iconName() const;

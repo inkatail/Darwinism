@@ -13,6 +13,8 @@
 #include "session.hpp"
 
 #include <QApplication>
+
+#include <algorithm>
 #include <QClipboard>
 #include <QFileDialog>
 #include <QFont>
@@ -125,6 +127,7 @@ SystemInformationWindow::SystemInformationWindow(const Session& session)
     contents = new QTreeWidget(right);
     contents->setColumnCount(1);
     contents->setHeaderLabels({session.word("contents", "Contents")});
+    contents->header()->setStretchLastSection(false);
     contents->setRootIsDecorated(true);
     contents->setUniformRowHeights(true);
     contents->setSelectionMode(QAbstractItemView::SingleSelection);
@@ -139,8 +142,8 @@ SystemInformationWindow::SystemInformationWindow(const Session& session)
     details->setLineWrapMode(QTextEdit::NoWrap);
     details->setWordWrapMode(QTextOption::NoWrap);
     details->document()->setDocumentMargin(10);
-    // A Mac sets each row's value in a column of its own, 190 points in.
-    details->setTabStopDistance(190);
+    // A Mac sets each row's value in a column of its own, about 115 points in.
+    details->setTabStopDistance(120);
     details->setFont(QApplication::font());
 
     right->addWidget(contents);
@@ -205,9 +208,12 @@ SystemInformationWindow::SystemInformationWindow(const Session& session)
     edit->addAction(session.word("menu_select_all", "Select All"), QKeySequence::SelectAll, this, [this]() {
         details->selectAll();
     });
-    QMenu* view = menuBar()->addMenu(session.word("menu_view", "View"));
-    view->addAction(session.word("menu_refresh", "Refresh Information"), QKeySequence(Qt::CTRL | Qt::Key_R), this,
-        [this]() { refreshReport(); });
+    // A Mac's own window has no View menu; reading the machine again stays on
+    // a key of its own.
+    auto* refresh = new QAction(this);
+    refresh->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_R));
+    connect(refresh, &QAction::triggered, this, [this]() { refreshReport(); });
+    addAction(refresh);
     QMenu* window = menuBar()->addMenu(session.word("menu_window", "Window"));
     window->addAction(
         session.word("menu_minimize", "Minimize"), QKeySequence(Qt::CTRL | Qt::Key_M), this, &QWidget::showMinimized);
@@ -292,6 +298,19 @@ void SystemInformationWindow::fillContents(const QList<ReportItem>& items, QTree
         auto* row = parent ? new QTreeWidgetItem(parent) : new QTreeWidgetItem(contents);
         row->setText(0, item.name);
         row->setData(0, ItemRole, shown_items.size());
+        // A Mac's list carries a column for some of an item's rows beside its
+        // name: Type, Bus and Slot beside a video card.
+        for (int column = 0; column < shown_columns.size(); ++column)
+        {
+            for (const ReportRow& value : item.rows)
+            {
+                if (!value.heading && !value.paragraph && value.label == shown_columns[column])
+                {
+                    row->setText(column + 1, value.value);
+                    break;
+                }
+            }
+        }
         shown_items.append(item);
         fillContents(item.children, row);
     }
@@ -309,10 +328,16 @@ void SystemInformationWindow::showSection(QTreeWidgetItem* section)
     shown_section = sections[index].name;
     shown_part.clear();
     shown_items.clear();
+    shown_columns.clear();
     const QSignalBlocker quiet(contents);
     contents->clear();
+    contents->setColumnCount(1);
     contents->setHeaderLabels({session.word("contents", "Contents")});
     fillContents(sections[index].overview, nullptr);
+    // A Mac shows a section's own overview with no list over it, the words
+    // taking the whole side.
+    contents->setVisible(false);
+    list_shown = false;
     if (contents->topLevelItemCount() > 0)
     {
         contents->setCurrentItem(contents->topLevelItem(0));
@@ -339,9 +364,58 @@ void SystemInformationWindow::showPart(QTreeWidgetItem* part)
     shown_items.clear();
     const QSignalBlocker quiet(contents);
     contents->clear();
-    const QString column = sections[index].parts[number].column;
-    contents->setHeaderLabels({column.isEmpty() ? session.word("contents", "Contents") : column});
-    fillContents(sections[index].parts[number].items, nullptr);
+    const ReportPart& chosen_part = sections[index].parts[number];
+    // A column no item can fill is left out, as a Mac leaves out a column a
+    // machine has nothing for.
+    shown_columns.clear();
+    for (const QString& column : chosen_part.extra_columns)
+    {
+        for (const ReportItem& item : chosen_part.items)
+        {
+            const bool filled = std::any_of(item.rows.cbegin(), item.rows.cend(), [&column](const ReportRow& row) {
+                return !row.heading && !row.paragraph && row.label == column && !row.value.isEmpty();
+            });
+            if (filled)
+            {
+                shown_columns.append(column);
+                break;
+            }
+        }
+    }
+    QStringList headers;
+    headers.append(chosen_part.column.isEmpty() ? chosen_part.name : chosen_part.column);
+    headers.append(shown_columns);
+    contents->setColumnCount(headers.size());
+    contents->setHeaderLabels(headers);
+    // The room left over past the last column stays empty, as in a Mac's own
+    // list: the widths are worked out once the rows are in.
+    for (int column = 0; column < headers.size(); ++column)
+    {
+        contents->header()->setSectionResizeMode(column, QHeaderView::Fixed);
+    }
+    contents->setVisible(true);
+    list_shown = true;
+    fillContents(chosen_part.items, nullptr);
+    // Each column as wide as what it holds, now that it holds it: the widest
+    // row of the column with the place its branch takes, its header included.
+    const QFontMetrics measures(contents->font());
+    for (int column = 0; column < headers.size(); ++column)
+    {
+        int widest = measures.horizontalAdvance(headers[column]);
+        // Only the first column carries the branch that steps a row in.
+        const int branch = column == 0 ? contents->indentation() : 0;
+        for (int row = 0; row < contents->topLevelItemCount(); ++row)
+        {
+            QTreeWidgetItem* item = contents->topLevelItem(row);
+            widest = qMax(widest, measures.horizontalAdvance(item->text(column)) + branch);
+            for (int child = 0; child < item->childCount(); ++child)
+            {
+                widest = qMax(widest,
+                    measures.horizontalAdvance(item->child(child)->text(column)) + 2 * branch);
+            }
+        }
+        contents->setColumnWidth(column, widest + 16);
+    }
     contents->expandAll();
     if (contents->topLevelItemCount() > 0)
     {
@@ -378,14 +452,33 @@ void SystemInformationWindow::showDetails(const ReportItem& item)
 
     QTextCharFormat bold;
     bold.setFontWeight(QFont::Bold);
+    QTextCharFormat plain;
+
+    // One column for the values, a little past the widest label a Mac sets
+    // there: 110 points in at the report's own face, which comes to this much
+    // at ours. A label that runs past it takes its value along with it, one
+    // space after the label, as a Mac's own report does.
+    const QString step = QStringLiteral("   ");
+    const QFontMetricsF measures(details->font());
+    const qreal stop = measures.horizontalAdvance(QStringLiteral("        ")) * (110.0 / 26.5);
+    details->setTabStopDistance(qBound<qreal>(110.0, std::round(stop), 200.0));
+
     cursor.setCharFormat(bold);
     cursor.insertText(item.name + QLatin1Char(':'));
     cursor.insertBlock();
 
-    QTextCharFormat plain;
-    cursor.setCharFormat(plain);
+    // Three places in for each step under the item, as a Mac sets a display
+    // out under the card that drives it; the values keep to their column all
+    // the same.
     for (const ReportRow& row : item.rows)
     {
+        cursor.setCharFormat(row.bold ? bold : plain);
+        if (row.heading)
+        {
+            cursor.insertText(step.repeated(row.indent) + row.label + QLatin1Char(':'));
+            cursor.insertBlock();
+            continue;
+        }
         if (row.paragraph)
         {
             cursor.insertBlock();
@@ -393,12 +486,15 @@ void SystemInformationWindow::showDetails(const ReportItem& item)
             cursor.insertBlock();
             continue;
         }
-        cursor.insertText(row.label + QLatin1String(":"));
-        // The value in its own column, as a Mac sets the report's rows.
-        cursor.insertText(QStringLiteral("\t"));
+        const QString label = step.repeated(row.indent) + row.label + QLatin1String(":");
+        cursor.insertText(label);
+        // Past the column already: one space is all a Mac leaves.
+        const bool past = measures.horizontalAdvance(label) + 4.0 >= details->tabStopDistance();
+        cursor.insertText(past ? QStringLiteral(" ") : QStringLiteral("\t"));
         cursor.insertText(row.value);
         cursor.insertBlock();
     }
+    cursor.setCharFormat(plain);
     details->moveCursor(QTextCursor::Start);
 }
 
@@ -434,6 +530,11 @@ void SystemInformationWindow::showPath(int index)
         add_step(shown_part, chosen);
     }
     if (index < 0 || index >= shown_items.size())
+    {
+        return;
+    }
+    // A section has no list of its own: the way stops at the section.
+    if (!list_shown)
     {
         return;
     }

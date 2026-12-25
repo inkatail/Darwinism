@@ -69,6 +69,11 @@ int Session::fontSize() const
     return face.value(QStringLiteral("size"), 13).toInt();
 }
 
+QVariantMap Session::extensions() const
+{
+    return settings.value(QStringLiteral("extensions")).toMap();
+}
+
 QString Session::iconName() const
 {
     const QString said = configTable(QStringLiteral("system_information")).value(QStringLiteral("icon")).toString();

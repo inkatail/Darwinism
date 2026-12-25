@@ -515,6 +515,16 @@ QStringList desktop_folders()
     return folders;
 }
 
+// The folders whose .desktop entries the session starts with the desktop.
+QStringList startup_folders()
+{
+    QStringList folders;
+    const QString own = QString::fromLocal8Bit(qgetenv("XDG_CONFIG_HOME"));
+    folders.append((own.isEmpty() ? QDir::homePath() + QStringLiteral("/.config") : own) + QStringLiteral("/autostart"));
+    folders.append(QStringLiteral("/etc/xdg/autostart"));
+    return folders;
+}
+
 // The interface's kind, in the words a report uses.
 QString interface_kind(QNetworkInterface::InterfaceType type)
 {
@@ -552,18 +562,12 @@ void add_paragraph(QList<ReportRow>& rows, const QString& text)
     }
 }
 
-// The display's diagonal in inches, as a Mac writes it: 13.3-inch.
-QString display_inches(const QScreen* screen)
+// A Mac lists a section's parts by their names, so a part added later still
+// stands where its name belongs.
+void sort_parts(ReportSection& section)
 {
-    const QSizeF millimetres = screen->physicalSize();
-    if (millimetres.isEmpty())
-    {
-        return QString();
-    }
-    const double inches = std::hypot(millimetres.width(), millimetres.height()) / 25.4;
-    QString text = QString::number(inches, 'f', 1);
-    text.remove(QRegularExpression(QStringLiteral("\\.0$")));
-    return text + QLatin1String("-inch");
+    std::sort(section.parts.begin(), section.parts.end(),
+        [](const ReportPart& left, const ReportPart& right) { return left.name.localeAwareCompare(right.name) < 0; });
 }
 
 } // namespace
@@ -604,54 +608,128 @@ Report::Report(const Session& session)
         hardware.overview.append(overview);
     }
 
-    // Graphics/Displays: one item per graphics card, then one per screen.
+    // Graphics/Displays: a card, and the displays it drives under it, as a
+    // Mac sets them out (Chipset Model, Type, Bus, the lane width, the memory,
+    // the numbers, then "Displays:" and each display's own name in bold).
     ReportPart graphics;
     graphics.name = word("graphics_displays", "Graphics/Displays");
-    for (const QString& address : folder_names(QStringLiteral("/sys/bus/pci/devices")))
+    graphics.column = word("video_card", "Video Card");
+    graphics.extra_columns = {word("type", "Type"), word("bus", "Bus"), word("slot", "Slot")};
     {
-        const QString base = QStringLiteral("/sys/bus/pci/devices/") + address;
-        const QString pci_class = file_text(base + QStringLiteral("/class"));
-        // Class 0x03 is a display controller: 030000 VGA, 030200 3D, 038000 other.
-        if (!pci_class.startsWith(QLatin1String("0x03")))
+        // The screens, read once, for the card that drives them.
+        QStringList screens;
+        for (const QScreen* screen : QGuiApplication::screens())
         {
-            continue;
+            screens.append(screen->name());
         }
-        const QString maker_number = file_text(base + QStringLiteral("/vendor")).remove(QLatin1String("0x"));
-        const QString device_number = file_text(base + QStringLiteral("/device")).remove(QLatin1String("0x"));
-        ReportItem card;
-        card.name = pci_name(maker_number, device_number);
-        if (card.name.isEmpty())
+        bool first_card = true;
+        for (const QString& address : folder_names(QStringLiteral("/sys/bus/pci/devices")))
         {
-            card.name = word("graphics_card", "Graphics Card");
+            const QString base = QStringLiteral("/sys/bus/pci/devices/") + address;
+            const QString pci_class = file_text(base + QStringLiteral("/class"));
+            // Class 0x03 is a display controller: 030000 VGA, 030200 3D, 038000 other.
+            if (!pci_class.startsWith(QLatin1String("0x03")))
+            {
+                continue;
+            }
+            const QString maker_number = file_text(base + QStringLiteral("/vendor")).remove(QLatin1String("0x"));
+            const QString device_number = file_text(base + QStringLiteral("/device")).remove(QLatin1String("0x"));
+            const QString chipset = pci_name(maker_number, device_number);
+
+            ReportItem card;
+            card.name = chipset.isEmpty() ? word("graphics_card", "Graphics Card") : chipset;
+            add_row(card.rows, word("chipset_model", "Chipset Model"), card.name);
+            add_row(card.rows, word("type", "Type"), QStringLiteral("GPU"));
+            // A card on the bus is PCIe; one the board keeps for itself is
+            // built in, as a Mac calls it.
+            const QString lanes = file_text(base + QStringLiteral("/max_link_width"));
+            const QString current_lanes = file_text(base + QStringLiteral("/current_link_width"));
+            add_row(card.rows, word("bus", "Bus"),
+                lanes.isEmpty() ? word("built_in", "Built-In") : QStringLiteral("PCIe"));
+            add_row(card.rows, word("pcie_lane_width", "PCIe Lane Width"),
+                current_lanes.isEmpty() || current_lanes == QLatin1String("0") ? QString()
+                    : lanes.isEmpty() ? QString()
+                                      : QStringLiteral("x") + current_lanes);
+            // What the card says it can hold, where the driver says so.
+            for (const QString& card_node : folder_names(QStringLiteral("/sys/class/drm")))
+            {
+                const QString memory =
+                    file_text(QStringLiteral("/sys/class/drm/%1/device/mem_info_vram_total").arg(card_node));
+                if (!memory.isEmpty() && card_node.startsWith(QLatin1String("card")))
+                {
+                    add_row(card.rows, word("vram_total", "VRAM (Total)"), size_text(memory.toLongLong()));
+                    break;
+                }
+            }
+            const auto maker = [&](const QString& number) {
+                const QString whole = pci_name(number, QStringLiteral("0000"));
+                QString name = whole;
+                for (const char* tail : {" Corporation", " Inc.", " Inc", " Technologies", " Technology", " Ltd"})
+                {
+                    if (name.endsWith(QLatin1String(tail)))
+                    {
+                        name.chop(QLatin1String(tail).size());
+                    }
+                }
+                return name.isEmpty() ? QString() : QStringLiteral("%1 (0x%2)").arg(name, number.toLower());
+            };
+            add_row(card.rows, word("vendor", "Vendor"), maker(maker_number));
+            add_row(card.rows, word("device_id", "Device ID"), hex_number(device_number));
+            add_row(card.rows, word("revision_id", "Revision ID"), hex_number(file_text(base + QStringLiteral("/revision"))));
+            add_row(card.rows, word("rom_revision", "ROM Revision"), file_text(base + QStringLiteral("/rom_revision")));
+            add_row(card.rows, word("driver", "Driver"),
+                QFileInfo(base + QStringLiteral("/driver")).symLinkTarget().section(QLatin1Char('/'), -1));
+            // The slot the board gives the card, where it names its slots.
+            for (const QString& slot : folder_names(QStringLiteral("/sys/bus/pci/slots")))
+            {
+                if (file_text(QStringLiteral("/sys/bus/pci/slots/%1/address").arg(slot)).remove(QLatin1String("0x"))
+                    == address.section(QLatin1Char(':'), 1).remove(QLatin1Char('.')))
+                {
+                    add_row(card.rows, word("slot", "Slot"), file_text(QStringLiteral("/sys/bus/pci/slots/%1").arg(slot)));
+                    break;
+                }
+            }
+            add_row(card.rows, word("pci_address", "PCI Address"), address);
+
+            // The displays, under the card that drives them: a Mac hangs them
+            // all off the card it lists first.
+            if (first_card && !screens.isEmpty())
+            {
+                card.rows.append({word("displays", "Displays"), QString(), false, true, false, 0});
+                for (const QScreen* screen : QGuiApplication::screens())
+                {
+                    card.rows.append({screen->name().isEmpty() ? word("display", "Display") : screen->name(),
+                        QString(), false, true, true, 1});
+                    const auto add_deeper = [&card](const QString& label, const QString& value) {
+                        if (!value.isEmpty())
+                        {
+                            card.rows.append({label, value, false, false, false, 1});
+                        }
+                    };
+                    add_deeper(word("display_type", "Display Type"),
+                        screen->name().startsWith(QLatin1String("eDP"), Qt::CaseInsensitive)
+                            || screen->name().startsWith(QLatin1String("LVDS"), Qt::CaseInsensitive)
+                            ? word("lcd", "LCD") : word("display", "Display"));
+                    add_deeper(word("resolution", "Resolution"),
+                        QStringLiteral("%1 x %2").arg(screen->geometry().width()).arg(screen->geometry().height()));
+                    add_deeper(word("pixel_depth", "Pixel Depth"),
+                        word("pixel_depth_value", "32-Bit Color (ARGB8888)"));
+                    add_deeper(word("main_display", "Main Display"),
+                        screen == QGuiApplication::primaryScreen() ? word("yes", "Yes") : word("no", "No"));
+                    add_deeper(word("mirror", "Mirror"), word("off", "Off"));
+                    add_deeper(word("online", "Online"), word("yes", "Yes"));
+                    add_deeper(word("refresh_rate", "Refresh Rate"),
+                        screen->refreshRate() > 0.0
+                            ? QStringLiteral("%1 Hz").arg(screen->refreshRate(), 0, 'f', 0) : QString());
+                    if (screen->devicePixelRatio() > 1.0)
+                    {
+                        add_deeper(word("scale", "Scale"), QString::number(screen->devicePixelRatio()));
+                    }
+                }
+            }
+            first_card = false;
+            graphics.items.append(card);
         }
-        add_row(card.rows, word("chipset_model", "Chipset Model"), pci_name(maker_number, device_number));
-        add_row(card.rows, word("type", "Type"), QStringLiteral("GPU"));
-        add_row(card.rows, word("vendor_id", "Vendor ID"), hex_number(maker_number));
-        add_row(card.rows, word("device_id", "Device ID"), hex_number(device_number));
-        add_row(card.rows, word("revision_id", "Revision ID"), hex_number(file_text(base + QStringLiteral("/revision"))));
-        const QString driver = QFileInfo(base + QStringLiteral("/driver")).symLinkTarget().section(QLatin1Char('/'), -1);
-        add_row(card.rows, word("driver", "Driver"), driver);
-        add_row(card.rows, word("pci_address", "PCI Address"), address);
-        graphics.items.append(card);
-    }
-    for (const QScreen* screen : QGuiApplication::screens())
-    {
-        ReportItem display;
-        display.name = screen->name().isEmpty() ? word("display", "Display") : screen->name();
-        add_row(display.rows, word("resolution", "Resolution"),
-            QStringLiteral("%1 x %2").arg(screen->geometry().width()).arg(screen->geometry().height()));
-        add_row(display.rows, word("display_type", "Display Type"), display_inches(screen));
-        const qreal ratio = screen->devicePixelRatio();
-        add_row(display.rows, word("pixel_depth", "Pixel Depth"), QStringLiteral("32-Bit Colour (ARGB8888)"));
-        add_row(display.rows, word("main_display", "Main Display"),
-            screen == QGuiApplication::primaryScreen() ? QStringLiteral("Yes") : QStringLiteral("No"));
-        add_row(display.rows, word("refresh_rate", "Refresh Rate"),
-            screen->refreshRate() > 0.0 ? QStringLiteral("%1 Hz").arg(screen->refreshRate(), 0, 'f', 0) : QString());
-        if (ratio > 1.0)
-        {
-            add_row(display.rows, word("scale", "Scale"), QString::number(ratio));
-        }
-        graphics.items.append(display);
     }
     if (!graphics.items.isEmpty())
     {
@@ -661,6 +739,8 @@ Report::Report(const Session& session)
     // Memory: the slots the board describes, as udev notes them.
     ReportPart memory;
     memory.name = word("memory", "Memory");
+    memory.column = word("memory_slot", "Memory Slot");
+    memory.extra_columns = {word("size", "Size"), word("type", "Type"), word("status", "Status")};
     {
         const QMap<QString, QString> notes = board_notes();
         QList<int> slot_numbers;
@@ -1088,6 +1168,7 @@ Report::Report(const Session& session)
         hardware.parts.append(audio);
     }
 
+    sort_parts(hardware);
     built.append(hardware);
 
     // --- Network ------------------------------------------------------------
@@ -1095,8 +1176,9 @@ Report::Report(const Session& session)
     ReportSection network;
     network.name = word("network", "Network");
     {
+        // The services in use, as a Mac's own list of them has them.
         ReportItem network_overview;
-        network_overview.name = word("network_overview", "Network Overview");
+        network_overview.name = word("active_services", "Active Services");
         for (const QNetworkInterface& interface : QNetworkInterface::allInterfaces())
         {
             if (!(interface.flags() & QNetworkInterface::IsUp) || (interface.flags() & QNetworkInterface::IsLoopBack))
@@ -1119,21 +1201,31 @@ Report::Report(const Session& session)
             network.overview.append(network_overview);
         }
 
-        ReportPart interfaces;
-        interfaces.name = word("interfaces", "Interfaces");
+        // A part for each kind of interface the machine has, as a Mac lists
+        // Wi-Fi, FireWire and the rest apart; the loopback is the system's own
+        // and a Mac shows it nowhere.
         const QStringList routers = gateways();
         const QStringList servers = name_servers();
+        QMap<QString, ReportPart> kinds;
         for (const QNetworkInterface& interface : QNetworkInterface::allInterfaces())
         {
+            if (interface.flags().testFlag(QNetworkInterface::IsLoopBack))
+            {
+                continue;
+            }
+            const QString kind = interface_kind(interface.type());
+            const QString part_name = kind.isEmpty() ? word("ethernet", "Ethernet") : kind;
             ReportItem item;
             item.name = interface.humanReadableName();
             if (item.name.isEmpty())
             {
                 continue;
             }
-            add_row(item.rows, word("type", "Type"), interface_kind(interface.type()));
+            add_row(item.rows, word("service_name", "Service Name"), interface.humanReadableName());
+            add_row(item.rows, word("type", "Type"), kind);
             add_row(item.rows, word("hardware_address", "Hardware Address"),
-                interface.hardwareAddress() == QLatin1String("00:00:00:00:00:00") ? QString() : interface.hardwareAddress());
+                interface.hardwareAddress() == QLatin1String("00:00:00:00:00:00") ? QString()
+                                                                                 : interface.hardwareAddress());
             for (const QNetworkAddressEntry& entry : interface.addressEntries())
             {
                 if (entry.ip().protocol() == QAbstractSocket::IPv4Protocol)
@@ -1150,25 +1242,28 @@ Report::Report(const Session& session)
             const bool up = interface.flags() & QNetworkInterface::IsUp;
             add_row(item.rows, word("status", "Status"),
                 up ? word("active", "Active") : word("inactive", "Inactive"));
-            if (!interface.flags().testFlag(QNetworkInterface::IsLoopBack))
+            if (!routers.isEmpty())
             {
-                if (!routers.isEmpty() && up)
-                {
-                    add_row(item.rows, word("router", "Router"), routers.join(QStringLiteral(", ")));
-                }
-                if (!servers.isEmpty())
-                {
-                    add_row(item.rows, word("dns_servers", "DNS Servers"), servers.join(QStringLiteral(", ")));
-                }
+                add_row(item.rows, word("router", "Router"), routers.join(QStringLiteral(", ")));
+            }
+            if (!servers.isEmpty())
+            {
+                add_row(item.rows, word("dns_servers", "DNS Servers"), servers.join(QStringLiteral(", ")));
             }
             add_row(item.rows, word("interface_name", "Interface Name"), interface.name());
-            interfaces.items.append(item);
+
+            ReportPart& part = kinds[part_name];
+            part.name = part_name;
+            part.column = word("interface", "Interface");
+            part.extra_columns = {word("ipv4_address", "IPv4 Address")};
+            part.items.append(item);
         }
-        if (!interfaces.items.isEmpty())
+        for (const QString& kind : kinds.keys())
         {
-            network.parts.append(interfaces);
+            network.parts.append(kinds.value(kind));
         }
     }
+    sort_parts(network);
     built.append(network);
 
     // --- Software -----------------------------------------------------------
@@ -1216,6 +1311,8 @@ Report::Report(const Session& session)
         // the applications it finds.
         ReportPart applications;
         applications.name = word("applications", "Applications");
+        applications.column = word("application_name", "Application Name");
+        applications.extra_columns = {word("version", "Version")};
         QStringList seen;
         for (const QString& folder : desktop_folders())
         {
@@ -1254,7 +1351,73 @@ Report::Report(const Session& session)
         {
             software.parts.append(applications);
         }
+
+        // Extensions: the desktop's own, as the session found them at login.
+        ReportPart extensions;
+        extensions.name = word("extensions", "Extensions");
+        extensions.column = word("name", "Name");
+        extensions.extra_columns = {word("version", "Version"), word("location", "Location")};
+        const QVariantMap found = session.extensions();
+        for (auto it = found.constBegin(); it != found.constEnd(); ++it)
+        {
+            const QVariantMap extension = it.value().toMap();
+            const QVariantMap manifest = extension.value(QStringLiteral("manifest")).toMap();
+            ReportItem item;
+            item.name = manifest.value(QStringLiteral("title")).toString();
+            if (item.name.isEmpty())
+            {
+                item.name = it.key();
+            }
+            add_row(item.rows, word("version", "Version"), manifest.value(QStringLiteral("version")).toString());
+            add_row(item.rows, word("description", "Description"), manifest.value(QStringLiteral("description")).toString());
+            add_row(item.rows, word("location", "Location"), extension.value(QStringLiteral("directory")).toString());
+            add_row(item.rows, word("enabled", "Enabled"), word("yes", "Yes"));
+            extensions.items.append(item);
+        }
+        if (!extensions.items.isEmpty())
+        {
+            software.parts.append(extensions);
+        }
+
+        // Startup Items: what the session starts with the desktop.
+        ReportPart startup;
+        startup.name = word("startup_items", "Startup Items");
+        startup.column = word("name", "Name");
+        startup.extra_columns = {word("location", "Location")};
+        QStringList seen_startup;
+        for (const QString& folder : startup_folders())
+        {
+            const QDir directory(folder);
+            for (const QString& file : directory.entryList({QStringLiteral("*.desktop")}, QDir::Files, QDir::Name))
+            {
+                const QMap<QString, QString> entry = desktop_entry(directory.filePath(file));
+                if (entry.value(QStringLiteral("Hidden")) == QLatin1String("true"))
+                {
+                    continue;
+                }
+                ReportItem item;
+                item.name = entry.value(QStringLiteral("Name"));
+                if (item.name.isEmpty() || seen_startup.contains(item.name))
+                {
+                    continue;
+                }
+                seen_startup.append(item.name);
+                add_row(item.rows, word("name", "Name"), item.name);
+                add_row(item.rows, word("kind", "Kind"), entry.value(QStringLiteral("Type")));
+                add_row(item.rows, word("command", "Command"), entry.value(QStringLiteral("Exec")));
+                add_row(item.rows, word("location", "Location"), directory.filePath(file));
+                add_row(item.rows, word("enabled", "Enabled"),
+                    entry.value(QStringLiteral("X-GNOME-Autostart-enabled")) == QLatin1String("false")
+                        ? word("no", "No") : word("yes", "Yes"));
+                startup.items.append(item);
+            }
+        }
+        if (!startup.items.isEmpty())
+        {
+            software.parts.append(startup);
+        }
     }
+    sort_parts(software);
     built.append(software);
 }
 

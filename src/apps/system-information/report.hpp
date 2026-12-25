@@ -28,6 +28,13 @@ struct ReportRow
     // A paragraph set apart under the rows, as a Mac sets the memory slots'
     // own words apart from the table.
     bool paragraph = false;
+    // A name standing on a line of its own rather than a row with a value:
+    // "Displays:" under a card, and "Color LCD:" under that, which a Mac sets
+    // in bold one step in.
+    bool heading = false;
+    bool bold = false;
+    // How far the line sits under the item, in steps.
+    int indent = 0;
 };
 
 // One thing in a part's list, such as one DIMM or one network interface.
@@ -47,9 +54,13 @@ struct ReportPart
 {
     QString name;
     QList<ReportItem> items;
-    // The title of the list of this part's items, as a Mac names it: "USB
-    // Device Tree" over a tree, "Contents" otherwise.
+    // What the list of this part's items is headed, as a Mac heads it: "Video
+    // Card" over the cards of Graphics/Displays, "USB Device Tree" over its
+    // buses. The part's own name when a Mac names it nothing else.
     QString column;
+    // More columns beside that one, by the labels of the rows they show:
+    // Type, Bus and Slot beside each video card.
+    QStringList extra_columns;
 };
 
 // A section of the report: its own overview, and the parts under it.

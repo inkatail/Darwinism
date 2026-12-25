@@ -67,4 +67,8 @@ class SystemInformationWindow : public QMainWindow
     QString shown_section;
     QString shown_part;
     QList<ReportItem> shown_items;
+    // The labels of the columns the Contents list shows beside the names, and
+    // whether it is there at all (a section's own page has no list).
+    QStringList shown_columns;
+    bool list_shown = false;
 };
