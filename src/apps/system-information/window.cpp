@@ -34,10 +34,14 @@
 #include <QMessageBox>
 #include <QMouseEvent>
 #include <QPainter>
-#include <QInputDialog>
+#include <QLineEdit>
 #include <QPalette>
 #include <QPointer>
+#include <QPrintDialog>
+#include <QPrinter>
 #include <QProcess>
+#include <QPushButton>
+#include <QRadioButton>
 #include <QProxyStyle>
 #include <QShowEvent>
 #include <QSignalBlocker>
@@ -74,7 +78,7 @@ enum RowData
 class PathBar : public QWidget
 {
   public:
-    explicit PathBar(QWidget* parent) : QWidget(parent) { setFixedHeight(21); }
+    explicit PathBar(QWidget* parent) : QWidget(parent) {}
 
   protected:
     void paintEvent(QPaintEvent*) override
@@ -205,7 +209,8 @@ void show_about(QWidget* parent, const Session& session)
     const QString note = session.word("about_body", "OS X 10.9's System Profiler, as Darwinism draws it.");
     const QString version = session.word("about_version", "Version %1").arg(QApplication::applicationVersion());
     panel = new AboutPanel(session.name(), version,
-        QIcon::fromTheme(session.iconName(), QIcon::fromTheme(QStringLiteral("preferences-system"))), note, parent);
+        QIcon::fromTheme(session.iconName(), QIcon::fromTheme(QStringLiteral("com.apple.SystemProfiler"),
+            QIcon::fromTheme(QStringLiteral("preferences-system")))), note, parent);
     panel->show();
 }
 
@@ -709,7 +714,8 @@ class MacTree : public QTreeWidget
 SystemInformationWindow::SystemInformationWindow(const Session& session) : session(session), report(session)
 {
     setWindowTitle(report.computerName().isEmpty() ? session.name() : report.computerName());
-    setWindowIcon(QIcon::fromTheme(session.iconName(), QIcon::fromTheme(QStringLiteral("preferences-system"))));
+    setWindowIcon(QIcon::fromTheme(session.iconName(), QIcon::fromTheme(QStringLiteral("com.apple.SystemProfiler"),
+            QIcon::fromTheme(QStringLiteral("preferences-system")))));
     // Mavericks' own window is 751 by 498, and no smaller than 400 by 322.
     resize(751, 498);
     setMinimumSize(400, 322);
@@ -756,7 +762,9 @@ SystemInformationWindow::SystemInformationWindow(const Session& session) : sessi
 
     auto* right = new QSplitter(Qt::Vertical, middle);
     right->setChildrenCollapsible(false);
-    right->setHandleWidth(1);
+    // The nib puts ten points between the 275-point Contents list and the
+    // 192-point report, with the small dimple in that divider.
+    right->setHandleWidth(qMax(1, qRound(body * 10.0 / 13.0)));
 
     // The items of the chosen part, under the column Mavericks names for them
     // ("Contents", or "USB Device Tree" over the buses).
@@ -811,8 +819,8 @@ SystemInformationWindow::SystemInformationWindow(const Session& session) : sessi
 
     right->addWidget(contents);
     right->addWidget(details);
-    // The nib's split: the items 192 points deep, the rows under them 275.
-    right->setSizes({192, 275});
+    // The nib's split: the items 275 points deep, the rows under them 192.
+    right->setSizes({275, 192});
 
     middle->addWidget(sidebar);
     middle->addWidget(right);
@@ -823,6 +831,9 @@ SystemInformationWindow::SystemInformationWindow(const Session& session) : sessi
 
     // The way to what is shown, along the window's bottom edge.
     auto* path_bar = new PathBar(this);
+    path_bar->setObjectName(QStringLiteral("pathBar"));
+    // SPWindow.nib gives the path control twenty points.
+    path_bar->setFixedHeight(qMax(14, qRound(body * 20.0 / 13.0)));
     // A Mac sets the way along the path bar in its small face too.
     path_bar->setFont(small);
     auto* path_layout = new QHBoxLayout(path_bar);
@@ -910,7 +921,10 @@ void SystemInformationWindow::buildMenus()
         if (!shortcut.isEmpty())
         {
             entry->setShortcut(shortcut);
-            entry->setShortcutContext(Qt::ApplicationShortcut);
+            // A modal save/find/print panel or an exec'ing context menu owns
+            // keys while it is open. WindowShortcut keeps Ctrl-W/Ctrl-Q from
+            // closing the report out from under that UI.
+            entry->setShortcutContext(Qt::WindowShortcut);
             addAction(entry);
         }
         if (action)
@@ -974,13 +988,20 @@ void SystemInformationWindow::buildMenus()
     file->addSeparator();
     item(file, session.word("menu_refresh", "Refresh Information"), keys(Qt::NoModifier, Qt::Key_R),
         [this]() { refreshReport(); });
-    item(file, session.word("menu_show_less", "Show Less Information"), QKeySequence(), std::function<void()>());
+    detail_action = item(file, session.word("menu_show_less", "Show Less Information"), QKeySequence(), [this]() {
+        // SPWindowController::selectDetailLevel: toggles SPDocument between
+        // its full level (1) and the level used by Show Less Information (0).
+        detail_level = detail_level < 1 ? 1 : 0;
+        refreshReport();
+        updateDetailAction();
+    });
+    connect(file, &QMenu::aboutToShow, this, [this]() { updateDetailAction(); });
     file->addSeparator();
     item(file, session.word("menu_send_to_apple", "Send to Apple…"), QKeySequence(), std::function<void()>());
     item(file, session.word("menu_speak_serial", "Speak Serial Number"), keys(Qt::NoModifier, Qt::Key_4),
         std::function<void()>());
     file->addSeparator();
-    item(file, session.word("menu_print", "Print…"), QKeySequence::Print, std::function<void()>());
+    item(file, session.word("menu_print", "Print…"), QKeySequence::Print, [this]() { printReport(); });
 
     QMenu* edit = menuBar()->addMenu(word("menu_edit", "Edit"));
     // The report cannot be written in, so only the items that read it answer.
@@ -996,34 +1017,12 @@ void SystemInformationWindow::buildMenus()
         }
         return list_with_focus;
     };
-    copy_action = item(edit, session.word("menu_copy", "Copy"), QKeySequence::Copy, [this, focused_list]() {
-        if (QTreeWidget* list = focused_list())
-        {
-            QStringList lines;
-            QList<QTreeWidgetItem*> selected = list->selectedItems();
-            if (selected.isEmpty() && list->currentItem())
-            {
-                selected.append(list->currentItem());
-            }
-            for (QTreeWidgetItem* row : selected)
-            {
-                QStringList columns;
-                for (int column = 0; column < list->columnCount(); ++column)
-                {
-                    columns.append(row->text(column));
-                }
-                lines.append(columns.join(QLatin1Char('\t')));
-            }
-            QApplication::clipboard()->setText(lines.join(QLatin1Char('\n')));
-        }
-        else if (details->textCursor().hasSelection())
+    copy_action = item(edit, session.word("menu_copy", "Copy"), QKeySequence::Copy, [this]() {
+        // Copy belongs to the report text view's responder, not to the two
+        // outline views. With no selected text the original item stays grey.
+        if (details->textCursor().hasSelection())
         {
             details->copy();
-        }
-        else
-        {
-            // The item's own rows, as copying them from the report does.
-            QApplication::clipboard()->setText(details->toPlainText());
         }
     });
     item(edit, session.word("menu_paste", "Paste"), QKeySequence::Paste, std::function<void()>());
@@ -1049,22 +1048,19 @@ void SystemInformationWindow::buildMenus()
         [this]() { findStep(false); });
     item(
         find, session.word("menu_find_selection", "Use Selection for Find"), keys(Qt::NoModifier, Qt::Key_E), [this]() {
-        QString chosen_words;
-        if ((contents->hasFocus() || sidebar->hasFocus()))
-        {
-            QTreeWidget* list = contents->hasFocus() ? contents : sidebar;
-            if (list->currentItem())
-            {
-                chosen_words = list->currentItem()->text(0);
-            }
-        }
-        else
-        {
-            chosen_words = details->textCursor().selectedText();
-        }
+        // performFindPanelAction: first makes the report text view the first
+        // responder; a row in either outline is not a find selection.
+        const QString chosen_words = details->textCursor().selectedText();
         if (!chosen_words.isEmpty())
         {
             find_term = chosen_words;
+            if (find_panel)
+            {
+                if (auto* field = find_panel->findChild<QLineEdit*>(QStringLiteral("findField")))
+                {
+                    field->setText(chosen_words);
+                }
+            }
         }
     });
     item(find, session.word("menu_find_jump", "Jump to Selection"), keys(Qt::NoModifier, Qt::Key_J),
@@ -1092,8 +1088,7 @@ void SystemInformationWindow::buildMenus()
     // Copy is there to take the words a person has chosen, and nothing else, as
     // a Mac leaves it greyed.
     const auto offer_copy = [this]() {
-        copy_action->setEnabled(details->textCursor().hasSelection() || list_with_focus
-            || contents->hasFocus() || sidebar->hasFocus());
+        copy_action->setEnabled(details->textCursor().hasSelection());
     };
     connect(details, &QTextEdit::copyAvailable, this, [offer_copy](bool) { offer_copy(); });
     connect(qApp, &QApplication::focusChanged, this, [this, offer_copy](QWidget*, QWidget* now) {
@@ -1155,22 +1150,82 @@ void SystemInformationWindow::buildMenus()
     // standalone Linux runs without exporting a duplicate menu entry.
     auto* quit_shortcut = new QAction(this);
     quit_shortcut->setShortcut(QKeySequence(QStringLiteral("Ctrl+Q")));
-    quit_shortcut->setShortcutContext(Qt::ApplicationShortcut);
+    quit_shortcut->setShortcutContext(Qt::WindowShortcut);
     connect(quit_shortcut, &QAction::triggered, qApp, []() { QApplication::closeAllWindows(); });
     addAction(quit_shortcut);
+    updateDetailAction();
+}
+
+void SystemInformationWindow::updateDetailAction()
+{
+    if (!detail_action)
+    {
+        return;
+    }
+    // SPWindowController::validateMenuItem: uses the opposite title at the
+    // reduced level and enables Show More only below maximumDetailLevel (1).
+    const bool less = detail_level < 1;
+    detail_action->setText(less ? session.word("menu_show_more", "Show More Information")
+                                : session.word("menu_show_less", "Show Less Information"));
+    detail_action->setEnabled(!less || detail_level < 1);
 }
 
 void SystemInformationWindow::findInReport(bool forward)
 {
-    bool answered = false;
-    const QString term = QInputDialog::getText(this, session.word("menu_find", "Find"),
-        session.word("find_prompt", "Find in the report:"), QLineEdit::Normal, find_term, &answered);
-    if (!answered || term.isEmpty())
+    Q_UNUSED(forward);
+    if (!find_panel)
     {
-        return;
+        // NSTextView uses its standard, non-modal find panel. It is not a
+        // modal question dialog and it does not turn Find into a report-wide
+        // tree search.
+        auto* panel = new QDialog(this);
+        panel->setObjectName(QStringLiteral("findPanel"));
+        panel->setWindowTitle(session.word("menu_find", "Find"));
+        panel->setModal(false);
+        panel->setAttribute(Qt::WA_DeleteOnClose);
+        panel->setWindowFlags(Qt::Tool | Qt::WindowTitleHint | Qt::WindowCloseButtonHint);
+
+        auto* column = new QVBoxLayout(panel);
+        auto* field_row = new QHBoxLayout;
+        auto* label = new QLabel(session.word("find_prompt", "Find:"), panel);
+        auto* field = new QLineEdit(find_term, panel);
+        field->setObjectName(QStringLiteral("findField"));
+        field_row->addWidget(label);
+        field_row->addWidget(field, 1);
+        column->addLayout(field_row);
+
+        auto* buttons = new QHBoxLayout;
+        buttons->addStretch(1);
+        auto* next = new QPushButton(session.word("find_next_button", "Next"), panel);
+        next->setObjectName(QStringLiteral("findNext"));
+        auto* previous = new QPushButton(session.word("find_previous_button", "Previous"), panel);
+        previous->setObjectName(QStringLiteral("findPrevious"));
+        auto* done = new QPushButton(session.word("find_done", "Done"), panel);
+        done->setObjectName(QStringLiteral("findDone"));
+        buttons->addWidget(next);
+        buttons->addWidget(previous);
+        buttons->addWidget(done);
+        column->addLayout(buttons);
+
+        connect(field, &QLineEdit::textChanged, this, [this](const QString& text) { find_term = text; });
+        connect(field, &QLineEdit::returnPressed, this, [this]() { findStep(true); });
+        connect(next, &QPushButton::clicked, this, [this]() { findStep(true); });
+        connect(previous, &QPushButton::clicked, this, [this]() { findStep(false); });
+        connect(done, &QPushButton::clicked, panel, &QDialog::close);
+        find_panel = panel;
+        panel->resize(qMax(360, panel->sizeHint().width()), panel->sizeHint().height());
+        // Like the standard find panel, this is a fixed-size floating panel,
+        // not another document window to minimize or zoom.
+        panel->setFixedSize(panel->size());
     }
-    find_term = term;
-    findStep(forward);
+    find_panel->show();
+    find_panel->raise();
+    find_panel->activateWindow();
+    if (auto* field = find_panel->findChild<QLineEdit*>(QStringLiteral("findField")))
+    {
+        field->setFocus();
+        field->selectAll();
+    }
 }
 
 void SystemInformationWindow::findStep(bool forward)
@@ -1180,137 +1235,33 @@ void SystemInformationWindow::findStep(bool forward)
         findInReport(forward);
         return;
     }
+    if (!find_panel)
+    {
+        findInReport(forward);
+    }
+
     QTextDocument::FindFlags direction;
     if (!forward)
     {
         direction |= QTextDocument::FindBackward;
     }
-    // Continue inside the displayed item before moving to another one.
     QTextCursor found = details->document()->find(find_term, details->textCursor(), direction);
-    if (!found.isNull())
+    if (found.isNull())
     {
-        details->setTextCursor(found);
-        details->ensureCursorVisible();
-        return;
-    }
-
-    // Keep pointers into this immutable snapshot while navigating. Each
-    // location identifies its section, part and item, so duplicate names in
-    // different USB buses cannot send Find to the wrong row.
-    struct Location
-    {
-        int section;
-        int part;
-        const ReportItem* item;
-    };
-    QList<Location> locations;
-    const QList<ReportSection> sections = report.sections();
-    std::function<void(const ReportItem&, int, int)> add_item = [&](const ReportItem& item, int section, int part) {
-        locations.append({section, part, &item});
-        for (const ReportItem& child : item.children)
-        {
-            add_item(child, section, part);
-        }
-    };
-    for (int section = 0; section < sections.size(); ++section)
-    {
-        for (const ReportItem& item : sections[section].overview)
-        {
-            add_item(item, section, -1);
-        }
-        for (int part = 0; part < sections[section].parts.size(); ++part)
-        {
-            for (const ReportItem& item : sections[section].parts[part].items)
-            {
-                add_item(item, section, part);
-            }
-        }
-    }
-    const auto matches = [this](const ReportItem& item) {
-        if (item.name.contains(find_term, Qt::CaseInsensitive))
-        {
-            return true;
-        }
-        return std::any_of(item.rows.cbegin(), item.rows.cend(), [this](const ReportRow& row) {
-            return row.label.contains(find_term, Qt::CaseInsensitive) || row.value.contains(find_term, Qt::CaseInsensitive);
-        });
-    };
-
-    const int current_section = chosen ? chosen->data(0, SectionRole).toInt() : -1;
-    const int current_part = chosen ? chosen->data(0, PartRole).toInt() : -1;
-    QString current_name;
-    QStringList current_trail;
-    if (contents->currentItem())
-    {
-        const int index = contents->currentItem()->data(0, ItemRole).toInt();
-        if (index >= 0 && index < shown_items.size())
-        {
-            current_name = shown_items.at(index).name;
-            current_trail = shown_items.at(index).trail;
-        }
-    }
-    int current = -1;
-    for (int index = 0; index < locations.size(); ++index)
-    {
-        const Location& location = locations.at(index);
-        if (location.section == current_section && location.part == current_part
-            && location.item->name == current_name && location.item->trail == current_trail)
-        {
-            current = index;
-            break;
-        }
-    }
-    int start = current < 0 ? (forward ? 0 : locations.size() - 1) : current + (forward ? 1 : -1);
-    for (int step = 0; step < locations.size(); ++step)
-    {
-        const int index = (start + (forward ? step : -step) + locations.size() * 2) % locations.size();
-        const Location& location = locations.at(index);
-        if (!matches(*location.item))
-        {
-            continue;
-        }
-        for (int row = 0; row < sidebar->topLevelItemCount(); ++row)
-        {
-            QTreeWidgetItem* section_item = sidebar->topLevelItem(row);
-            if (section_item->data(0, SectionRole).toInt() != location.section)
-            {
-                continue;
-            }
-            if (location.part < 0)
-            {
-                sidebar->setCurrentItem(section_item);
-                break;
-            }
-            for (int child = 0; child < section_item->childCount(); ++child)
-            {
-                if (section_item->child(child)->data(0, PartRole).toInt() == location.part)
-                {
-                    sidebar->setCurrentItem(section_item->child(child));
-                    break;
-                }
-            }
-            break;
-        }
-        for (QTreeWidgetItemIterator it(contents); *it; ++it)
-        {
-            const int item_index = (*it)->data(0, ItemRole).toInt();
-            if (item_index >= 0 && item_index < shown_items.size()
-                && shown_items.at(item_index).name == location.item->name
-                && shown_items.at(item_index).trail == location.item->trail)
-            {
-                contents->setCurrentItem(*it);
-                break;
-            }
-        }
+        // NSTextFinder continues at the other end of the same text view.
         QTextCursor from(details->document());
         from.movePosition(forward ? QTextCursor::Start : QTextCursor::End);
         found = details->document()->find(find_term, from, direction);
-        if (!found.isNull())
-        {
-            details->setTextCursor(found);
-            details->ensureCursorVisible();
-        }
+    }
+    if (found.isNull())
+    {
         return;
+    }
+    details->setTextCursor(found);
+    details->ensureCursorVisible();
+    if (!find_panel || !find_panel->isVisible())
+    {
+        details->setFocus();
     }
 }
 
@@ -1321,7 +1272,7 @@ void SystemInformationWindow::buildSidebar()
     const int kept_part = chosen ? chosen->data(0, PartRole).toInt() : -1;
 
     sidebar->clear();
-    const QList<ReportSection> sections = report.sections();
+    const QList<ReportSection> sections = report.sections(detail_level);
     QTreeWidgetItem* wanted = nullptr;
     for (int index = 0; index < sections.size(); ++index)
     {
@@ -1449,7 +1400,7 @@ void SystemInformationWindow::numberRows()
 
 void SystemInformationWindow::showSection(QTreeWidgetItem* section)
 {
-    const QList<ReportSection> sections = report.sections();
+    const QList<ReportSection> sections = report.sections(detail_level);
     const int index = section->data(0, SectionRole).toInt();
     if (index < 0 || index >= sections.size())
     {
@@ -1486,7 +1437,7 @@ void SystemInformationWindow::showSection(QTreeWidgetItem* section)
 
 void SystemInformationWindow::showPart(QTreeWidgetItem* part)
 {
-    const QList<ReportSection> sections = report.sections();
+    const QList<ReportSection> sections = report.sections(detail_level);
     const int index = part->data(0, SectionRole).toInt();
     const int number = part->data(0, PartRole).toInt();
     if (index < 0 || index >= sections.size() || number < 0 || number >= sections[index].parts.size())
@@ -1712,7 +1663,10 @@ void SystemInformationWindow::showPath(int index)
 
     // The computer, as NSPathControl names it, then the section and the part.
     const QString computer = QSysInfo::machineHostName();
-    add_step(computer.isEmpty() ? session.word("computer", "Computer") : computer, std::function<void()>());
+    // _updatePathControl gives the computer cell SPHardwareDataType and tag
+    // zero, so clicking it selects the Hardware root rather than doing nothing.
+    add_step(computer.isEmpty() ? session.word("computer", "Computer") : computer,
+        [select_sidebar]() { select_sidebar(0, -1); });
     const int section_index = chosen ? chosen->data(0, SectionRole).toInt() : -1;
     const int part_index = chosen ? chosen->data(0, PartRole).toInt() : -1;
     if (!shown_section.isEmpty() && section_index >= 0)
@@ -1870,9 +1824,53 @@ void SystemInformationWindow::selectPart(const QString& name)
     }
 }
 
+void SystemInformationWindow::printReport()
+{
+    QPrinter printer(QPrinter::HighResolution);
+    printer.setDocName(report.computerName().isEmpty() ? session.name() : report.computerName());
+    QPrintDialog dialog(&printer, this);
+    dialog.setWindowTitle(session.word("menu_print", "Print…"));
+
+    // SPWindow.nib's print accessory has these two radio buttons, with
+    // Current section selected. Qt's dialog has no public accessory API, so
+    // the same small choice is added to its own layout when one is present.
+    auto* options = new QWidget(&dialog);
+    options->setObjectName(QStringLiteral("printOptions"));
+    auto* column = new QVBoxLayout(options);
+    column->setContentsMargins(0, 6, 0, 6);
+    column->addWidget(new QLabel(session.word("print_label", "Print:"), options));
+    auto* current = new QRadioButton(session.word("print_current_section", "Current section"), options);
+    current->setObjectName(QStringLiteral("printCurrentSection"));
+    current->setChecked(true);
+    auto* entire = new QRadioButton(session.word("print_entire_report", "Entire report"), options);
+    entire->setObjectName(QStringLiteral("printEntireReport"));
+    column->addWidget(current);
+    column->addWidget(entire);
+    if (dialog.layout())
+    {
+        dialog.layout()->addWidget(options);
+    }
+
+    if (dialog.exec() != QDialog::Accepted)
+    {
+        return;
+    }
+    int section = -1;
+    int part = -1;
+    if (current->isChecked() && chosen)
+    {
+        section = chosen->data(0, SectionRole).toInt();
+        part = chosen->data(0, PartRole).toInt();
+    }
+    QTextDocument document;
+    document.setDefaultFont(details->font());
+    document.setPlainText(report.as_text(detail_level, section, part));
+    document.print(&printer);
+}
+
 QString SystemInformationWindow::reportText() const
 {
-    return report.as_text();
+    return report.as_text(detail_level);
 }
 
 QString SystemInformationWindow::saveReport()

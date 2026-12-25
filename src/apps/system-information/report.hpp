@@ -33,6 +33,9 @@ struct ReportRow
     bool bold = false;
     // How far the line sits under the item, in steps.
     int indent = 0;
+    // The reporter's SPProperties.plist _detailLevel. The default keeps the
+    // row at both levels exposed by Show Less/Show More Information.
+    int detail_level = -1;
 };
 
 // One thing in a part's list, such as one DIMM or one network interface.
@@ -63,6 +66,9 @@ struct ReportPart
     // say one ("No FireWire ports were found.", SPFireWireReporter's
     // no_info_found) rather than leaving the part out of the window.
     QString note;
+    // The reporter bundle's SPDetailLevel. Mavericks' full level is 1 and the
+    // level selected by Show Less Information is 0.
+    int detail_level = -1;
 };
 
 // A section of the report: its own overview, and the parts under it.
@@ -79,12 +85,16 @@ class Report
     // Gathers everything now; a second call gathers nothing new.
     explicit Report(const Session& session);
 
-    QList<ReportSection> sections() const;
+    // The categories visible at this SPDocument detail level. The default is
+    // Mavericks' full level, 1; Show Less Information selects level 0.
+    QList<ReportSection> sections(int detail_level = 1) const;
     // The model name Mavericks puts in the window title (for example MacBook
     // Pro), which is distinct from the computer's host name in the path bar.
     QString computerName() const;
-    // The whole report as text, as "System Report" saves and prints it.
-    QString as_text() const;
+    // The report as text, as "System Report" saves and prints it. A nonnegative
+    // section index limits it to that section; a nonnegative part index further
+    // limits it to one reporter, as the print panel's Current section does.
+    QString as_text(int detail_level = 1, int section_index = -1, int part_index = -1) const;
 
   private:
     QList<ReportSection> built;

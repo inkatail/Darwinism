@@ -38,7 +38,8 @@ int main(int argc, char** argv)
         QApplication::setFont(font);
     }
     QApplication::setWindowIcon(
-        QIcon::fromTheme(session.iconName(), QIcon::fromTheme(QStringLiteral("preferences-system"))));
+        QIcon::fromTheme(session.iconName(), QIcon::fromTheme(QStringLiteral("com.apple.SystemProfiler"),
+            QIcon::fromTheme(QStringLiteral("preferences-system")))));
     QApplication::setApplicationName(session.name());
     QApplication::setApplicationDisplayName(session.name());
     QApplication::setApplicationVersion(QStringLiteral(DARWINISM_VERSION));

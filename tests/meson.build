@@ -104,3 +104,9 @@ test(
     depends: system_information_executable,
     timeout: 120,
 )
+
+test(
+    'system-information-window',
+    system_information_window_test,
+    timeout: 120,
+)

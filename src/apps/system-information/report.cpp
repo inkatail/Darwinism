@@ -930,7 +930,14 @@ ReportPart bluetooth_part(const Words& word)
             radio.name = controller;
         }
         add_row(radio.rows, word("address", "Address"), file_text(base + QStringLiteral("/address")));
+        const int before_type = radio.rows.size();
         add_row(radio.rows, word("type", "Type"), file_text(base + QStringLiteral("/type")));
+        // SPBluetoothReporter marks general_type_complete_string as level 1;
+        // Show Less Information (level 0) leaves this row out.
+        if (radio.rows.size() > before_type)
+        {
+            radio.rows.last().detail_level = 1;
+        }
         add_row(radio.rows, word("bus", "Bus"), file_text(base + QStringLiteral("/bus")));
         // The switch the kernel keeps for the radio says whether it is on.
         for (const QString& entry : folder_names(base))
@@ -2487,6 +2494,19 @@ Report::Report(const Session& session)
     hardware.parts.append(spi_part(word));
     hardware.parts.append(thunderbolt_part(word));
 
+    // SPDetailLevel from each original reporter bundle. Most hardware
+    // reporters are -1; Power and Storage are 0, Printers is -2.
+    for (ReportPart& part : hardware.parts)
+    {
+        if (part.name == word("power", "Power") || part.name == word("storage", "Storage"))
+        {
+            part.detail_level = 0;
+        }
+        else if (part.name == word("printers", "Printers"))
+        {
+            part.detail_level = -2;
+        }
+    }
     sort_parts(hardware);
     built.append(hardware);
 
@@ -2529,6 +2549,14 @@ Report::Report(const Session& session)
         network.parts.append(network_volumes_part(word));
         network.parts.append(wwan_part(word));
         network.parts.append(wifi_part(word));
+    }
+    for (ReportPart& part : network.parts)
+    {
+        if (part.name == word("firewall", "Firewall") || part.name == word("locations", "Locations")
+            || part.name == word("volumes", "Volumes"))
+        {
+            part.detail_level = 0;
+        }
     }
 
     sort_parts(network);
@@ -2708,13 +2736,73 @@ Report::Report(const Session& session)
     software.parts.append(printer_software_part(word));
     software.parts.append(empty_software("sync_services", "Sync Services", "name", "Name"));
 
+    // Every software reporter except Printer Software requires the full level.
+    for (ReportPart& part : software.parts)
+    {
+        part.detail_level = part.name == word("printer_software", "Printer Software") ? -2 : 1;
+    }
     sort_parts(software);
     built.append(software);
 }
 
-QList<ReportSection> Report::sections() const
+namespace
 {
-    return built;
+
+ReportItem item_at_detail(const ReportItem& item, int detail_level)
+{
+    ReportItem visible = item;
+    for (int row = visible.rows.size() - 1; row >= 0; --row)
+    {
+        if (visible.rows.at(row).detail_level > detail_level)
+        {
+            visible.rows.removeAt(row);
+        }
+    }
+    for (int child = 0; child < visible.children.size(); ++child)
+    {
+        visible.children[child] = item_at_detail(visible.children.at(child), detail_level);
+    }
+    return visible;
+}
+
+} // namespace
+
+QList<ReportSection> Report::sections(int detail_level) const
+{
+    // Full is the maximum level in these reporter bundles. Keep the usual
+    // implicitly shared result cheap; only the reduced level needs copies.
+    if (detail_level >= 1)
+    {
+        return built;
+    }
+    QList<ReportSection> visible;
+    for (const ReportSection& section : built)
+    {
+        ReportSection shown;
+        shown.name = section.name;
+        for (const ReportItem& item : section.overview)
+        {
+            shown.overview.append(item_at_detail(item, detail_level));
+        }
+        for (const ReportPart& part : section.parts)
+        {
+            // SPDocument::dataTypes applies the reporter bundle's
+            // SPDetailLevel in exactly this comparison.
+            if (part.detail_level > detail_level)
+            {
+                continue;
+            }
+            ReportPart shown_part = part;
+            shown_part.items.clear();
+            for (const ReportItem& item : part.items)
+            {
+                shown_part.items.append(item_at_detail(item, detail_level));
+            }
+            shown.parts.append(shown_part);
+        }
+        visible.append(shown);
+    }
+    return visible;
 }
 
 QString Report::computerName() const
@@ -2722,11 +2810,38 @@ QString Report::computerName() const
     return machine_name;
 }
 
-QString Report::as_text() const
+QString Report::as_text(int detail_level, int section_index, int part_index) const
 {
+    if (part_index >= 0 && section_index < 0)
+    {
+        return QString();
+    }
+    QList<ReportSection> selected = sections(detail_level);
+    if (section_index >= 0)
+    {
+        if (section_index >= selected.size())
+        {
+            return QString();
+        }
+        ReportSection section = selected.at(section_index);
+        selected.clear();
+        if (part_index >= 0)
+        {
+            if (part_index >= section.parts.size())
+            {
+                return QString();
+            }
+            ReportPart part = section.parts.at(part_index);
+            section.overview.clear();
+            section.parts.clear();
+            section.parts.append(part);
+        }
+        selected.append(section);
+    }
+
     QString text;
     QTextStream out(&text);
-    for (const ReportSection& section : built)
+    for (const ReportSection& section : selected)
     {
         out << section.name << ":\n\n";
         // The item, then whatever hangs under it, deeper, as a Mac's own

@@ -179,7 +179,7 @@ write_program_entries() {
     write_program_entry theme-installer "Theme Installer" system-software-install "System;" \
         "application/x-apple-diskimage;application/x-iso9660-image;application/x-cd-image;" "%f"
     write_program_entry about "About This Computer" computer "System;"
-    write_program_entry system-information "System Information" preferences-system "System;"
+    write_program_entry system-information "System Information" com.apple.SystemProfiler "System;"
     write_program_entry app-store "App Store" system-software-install "Settings;PackageManager;"
     write_app_grid_entry
     write_shell_action_entry dashboard dashboard "Dashboard" "com.apple.dashboardlauncher"

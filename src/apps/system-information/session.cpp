@@ -77,7 +77,7 @@ QVariantMap Session::extensions() const
 QString Session::iconName() const
 {
     const QString said = configTable(QStringLiteral("system_information")).value(QStringLiteral("icon")).toString();
-    return said.isEmpty() ? QStringLiteral("preferences-system") : said;
+    return said.isEmpty() ? QStringLiteral("com.apple.SystemProfiler") : said;
 }
 
 QString Session::iconTheme() const

@@ -10,6 +10,7 @@
 
 #include <QList>
 #include <QMainWindow>
+#include <QPointer>
 #include <QString>
 #include <QStringList>
 
@@ -17,6 +18,7 @@
 
 class QAction;
 class QBoxLayout;
+class QDialog;
 class QEvent;
 class QShowEvent;
 class QSplitter;
@@ -58,6 +60,10 @@ class SystemInformationWindow : public QMainWindow
     // last one in the report, round its end as a Mac's find does.
     void findInReport(bool forward);
     void findStep(bool forward);
+    // Shows the print panel with Mavericks' Current section/Entire report
+    // choice, and updates the detail-level item as its menu opens.
+    void printReport();
+    void updateDetailAction();
     // Fills the sidebar from the report, keeping the place chosen.
     void buildSidebar();
     // Shows a section's overview or a part's items.
@@ -86,8 +92,11 @@ class SystemInformationWindow : public QMainWindow
     // What Find last looked for, and the Copy of the Edit menu, which is only
     // there when there is something chosen to copy.
     QString find_term;
+    QPointer<QDialog> find_panel;
     QAction* copy_action = nullptr;
     QAction* select_all_action = nullptr;
+    QAction* detail_action = nullptr;
+    int detail_level = 1;
     // The list that had keys before a menu popup took them, for Copy and
     // Select All while the Edit menu is open.
     QTreeWidget* list_with_focus = nullptr;
