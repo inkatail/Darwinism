@@ -36,10 +36,6 @@ class Choices
         QString key;
     };
     QString remove(const QList<Key>& keys);
-    // Every change the user made, kept first as backupFile(). Returns what
-    // went wrong, else empty.
-    QString removeAll();
-    QString backupFile() const;
 
     // The table's names as they stand now, without those removed (set to null).
     QStringList names(const QString& table) const;

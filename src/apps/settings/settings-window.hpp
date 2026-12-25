@@ -57,11 +57,10 @@ class SettingsWindow : public QMainWindow
     QWidget* makeKeyboardPane();
     void makeMenus(const QVariantMap& words);
 
-    // Restore Defaults… on a pane, and Reset All Settings… under the
-    // overview: each asks first (pane-resets.hpp lists what a pane takes
-    // back), then makes the panes anew, so they show the desktop's values.
+    // Restore Defaults… on a pane asks first (pane-resets.hpp lists what a
+    // pane takes back), then makes the panes anew, so they show the desktop's
+    // values. OS X's overview has no such button under it, so neither do we.
     void restoreDefaults(const QString& name);
-    void resetAll();
     void remakePane(const QString& name);
     bool askFirst(const QString& question, const QString& note, const QString& button);
     QString word(const char* key, const char* fallback) const;

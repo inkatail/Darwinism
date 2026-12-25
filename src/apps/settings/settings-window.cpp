@@ -757,20 +757,9 @@ SettingsWindow::SettingsWindow(Choices& choices) : choices(choices)
     QWidget* placeholder = pages->widget(0);
     pages->removeWidget(placeholder);
     delete placeholder;
-    auto* front = new QWidget;
-    auto* front_rows = new QVBoxLayout(front);
-    front_rows->setContentsMargins(0, 0, 0, 0);
-    front_rows->addWidget(overview);
-    // The window is as wide as the overview: the button's room is its own row's.
-    auto* reset_all = new QPushButton(word("reset_all", "Reset All Settings…"));
-    connect(reset_all, &QPushButton::clicked, this, &SettingsWindow::resetAll);
-    auto* reset_row = new QHBoxLayout;
-    const int reset_margin = 12;
-    reset_row->setContentsMargins(0, 0, reset_margin, reset_margin);
-    reset_row->addStretch();
-    reset_row->addWidget(reset_all);
-    front_rows->addLayout(reset_row);
-    pages->insertWidget(0, front);
+    // The overview is the page: OS X puts nothing below a window's panes, its
+    // last stripe running to the window's edge.
+    pages->insertWidget(0, overview);
 
     makeMenus(words);
 
@@ -823,37 +812,6 @@ void SettingsWindow::restoreDefaults(const QString& name)
         apply_icon_theme(choices);
     }
     remakePane(name);
-}
-
-void SettingsWindow::resetAll()
-{
-    if (!askFirst(word("reset_all_question", "Reset all settings?"),
-            word("reset_all_note", "Every choice you made is replaced by the desktop's own, including the Dock's "
-                                   "contents, app icons and names, and keyboard shortcuts. A copy is kept as %1. Some "
-                                   "changes take effect the next time you log in.")
-                .arg(QString(choices.backupFile())
-                        .replace(QRegularExpression(QStringLiteral("^") + QRegularExpression::escape(QDir::homePath())),
-                            QStringLiteral("~"))),
-            word("reset_all_button", "Reset All")))
-    {
-        return;
-    }
-    // As in restoreDefaults; this also covers an icon theme picked just
-    // before, whose wait to apply ends with its pane.
-    const QStringList icon_themes = icon_theme_choices(choices);
-    const QString problem = choices.removeAll();
-    if (!problem.isEmpty())
-    {
-        QMessageBox::warning(this, windowTitle(), problem);
-    }
-    if (icon_theme_choices(choices) != icon_themes)
-    {
-        apply_icon_theme(choices);
-    }
-    for (const QString& name : pane_widgets.keys())
-    {
-        remakePane(name);
-    }
 }
 
 void SettingsWindow::remakePane(const QString& name)

@@ -103,27 +103,6 @@ QString Choices::remove(const QList<Key>& keys)
     return problem;
 }
 
-QString Choices::backupFile() const
-{
-    return userChoicesFile() + QStringLiteral(".backup");
-}
-
-QString Choices::removeAll()
-{
-    const QString path = userChoicesFile();
-    if (QFile::exists(path))
-    {
-        QFile::remove(backupFile());
-        if (!QFile::copy(path, backupFile()))
-        {
-            return QStringLiteral("Could not keep a copy of %1 as %2").arg(path, backupFile());
-        }
-    }
-    const QString problem = write(QJsonObject());
-    reload();
-    return problem;
-}
-
 QVariant Choices::value(const QString& table, const QString& key) const
 {
     const QVariantMap changed_table = changed.value(table).toMap();
