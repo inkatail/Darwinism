@@ -25,9 +25,6 @@ struct ReportRow
 {
     QString label;
     QString value;
-    // A paragraph set apart under the rows, as a Mac sets the memory slots'
-    // own words apart from the table.
-    bool paragraph = false;
     // A name standing on a line of its own rather than a row with a value:
     // "Displays:" under a card, and "Color LCD:" under that, which a Mac sets
     // in bold one step in.

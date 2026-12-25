@@ -25,7 +25,6 @@
 #include <QLinearGradient>
 #include <QMenu>
 #include <QMenuBar>
-#include <QMessageBox>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QInputDialog>
@@ -180,17 +179,23 @@ class MacHeader : public QHeaderView
     int sorted_section() const { return sorted_column; }
     Qt::SortOrder sorted_order() const { return sorted_direction; }
 
+    // The room the arrow of the sorted column takes from that column's right
+    // end, past which its name is elided rather than set under the arrow.
+    static constexpr int arrow_room = 15;
+
   protected:
     void paintSection(QPainter* painter, const QRect& rect, int section) const override
     {
         // A Mac sets a band of white, a shade deeper towards its bottom edge,
         // over a table's columns; the column the list is sorted by is the one
         // that turns blue, and only while the window is the one in front
-        // (AquaStyle draws a table's header the same way). A dark theme keeps
-        // the ground its own style gives it.
+        // (AquaStyle draws a table's header the same way).
         const QPalette colours = palette();
         QColor ink = colours.color(QPalette::ButtonText);
-        if (colours.color(QPalette::Base).lightness() >= 128)
+        // Whether the ground under the columns is a light one, which a Mac's own
+        // header is drawn for; a dark theme keeps the ground its style gives it.
+        const bool light_ground = colours.color(QPalette::Base).lightness() >= 128;
+        if (light_ground)
         {
             const bool sorted = section == sorted_column;
             const QRectF band(rect.left(), rect.top(), rect.width(), rect.height() - 1);
@@ -217,6 +222,34 @@ class MacHeader : public QHeaderView
                 painter->fillRect(QRectF(rect.right(), rect.top() + 2, 1, rect.height() - 4), QColor(0xde, 0xde, 0xde));
             }
             ink = QColor(0x00, 0x00, 0x00);
+            // The column the list is sorted by carries the small triangle that
+            // says which way it runs, in the column's own right end. It is the
+            // triangle AquaStyle draws for a table's arrow, seven points across
+            // in a grey near to black, and it points up for A to Z and down
+            // for Z to A, as a Mac's tables do.
+            if (sorted)
+            {
+                painter->save();
+                painter->setRenderHint(QPainter::Antialiasing, true);
+                painter->setPen(Qt::NoPen);
+                painter->setBrush(light_ground ? QColor(40, 40, 40) : QColor(220, 220, 220));
+                const QPointF middle(rect.right() - 9.5, QRectF(rect).center().y() + 0.5);
+                const qreal wide = 3.5;
+                const qreal high = 2.4;
+                QPolygonF arrow;
+                if (sorted_direction == Qt::AscendingOrder)
+                {
+                    arrow << QPointF(middle.x() - wide, middle.y() + high)
+                          << QPointF(middle.x() + wide, middle.y() + high) << QPointF(middle.x(), middle.y() - high);
+                }
+                else
+                {
+                    arrow << QPointF(middle.x() - wide, middle.y() - high)
+                          << QPointF(middle.x() + wide, middle.y() - high) << QPointF(middle.x(), middle.y() + high);
+                }
+                painter->drawPolygon(arrow);
+                painter->restore();
+            }
         }
         else
         {
@@ -230,7 +263,8 @@ class MacHeader : public QHeaderView
             style()->drawControl(QStyle::CE_Header, &ground, painter, this);
         }
 
-        const QRect room = rect.adjusted(column_inset, 0, -4, 0);
+        const int room_right = section == sorted_column ? -(arrow_room + 2) : -4;
+        const QRect room = rect.adjusted(column_inset, 0, room_right, 0);
         if (room.width() <= 0)
         {
             return;
@@ -485,8 +519,11 @@ SystemInformationWindow::SystemInformationWindow(const Session& session) : sessi
     // The room past the last column is the last column's own, so the band of a
     // chosen row and the header run on to the list's edge as a Mac's do.
     contents->header()->setStretchLastSection(true);
-    // The column sorted by is named by the blue of its band, not by an arrow,
-    // as a Mac's own report list names it.
+    // A click on a column's name sorts the list by that column, so the names
+    // have to take a click. The arrow Qt would draw for the sorted column is
+    // left to MacHeader, which sets it as a Mac's own tables do.
+    contents->header()->setSectionsClickable(true);
+    contents->header()->setSectionsMovable(false);
     contents->header()->setSortIndicatorShown(false);
     contents->setRootIsDecorated(false);
     contents->setUniformRowHeights(true);
@@ -597,8 +634,11 @@ SystemInformationWindow::SystemInformationWindow(const Session& session) : sessi
 void SystemInformationWindow::buildMenus()
 {
     // A Mac's menus for this window, in Mavericks' own order and under its own
-    // words (SPApp.nib): the application's own menu, File, Edit, Window, Help.
-    // The desktop's panel shows them over the window, as a Mac's menu bar does.
+    // words (SPApp.nib): File, Edit, Window, Help. The application's own menu,
+    // which a Mac sets before File, is left to the desktop: Darwinism names
+    // every window's program in the menu bar itself, and sets Quit and the rest
+    // of that menu there, so a program that added one of its own would say its
+    // name twice over.
     const auto word = [this](const char* key, const char* fallback) { return session.word(key, fallback); };
     // The keys each item answers to, as the nib sets them out: what a Mac calls
     // Command is this desktop's Ctrl.
@@ -624,33 +664,6 @@ void SystemInformationWindow::buildMenus()
         }
         return entry;
     };
-
-    QMenu* application = menuBar()->addMenu(session.name());
-    item(application, session.word("menu_about", "About System Information"), QKeySequence(), [this, &word]() {
-        QMessageBox::about(this, word("menu_about", "About System Information"),
-            word("about_body", "%1 %2\n\nOS X 10.9's System Profiler, as Darwinism draws it.")
-                .arg(session.name(), QApplication::applicationVersion()));
-    });
-    application->addSeparator();
-    // A Mac fills Services from the applications that offer any; this desktop
-    // has none to offer, so the menu stands empty rather than absent.
-    application->addMenu(word("menu_services", "Services"));
-    application->addSeparator();
-    item(application, session.word("menu_hide", "Hide System Information"), keys(Qt::NoModifier, Qt::Key_H),
-        [this]() { showMinimized(); });
-    item(application, session.word("menu_hide_others", "Hide Others"), keys(Qt::ALT, Qt::Key_H),
-        std::function<void()>());
-    item(application, session.word("menu_show_all", "Show All"), QKeySequence(), [this]() {
-        if (isMinimized())
-        {
-            showNormal();
-        }
-        raise();
-        activateWindow();
-    });
-    application->addSeparator();
-    item(application, session.word("menu_quit", "Quit System Information"), keys(Qt::NoModifier, Qt::Key_Q),
-        []() { QApplication::closeAllWindows(); });
 
     QMenu* file = menuBar()->addMenu(word("menu_file", "File"));
     // The window shows the report itself, so this brings the report back in
@@ -884,7 +897,7 @@ void SystemInformationWindow::fillContents(const QList<ReportItem>& items, QTree
         {
             for (const ReportRow& value : item.rows)
             {
-                if (!value.heading && !value.paragraph && value.label == shown_columns[column])
+                if (!value.heading && value.label == shown_columns[column])
                 {
                     row->setText(column + 1, value.value);
                     break;
@@ -963,7 +976,7 @@ void SystemInformationWindow::showPart(QTreeWidgetItem* part)
         for (const ReportItem& item : chosen_part.items)
         {
             const bool filled = std::any_of(item.rows.cbegin(), item.rows.cend(), [&column](const ReportRow& row) {
-                return !row.heading && !row.paragraph && row.label == column && !row.value.isEmpty();
+                return !row.heading && row.label == column && !row.value.isEmpty();
             });
             if (filled)
             {
@@ -1010,6 +1023,10 @@ void SystemInformationWindow::showPart(QTreeWidgetItem* part)
     for (int column = 0; column < headers.size(); ++column)
     {
         int widest = measures.horizontalAdvance(headers[column]) + (column == 0 ? rows->words_left(0) : column_inset);
+        if (column == head->sorted_section())
+        {
+            widest += MacHeader::arrow_room;
+        }
         // Only the first column carries the branch that steps a row in.
         const auto wide_enough = [&](const QString& text, int depth) {
             const int inset = column == 0 ? rows->words_left(depth) : column_inset;
@@ -1090,13 +1107,6 @@ void SystemInformationWindow::showDetails(const ReportItem& item)
         if (row.heading)
         {
             cursor.insertText(step.repeated(row.indent) + row.label + QLatin1Char(':'));
-            cursor.insertBlock();
-            continue;
-        }
-        if (row.paragraph)
-        {
-            cursor.insertBlock();
-            cursor.insertText(row.value);
             cursor.insertBlock();
             continue;
         }

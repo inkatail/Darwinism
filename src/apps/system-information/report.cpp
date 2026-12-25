@@ -554,14 +554,6 @@ void add_row(QList<ReportRow>& rows, const QString& label, const QString& value)
     }
 }
 
-void add_paragraph(QList<ReportRow>& rows, const QString& text)
-{
-    if (!text.isEmpty())
-    {
-        rows.append({QString(), text, true});
-    }
-}
-
 // A Mac lists a section's parts by their names, so a part added later still
 // stands where its name belongs.
 void sort_parts(ReportSection& section)
@@ -695,15 +687,15 @@ Report::Report(const Session& session)
             // all off the card it lists first.
             if (first_card && !screens.isEmpty())
             {
-                card.rows.append({word("displays", "Displays"), QString(), false, true, false, 0});
+                card.rows.append({word("displays", "Displays"), QString(), true, false, 0});
                 for (const QScreen* screen : QGuiApplication::screens())
                 {
                     card.rows.append({screen->name().isEmpty() ? word("display", "Display") : screen->name(),
-                        QString(), false, true, true, 1});
+                        QString(), true, true, 1});
                     const auto add_deeper = [&card](const QString& label, const QString& value) {
                         if (!value.isEmpty())
                         {
-                            card.rows.append({label, value, false, false, false, 1});
+                            card.rows.append({label, value, false, false, 1});
                         }
                     };
                     add_deeper(word("display_type", "Display Type"),
@@ -756,25 +748,9 @@ Report::Report(const Session& session)
         std::sort(slot_numbers.begin(), slot_numbers.end());
         if (!slot_numbers.isEmpty())
         {
-            ReportItem slots_item;
-            slots_item.name = word("memory_slots", "Memory Slots");
-            const qint64 biggest = [&] {
-                qint64 largest = 0;
-                for (const int slot : slot_numbers)
-                {
-                    largest = qMax(largest, notes.value(QStringLiteral("MEMORY_DEVICE_%1_SIZE").arg(slot)).toLongLong());
-                }
-                return largest;
-            }();
-            const QString size = size_text(biggest);
-            add_paragraph(slots_item.rows,
-                slot_numbers.size() == 1
-                    ? QStringLiteral("This computer contains a single memory slot, which accepts a %1 memory module.").arg(size)
-                    : QStringLiteral("This computer contains %1 memory slots, each of which accepts a %2 memory module.")
-                          .arg(slot_numbers.size())
-                          .arg(size));
-            memory.items.append(slots_item);
-
+            // Every slot the board names is an item of the part, with nothing
+            // set over them: a Mac's Memory part is its slots, from the first
+            // to the last.
             for (const int slot : slot_numbers)
             {
                 const QString key = QStringLiteral("MEMORY_DEVICE_%1_").arg(slot);
@@ -1440,14 +1416,7 @@ QString Report::as_text() const
             out << indent << item.name << ":\n\n";
             for (const ReportRow& row : item.rows)
             {
-                if (row.paragraph)
-                {
-                    out << indent << "  " << row.value << "\n\n";
-                }
-                else
-                {
                     out << indent << "  " << row.label << ": " << row.value << "\n";
-                }
             }
             out << "\n";
             for (const ReportItem& child : item.children)
