@@ -10,7 +10,7 @@ wayland_scanner = find_program('wayland-scanner', required: false)
 
 system_information_dependencies = [qt_widgets, qt_printsupport]
 system_information_cpp_args = ['-DDARWINISM_VERSION="' + meson.project_version() + '"']
-system_information_common_sources = ['session.cpp', 'report.cpp', 'window.cpp']
+system_information_common_sources = ['session.cpp', 'report.cpp', 'report_text.cpp', 'window.cpp']
 system_information_sources = ['main.cpp'] + system_information_common_sources
 system_information_test_sources = ['../../../tests/test_system_information_window.cpp'] + system_information_common_sources
 if qt_text_to_speech.found()

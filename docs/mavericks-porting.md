@@ -34,6 +34,16 @@ The original artifacts are `SystemProfiler.app`'s `SPApp.nib`, `SPWindow.nib` an
 - `SPApp::validateMenuItem:` check-marks About This Mac while its window is key.
 - `showSystemReport:` reuses an unbacked document and creates a new one when every existing document is file-backed.
 
+### What Show System Report actually does
+
+Fresh REA analysis of `SPApp::showSystemReport:` at `0x10000e521` (evidence `ev_827f368a5869c60df16030a5bd4fef27df3a3303b569262327d5bf7224c4b243`, application SHA-256 `822caed296833886fee9c6a9ab6973a996dda5c0e4300d89019722e9186b561b`) shows this exact sequence:
+
+1. Enumerate `NSDocumentController.documents` in controller order.
+2. On the first document whose `isLoadedFromFile` is false, call `showWindows` on that document and stop.
+3. If every document is file-backed, or there are no documents, call `newDocument:`, take object 0 from the controller's document array and call `showWindows` on it.
+
+It does **not** refresh the hardware report and does not unconditionally create another window. The current port has only one live, unbacked report and no `.spx` document input, so its `showNormal(); raise(); activateWindow()` is equivalent for that supported state, including re/showing the existing window after Close. It is not yet the original multi-document/file-backed behavior.
+
 REA evidence retained during the audit:
 
 | Evidence ID | Finding |
@@ -70,7 +80,7 @@ Not every grey item is a placeholder:
 Deliberate limitations must remain visible in the port and its report:
 
 - Open/Open Recent and real `.spx` document I/O are not implemented; Save currently writes plain text.
-- Print uses Qt's dialog and a plain-text `QTextDocument`; Mavericks prints the rich-text representation, so its dynamic tab layout is not yet reproduced on paper.
+- Print uses Qt's dialog and paper rendering, but now builds the same rich `QTextDocument` representation as the screen, including `reportHeader`, 11/13 pt fonts and per-object tabs. It is not AppKit's print renderer, so pagination and final paper metrics still need reference captures.
 - Send to Apple needs an upload flow and separate network authorization.
 - Network Utility has no Darwinism equivalent.
 - Help needs a real local help bundle.
@@ -100,7 +110,11 @@ Qt trap: `QTextEdit::setReadOnly(true)` alone did not include `Qt::TextSelectabl
 
 ### SPDocument's report layout
 
-The original `SPSupport.framework` binary (SHA-256 `b637bae3b3dba03c7e39679d4ea7e29634d2a173fcd4a18f04a9466c6fe6d1ea`) provides decisive evidence for the report's alignment. REA evidence `ev_ae75e1a122fede205096f842b73778f9b8f42b9967e092b9ca91482d26de5cbd`, procedure `0x3f006923` (`SPDocument::_attributedStringForItem:dataType:indentation:isUnit:`), shows:
+The original `SPSupport.framework` binary (SHA-256 `b637bae3b3dba03c7e39679d4ea7e29634d2a173fcd4a18f04a9466c6fe6d1ea`) provides decisive evidence for three different representations. Do not conflate them: the screen uses `attributedStringForItem:dataType:` without a header, Save/`--text` uses `plainTextRepresentationForDataTypes:`, and print uses `richTextRepresentationForDataTypes:`.
+
+#### Rich screen and print
+
+REA evidence `ev_ae75e1a122fede205096f842b73778f9b8f42b9967e092b9ca91482d26de5cbd`, procedure `0x3f006923`, establishes:
 
 ```text
 title_format = "%@:\n"
@@ -108,13 +122,49 @@ key_format   = "  %@:"
 value_format = "\t%@\n"
 ```
 
-For each recursive item, SPDocument measures the widest key, creates one `NSTextTab` at **widest key + indentation + 8**, sets `firstLineHeadIndent` to the indentation and `headIndent` to that tab location, and inserts a tab before every value. It does not replace the tab with a literal space when a key is long. Nested recursive calls add 20 points of indentation; the decompiled final child-collection path uses +40 points.
+For **each recursive object**, SPDocument measures every ordered key, including a key whose value is an array of child dictionaries. It creates one `NSTextTab` at **widest key + indentation + 8**, sets `firstLineHeadIndent` to the indentation and `headIndent` to that tab location, and inserts a real tab before every value. A long key never falls back to a literal space. Array-of-dictionaries children recurse with **+20 points and `isUnit=true`**; the separate final `_items` collection recurses with **+40 points and `isUnit=false`**.
 
-The port therefore uses per-block Qt tab positions, a left margin at the value column for wrapped lines, and a negative first-line indent that places the key at its recursive indentation. Tests check actual rendered X coordinates, including `64-bit Kernel and Extensions` and `Secure Virtual Memory`, plus a synthetic nested item so the 20-point indentation and child alignment do not depend on the host GPU.
+Named item titles use bold small system font; report-root titles use bold regular system font. Local shipped-AppKit disassembly (SHA-256 `4d2ea9611cd3a0d54924901e0a4333cd839647781bed2d924ce34c4d026a4f37`) confirms the sizes: `+[NSFont systemFontSizeForControlSize:]` at `0x63beb` reads 13.0 at `0xd1efb0` and 11.0 at `0xd1f0b0`; `systemFontSize`/`smallSystemFontSize` at `0xb3452`/`0x90a86` pass control size 0/1. Fresh REA AppKit queries timed out during cold analysis, so these font facts are local artifact observations, not fresh REA Evidence.
 
-Remaining approximation: `ReportRow` stores indentation steps but not SPDocument's complete recursive object identity. The port measures keys per indentation level within the displayed item and maps each step to 20 points; it does not yet reproduce separate measurements for every recursive object or the special +40 path. Do not describe those unrepresented cases as verified 1:1.
+The port now has one shared builder in `report_text.cpp` for screen and print. `ReportItem::group_row` preserves the two recursion identities instead of inferring them from a flattened indentation integer. `Graphics/Displays` stores each monitor as its own child object, while `fillContents` deliberately excludes group children from the outline. Tests inspect actual rendered X coordinates for two children with different key widths, verify independent value columns, include headings in the widest-key measurement, and check the distinct +20/+40 paths and 11/13 pt title fonts.
 
-Do not conflate that rich-text layout with plain-text export. `plainTextRepresentationForDataTypes:` calls `stringForDataTypes:`, whose `_stringForItem:dataType:indentation:isUnit:` procedure (`0x3f007cdf`) builds indentation from literal spaces and recurses with `indentation + 4`; it does not create `NSTextTab`s. REA batch evidence `ev_bb6ffaddccdaf97a5a238738f832018a5fe9536f8322405e5ec1f0c44f170cb1` retains these procedures. By contrast, `printOperationWithSettings:error:` (`0x3f009b1b`) appends `richTextRepresentationForDataTypes:` to an `NSTextView`; see batch evidence `ev_c5927f38a5b62465d2c9b6e5469fba3615c350d7b7c49fe07dbbc961dc952b1f`. The current port still prints `report.as_text()` through `QTextDocument::setPlainText`, so its print layout remains a known mismatch even though the on-screen rich-text rows now use dynamic tabs. The exact plain-text export formats and indentation also need a separate row-by-row audit before claiming that `--text`/Save is 1:1.
+#### Plain Save and `--text`
+
+`_stringForItem:dataType:indentation:isUnit:` at `0x3f007cdf` uses literal spaces, not text tabs. Instruction-level REA assembly (`ev_cae7cfc5fd7e27b195385f8b540130f23b9b321c63c9e0862e5294269f92d9e7`) and CFString reads establish these exact formats:
+
+| Case | Format |
+|---|---|
+| Report-root title | `%@%@%@\n\n` |
+| Named-item title | `%@%@%@\n`, plus one more LF when `isUnit == 0` |
+| Heading without a value | `%@  %@%@\n` |
+| Key and value | `%@  %@%@ %@\n` |
+| Additional empty line | `\n` |
+
+The arguments are indentation, localized key/title, colon and value as applicable. The space before a value is literal even for an empty value. Both recursive paths add **4 literal spaces**; array children pass `isUnit=true`, while final `_items` children pass `isUnit=false`. Private identifiers beginning with `_` and properties marked `_deprecated` are skipped. The procedure finally replaces the NUL produced by `stringWithFormat:"%c", 0` with a space. Resolved keys include `_name` (`ev_97ea5298fe4df65fc7a4715d09c394546a2a853a07fc3ca80c7fa4d5fb728aa8`), `_dataType` (`ev_9075aa1687e706f425e8fc86c2b467cc4a7bc242e6b86b8ebdc87caf6a804622`), `_items` (`ev_1a19beef61fab3b2cdb301b63bc8fe3aa73cbc726af1b8dfb769cbf30290c05e`), `_isByteSize` (`ev_16f48c5328d3c93973893ce8b899bea9bc25e1167f8b9640da8cced1ac1d2b42`) and `_suppressLocalization` (`ev_e9be0e2087861696e53de2ad0c6e00f6110e899891be44b637ccece323b263af`).
+
+`ReportText::plainItem` implements these formats directly. Hardware-independent tests compare a complete synthetic nested report byte-for-byte, including blank lines, 4/6/8/10-space indentation, the literal space before an empty value and NUL replacement.
+
+#### Export order and `reportHeader`
+
+`dataTypes` is a flat collection sorted by localized name with `compare:` (`ev_11f0d110bf4f879a6d982f3954b614e0d3b32c7e5a9070e784790a148d8940fd` and comparator `ev_2337b49c583a81cf81128b3f82943bf13b33e3dcb2fb1d6b1900dc5b9dad7f0f`). `reportsForDataTypes:` returns one report per data type (`ev_6733e3eff69bc68996805761e85ab5445bf39847afbbbfcea97a8100694a7701`); it does not build the sidebar's Hardware/Network/Software tree. `stringForDataTypes:` skips a report whose `_items` count is zero. The port therefore sorts flat export roots independently of GUI order and does not export a part's `note` as an invented item.
+
+That empty-report distinction is verified, not inferred from the old port test. `SPReporter::updateDictionary:` only initializes metadata, `_items`, properties and `_timeStamp` (`ev_b4c8a63cdc25c001bae591f1ac443d125a14f8c564780255ce08651d5a1d87da`). When the count is zero, `SPWindowController::_displayResultsForDataType:` localizes `no_info_found` or `reporter_error` for the window's text view (`ev_5617c62dde0b01b0e49bfdf48532592b83fb4d12b12c6432e9cd3062ac17e997`; CFString xref `ev_bd25d520ddba92b97df270945358fcdc1c03a4049fb8abccf9a65fadce9b119f`). Thus `note` belongs to GUI presentation, while plain/rich export omits the empty report.
+
+`reportHeader` (`0x3f0085ad`, assembly `ev_9e40f19d9a8a3f5ef8fbe73f4d04ba19e766cf50a7a793d8ed7f39ac5d3cc96a`) does the following:
+
+1. Reads `SPSoftwareDataType`, takes the last object of its `_items`, and reads `local_host_name` (empty fallback).
+2. Reads the report's `_timeStamp` and calls `localizedStringFromDate:dateStyle:timeStyle:` with both styles equal to 1 (`ShortStyle`).
+3. Uses format **`%@\n%@\n\n\n`** (`ev_8f91e3760674712f580fedae57bd302bb1f76841d96c1d0022645e16f4a9e35f`): host, LF, localized date/time, three LFs.
+4. For rich representation, applies bold regular system font and right alignment (`2`). Plain representation concatenates header and body with **`%@%@`** (`ev_40e8047d2fae6679010e656b728b0624611b0f5755206ab860fdf67627438d17`), with no extra separator.
+
+`Report` stores the host name and timestamp when the report is built; showing or printing does not silently refresh them. The real `--text` command was run in a private offscreen settings harness and produced the expected header, sorted roots and recursive indentation.
+
+#### Remaining text limitations
+
+- `QLocale::ShortFormat` is the platform equivalent of short date/time styling, but its punctuation and ordering are not guaranteed to match `NSDateFormatter` byte-for-byte in every locale.
+- Current reporters store already localized/formatted row values. They do not yet preserve every original property metadata path, including all `_isByteSize`/`_suppressLocalization` decisions, hyperlinks, warning colors and cursor attributes.
+- Qt's rich-text layout and print renderer are not AppKit. Dynamic tabs and indentation are tested, but line breaking, pagination and final paper metrics still need reference captures.
+- These changes do not prove that every reporter's hardware inventory or value localization is complete. No Linux hardware value was altered to imitate a Mac.
 
 ## 4. AppKit's dynamic context menu
 
@@ -214,6 +264,14 @@ REA evidence:
 
 The original iTunes.app was absent from both inspected BaseSystem and Essentials payloads. Its exact 10.9 context menu therefore remains unverified. The current Darwinism implementation hand-builds `QMenu` and uses “Show in Folder”; do not report a suspected “Show in Finder” mismatch as proven without the original artifact.
 
+### Comparative audit: System Information versus Finder
+
+A separate read-only source audit confirmed that the two apps deliberately need different menus. System Information's `MacReportText::contextMenuEvent` opens the AppKit-style dynamic report menu; Finder's `FinderWindow::showContextMenu`/`populateMenu` builds a file/document menu. Using System Information's text menu in Finder, or Finder's file menu in the report, would be wrong.
+
+For System Information, the root order and Font/Spelling/Substitutions/Speech submenu structures match section 4. Copy and Speech are revalidated when the menu opens, the lists have no report context menu, and the reviewed paths contained no empty-`std::function` crash. The known enabled-in-Mavericks but grey-here `Show Spelling and Grammar` remains a real mismatch. `Show Substitutions` being grey is only an inferred possible mismatch; the available evidence does not settle it, so it was not changed by analogy. Qt font/color dialogs and real-engine speech gating remain functional/platform limitations.
+
+Finder contains the document entries already listed above and the known non-Mavericks additions. The latest audit also found Cut/Copy/Paste Into Folder, New Folder with Selection, Open in New Tab, Rename, Show Original, Services and trash-specific items whose 10.9 state is **unknown**: no Finder 10.9 artifact was present under the inspected `/tmp` roots. Therefore System Information is more accurate **relative to its own available reference**, but Finder cannot be fully scored from the current evidence. Keyboard-invoked report context menus and the Find field's default `QLineEdit` menu also remain untested/unverified.
+
 ## 6. Window and path-control details worth reusing
 
 - `SPWindow.nib`'s path bar is 20 points high in the reference metrics.
@@ -251,9 +309,9 @@ Keep tests hardware-independent. Do not require a GeForce device, a particular G
 | Area | Feasibility and next evidence-based step |
 |---|---|
 | Divider | Normal light style 2/3 facets are now implemented and pixel-tested. Capture the remaining appearance states before calling every state 1:1 |
-| Rich print | Feasible in the port. Build one shared rich `QTextDocument` representation for screen and print instead of calling `setPlainText(report.as_text())`; compare the resulting tabs and recursion with `richTextRepresentationForDataTypes:` |
-| Recursive report layout | Feasible but structural. Preserve recursive object/group identity in `ReportRow` or `ReportItem`, measure each group separately and encode the observed +20/+40 paths instead of inferring everything from one indentation integer |
-| Plain-text Save / `--text` | Feasible. Resolve the remaining CFString formats in `_stringForItem:` and compare representative rows byte-for-byte; do not reuse the rich-text tab rules here |
+| Rich print | Shared rich builder is implemented for screen and print, with header and per-object tabs. Capture AppKit pagination/paper output before calling the final renderer 1:1 |
+| Recursive report layout | `group_row` now preserves array-child versus final `_items` identity; independent measurements and +20/+40 paths are tested. Complete remaining reporter metadata and AppKit line-breaking comparison |
+| Plain-text Save / `--text` | Recovered formats, literal indentation, flat name sorting, empty-report filtering and header are implemented and tested. Verify locale-specific date punctuation and every reporter's value metadata |
 | Open / Open Recent / `.spx` | Feasible as a larger document-controller project. Start with the declared document types and `SPDocument` read/write procedures, then add file-backed validation and recent-document menu population |
 | Help | Feasible as a separate component. Locate and inspect the real `SystemInformation.help` bundle before implementing its viewer; the app bundle's `Info.plist` alone does not supply the help content |
 | Network Utility | Requires a separate application port or an explicitly supported external equivalent. The original selector only launches `com.apple.NetworkUtility` |

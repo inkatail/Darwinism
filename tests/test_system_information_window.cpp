@@ -4,6 +4,7 @@
 #include "window.hpp"
 #include "session.hpp"
 #include "report.hpp"
+#include "report_text.hpp"
 
 #include <QAction>
 #include <QApplication>
@@ -17,6 +18,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLineEdit>
+#include <QLocale>
 #include <QMenu>
 #include <QPointer>
 #include <QPushButton>
@@ -162,11 +164,73 @@ int main(int argc, char** argv)
     CHECK(full_hardware && less_hardware);
     CHECK(full_hardware->parts.size() == less_hardware->parts.size());
     const QString less_text = report.as_text(0);
-    CHECK(!less_text.contains(QStringLiteral("  Applications:\n")));
-    CHECK(less_text.contains(QStringLiteral("  Printer Software:\n")));
-    const QString hardware_text = report.as_text(1, 0, -1);
-    CHECK(hardware_text.startsWith(QStringLiteral("Hardware:\n")));
-    CHECK(!hardware_text.contains(QStringLiteral("Network:\n")));
+    CHECK(less_text.startsWith(ReportText::header(report.hostName(), report.timestamp())));
+    const QList<ReportItem> hardware_roots = report.textReports(1, 0, -1);
+    CHECK(!hardware_roots.isEmpty());
+    for (const ReportItem& root : hardware_roots)
+    {
+        CHECK(root.name != QLatin1String("Network"));
+    }
+
+    const QDateTime stamp(QDate(2013, 10, 22), QTime(14, 5));
+    const QString expected_header = QStringLiteral("test-host\n")
+        + QLocale::system().toString(stamp, QLocale::ShortFormat) + QStringLiteral("\n\n\n");
+    CHECK(ReportText::header(QStringLiteral("test-host"), stamp) == expected_header);
+
+    const auto named_item = [](const QString& name) {
+        ReportItem item;
+        item.name = name;
+        return item;
+    };
+    ReportItem plain_root = named_item(QStringLiteral("Hardware"));
+    plain_root.report_root = true;
+    ReportItem overview = named_item(QStringLiteral("Hardware Overview"));
+    overview.rows = {
+        {QStringLiteral("Model Name"), QStringLiteral("Test Mac"), false, false, 0},
+        {QStringLiteral("Displays"), QString(), true, false, 0},
+    };
+    ReportItem display = named_item(QStringLiteral("Color LCD"));
+    display.group_row = 1;
+    display.rows = {{QStringLiteral("Resolution"), QStringLiteral("1 x 2"), false, false, 0}};
+    overview.children.append(display);
+    plain_root.children.append(overview);
+    const QString expected_plain = QStringLiteral(
+        "Hardware:\n\n"
+        "    Hardware Overview:\n\n"
+        "      Model Name: Test Mac\n"
+        "      Displays:\n"
+        "        Color LCD:\n"
+        "          Resolution: 1 x 2\n\n");
+    CHECK(ReportText::plainItem(plain_root) == expected_plain);
+
+    ReportItem empty_value = named_item(QStringLiteral("Empty"));
+    empty_value.rows = {{QStringLiteral("Key"), QString(), false, false, 0}};
+    CHECK(ReportText::plainItem(empty_value, 0, true) == QStringLiteral("Empty:\n  Key: \n"));
+    ReportItem nul_value = named_item(QStringLiteral("NUL"));
+    nul_value.rows = {{QStringLiteral("Key"), QStringLiteral("A") + QChar(0) + QStringLiteral("B"), false, false, 0}};
+    CHECK(ReportText::plainItem(nul_value, 0, true).contains(QStringLiteral("A B")));
+
+    ReportSection zulu;
+    zulu.name = QStringLiteral("Zulu");
+    zulu.overview.append(named_item(QStringLiteral("Overview")));
+    ReportPart alpha;
+    alpha.name = QStringLiteral("Alpha");
+    alpha.items.append(named_item(QStringLiteral("One")));
+    zulu.parts.append(alpha);
+    ReportPart empty_part;
+    empty_part.name = QStringLiteral("Aardvark");
+    zulu.parts.append(empty_part);
+    ReportSection beta;
+    beta.name = QStringLiteral("Beta");
+    beta.overview.append(named_item(QStringLiteral("Overview")));
+    const QList<ReportSection> synthetic_sections = {zulu, beta};
+    const QList<ReportItem> sorted_roots = ReportText::textReports(synthetic_sections);
+    CHECK(sorted_roots.size() == 3); // Aardvark has no _items and is skipped.
+    CHECK(sorted_roots.at(0).name == QLatin1String("Alpha"));
+    CHECK(sorted_roots.at(1).name == QLatin1String("Beta"));
+    CHECK(sorted_roots.at(2).name == QLatin1String("Zulu"));
+    const QList<ReportItem> selected_root = ReportText::textReports(synthetic_sections, 0, 0);
+    CHECK(selected_root.size() == 1 && selected_root.at(0).name == QLatin1String("Alpha"));
 
     SystemInformationWindow window(session);
     window.show();
@@ -260,24 +324,58 @@ int main(int argc, char** argv)
         CHECK(position == value_positions.first());
     }
 
-    // Recursive SPDocument calls add 20 points of first-line indentation and
-    // measure the child's keys separately. Supply a synthetic item so this
-    // check does not depend on the machine having a GPU or a particular display.
-    ReportItem nested_item;
-    nested_item.name = QStringLiteral("Layout");
+    // Each recursive object measures its own keys. Two array children have
+    // different widths, and the final _items child takes the separate +40 path.
+    ReportItem nested_item = named_item(QStringLiteral("Layout"));
     nested_item.rows = {
         {QStringLiteral("Short"), QStringLiteral("one"), false, false, 0},
         {QStringLiteral("A much longer key"), QStringLiteral("two"), false, false, 0},
-        {QStringLiteral("Child"), QString(), true, true, 1},
-        {QStringLiteral("X"), QStringLiteral("three"), false, false, 1},
-        {QStringLiteral("Longer child key"), QStringLiteral("four"), false, false, 1},
+        {QStringLiteral("Child"), QString(), true, false, 0},
+        {QStringLiteral("Second"), QString(), true, false, 0},
     };
+    ReportItem first_child = named_item(QStringLiteral("First child"));
+    first_child.group_row = 2;
+    first_child.rows = {
+        {QStringLiteral("X"), QStringLiteral("three"), false, false, 0},
+        {QStringLiteral("Longer child key"), QStringLiteral("four"), false, false, 0},
+    };
+    ReportItem second_child = named_item(QStringLiteral("Second child"));
+    second_child.group_row = 3;
+    second_child.rows = {
+        {QStringLiteral("An extremely long second child key"), QStringLiteral("five"), false, false, 0},
+        {QStringLiteral("Y"), QStringLiteral("six"), false, false, 0},
+    };
+    ReportItem final_child = named_item(QStringLiteral("Final child"));
+    final_child.rows = {{QStringLiteral("Final key"), QStringLiteral("seven"), false, false, 0}};
+    nested_item.children = {first_child, second_child, final_child};
     SystemInformationWindowTestAccess::showDetails(window, nested_item);
     application.processEvents();
-    int parent_start = -1;
-    int parent_value = -1;
-    int child_start = -1;
-    int child_value = -1;
+
+    const qreal font_pixels = details->font().pixelSize() > 0 ? details->font().pixelSize()
+                                                               : details->font().pointSizeF() * 4.0 / 3.0;
+    const qreal scale = font_pixels / 13.0;
+    const qreal gap = qMax<qreal>(1.0, std::ceil(8.0 * scale));
+    QFont small = details->font();
+    if (small.pixelSize() > 0)
+    {
+        small.setPixelSize(qMax(1, qRound(font_pixels * 11.0 / 13.0)));
+    }
+    else
+    {
+        small.setPointSizeF(small.pointSizeF() * 11.0 / 13.0);
+    }
+    const QFontMetricsF small_measures(small);
+    const auto widest_key = [&small_measures](const ReportItem& item) {
+        qreal widest = 0.0;
+        for (const ReportRow& row : item.rows)
+        {
+            widest = qMax(widest, small_measures.horizontalAdvance(
+                QStringLiteral("  ") + row.label + QLatin1Char(':')));
+        }
+        return widest;
+    };
+
+    QMap<QString, QPair<int, int>> positions;
     int row_count = 0;
     for (QTextBlock block = details->document()->begin(); block.isValid(); block = block.next())
     {
@@ -296,36 +394,69 @@ int main(int argc, char** argv)
         value_cursor.setPosition(block.position() + tab + 1);
         const int start = details->cursorRect(start_cursor).x();
         const int value = details->cursorRect(value_cursor).x();
-        // headIndent is the tab location, so wrapped lines continue under the
-        // value rather than under the key or at the window's left edge.
         CHECK(std::abs(block.blockFormat().leftMargin()
             - (value - details->document()->documentMargin())) <= 1.0);
-        if (text.contains(QStringLiteral("Longer child key")) || text.contains(QStringLiteral("X:")))
+
+        QString group;
+        if (text.contains(QStringLiteral("Short:")) || text.contains(QStringLiteral("A much longer key")))
         {
-            if (child_start < 0)
-            {
-                child_start = start;
-                child_value = value;
-            }
-            CHECK(start == child_start);
-            CHECK(value == child_value);
+            group = QStringLiteral("parent");
+        }
+        else if (text.contains(QStringLiteral("Longer child key")) || text.startsWith(QStringLiteral("  X:")))
+        {
+            group = QStringLiteral("first");
+        }
+        else if (text.contains(QStringLiteral("An extremely long second")) || text.startsWith(QStringLiteral("  Y:")))
+        {
+            group = QStringLiteral("second");
+        }
+        else if (text.contains(QStringLiteral("Final key")))
+        {
+            group = QStringLiteral("final");
+        }
+        CHECK(!group.isEmpty());
+        if (positions.contains(group))
+        {
+            CHECK(positions[group].first == start);
+            CHECK(positions[group].second == value);
         }
         else
         {
-            if (parent_start < 0)
-            {
-                parent_start = start;
-                parent_value = value;
-            }
-            CHECK(start == parent_start);
-            CHECK(value == parent_value);
+            positions.insert(group, qMakePair(start, value));
         }
     }
-    CHECK(row_count == 4);
-    CHECK(parent_start >= 0 && child_start >= 0);
-    const qreal font_pixels = details->font().pixelSize() > 0 ? details->font().pixelSize()
-                                                               : details->font().pointSizeF() * 4.0 / 3.0;
-    CHECK(std::abs((child_start - parent_start) - font_pixels * 20.0 / 13.0) <= 1.0);
+    CHECK(row_count == 7);
+    CHECK(positions.size() == 4);
+    const int parent_start = positions[QStringLiteral("parent")].first;
+    const int parent_value = positions[QStringLiteral("parent")].second;
+    const int first_start = positions[QStringLiteral("first")].first;
+    const int first_value = positions[QStringLiteral("first")].second;
+    const int second_start = positions[QStringLiteral("second")].first;
+    const int second_value = positions[QStringLiteral("second")].second;
+    const int final_start = positions[QStringLiteral("final")].first;
+    CHECK(std::abs(parent_value - (details->document()->documentMargin() + widest_key(nested_item) + gap)) <= 1.0);
+    CHECK(std::abs((first_start - parent_start) - 20.0 * scale) <= 1.0);
+    CHECK(second_start == first_start);
+    CHECK(second_value > first_value); // no sharing one indent-level measurement
+    CHECK(std::abs(first_value - (details->document()->documentMargin() + 20.0 * scale
+        + widest_key(first_child) + gap)) <= 1.0);
+    CHECK(std::abs((final_start - parent_start) - 40.0 * scale) <= 1.0);
+
+    const QTextBlock named_title = details->document()->begin();
+    const QTextFragment named_title_fragment = named_title.begin().fragment();
+    CHECK(named_title_fragment.charFormat().fontWeight() == QFont::Bold);
+    CHECK(named_title_fragment.charFormat().font().pixelSize() == small.pixelSize());
+
+    ReportItem rich_root = named_item(QStringLiteral("Root"));
+    rich_root.report_root = true;
+    QTextDocument rich_document;
+    ReportText::appendRichRepresentation(rich_document, {rich_root},
+        QStringLiteral("test-host"), stamp, details->font());
+    CHECK(rich_document.toPlainText().startsWith(expected_header));
+    CHECK(rich_document.begin().blockFormat().alignment() == Qt::AlignRight);
+    const QTextFragment rich_header_fragment = rich_document.begin().begin().fragment();
+    CHECK(rich_header_fragment.charFormat().fontWeight() == QFont::Bold);
+    CHECK(rich_header_fragment.charFormat().font().pixelSize() == details->font().pixelSize());
 
     window.selectPart(QStringLiteral("Graphics/Displays"));
     application.processEvents();
@@ -384,7 +515,7 @@ int main(int argc, char** argv)
     QTreeWidgetItem* software = sectionItem(sidebar, QStringLiteral("Software"));
     CHECK(software && software->childCount() == 1);
     CHECK(software->child(0)->text(0) == QLatin1String("Printer Software"));
-    CHECK(!window.reportText().contains(QStringLiteral("  Applications:\n")));
+    CHECK(!window.reportText().contains(QStringLiteral("\nApplications:\n")));
     detail->trigger();
     application.processEvents();
     CHECK(detail->text() == QLatin1String("Show Less Information"));

@@ -15,6 +15,7 @@
 
 #pragma once
 
+#include <QDateTime>
 #include <QList>
 #include <QString>
 #include <QStringList>
@@ -26,12 +27,14 @@ struct ReportRow
 {
     QString label;
     QString value;
-    // A name standing on a line of its own rather than a row with a value:
-    // "Displays:" under a card, and "Color LCD:" under that, which a Mac sets
-    // in bold one step in.
+    // A key standing on a line of its own rather than a row with a value,
+    // such as "Displays:" under a card. Child names such as "Color LCD:" are
+    // ReportItem names attached with group_row, not flattened bold rows.
     bool heading = false;
+    // Legacy flattened-title flag, retained for older synthetic reporters.
     bool bold = false;
-    // How far the line sits under the item, in steps.
+    // Legacy flattened indentation. New recursive text uses ReportItem's
+    // group_row instead, so separate objects never share a tab measurement.
     int indent = 0;
     // The reporter's SPProperties.plist _detailLevel. The default keeps the
     // row at both levels exposed by Show Less/Show More Information.
@@ -46,7 +49,15 @@ struct ReportItem
     // For a part that lists its items as a tree (USB's buses and what hangs
     // off them), the items it sits under, outermost first.
     QStringList trail;
+    // SPDocument has two recursive paths. group_row >= 0 attaches this child
+    // to an array-of-dictionaries value at that row (rich +20, plain +4,
+    // isUnit=true). group_row < 0 is the final _items collection (rich +40,
+    // plain +4, isUnit=false) and is also the outline's visible child tree.
     QList<ReportItem> children;
+    int group_row = -1;
+    // A top-level report uses its data-type title and bold 13 pt face; a named
+    // item uses the bold 11 pt face and isUnit-dependent blank line.
+    bool report_root = false;
 };
 
 // A part of a section, as the window's sidebar lists it ("Graphics/Displays",
@@ -94,13 +105,20 @@ class Report
     // The board's serial number, without the placeholder strings that some
     // boards and virtual machines report. Speak Serial Number uses this value.
     QString serialNumber() const;
-    // The report as text, as "System Report" saves and prints it. A nonnegative
-    // section index limits it to that section; a nonnegative part index further
-    // limits it to one reporter, as the print panel's Current section does.
+    // Flat, name-sorted report roots for SPDocument's plain/rich export. A
+    // nonnegative section index limits the roots; a part index selects one
+    // reporter alone, as printOperationWithSettings:error: does.
+    QList<ReportItem> textReports(int detail_level = 1, int section_index = -1, int part_index = -1) const;
+    // plainTextRepresentationForDataTypes:, including reportHeader. This is
+    // Save/--text output, not the rich representation used for printing.
     QString as_text(int detail_level = 1, int section_index = -1, int part_index = -1) const;
+    QString hostName() const;
+    QDateTime timestamp() const;
 
   private:
     QList<ReportSection> built;
     QString machine_name;
     QString serial_number;
+    QString host_name;
+    QDateTime report_timestamp;
 };

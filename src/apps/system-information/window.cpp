@@ -11,6 +11,7 @@
 #include "window.hpp"
 
 #include "session.hpp"
+#include "report_text.hpp"
 
 #include <QApplication>
 
@@ -63,7 +64,6 @@
 #include <QStyledItemDelegate>
 #include <QStyleOptionToolButton>
 #include <QStyleOptionViewItem>
-#include <QTextBlockFormat>
 #include <QTextCursor>
 #include <QTextEdit>
 #include <QTextDocument>
@@ -1907,7 +1907,17 @@ void SystemInformationWindow::fillContents(const QList<ReportItem>& items, QTree
             }
         }
         shown_items.append(item);
-        fillContents(item.children, row);
+        QList<ReportItem> outline_children;
+        for (const ReportItem& child : item.children)
+        {
+            // Array-of-dictionaries groups belong to the rich/plain report,
+            // not to the Contents outline (Graphics/Displays' monitors).
+            if (child.group_row < 0)
+            {
+                outline_children.append(child);
+            }
+        }
+        fillContents(outline_children, row);
     }
 }
 
@@ -2019,7 +2029,10 @@ void SystemInformationWindow::showPart(QTreeWidgetItem* part)
     // other part sets its names flush under the first column's own name, and
     // the rows that open carry their triangle in the step before them.
     const bool opens = std::any_of(chosen_part.items.cbegin(), chosen_part.items.cend(),
-        [](const ReportItem& item) { return !item.children.isEmpty(); });
+        [](const ReportItem& item) {
+            return std::any_of(item.children.cbegin(), item.children.cend(),
+                [](const ReportItem& child) { return child.group_row < 0; });
+        });
     auto* rows = static_cast<MacRowDelegate*>(contents_rows);
     // A column's own name is set in off the list's edge; a row of a list that
     // does not open starts under it, and one of a list that does starts a step
@@ -2102,74 +2115,9 @@ void SystemInformationWindow::showDetails(const ReportItem& item)
 {
     QTextDocument* document = details->document();
     document->clear();
-    QTextCursor cursor(document);
-
-    QTextCharFormat bold;
-    bold.setFontWeight(QFont::Bold);
-    QTextCharFormat plain;
-
-    // SPDocument measures every key, puts one NSTextTab at
-    // widest-key + indentation + 8, and formats every value with "\t%@\n".
-    // It also sets firstLineHeadIndent to the indentation and headIndent to
-    // the tab location; recursive children add 20 points. Qt can express the
-    // same paragraph geometry with a left margin, a negative first-line indent
-    // and a tab position relative to that first line. A fixed column, literal
-    // spaces or a missing tab for a long key would all diverge from Mavericks.
-    const QString key_prefix = QStringLiteral("  "); // SPSupport's key_format
-    const QFontMetricsF measures(details->font());
-    QFont bold_face = details->font();
-    bold_face.setBold(true);
-    const QFontMetricsF bold_measures(bold_face);
-    QMap<int, qreal> widest_at_indent;
-    qreal widest = 0.0;
-    for (const ReportRow& row : item.rows)
-    {
-        if (row.heading)
-        {
-            continue;
-        }
-        const int indent = qMax(0, row.indent);
-        const QString label = key_prefix + row.label + QLatin1Char(':');
-        const qreal width = (row.bold ? bold_measures : measures).horizontalAdvance(label);
-        widest_at_indent[indent] = qMax(widest_at_indent.value(indent), width);
-        widest = qMax(widest, width);
-    }
-    const qreal font_pixels = details->font().pixelSize() > 0 ? details->font().pixelSize()
-                                                               : details->font().pointSizeF() * 4.0 / 3.0;
-    const qreal gap = qMax<qreal>(1.0, std::ceil(font_pixels * 8.0 / 13.0));
-    const qreal indentation_step = font_pixels * 20.0 / 13.0;
-    details->setTabStopDistance(qMax<qreal>(1.0, std::ceil(widest + gap)));
-    const auto paragraph_format = [&](int row_indent) {
-        const qreal indentation = qMax(0, row_indent) * indentation_step;
-        const qreal key_width = widest_at_indent.value(qMax(0, row_indent));
-        const qreal tab_location = indentation + key_width + gap;
-        QTextBlockFormat format;
-        format.setLeftMargin(tab_location); // AppKit's headIndent for wrapped lines
-        format.setTextIndent(indentation - tab_location); // firstLineHeadIndent
-        format.setTabPositions({QTextOption::Tab(key_width + gap, QTextOption::LeftTab)});
-        return format;
-    };
-
-    cursor.setCharFormat(bold);
-    cursor.insertText(item.name + QLatin1Char(':'));
-    cursor.insertBlock();
-
-    for (const ReportRow& row : item.rows)
-    {
-        cursor.setCharFormat(row.bold ? bold : plain);
-        cursor.setBlockFormat(paragraph_format(row.indent));
-        if (row.heading)
-        {
-            cursor.insertText(row.label + QLatin1Char(':'));
-            cursor.insertBlock();
-            continue;
-        }
-        cursor.insertText(key_prefix + row.label + QLatin1Char(':'));
-        cursor.insertText(QStringLiteral("\t"));
-        cursor.insertText(row.value);
-        cursor.insertBlock();
-    }
-    cursor.setCharFormat(plain);
+    // The screen uses attributedStringForItem:dataType: directly: no
+    // reportHeader, per-object tabs, and the same builder that print uses.
+    ReportText::appendRichItem(*document, item, details->font(), 0.0, false);
     details->moveCursor(QTextCursor::Start);
 }
 
@@ -2590,7 +2538,12 @@ void SystemInformationWindow::printReport()
     }
     QTextDocument document;
     document.setDefaultFont(details->font());
-    document.setPlainText(report.as_text(detail_level, section, part));
+    // printOperationWithSettings:error: appends richTextRepresentation to an
+    // NSTextView, not plainTextRepresentation. Keep the header, fonts and
+    // per-object tabs instead of printing Save's literal-space text.
+    ReportText::appendRichRepresentation(document,
+        report.textReports(detail_level, section, part),
+        report.hostName(), report.timestamp(), details->font());
     document.print(&printer);
 }
 

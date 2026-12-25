@@ -34,7 +34,7 @@ EXPECTED = {
 
 
 class SystemInformationReportTest(unittest.TestCase):
-    def test_mavericks_category_tree_and_physical_cores(self):
+    def test_mavericks_flat_export_and_physical_cores(self):
         with tempfile.TemporaryDirectory() as folder:
             settings = Path(folder) / "shell.json"
             settings.write_text(json.dumps({
@@ -53,14 +53,19 @@ class SystemInformationReportTest(unittest.TestCase):
             )
         self.assertEqual(result.returncode, 0, result.stderr)
 
-        sections = {name: [] for name in EXPECTED}
-        current = None
-        for line in result.stdout.splitlines():
-            if line in ("Hardware:", "Network:", "Software:"):
-                current = line[:-1]
-            elif current and line.startswith("  ") and not line.startswith("   ") and line.endswith(":"):
-                sections[current].append(line.strip()[:-1])
-        self.assertEqual(sections, EXPECTED)
+        lines = result.stdout.splitlines()
+        # SPDocument exports a flat, localized-name-sorted list of reports,
+        # not the sidebar tree. Reports with no _items are omitted; their
+        # no_info_found text belongs to SPWindowController's GUI text view.
+        roots = [line[:-1] for line in lines
+                 if line and not line[0].isspace() and line.endswith(":")]
+        allowed = set(EXPECTED).union(*(set(parts) for parts in EXPECTED.values()))
+        self.assertTrue(set(roots).issubset(allowed), set(roots) - allowed)
+        self.assertEqual(roots, sorted(roots))
+        self.assertTrue({"Hardware", "Network", "Software"}.issubset(roots))
+        self.assertIn("    Hardware Overview:", lines)
+        self.assertIn("    Active Services:", lines)
+        self.assertIn("    System Software Overview:", lines)
 
         # On x86, logical CPUs must not be reported as physical cores.
         pairs = set()
@@ -76,7 +81,7 @@ class SystemInformationReportTest(unittest.TestCase):
                 if package is not None:
                     pairs.add((package, core))
         if pairs:
-            match = re.search(r"^    Total Number of Cores: (\d+)$", result.stdout, re.MULTILINE)
+            match = re.search(r"^      Total Number of Cores: (\d+)$", result.stdout, re.MULTILINE)
             self.assertIsNotNone(match)
             self.assertEqual(int(match.group(1)), len(pairs))
 

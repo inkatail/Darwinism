@@ -1,6 +1,7 @@
 #include "report.hpp"
 
 #include "session.hpp"
+#include "report_text.hpp"
 
 #include <QDateTime>
 #include <QDir>
@@ -17,7 +18,6 @@
 #include <QStandardPaths>
 #include <QStorageInfo>
 #include <QSysInfo>
-#include <QTextStream>
 
 #include <algorithm>
 #include <functional>
@@ -1812,6 +1812,10 @@ ReportPart printer_software_part(const Words& word)
 
 Report::Report(const Session& session)
 {
+    // SPDocument keeps the report's own _timeStamp; displaying or printing a
+    // report must not silently turn it into a new measurement.
+    host_name = QSysInfo::machineHostName();
+    report_timestamp = QDateTime::currentDateTime();
     const auto word = [&session](const char* key, const char* fallback) { return session.word(key, fallback); };
 
     // --- Hardware -----------------------------------------------------------
@@ -1964,35 +1968,34 @@ Report::Report(const Session& session)
             }
             if (!attached.isEmpty())
             {
+                const int displays_row = card.rows.size();
                 card.rows.append({word("displays", "Displays"), QString(), true, false, 0});
                 for (const QScreen* screen : attached)
                 {
-                    card.rows.append({screen->name().isEmpty() ? word("display", "Display") : screen->name(),
-                        QString(), true, true, 1});
-                    const auto add_deeper = [&card](const QString& label, const QString& value) {
-                        if (!value.isEmpty())
-                        {
-                            card.rows.append({label, value, false, false, 1});
-                        }
-                    };
-                    add_deeper(word("display_type", "Display Type"),
+                    // Each display is its own SPDocument dictionary. Keeping
+                    // that identity gives it an independent widest-key tab.
+                    ReportItem display;
+                    display.name = screen->name().isEmpty() ? word("display", "Display") : screen->name();
+                    display.group_row = displays_row;
+                    add_row(display.rows, word("display_type", "Display Type"),
                         screen->name().startsWith(QLatin1String("eDP"), Qt::CaseInsensitive)
                             || screen->name().startsWith(QLatin1String("LVDS"), Qt::CaseInsensitive)
                             ? word("lcd", "LCD") : word("display", "Display"));
-                    add_deeper(word("resolution", "Resolution"),
+                    add_row(display.rows, word("resolution", "Resolution"),
                         QStringLiteral("%1 x %2").arg(screen->geometry().width()).arg(screen->geometry().height()));
-                    add_deeper(word("pixel_depth", "Pixel Depth"),
+                    add_row(display.rows, word("pixel_depth", "Pixel Depth"),
                         screen->depth() == 32 ? word("pixel_depth_value", "32-Bit Color (ARGB8888)")
                             : screen->depth() > 0 ? QStringLiteral("%1-Bit Color").arg(screen->depth()) : QString());
-                    add_deeper(word("main_display", "Main Display"),
+                    add_row(display.rows, word("main_display", "Main Display"),
                         screen == QGuiApplication::primaryScreen() ? word("yes", "Yes") : word("no", "No"));
-                    add_deeper(word("refresh_rate", "Refresh Rate"),
+                    add_row(display.rows, word("refresh_rate", "Refresh Rate"),
                         screen->refreshRate() > 0.0
                             ? QStringLiteral("%1 Hz").arg(screen->refreshRate(), 0, 'f', 0) : QString());
                     if (screen->devicePixelRatio() > 1.0)
                     {
-                        add_deeper(word("scale", "Scale"), QString::number(screen->devicePixelRatio()));
+                        add_row(display.rows, word("scale", "Scale"), QString::number(screen->devicePixelRatio()));
                     }
+                    card.children.append(display);
                 }
             }
             first_card = false;
@@ -2816,85 +2819,29 @@ QString Report::serialNumber() const
     return serial_number;
 }
 
+QList<ReportItem> Report::textReports(int detail_level, int section_index, int part_index) const
+{
+    return ReportText::textReports(sections(detail_level), section_index, part_index);
+}
+
 QString Report::as_text(int detail_level, int section_index, int part_index) const
 {
-    if (part_index >= 0 && section_index < 0)
+    QString text = ReportText::header(host_name, report_timestamp);
+    for (const ReportItem& root : textReports(detail_level, section_index, part_index))
     {
-        return QString();
-    }
-    QList<ReportSection> selected = sections(detail_level);
-    if (section_index >= 0)
-    {
-        if (section_index >= selected.size())
-        {
-            return QString();
-        }
-        ReportSection section = selected.at(section_index);
-        selected.clear();
-        if (part_index >= 0)
-        {
-            if (part_index >= section.parts.size())
-            {
-                return QString();
-            }
-            ReportPart part = section.parts.at(part_index);
-            section.overview.clear();
-            section.parts.clear();
-            section.parts.append(part);
-        }
-        selected.append(section);
-    }
-
-    QString text;
-    QTextStream out(&text);
-    for (const ReportSection& section : selected)
-    {
-        out << section.name << ":\n\n";
-        // The item, then whatever hangs under it, deeper, as a Mac's own
-        // report sets a tree of buses out.
-        std::function<void(const ReportItem&, int)> write_item = [&out, &write_item](const ReportItem& item, int depth) {
-            const QString indent(depth * 2, QLatin1Char(' '));
-            out << indent << item.name << ":\n\n";
-            for (const ReportRow& row : item.rows)
-            {
-                const QString row_indent = indent + QStringLiteral("  ") + QString(row.indent * 2, QLatin1Char(' '));
-                if (row.heading)
-                {
-                    out << row_indent << row.label << ":\n";
-                }
-                else
-                {
-                    out << row_indent << row.label << ":";
-                    if (!row.value.isEmpty())
-                    {
-                        out << " " << row.value;
-                    }
-                    out << "\n";
-                }
-            }
-            out << "\n";
-            for (const ReportItem& child : item.children)
-            {
-                write_item(child, depth + 1);
-            }
-        };
-        for (const ReportItem& item : section.overview)
-        {
-            write_item(item, 1);
-        }
-        for (const ReportPart& part : section.parts)
-        {
-            out << "  " << part.name << ":\n\n";
-            for (const ReportItem& item : part.items)
-            {
-                write_item(item, 2);
-            }
-            // A part with nothing to list says what the window says about it.
-            if (part.items.isEmpty() && !part.note.isEmpty())
-            {
-                out << "    " << part.note << "\n\n";
-            }
-        }
+        // plainTextRepresentationForDataTypes: uses "%@%@" to append the body
+        // directly to reportHeader; the header owns all of its trailing LFs.
+        text += ReportText::plainItem(root, 0, false);
     }
     return text;
+}
+
+QString Report::hostName() const
+{
+    return host_name;
+}
+
+QDateTime Report::timestamp() const
+{
+    return report_timestamp;
 }
