@@ -131,6 +131,11 @@ class AboutPanel : public QDialog
         // program while the panel stands.
         setWindowTitle(QString());
         setAttribute(Qt::WA_DeleteOnClose);
+        // One size, with a button to close it and none to fill the screen with
+        // it: a Mac's About panel is neither grown nor zoomed, and a fixed size
+        // is what tells the desktop it cannot be.
+        setWindowFlags(Qt::Dialog | Qt::WindowTitleHint | Qt::WindowCloseButtonHint);
+        setFixedSize(290, 230);
         // The three sizes of the panel's words: fourteen points for the name,
         // the program's own face for the version, ten for the line below, all
         // read off the desktop's body size so a larger face keeps them in step.
@@ -179,8 +184,6 @@ class AboutPanel : public QDialog
         auto* whole = new QVBoxLayout(this);
         whole->setContentsMargins(0, 0, 0, 0);
         whole->addWidget(body_widget);
-        // The room the panel's own reference takes, icon and all.
-        resize(290, 230);
     }
 };
 
@@ -964,12 +967,22 @@ void SystemInformationWindow::buildMenus()
         [this]() { details->ensureCursorVisible(); });
 
     // A Mac's report takes a right-click with the two things it can do and no
-    // more: copy what is chosen, and choose all of it. The Edit menu's own items
-    // stand in it, so both are greyed while they cannot be carried out; the
-    // lists take no right-click, as a Mac's lists take none.
-    auto* report_menu = new QMenu(details);
-    report_menu->addAction(copy_action);
-    report_menu->addAction(select_all_action);
+    // more: copy what is chosen, and choose all of it. The lists take no
+    // right-click, as a Mac's lists take none.
+    //
+    // A Mac's context menu also names its items and no more: the keys that
+    // reach them stand in the menus along the top of the screen, not beside the
+    // words here, which is why these are items of their own rather than the
+    // Edit menu's. They do what those do and stand greyed when those do.
+    auto* report_menu = new QMenu(this);
+    QAction* copy_here = report_menu->addAction(session.word("menu_copy", "Copy"));
+    QAction* select_here = report_menu->addAction(session.word("menu_select_all", "Select All"));
+    connect(copy_here, &QAction::triggered, this, [this]() { copy_action->trigger(); });
+    connect(select_here, &QAction::triggered, this, [this]() { select_all_action->trigger(); });
+    connect(report_menu, &QMenu::aboutToShow, this, [this, copy_here, select_here]() {
+        copy_here->setEnabled(copy_action->isEnabled());
+        select_here->setEnabled(select_all_action->isEnabled());
+    });
     static_cast<MacReportText*>(details)->set_report_menu(report_menu);
 
     // Copy is there to take the words a person has chosen, and nothing else, as
