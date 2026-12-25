@@ -58,6 +58,7 @@ enum RowData
     PartRole = Qt::UserRole + 1,
     ItemRole = Qt::UserRole + 2,
     TrailRole = Qt::UserRole + 3,
+    RowNumberRole = Qt::UserRole + 4,
 };
 
 // The bar along the window's bottom edge: a light gradient under a hairline,
@@ -158,14 +159,37 @@ class MacHeader : public QHeaderView
   protected:
     void paintSection(QPainter* painter, const QRect& rect, int section) const override
     {
-        QStyleOptionHeader ground;
-        initStyleOption(&ground);
-        ground.rect = rect;
-        ground.section = section;
-        ground.position = QStyleOptionHeader::Middle;
-        // The words are left to this class, so the ground is drawn without them.
-        ground.text.clear();
-        style()->drawControl(QStyle::CE_Header, &ground, painter, this);
+        // A Mac sets a band of pale blue over a table's columns — deepest a
+        // little above its middle, paler at either edge — with a dark line
+        // under it and the column's name in a dark navy, as the reference
+        // windows of 10.8 and 10.9 show. A dark theme keeps the ground its own
+        // style gives it, so this stays a light window's band.
+        const QPalette colours = palette();
+        QColor ink = colours.color(QPalette::ButtonText);
+        if (colours.color(QPalette::Base).lightness() >= 128)
+        {
+            const QRectF band(rect.left(), rect.top(), rect.width(), rect.height() - 2);
+            QLinearGradient gradient(band.topLeft(), band.bottomLeft());
+            gradient.setColorAt(0.0, QColor(0xce, 0xe8, 0xff));
+            gradient.setColorAt(0.45, QColor(0x8f, 0xc0, 0xef));
+            gradient.setColorAt(0.55, QColor(0x91, 0xc2, 0xf7));
+            gradient.setColorAt(1.0, QColor(0xb8, 0xef, 0xff));
+            painter->fillRect(band, gradient);
+            painter->fillRect(QRectF(rect.left(), band.bottom(), rect.width(), 1), QColor(0x6e, 0xa2, 0xcc));
+            painter->fillRect(QRectF(rect.left(), band.bottom() + 1, rect.width(), 1), QColor(0x40, 0x70, 0xb9));
+            ink = QColor(0x0e, 0x2f, 0x4b);
+        }
+        else
+        {
+            QStyleOptionHeader ground;
+            initStyleOption(&ground);
+            ground.rect = rect;
+            ground.section = section;
+            ground.position = QStyleOptionHeader::Middle;
+            // The words are left to this class, so the ground is drawn without them.
+            ground.text.clear();
+            style()->drawControl(QStyle::CE_Header, &ground, painter, this);
+        }
 
         const QRect room = rect.adjusted(column_inset, 0, -4, 0);
         if (room.width() <= 0)
@@ -174,7 +198,7 @@ class MacHeader : public QHeaderView
         }
         painter->save();
         painter->setFont(font());
-        painter->setPen(palette().color(QPalette::ButtonText));
+        painter->setPen(ink);
         const QString words = painter->fontMetrics().elidedText(
             model()->headerData(section, Qt::Horizontal, Qt::DisplayRole).toString(), Qt::ElideRight, room.width());
         painter->drawText(room, Qt::AlignLeft | Qt::AlignVCenter, words);
@@ -192,10 +216,10 @@ class MacRowDelegate : public QStyledItemDelegate
 {
   public:
     // `triangle` says whether a row that opens carries a triangle and its class
-    // of rows their heavier face, as a source list does; a plain list of items
-    // sets every row alike.
-    MacRowDelegate(int inset, int step, bool triangle, QObject* parent = nullptr)
-        : QStyledItemDelegate(parent), inset(inset), step(step), triangle(triangle)
+    // of rows their heavier face, as a source list does; `stripes` whether every
+    // second row is set on a band of its own, as a Mac's table sets them.
+    MacRowDelegate(int inset, int step, bool triangle, bool stripes, QObject* parent = nullptr)
+        : QStyledItemDelegate(parent), inset(inset), step(step), triangle(triangle), stripes(stripes)
     {}
 
     // Where the words of a row at this depth begin, measured from the list's own
@@ -210,8 +234,17 @@ class MacRowDelegate : public QStyledItemDelegate
         painter->setFont(option.font);
         const QRect cell = option.rect;
         // Every row starts on the list's own ground, so a repaint never leaves
-        // the marks of the row that was there before.
-        painter->fillRect(cell, option.palette.brush(QPalette::Base));
+        // the marks of the row that was there before. A Mac's table sets every
+        // second row on a band a shade off its white.
+        QColor ground = option.palette.color(QPalette::Base);
+        // The number of the row is kept by its first cell, and every cell of
+        // the row reads it from there.
+        if (stripes && index.sibling(index.row(), 0).data(RowNumberRole).toInt() % 2 == 1)
+        {
+            const QColor other = option.palette.color(QPalette::AlternateBase);
+            ground = other == ground ? ground.darker(103) : other;
+        }
+        painter->fillRect(cell, ground);
 
         const bool chosen = option.state & QStyle::State_Selected;
         // The style sets State_Active for the window; MacTree takes it away
@@ -321,6 +354,7 @@ class MacRowDelegate : public QStyledItemDelegate
     int inset;
     int step;
     bool triangle;
+    bool stripes;
 };
 
 // A list that greys the row it stands on while it is not the list taking keys,
@@ -363,6 +397,13 @@ SystemInformationWindow::SystemInformationWindow(const Session& session) : sessi
     resize(751, 498);
     setMinimumSize(400, 322);
 
+    // A Mac sets this window's lists and its report in its small face, eleven
+    // points where the rest of the desktop is set in thirteen (SPWindow.nib
+    // gives the lists' cells 11 and the report is written in the same size).
+    QFont small = QApplication::font();
+    const int body = small.pixelSize() > 0 ? small.pixelSize() : qRound(small.pointSizeF() * 4.0 / 3.0);
+    small.setPixelSize(qMax(9, qRound(body * 11.0 / 13.0)));
+
     auto* middle = new QSplitter(Qt::Horizontal, this);
     middle->setChildrenCollapsible(false);
     middle->setHandleWidth(1);
@@ -381,7 +422,8 @@ SystemInformationWindow::SystemInformationWindow(const Session& session) : sessi
     // far as the row's depth asks for, and not a point further.
     sidebar->setIndentation(0);
     sidebar->setStyle(new MacListStyle(sidebar->style()));
-    auto* section_rows = new MacRowDelegate(20, 16, true);
+    sidebar->setFont(small);
+    auto* section_rows = new MacRowDelegate(20, 16, true, false);
     section_rows->setParent(sidebar);
     sidebar->setItemDelegate(section_rows);
 
@@ -406,10 +448,11 @@ SystemInformationWindow::SystemInformationWindow(const Session& session) : sessi
     contents->setFrameShape(QFrame::NoFrame);
     contents->setIndentation(0);
     contents->setStyle(new MacListStyle(contents->style()));
+    contents->setFont(small);
     // A plain list of items starts its words right under the column's own name;
     // only a list that opens (the buses of USB) steps its rows in, and showPart
     // sets the delegate that far in when it fills the list.
-    auto* item_rows = new MacRowDelegate(column_inset, item_step, false);
+    auto* item_rows = new MacRowDelegate(column_inset, item_step, false, true);
     item_rows->setParent(contents);
     contents->setItemDelegate(item_rows);
     contents_rows = item_rows;
@@ -423,7 +466,7 @@ SystemInformationWindow::SystemInformationWindow(const Session& session) : sessi
     details->document()->setDocumentMargin(10);
     // A Mac sets each row's value in a column of its own, about 115 points in.
     details->setTabStopDistance(120);
-    details->setFont(QApplication::font());
+    details->setFont(small);
 
     right->addWidget(contents);
     right->addWidget(details);
@@ -772,6 +815,7 @@ void SystemInformationWindow::fillContents(const QList<ReportItem>& items, QTree
         auto* row = parent ? new QTreeWidgetItem(parent) : new QTreeWidgetItem(contents);
         row->setText(0, item.name);
         row->setData(0, ItemRole, shown_items.size());
+        row->setData(0, RowNumberRole, filled_rows++);
         // A Mac's list carries a column for some of an item's rows beside its
         // name: Type, Bus and Slot beside a video card.
         for (int column = 0; column < shown_columns.size(); ++column)
@@ -807,6 +851,7 @@ void SystemInformationWindow::showSection(QTreeWidgetItem* section)
     contents->clear();
     contents->setColumnCount(1);
     contents->setHeaderLabels({session.word("contents", "Contents")});
+    filled_rows = 0;
     fillContents(sections[index].overview, nullptr);
     // A Mac shows a section's own overview with no list over it, the words
     // taking the whole side.
@@ -879,6 +924,7 @@ void SystemInformationWindow::showPart(QTreeWidgetItem* part)
     // does not open starts under it, and one of a list that does starts a step
     // further in, with its triangle in the step before it.
     rows->set_inset(column_inset + (opens ? item_step : 0));
+    filled_rows = 0;
     fillContents(chosen_part.items, nullptr);
     // Each column as wide as what it holds, now that it holds it: the widest
     // row of the column with the place its branch takes, its header included.

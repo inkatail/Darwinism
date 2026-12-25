@@ -82,6 +82,9 @@ class SystemInformationWindow : public QMainWindow
     QStyledItemDelegate* contents_rows = nullptr;
     // What Find last looked for, and the Copy of the Edit menu, which is only
     // there when there is something chosen to copy.
+    // Where each row stands in the list, so that the stripes of a Mac's table
+    // fall on every second one; set as the list is filled.
+    int filled_rows = 0;
     QString find_term;
     QAction* copy_action = nullptr;
     QTextEdit* details = nullptr;
