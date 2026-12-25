@@ -12,6 +12,7 @@
 #include <QNetworkInterface>
 #include <QRegularExpression>
 #include <QScreen>
+#include <QProcess>
 #include <QStandardPaths>
 #include <QStorageInfo>
 #include <QSysInfo>
@@ -571,6 +572,491 @@ void sort_parts(ReportSection& section)
 }
 
 } // namespace
+
+
+// --- The parts a Mac keeps for hardware this machine may not have ------------
+//
+// A Mac's System Profiler holds a category for every kind of device it knows how
+// to ask about, and each of its reporters says so when the machine has none of
+// them ("No FireWire ports were found.", SPFireWireReporter's no_info_found).
+// These parts read what the kernel itself notes in /sys, and say the Mac's own
+// line where there is nothing to read.
+
+// The words of the report: a key, and the English to fall back on.
+using Words = std::function<QString(const char*, const char*)>;
+
+// A part named and headed as a Mac names and heads it, with the line it says
+// when it has nothing to list.
+ReportPart mac_part(const QString& name, const QString& column, const QString& note)
+{
+    ReportPart part;
+    part.name = name;
+    part.column = column;
+    part.note = note;
+    return part;
+}
+
+// Whether a name is one of the disks the kernel drives, rather than a loop or a
+// ram disk.
+bool is_disk(const QString& name)
+{
+    return name.startsWith(QLatin1String("sd")) || name.startsWith(QLatin1String("hd")) ||
+           name.startsWith(QLatin1String("vd")) || name.startsWith(QLatin1String("nvme")) ||
+           name.startsWith(QLatin1String("mmcblk"));
+}
+
+QString block_size(const QString& name)
+{
+    return size_text(file_text(QStringLiteral("/sys/block/") + name + QStringLiteral("/size")).toLongLong() * 512);
+}
+
+// Bluetooth: the controller the kernel holds, under the words a Mac's own
+// Bluetooth reporter keeps for it.
+ReportPart bluetooth_part(const Words& word)
+{
+    ReportPart part = mac_part(word("bluetooth", "Bluetooth"), word("bluetooth_device_tree", "Bluetooth Device Tree"), word("no_information", "No information is available about this machine here."));
+    for (const QString& controller : folder_names(QStringLiteral("/sys/class/bluetooth")))
+    {
+        const QString base = QStringLiteral("/sys/class/bluetooth/") + controller;
+        ReportItem radio;
+        radio.name = file_text(base + QStringLiteral("/name"));
+        if (radio.name.isEmpty())
+        {
+            radio.name = controller;
+        }
+        add_row(radio.rows, word("address", "Address"), file_text(base + QStringLiteral("/address")));
+        add_row(radio.rows, word("type", "Type"), file_text(base + QStringLiteral("/type")));
+        add_row(radio.rows, word("bus", "Bus"), file_text(base + QStringLiteral("/bus")));
+        // The switch the kernel keeps for the radio says whether it is on.
+        for (const QString& entry : folder_names(base))
+        {
+            if (!entry.startsWith(QLatin1String("rfkill")))
+            {
+                continue;
+            }
+            const QString state = file_text(base + QLatin1Char('/') + entry + QStringLiteral("/state"));
+            if (!state.isEmpty())
+            {
+                add_row(radio.rows, word("bluetooth_power", "Bluetooth Power"),
+                    state == QLatin1String("1") ? word("on", "On") : word("off", "Off"));
+            }
+        }
+        part.items.append(radio);
+    }
+    return part;
+}
+
+// Card readers, the cards in them under the words of a Mac's own reporter.
+ReportPart card_reader_part(const Words& word)
+{
+    ReportPart part = mac_part(word("card_reader", "Card Reader"), word("apple_card_readers", "Apple Internal Card Readers"), word("card_reader_note", "This computer doesn't contain any Apple Internal Memory Card Readers."));
+    for (const QString& device : folder_names(QStringLiteral("/sys/block")))
+    {
+        if (!device.startsWith(QLatin1String("mmcblk")))
+        {
+            continue;
+        }
+        const QString base = QStringLiteral("/sys/block/") + device + QStringLiteral("/device");
+        ReportItem card;
+        card.name = file_text(base + QStringLiteral("/name"));
+        if (card.name.isEmpty())
+        {
+            card.name = device;
+        }
+        add_row(card.rows, word("manufacturer_id", "Manufacturer ID"), file_text(base + QStringLiteral("/manfid")));
+        add_row(card.rows, word("application_id", "Application ID"), file_text(base + QStringLiteral("/oemid")));
+        add_row(card.rows, word("serial_number", "Serial Number"), file_text(base + QStringLiteral("/serial")));
+        add_row(card.rows, word("manufacturing_date", "Manufacturing Date"), file_text(base + QStringLiteral("/date")));
+        add_row(card.rows, word("revision", "Revision"), file_text(base + QStringLiteral("/fwrev")));
+        add_row(card.rows, word("capacity", "Capacity"), block_size(device));
+        part.items.append(card);
+    }
+    return part;
+}
+
+// The diagnostics a Mac runs before the system comes up; a desktop keeps no such
+// suite, so the part says what a Mac says when it has nothing.
+ReportPart diagnostics_part(const Words& word)
+{
+    return mac_part(word("diagnostics", "Diagnostics"), word("diagnostic_name", "Diagnostic Name"), word("no_information", "No information is available about this machine here."));
+}
+
+// Disc burning: the optical drives the kernel drives.
+ReportPart disc_burning_part(const Words& word)
+{
+    ReportPart part = mac_part(word("disc_burning", "Disc Burning"), word("burning_device", "Burning Device"), word("disc_burning_note", "No disc burning device was found. If the device is external, make sure it\u2019s connected and turned on."));
+    for (const QString& drive : folder_names(QStringLiteral("/sys/block")))
+    {
+        if (!drive.startsWith(QLatin1String("sr")))
+        {
+            continue;
+        }
+        const QString base = QStringLiteral("/sys/block/") + drive + QStringLiteral("/device");
+        ReportItem one;
+        one.name = file_text(base + QStringLiteral("/model"));
+        if (one.name.isEmpty())
+        {
+            one.name = drive;
+        }
+        add_row(one.rows, word("vendor", "Vendor"), file_text(base + QStringLiteral("/vendor")));
+        add_row(one.rows, word("firmware_version", "Firmware Version"), file_text(base + QStringLiteral("/rev")));
+        part.items.append(one);
+    }
+    return part;
+}
+
+// Fibre Channel: the host adapters the kernel knows.
+ReportPart fibre_channel_part(const Words& word)
+{
+    ReportPart part = mac_part(word("fibre_channel", "Fibre Channel"), word("fibre_channel_device_tree", "Fibre Channel Device Tree"), word("fibre_channel_note", "This computer doesn't contain any Fibre Channel devices. If you installed Fibre Channel adapters, make sure "
+        "they are seated properly and that any devices, hubs, and switches are connected properly and powered on."));
+    for (const QString& host : folder_names(QStringLiteral("/sys/class/fc_host")))
+    {
+        const QString base = QStringLiteral("/sys/class/fc_host/") + host;
+        ReportItem one;
+        one.name = host;
+        add_row(one.rows, word("node_world_wide_name", "Node World Wide Name"), file_text(base + QStringLiteral("/node_name")));
+        add_row(one.rows, word("port_world_wide_name", "Port World Wide Name"), file_text(base + QStringLiteral("/port_name")));
+        add_row(one.rows, word("port_identifier", "Port Identifier"), file_text(base + QStringLiteral("/port_id")));
+        add_row(one.rows, word("speed", "Speed"), file_text(base + QStringLiteral("/speed")));
+        add_row(one.rows, word("status", "Status"), file_text(base + QStringLiteral("/port_state")));
+        part.items.append(one);
+    }
+    return part;
+}
+
+// FireWire: the devices on the bus, under the words of a Mac's own reporter.
+ReportPart firewire_part(const Words& word)
+{
+    ReportPart part = mac_part(word("firewire", "FireWire"), word("firewire_device_tree", "FireWire Device Tree"), word("firewire_note", "No FireWire ports were found."));
+    for (const QString& device : folder_names(QStringLiteral("/sys/bus/firewire/devices")))
+    {
+        const QString base = QStringLiteral("/sys/bus/firewire/devices/") + device;
+        ReportItem one;
+        one.name = device;
+        add_row(one.rows, word("guid", "GUID"), file_text(base + QStringLiteral("/guid")));
+        add_row(one.rows, word("vendor_id", "Vendor ID"), file_text(base + QStringLiteral("/vendor")));
+        add_row(one.rows, word("product_id", "Product ID"), file_text(base + QStringLiteral("/product")));
+        add_row(one.rows, word("connection_speed", "Connection Speed"), file_text(base + QStringLiteral("/speed")));
+        part.items.append(one);
+    }
+    return part;
+}
+
+// Hardware RAID: the sets the kernel's own RAID layer holds.
+ReportPart hardware_raid_part(const Words& word)
+{
+    ReportPart part = mac_part(word("hardware_raid", "Hardware RAID"), word("hardware_raid_device", "Hardware RAID Device"), word("hardware_raid_note", "This system doesn't contain any supported hardware RAID devices. If you installed hardware RAID devices, make "
+        "sure you installed them properly."));
+    for (const QString& array : folder_names(QStringLiteral("/sys/block")))
+    {
+        if (!array.startsWith(QLatin1String("md")))
+        {
+            continue;
+        }
+        const QString base = QStringLiteral("/sys/block/") + array;
+        ReportItem one;
+        one.name = array;
+        add_row(one.rows, word("raid_level", "RAID Level"), file_text(base + QStringLiteral("/md/level")));
+        add_row(one.rows, word("status", "Status"), file_text(base + QStringLiteral("/md/array_state")));
+        add_row(one.rows, word("size", "Size"), block_size(array));
+        add_row(one.rows, word("devices", "Devices"), file_text(base + QStringLiteral("/md/raid_disks")));
+        part.items.append(one);
+    }
+    return part;
+}
+
+// Parallel ATA: a machine of this age drives its disks over Serial ATA, so the
+// part stands with the line a Mac gives a machine with no ATA devices.
+ReportPart parallel_ata_part(const Words& word)
+{
+    return mac_part(word("ata", "ATA"), word("ata_device_tree", "ATA Device Tree"), word("parallel_ata_note", "This computer doesn't contain any ATA devices. If you installed ATA devices, make sure they're connected and "
+        "powered on."));
+}
+
+// Parallel SCSI: likewise, the buses the kernel drives are serial ones.
+ReportPart parallel_scsi_part(const Words& word)
+{
+    return mac_part(word("parallel_scsi", "Parallel SCSI"), word("parallel_scsi_device_tree", "Parallel SCSI Device Tree"), word("parallel_scsi_note", "This computer doesn't contain any Parallel SCSI devices. If you installed Parallel SCSI adapters, make sure "
+        "they're seated properly and that any devices connected are powered on, connected properly, and correctly "
+        "terminated."));
+}
+
+// SAS: the expanders and end devices the kernel knows.
+ReportPart sas_part(const Words& word)
+{
+    ReportPart part = mac_part(word("sas", "SAS"), word("sas_device_tree", "SAS Device Tree"), word("sas_note", "This computer doesn't contain any SAS devices. If you installed SAS devices, make sure they are connected "
+        "properly and powered on."));
+    for (const QString& device : folder_names(QStringLiteral("/sys/class/sas_device")))
+    {
+        const QString base = QStringLiteral("/sys/class/sas_device/") + device;
+        ReportItem one;
+        one.name = device;
+        add_row(one.rows, word("sas_address", "SAS Address"), file_text(base + QStringLiteral("/sas_address")));
+        add_row(one.rows, word("speed", "Speed"), file_text(base + QStringLiteral("/negotiated_linkrate")));
+        part.items.append(one);
+    }
+    return part;
+}
+
+// Serial ATA: the disks the kernel drives, under the words a Mac's own reporter
+// keeps for them.
+ReportPart serial_ata_part(const Words& word)
+{
+    ReportPart part = mac_part(word("serial_ata", "SATA/SATA Express"), word("serial_ata_device_tree", "Serial-ATA Device Tree"), word("serial_ata_note", "This computer doesn't contain any Serial ATA devices. If you installed Serial ATA devices, make sure they are "
+        "connected properly and powered on."));
+    for (const QString& device : folder_names(QStringLiteral("/sys/block")))
+    {
+        if (!is_disk(device))
+        {
+            continue;
+        }
+        const QString base = QStringLiteral("/sys/block/") + device;
+        const QString model = file_text(base + QStringLiteral("/device/model"));
+        ReportItem disk;
+        disk.name = model.isEmpty() ? device : model;
+        // A disk that turns says so, as a Mac's reporter says it, and one that
+        // does not turns nothing.
+        const QString turns = file_text(base + QStringLiteral("/queue/rotational"));
+        add_row(disk.rows, word("medium_type", "Medium Type"),
+            turns == QLatin1String("1") ? word("rotational", "Rotational")
+                : turns == QLatin1String("0") ? word("solid_state", "Solid State")
+                                              : QString());
+        add_row(disk.rows, word("capacity", "Capacity"), block_size(device));
+        add_row(disk.rows, word("revision", "Revision"), file_text(base + QStringLiteral("/device/rev")));
+        add_row(disk.rows, word("serial_number", "Serial Number"), said(file_text(base + QStringLiteral("/device/serial"))));
+        part.items.append(disk);
+    }
+    return part;
+}
+
+// Thunderbolt: the devices on the bus, under the words of a Mac's own reporter.
+ReportPart thunderbolt_part(const Words& word)
+{
+    ReportPart part = mac_part(word("thunderbolt", "Thunderbolt"), word("thunderbolt_device_tree", "Thunderbolt Device Tree"), word("thunderbolt_note", "No hardware was found."));
+    for (const QString& device : folder_names(QStringLiteral("/sys/bus/thunderbolt/devices")))
+    {
+        if (device.startsWith(QLatin1String("domain")))
+        {
+            continue;
+        }
+        const QString base = QStringLiteral("/sys/bus/thunderbolt/devices/") + device;
+        ReportItem one;
+        one.name = file_text(base + QStringLiteral("/device_name"));
+        if (one.name.isEmpty())
+        {
+            one.name = device;
+        }
+        add_row(one.rows, word("vendor_name", "Vendor Name"), file_text(base + QStringLiteral("/vendor_name")));
+        add_row(one.rows, word("vendor_id", "Vendor ID"), file_text(base + QStringLiteral("/vendor")));
+        add_row(one.rows, word("device_id", "Device ID"), file_text(base + QStringLiteral("/device")));
+        add_row(one.rows, word("route_string", "Route String"), file_text(base + QStringLiteral("/route")));
+        const QString permitted = file_text(base + QStringLiteral("/authorized"));
+        add_row(one.rows, word("enabled", "Enabled"),
+            permitted.isEmpty() ? QString() : permitted == QLatin1String("1") ? word("yes", "Yes") : word("no", "No"));
+        part.items.append(one);
+    }
+    return part;
+}
+
+
+// Locations: the network settings this machine runs under, under the words a
+// Mac's own location reporter keeps for them.
+ReportPart locations_part(const Words& word)
+{
+    ReportPart part = mac_part(word("locations", "Locations"), word("location_name", "Location Name"),
+        word("no_information", "No information is available about this machine here."));
+    ReportItem place;
+    place.name = word("automatic", "Automatic");
+    add_row(place.rows, word("active_location", "Active Location"), word("yes", "Yes"));
+    for (const QNetworkInterface& interface : QNetworkInterface::allInterfaces())
+    {
+        if (!(interface.flags() & QNetworkInterface::IsUp) || (interface.flags() & QNetworkInterface::IsLoopBack))
+        {
+            continue;
+        }
+        const QString kind = interface_kind(interface.type());
+        add_row(place.rows, word("type", "Type"), kind);
+        add_row(place.rows, word("bsd_device_name", "BSD Device Name"), interface.name());
+        add_row(place.rows, word("hardware_mac_address", "Hardware (MAC) Address"), interface.hardwareAddress());
+        QStringList addresses;
+        for (const QNetworkAddressEntry& entry : interface.addressEntries())
+        {
+            if (entry.ip().protocol() == QAbstractSocket::IPv4Protocol)
+            {
+                addresses.append(entry.ip().toString());
+            }
+        }
+        add_row(place.rows, word("ipv4_addresses", "IPv4 Addresses"), addresses.join(QStringLiteral(", ")));
+        break;
+    }
+    const QStringList servers = name_servers();
+    add_row(place.rows, word("domain_name_servers", "Domain Name Servers"), servers.join(QStringLiteral(", ")));
+    const QStringList routers = gateways();
+    add_row(place.rows, word("router_address", "Router Address"), routers.join(QStringLiteral(", ")));
+    part.items.append(place);
+    return part;
+}
+
+// Volumes: the network shares this machine has mounted, under a Mac's words.
+ReportPart network_volumes_part(const Words& word)
+{
+    ReportPart part = mac_part(word("volumes", "Volumes"), word("volume_name", "Volume Name"),
+        word("no_information", "No information is available about this machine here."));
+    const QStringList network_kinds = {QStringLiteral("nfs"), QStringLiteral("nfs4"), QStringLiteral("cifs"),
+        QStringLiteral("smbfs"), QStringLiteral("smb3"), QStringLiteral("sshfs"), QStringLiteral("fuse.sshfs"),
+        QStringLiteral("afs"), QStringLiteral("9p")};
+    for (const QString& line : file_lines(QStringLiteral("/proc/mounts")))
+    {
+        const QStringList fields = line.split(QLatin1Char(' '));
+        if (fields.size() < 3 || !network_kinds.contains(fields.at(2)))
+        {
+            continue;
+        }
+        ReportItem share;
+        share.name = fields.at(1).section(QLatin1Char('/'), -1);
+        if (share.name.isEmpty())
+        {
+            share.name = fields.at(1);
+        }
+        add_row(share.rows, word("type", "Type"), fields.at(2));
+        add_row(share.rows, word("mount_point", "Mount Point"), fields.at(1));
+        add_row(share.rows, word("mounted_from", "Mounted From"), fields.at(0));
+        part.items.append(share);
+    }
+    return part;
+}
+
+// Frameworks: the libraries this machine's programs are built against, as a
+// Mac's own framework reporter lists its frameworks.
+ReportPart frameworks_part(const Words& word)
+{
+    ReportPart part = mac_part(word("frameworks", "Frameworks"), word("framework_name", "Framework Name"),
+        word("no_information", "No information is available about this machine here."));
+    QProcess ldconfig;
+    ldconfig.start(QStringLiteral("ldconfig"), {QStringLiteral("-p")});
+    if (!ldconfig.waitForFinished(2000))
+    {
+        return part;
+    }
+    const QString out = QString::fromLocal8Bit(ldconfig.readAllStandardOutput());
+    QMap<QString, QString> first_seen;
+    for (const QString& line : out.split(QLatin1Char('\n')))
+    {
+        const QString trimmed = line.trimmed();
+        if (!trimmed.contains(QLatin1String(" => ")))
+        {
+            continue;
+        }
+        const QString library = trimmed.section(QLatin1String(" ("), 0, 0).trimmed();
+        const QString path = trimmed.section(QLatin1String(" => "), 1).section(QLatin1String(" ("), 0, 0).trimmed();
+        if (library.isEmpty() || path.isEmpty() || first_seen.contains(library))
+        {
+            continue;
+        }
+        first_seen.insert(library, path);
+    }
+    for (auto it = first_seen.constBegin(); it != first_seen.constEnd(); ++it)
+    {
+        ReportItem framework;
+        // The number the library carries in its name is its version, as a Mac's
+        // frameworks carry one in theirs.
+        framework.name = it.key().section(QLatin1String(".so"), 0, 0);
+        const QString tail = it.key().section(QLatin1String(".so"), 1);
+        add_row(framework.rows, word("version", "Version"),
+            tail.startsWith(QLatin1Char('.')) ? tail.mid(1) : QString());
+        add_row(framework.rows, word("kind", "Kind"), word("arch_x86", "Intel"));
+        add_row(framework.rows, word("location", "Location"), it.value());
+        part.items.append(framework);
+        if (part.items.size() >= 400)
+        {
+            break;
+        }
+    }
+    return part;
+}
+
+// Installations: what the machine's package manager has put on it, newest first,
+// under the words a Mac's own install history keeps.
+ReportPart installations_part(const Words& word)
+{
+    ReportPart part = mac_part(word("installations", "Installations"), word("software_name", "Software Name"),
+        word("no_information", "No information is available about this machine here."));
+    QMap<QString, ReportItem> newest;
+    QStringList order;
+    for (const QString& line : file_lines(QStringLiteral("/var/log/pacman.log")))
+    {
+        if (!line.startsWith(QLatin1Char('[')) || !line.contains(QLatin1String(" installed ")))
+        {
+            continue;
+        }
+        const QString when = line.section(QLatin1Char(']'), 0, 0).mid(1);
+        const QString rest = line.section(QLatin1String(" installed "), 1).trimmed();
+        const QString name = rest.section(QLatin1Char(' '), 0, 0);
+        const QString version = rest.section(QLatin1Char('('), 1).section(QLatin1Char(')'), 0, 0);
+        if (name.isEmpty())
+        {
+            continue;
+        }
+        ReportItem installed;
+        installed.name = name;
+        add_row(installed.rows, word("version", "Version"), version);
+        add_row(installed.rows, word("source", "Source"), word("third_party", "3rd Party"));
+        const QDateTime installed_at = QDateTime::fromString(when, Qt::ISODate);
+        add_row(installed.rows, word("install_date", "Install Date"),
+            installed_at.isValid() ? QLocale().toString(installed_at, QLocale::ShortFormat) : when);
+        if (!newest.contains(name))
+        {
+            order.append(name);
+        }
+        newest.insert(name, installed);
+    }
+    // Newest first: the log runs oldest to newest, and a Mac lists the last
+    // thing installed at the top.
+    for (int index = order.size() - 1; index >= 0 && part.items.size() < 400; --index)
+    {
+        part.items.append(newest.value(order.at(index)));
+    }
+    return part;
+}
+
+// Logs: the logs this machine keeps, under the words a Mac's own reporter keeps.
+ReportPart logs_part(const Words& word)
+{
+    ReportPart part = mac_part(word("logs", "Logs"), word("name", "Name"),
+        word("no_information", "No information is available about this machine here."));
+    struct Log
+    {
+        const char* path;
+        const char* source_key;
+        const char* source;
+    };
+    const Log logs[] = {
+        {"/var/log/pacman.log", "install_log", "Installer log"},
+        {"/var/log/Xorg.0.log", "window_server_log", "Window server log"},
+        {"/var/log/messages", "system_log", "System events log"},
+        {"/var/log/kern.log", "kernel_log", "Kernel log"},
+    };
+    for (const Log& log : logs)
+    {
+        const QFileInfo about(QString::fromLatin1(log.path));
+        if (!about.exists())
+        {
+            continue;
+        }
+        ReportItem line;
+        // A Mac names each log by the file it keeps it in.
+        line.name = about.fileName();
+        add_row(line.rows, word("source", "Source"), word(log.source_key, log.source));
+        add_row(line.rows, word("size", "Size"),
+            QLocale().toString(qMax<qint64>(about.size(), 0) / 1024) + QLatin1String(" KB"));
+        add_row(line.rows, word("last_modified", "Last Modified"),
+            QLocale().toString(about.lastModified(), QLocale::ShortFormat));
+        add_row(line.rows, word("location", "Location"), about.absolutePath());
+        part.items.append(line);
+    }
+    return part;
+}
 
 Report::Report(const Session& session)
 {
@@ -1163,6 +1649,21 @@ Report::Report(const Session& session)
         hardware.parts.append(audio);
     }
 
+    // The kinds of hardware a Mac keeps a category for, each of which says its
+    // own line where this machine has none of it.
+    hardware.parts.append(bluetooth_part(word));
+    hardware.parts.append(card_reader_part(word));
+    hardware.parts.append(diagnostics_part(word));
+    hardware.parts.append(disc_burning_part(word));
+    hardware.parts.append(fibre_channel_part(word));
+    hardware.parts.append(firewire_part(word));
+    hardware.parts.append(hardware_raid_part(word));
+    hardware.parts.append(parallel_ata_part(word));
+    hardware.parts.append(parallel_scsi_part(word));
+    hardware.parts.append(sas_part(word));
+    hardware.parts.append(serial_ata_part(word));
+    hardware.parts.append(thunderbolt_part(word));
+
     sort_parts(hardware);
     built.append(hardware);
 
@@ -1262,6 +1763,10 @@ Report::Report(const Session& session)
             network.parts.append(kinds.value(kind));
         }
     }
+    // Locations and Volumes: the two parts a Mac keeps below its services.
+    network.parts.append(locations_part(word));
+    network.parts.append(network_volumes_part(word));
+
     sort_parts(network);
     built.append(network);
 
@@ -1349,10 +1854,10 @@ Report::Report(const Session& session)
         }
         std::sort(applications.items.begin(), applications.items.end(),
             [](const ReportItem& left, const ReportItem& right) { return left.name.localeAwareCompare(right.name) < 0; });
-        if (!applications.items.isEmpty())
-        {
-            software.parts.append(applications);
-        }
+        // A Mac shows every category it has, and says in the details pane that
+        // it found nothing when it found nothing.
+        applications.note = word("no_information", "No information is available about this machine here.");
+        software.parts.append(applications);
 
         // Extensions: the desktop's own, as the session found them at login.
         ReportPart extensions;
@@ -1376,10 +1881,8 @@ Report::Report(const Session& session)
             add_row(item.rows, word("enabled", "Enabled"), word("yes", "Yes"));
             extensions.items.append(item);
         }
-        if (!extensions.items.isEmpty())
-        {
-            software.parts.append(extensions);
-        }
+        extensions.note = word("no_information", "No information is available about this machine here.");
+        software.parts.append(extensions);
 
         // Startup Items: what the session starts with the desktop.
         ReportPart startup;
@@ -1414,11 +1917,15 @@ Report::Report(const Session& session)
                 startup.items.append(item);
             }
         }
-        if (!startup.items.isEmpty())
-        {
-            software.parts.append(startup);
-        }
+        startup.note = word("no_information", "No information is available about this machine here.");
+        software.parts.append(startup);
     }
+    // Frameworks, Installations and Logs: the three parts a Mac keeps below
+    // its startup items.
+    software.parts.append(frameworks_part(word));
+    software.parts.append(installations_part(word));
+    software.parts.append(logs_part(word));
+
     sort_parts(software);
     built.append(software);
 }
@@ -1460,6 +1967,11 @@ QString Report::as_text() const
             for (const ReportItem& item : part.items)
             {
                 write_item(item, 2);
+            }
+            // A part with nothing to list says what the window says about it.
+            if (part.items.isEmpty() && !part.note.isEmpty())
+            {
+                out << "    " << part.note << "\n\n";
             }
         }
     }

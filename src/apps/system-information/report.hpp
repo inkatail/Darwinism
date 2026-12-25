@@ -58,6 +58,10 @@ struct ReportPart
     // More columns beside that one, by the labels of the rows they show:
     // Type, Bus and Slot beside each video card.
     QStringList extra_columns;
+    // The line the part says when it has nothing to list, as a Mac's reporters
+    // say one ("No FireWire ports were found.", SPFireWireReporter's
+    // no_info_found) rather than leaving the part out of the window.
+    QString note;
 };
 
 // A section of the report: its own overview, and the parts under it.

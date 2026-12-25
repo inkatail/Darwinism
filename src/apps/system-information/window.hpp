@@ -98,6 +98,9 @@ class SystemInformationWindow : public QMainWindow
     QTreeWidgetItem* chosen = nullptr;
     QString shown_section;
     QString shown_part;
+    // The line the part in front of the person says about having nothing to
+    // list, if it is one of those.
+    QString shown_note;
     QList<ReportItem> shown_items;
     // The labels of the columns the Contents list shows beside the names, and
     // whether it is there at all (a section's own page has no list).

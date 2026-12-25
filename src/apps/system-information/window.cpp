@@ -1188,6 +1188,7 @@ void SystemInformationWindow::showSection(QTreeWidgetItem* section)
     chosen = section;
     shown_section = sections[index].name;
     shown_part.clear();
+    shown_note.clear();
     shown_items.clear();
     shown_columns.clear();
     const QSignalBlocker quiet(contents);
@@ -1223,6 +1224,7 @@ void SystemInformationWindow::showPart(QTreeWidgetItem* part)
     chosen = part;
     shown_section = sections[index].name;
     shown_part = sections[index].parts[number].name;
+    shown_note = sections[index].parts[number].note;
     shown_items.clear();
     const QSignalBlocker quiet(contents);
     contents->clear();
@@ -1329,7 +1331,11 @@ void SystemInformationWindow::showItem(int index)
         QTextDocument* document = details->document();
         document->clear();
         QTextCursor cursor(document);
-        cursor.insertText(session.word("no_information", "No information is available about this machine here."));
+        // A part with nothing to list says what a Mac's reporter says about the
+        // machine having none of what it looks for.
+        cursor.insertText(shown_note.isEmpty()
+                ? session.word("no_information", "No information is available about this machine here.")
+                : shown_note);
     }
     showPath(index);
 }
