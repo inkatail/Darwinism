@@ -886,10 +886,11 @@ void SystemInformationWindow::buildMenus()
     item(application, session.word("menu_about", "About System Information"), QKeySequence(),
         [this]() { show_about(this, session); });
     application->addSeparator();
-    // A Mac fills Services from the applications that offer one; nothing on
-    // this desktop offers any, so the item stands greyed rather than opening a
-    // menu with nothing in it, as the items this desktop cannot carry out do.
-    application->addMenu(word("menu_services", "Services"))->setEnabled(false);
+    // A Mac fills Services from the applications that offer one. Nothing on this
+    // desktop offers any, so the menu says so in a greyed line of its own, as
+    // the desktop's other programs say it (AquaApp's own application menu).
+    QMenu* services = application->addMenu(word("menu_services", "Services"));
+    services->addAction(word("menu_no_services", "No Services Apply"))->setEnabled(false);
     application->addSeparator();
     item(application, session.word("menu_hide", "Hide System Information"), keys(Qt::NoModifier, Qt::Key_H),
         [this]() { showMinimized(); });
