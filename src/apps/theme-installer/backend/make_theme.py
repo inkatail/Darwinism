@@ -1780,7 +1780,7 @@ back_glyph_disabled = "images/app_store/back-disabled.png"
 forward_glyph = "images/app_store/forward.png"
 forward_glyph_disabled = "images/app_store/forward-disabled.png"
 arrow_color = "#2d2d2d"
-show_all_text_color = "#000000"
+show_all_text_color = "#333333"
 search_field_size = [167, 22]
 search_field = {{ image = "images/controls/toolbar-search-field.png", slice = [0, 11, 0, 11] }}
 search_icon = "images/app_store/search.png"

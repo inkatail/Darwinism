@@ -446,3 +446,16 @@ search_field_size = [167, 22]
 search_field = { color = "#2b2b2b", radius = 11, border = { color = "#1e1e1e", width = 1 } }
 search_icon = "images/app_store/search.png"
 search_text_color = "#c8c8c8"
+
+# OS X's Show All is not written in black: measured off 10.9, its label sits at
+# about #333, the same grey as the panes' own names, where ours was black and
+# read heavier than Mavericks'.
+[[update]]
+revision = 16
+themes = ["sea-lion"]
+
+[[update.corrections]]
+table = "settings.toolbar"
+key = "show_all_text_color"
+was = "#000000"
+now = "#333333"
