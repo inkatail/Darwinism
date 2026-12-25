@@ -15,6 +15,7 @@
 
 #include "report.hpp"
 
+class QAction;
 class QBoxLayout;
 class QEvent;
 class QShowEvent;
@@ -50,6 +51,13 @@ class SystemInformationWindow : public QMainWindow
     void changeEvent(QEvent* event) override;
 
   private:
+    // The menus Mavericks' System Information has, in its order and under its
+    // own words.
+    void buildMenus();
+    // Asks for the words to find, then finds them; and steps to the next or the
+    // last one in the report, round its end as a Mac's find does.
+    void findInReport(bool forward);
+    void findStep(bool forward);
     // Fills the sidebar from the report, keeping the place chosen.
     void buildSidebar();
     // Shows a section's overview or a part's items.
@@ -72,6 +80,10 @@ class SystemInformationWindow : public QMainWindow
     // items open, and sets them flush under the column's name for one that does
     // not, as showPart tells it.
     QStyledItemDelegate* contents_rows = nullptr;
+    // What Find last looked for, and the Copy of the Edit menu, which is only
+    // there when there is something chosen to copy.
+    QString find_term;
+    QAction* copy_action = nullptr;
     QTextEdit* details = nullptr;
     QWidget* path_bar = nullptr;
     QBoxLayout* path_steps = nullptr;

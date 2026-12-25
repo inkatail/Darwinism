@@ -11,6 +11,8 @@ executable(
     'darwinism-system-information',
     ['main.cpp', 'session.cpp', 'report.cpp', 'window.cpp', moc_sources],
     dependencies: [qt_widgets],
+    # What the About panel calls this build, as the desktop's own version.
+    cpp_args: ['-DDARWINISM_VERSION="' + meson.project_version() + '"'],
     install: true,
     install_dir: darwinism_bindir,
 )

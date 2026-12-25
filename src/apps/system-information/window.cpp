@@ -25,9 +25,12 @@
 #include <QLinearGradient>
 #include <QMenu>
 #include <QMenuBar>
+#include <QMessageBox>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QInputDialog>
 #include <QPalette>
+#include <QProcess>
 #include <QProxyStyle>
 #include <QShowEvent>
 #include <QSignalBlocker>
@@ -109,8 +112,8 @@ const QColor branch_grey(0x66, 0x66, 0x66);
 // nothing stands between the edge and an item.
 const int column_inset = 5;
 // How wide one step in is in the list of items: as wide as the triangle a row
-// that opens carries before its words.
-const int item_step = 10;
+// that opens carries before its words, as the sidebar's own step is.
+const int item_step = 16;
 
 // How deep in a row stands: none of the window's lists goes further than three.
 int depth_of(const QModelIndex& index)
@@ -237,22 +240,29 @@ class MacRowDelegate : public QStyledItemDelegate
         const bool opens = triangle && index.column() == 0 && index.model()->hasChildren(index);
         if (opens && step > 0)
         {
-            // Seven points of triangle in the step before the words, pointing
-            // down while the row is open and right while it is shut.
+            // The triangle stands in the step before the words, pointing down
+            // while the row is open and right while it is shut. Its size is a
+            // Mac's own: as wide as a capital letter of the row's face stands
+            // tall, and a little less than that tall, as the reference windows
+            // show of 10.8 and 10.9.
             const QRectF room(words - step, cell.top(), step, cell.height());
+            const qreal across = qBound<qreal>(6.0, option.fontMetrics.capHeight(), room.width() - 2.0);
+            const qreal tall = std::round(across * 0.83);
             // The list tells the delegate which of its rows stand open.
             const bool open = option.state & QStyle::State_Open;
             const QPointF middle(room.center().x(), std::floor(room.center().y()) + 0.5);
             QPolygonF mark;
             if (open)
             {
-                mark << QPointF(middle.x() - 3.5, middle.y() - 2.0) << QPointF(middle.x() + 3.5, middle.y() - 2.0)
-                     << QPointF(middle.x(), middle.y() + 2.5);
+                mark << QPointF(middle.x() - across / 2.0, middle.y() - tall / 2.0)
+                     << QPointF(middle.x() + across / 2.0, middle.y() - tall / 2.0)
+                     << QPointF(middle.x(), middle.y() + tall / 2.0);
             }
             else
             {
-                mark << QPointF(middle.x() - 2.0, middle.y() - 3.5) << QPointF(middle.x() + 2.5, middle.y())
-                     << QPointF(middle.x() - 2.0, middle.y() + 3.5);
+                mark << QPointF(middle.x() - tall / 2.0, middle.y() - across / 2.0)
+                     << QPointF(middle.x() + tall / 2.0, middle.y())
+                     << QPointF(middle.x() - tall / 2.0, middle.y() + across / 2.0);
             }
             painter->setRenderHint(QPainter::Antialiasing, true);
             painter->setPen(Qt::NoPen);
@@ -371,7 +381,7 @@ SystemInformationWindow::SystemInformationWindow(const Session& session) : sessi
     // far as the row's depth asks for, and not a point further.
     sidebar->setIndentation(0);
     sidebar->setStyle(new MacListStyle(sidebar->style()));
-    auto* section_rows = new MacRowDelegate(13, 11, true);
+    auto* section_rows = new MacRowDelegate(20, 16, true);
     section_rows->setParent(sidebar);
     sidebar->setItemDelegate(section_rows);
 
@@ -455,36 +465,7 @@ SystemInformationWindow::SystemInformationWindow(const Session& session) : sessi
     column->addWidget(path_bar);
     setCentralWidget(central);
 
-    // The menus a Mac's System Information has, as far as this program can
-    // carry them out.
-    QMenu* file = menuBar()->addMenu(session.word("menu_file", "File"));
-    file->addAction(
-        session.word("menu_save", "Save Report…"), QKeySequence::Save, this, &SystemInformationWindow::saveReport);
-    file->addSeparator();
-    file->addAction(session.word("menu_close", "Close"), QKeySequence::Close, this, &QWidget::close);
-    QMenu* edit = menuBar()->addMenu(session.word("menu_edit", "Edit"));
-    edit->addAction(session.word("menu_copy", "Copy"), QKeySequence::Copy, this, [this]() {
-        if (details->hasFocus() || details->textCursor().hasSelection())
-        {
-            details->copy();
-        }
-        else if (contents->hasFocus())
-        {
-            // The item's own rows, as copying them from the report does.
-            QApplication::clipboard()->setText(details->toPlainText());
-        }
-    });
-    edit->addAction(session.word("menu_select_all", "Select All"), QKeySequence::SelectAll, this,
-        [this]() { details->selectAll(); });
-    // A Mac's own window has no View menu; reading the machine again stays on
-    // a key of its own.
-    auto* refresh = new QAction(this);
-    refresh->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_R));
-    connect(refresh, &QAction::triggered, this, [this]() { refreshReport(); });
-    addAction(refresh);
-    QMenu* window = menuBar()->addMenu(session.word("menu_window", "Window"));
-    window->addAction(
-        session.word("menu_minimize", "Minimize"), QKeySequence(Qt::CTRL | Qt::Key_M), this, &QWidget::showMinimized);
+    buildMenus();
 
     connect(sidebar, &QTreeWidget::currentItemChanged, this, [this](QTreeWidgetItem* item, QTreeWidgetItem*) {
         if (!item)
@@ -508,6 +489,210 @@ SystemInformationWindow::SystemInformationWindow(const Session& session) : sessi
     });
 
     buildSidebar();
+}
+
+void SystemInformationWindow::buildMenus()
+{
+    // A Mac's menus for this window, in Mavericks' own order and under its own
+    // words (SPApp.nib): the application's own menu, File, Edit, Window, Help.
+    // The desktop's panel shows them over the window, as a Mac's menu bar does.
+    const auto word = [this](const char* key, const char* fallback) { return session.word(key, fallback); };
+    // The keys each item answers to, as the nib sets them out: what a Mac calls
+    // Command is this desktop's Ctrl.
+    const auto keys = [](int extra, Qt::Key key) { return QKeySequence(int(Qt::CTRL) | extra | int(key)); };
+    // Adds one item, with what it does and the keys that reach it; an item
+    // without a way to be carried out stays greyed rather than going missing.
+    const auto item = [this](QMenu* menu, const QString& name, const QKeySequence& shortcut,
+                          std::function<void()> action) {
+        auto* entry = menu->addAction(name);
+        if (!shortcut.isEmpty())
+        {
+            entry->setShortcut(shortcut);
+            entry->setShortcutContext(Qt::ApplicationShortcut);
+            addAction(entry);
+        }
+        if (action)
+        {
+            connect(entry, &QAction::triggered, this, action);
+        }
+        else
+        {
+            entry->setEnabled(false);
+        }
+        return entry;
+    };
+
+    QMenu* application = menuBar()->addMenu(session.name());
+    item(application, session.word("menu_about", "About System Information"), QKeySequence(), [this, &word]() {
+        QMessageBox::about(this, word("menu_about", "About System Information"),
+            word("about_body", "%1 %2\n\nOS X 10.9's System Profiler, as Darwinism draws it.")
+                .arg(session.name(), QApplication::applicationVersion()));
+    });
+    application->addSeparator();
+    // A Mac fills Services from the applications that offer any; this desktop
+    // has none to offer, so the menu stands empty rather than absent.
+    application->addMenu(word("menu_services", "Services"));
+    application->addSeparator();
+    item(application, session.word("menu_hide", "Hide System Information"), keys(Qt::NoModifier, Qt::Key_H),
+        [this]() { showMinimized(); });
+    item(application, session.word("menu_hide_others", "Hide Others"), keys(Qt::ALT, Qt::Key_H),
+        std::function<void()>());
+    item(application, session.word("menu_show_all", "Show All"), QKeySequence(), [this]() {
+        if (isMinimized())
+        {
+            showNormal();
+        }
+        raise();
+        activateWindow();
+    });
+    application->addSeparator();
+    item(application, session.word("menu_quit", "Quit System Information"), keys(Qt::NoModifier, Qt::Key_Q),
+        []() { QApplication::closeAllWindows(); });
+
+    QMenu* file = menuBar()->addMenu(word("menu_file", "File"));
+    // The window shows the report itself, so this brings the report back in
+    // front rather than opening a second one.
+    item(file, session.word("menu_show_report", "Show System Report"), keys(Qt::NoModifier, Qt::Key_N), [this]() {
+        showNormal();
+        raise();
+        activateWindow();
+    });
+    item(file, session.word("menu_open", "Open…"), keys(Qt::NoModifier, Qt::Key_O), std::function<void()>());
+    QMenu* recent = file->addMenu(word("menu_open_recent", "Open Recent"));
+    item(recent, session.word("menu_recent_clear", "Clear Menu"), QKeySequence(), std::function<void()>());
+    file->addSeparator();
+    item(file, session.word("menu_close", "Close"), keys(Qt::NoModifier, Qt::Key_W), [this]() { close(); });
+    item(file, session.word("menu_save", "Save…"), QKeySequence::Save, [this]() { saveReport(); });
+    file->addSeparator();
+    item(file, session.word("menu_refresh", "Refresh Information"), keys(Qt::NoModifier, Qt::Key_R),
+        [this]() { refreshReport(); });
+    item(file, session.word("menu_show_less", "Show Less Information"), QKeySequence(), std::function<void()>());
+    file->addSeparator();
+    item(file, session.word("menu_send_to_apple", "Send to Apple…"), QKeySequence(), std::function<void()>());
+    item(file, session.word("menu_speak_serial", "Speak Serial Number"), keys(Qt::NoModifier, Qt::Key_4),
+        std::function<void()>());
+    file->addSeparator();
+    item(file, session.word("menu_print", "Print…"), QKeySequence::Print, std::function<void()>());
+
+    QMenu* edit = menuBar()->addMenu(word("menu_edit", "Edit"));
+    // The report cannot be written in, so only the items that read it answer.
+    item(edit, session.word("menu_cut", "Cut"), QKeySequence::Cut, std::function<void()>());
+    copy_action = item(edit, session.word("menu_copy", "Copy"), QKeySequence::Copy, [this]() {
+        if (details->textCursor().hasSelection())
+        {
+            details->copy();
+        }
+        else
+        {
+            // The item's own rows, as copying them from the report does.
+            QApplication::clipboard()->setText(details->toPlainText());
+        }
+    });
+    item(edit, session.word("menu_paste", "Paste"), QKeySequence::Paste, std::function<void()>());
+    item(edit, session.word("menu_delete", "Delete"), QKeySequence(), std::function<void()>());
+    item(edit, session.word("menu_select_all", "Select All"), QKeySequence::SelectAll,
+        [this]() { details->selectAll(); });
+    edit->addSeparator();
+    QMenu* find = edit->addMenu(word("menu_find", "Find"));
+    item(find, session.word("menu_find_find", "Find…"), keys(Qt::NoModifier, Qt::Key_F),
+        [this]() { findInReport(true); });
+    item(find, session.word("menu_find_next", "Find Next"), keys(Qt::NoModifier, Qt::Key_G),
+        [this]() { findStep(true); });
+    item(find, session.word("menu_find_previous", "Find Previous"), keys(Qt::SHIFT, Qt::Key_G),
+        [this]() { findStep(false); });
+    item(
+        find, session.word("menu_find_selection", "Use Selection for Find"), keys(Qt::NoModifier, Qt::Key_E), [this]() {
+        const QString chosen_words = details->textCursor().selectedText();
+        if (!chosen_words.isEmpty())
+        {
+            find_term = chosen_words;
+        }
+    });
+    item(find, session.word("menu_find_jump", "Jump to Selection"), keys(Qt::NoModifier, Qt::Key_J),
+        [this]() { details->ensureCursorVisible(); });
+
+    // Copy is there to take the words a person has chosen, and nothing else, as
+    // a Mac leaves it greyed.
+    const auto offer_copy = [this]() {
+        copy_action->setEnabled(details->textCursor().hasSelection() || contents->hasFocus() || sidebar->hasFocus());
+    };
+    connect(details, &QTextEdit::copyAvailable, this, [offer_copy](bool) { offer_copy(); });
+    connect(qApp, &QApplication::focusChanged, this, [offer_copy](QWidget*, QWidget*) { offer_copy(); });
+    offer_copy();
+
+    QMenu* window = menuBar()->addMenu(word("menu_window", "Window"));
+    item(window, session.word("menu_minimize", "Minimize"), keys(Qt::NoModifier, Qt::Key_M),
+        [this]() { showMinimized(); });
+    item(window, session.word("menu_zoom", "Zoom"), QKeySequence(), [this]() {
+        if (isMaximized())
+        {
+            showNormal();
+        }
+        else
+        {
+            showMaximized();
+        }
+    });
+    window->addSeparator();
+    // A Mac reaches the About This Mac window from this menu; the desktop has an
+    // application of its own for it.
+    const QString about_program = QStandardPaths::findExecutable(QStringLiteral("darwinism-about"));
+    item(window, session.word("menu_about_mac", "About This Mac"), keys(Qt::NoModifier, Qt::Key_I),
+        about_program.isEmpty() ? std::function<void()>() : std::function<void()>([about_program]() {
+        QProcess::startDetached(about_program, {});
+    }));
+    item(window, session.word("menu_network_utility", "Network Utility"), QKeySequence(), std::function<void()>());
+    window->addSeparator();
+    item(window, session.word("menu_bring_all", "Bring All to Front"), QKeySequence(), [this]() {
+        raise();
+        activateWindow();
+    });
+
+    QMenu* help = menuBar()->addMenu(word("menu_help", "Help"));
+    item(help, session.word("menu_help_page", "System Information Help"), keys(Qt::SHIFT, Qt::Key_Question),
+        std::function<void()>());
+}
+
+void SystemInformationWindow::findInReport(bool forward)
+{
+    bool answered = false;
+    const QString term = QInputDialog::getText(this, session.word("menu_find", "Find"),
+        session.word("find_prompt", "Find in the report:"), QLineEdit::Normal, find_term, &answered);
+    if (!answered || term.isEmpty())
+    {
+        return;
+    }
+    find_term = term;
+    findStep(forward);
+}
+
+void SystemInformationWindow::findStep(bool forward)
+{
+    if (find_term.isEmpty())
+    {
+        findInReport(forward);
+        return;
+    }
+    QTextDocument::FindFlags direction;
+    if (!forward)
+    {
+        direction |= QTextDocument::FindBackward;
+    }
+    // From where the person stands, then round the report's end if the words
+    // are not below.
+    QTextCursor found = details->document()->find(find_term, details->textCursor(), direction);
+    if (found.isNull())
+    {
+        QTextCursor from(details->document());
+        from.movePosition(forward ? QTextCursor::Start : QTextCursor::End);
+        found = details->document()->find(find_term, from, direction);
+    }
+    if (found.isNull())
+    {
+        return;
+    }
+    details->setTextCursor(found);
+    details->ensureCursorVisible();
 }
 
 void SystemInformationWindow::buildSidebar()

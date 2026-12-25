@@ -21,6 +21,7 @@ int main(int argc, char** argv)
     QApplication application(argc, argv);
     // The dock and the panel recognise the windows by their desktop entry.
     QApplication::setDesktopFileName(QStringLiteral("darwinism-system-information"));
+    QApplication::setOrganizationName(QStringLiteral("Darwinism"));
 
     Session session;
     const QString icon_theme = session.iconTheme();
@@ -36,9 +37,11 @@ int main(int argc, char** argv)
         font.setPixelSize(session.fontSize());
         QApplication::setFont(font);
     }
-    QApplication::setWindowIcon(QIcon::fromTheme(session.iconName(), QIcon::fromTheme(QStringLiteral("preferences-system"))));
+    QApplication::setWindowIcon(
+        QIcon::fromTheme(session.iconName(), QIcon::fromTheme(QStringLiteral("preferences-system"))));
     QApplication::setApplicationName(session.name());
     QApplication::setApplicationDisplayName(session.name());
+    QApplication::setApplicationVersion(QStringLiteral(DARWINISM_VERSION));
 
     // "--text" prints the whole report and leaves, for checking what the
     // window would show without standing in front of it.
