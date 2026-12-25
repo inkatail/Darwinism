@@ -6,6 +6,7 @@ darwinism_bindir = darwinism_libdir / 'bin'
 
 subdir('theme-installer')
 subdir('settings')
+subdir('system-information')
 subdir('about')
 subdir('app-store')
 subdir('installer')

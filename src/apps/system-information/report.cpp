@@ -1,0 +1,1220 @@
+#include "report.hpp"
+
+#include "session.hpp"
+
+#include <QDateTime>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QGuiApplication>
+#include <QMap>
+#include <QNetworkAddressEntry>
+#include <QNetworkInterface>
+#include <QRegularExpression>
+#include <QScreen>
+#include <QStandardPaths>
+#include <QStorageInfo>
+#include <QSysInfo>
+#include <QTextStream>
+#include <QThread>
+
+#include <algorithm>
+#include <cmath>
+
+namespace
+{
+
+// --- Reading the machine ---------------------------------------------------
+
+QString file_text(const QString& path)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+    {
+        return QString();
+    }
+    return QString::fromUtf8(file.readAll()).trimmed();
+}
+
+QStringList file_lines(const QString& path)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+    {
+        return QStringList();
+    }
+    return QString::fromUtf8(file.readAll()).split(QLatin1Char('\n'));
+}
+
+// A file of lines "KEY<separator>VALUE" as a table. Of a key that comes more
+// than once the first value is kept (/proc/cpuinfo repeats its keys for every
+// core). Quotes around a value are taken off.
+QMap<QString, QString> key_value_file(const QString& path, QChar separator)
+{
+    QMap<QString, QString> table;
+    for (const QString& line : file_lines(path))
+    {
+        const int at = line.indexOf(separator);
+        if (at < 0)
+        {
+            continue;
+        }
+        const QString key = line.left(at).trimmed();
+        QString value = line.mid(at + 1).trimmed();
+        if (value.size() >= 2 && value.startsWith(QLatin1Char('"')) && value.endsWith(QLatin1Char('"')))
+        {
+            value = value.mid(1, value.size() - 2);
+        }
+        if (!table.contains(key))
+        {
+            table.insert(key, value);
+        }
+    }
+    return table;
+}
+
+// The names of the folders inside a folder; none if it cannot be read.
+QStringList folder_names(const QString& path)
+{
+    QDir folder(path);
+    return folder.entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
+}
+
+// What the board's own description says, by key: udev reads it at boot (it
+// needs root for that) and leaves notes any user may read. Empty on a board
+// without that description.
+QMap<QString, QString> board_notes()
+{
+    QMap<QString, QString> notes;
+    for (const QString& line : file_lines(QStringLiteral("/run/udev/data/+dmi:id")))
+    {
+        if (line.startsWith(QLatin1String("E:")))
+        {
+            const QString pair = line.mid(2);
+            const int at = pair.indexOf(QLatin1Char('='));
+            if (at > 0)
+            {
+                notes.insert(pair.left(at), pair.mid(at + 1));
+            }
+        }
+    }
+    return notes;
+}
+
+// Whether a text from the board's description says something. Makers of
+// boards sold without a computer around them leave placeholders in.
+bool says_something(const QString& text)
+{
+    static const char* empty_words[] = {"default string", "to be filled", "system product name", "system manufacturer",
+        "system version", "not specified", "not applicable", "not applicable", "o.e.m", "none"};
+    if (text.isEmpty())
+    {
+        return false;
+    }
+    for (const char* words : empty_words)
+    {
+        if (text.contains(QLatin1String(words), Qt::CaseInsensitive))
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+// A value that means something; the placeholders boards and udev write
+// instead of one read as nothing.
+QString said(const QString& value)
+{
+    return says_something(value) ? value : QString();
+}
+
+QString board_fact(const char* key)
+{
+    const QString said = file_text(QStringLiteral("/sys/class/dmi/id/") + QLatin1String(key));
+    return says_something(said) ? said : QString();
+}
+
+// The computer's model, as a Mac names it: the maker and the model, without
+// the words a board sold on its own carries instead of them.
+QString computer_name()
+{
+    const QString maker = file_text(QStringLiteral("/sys/class/dmi/id/sys_vendor"));
+    QString model = file_text(QStringLiteral("/sys/class/dmi/id/product_name"));
+    // Lenovo writes a number of its own as the name and the name people know
+    // as the version.
+    const QString version = file_text(QStringLiteral("/sys/class/dmi/id/product_version"));
+    if (maker.compare(QLatin1String("LENOVO"), Qt::CaseInsensitive) == 0 && says_something(version))
+    {
+        model = version;
+    }
+    QStringList parts;
+    if (says_something(maker))
+    {
+        parts.append(maker);
+    }
+    if (says_something(model))
+    {
+        parts.append(model.startsWith(maker, Qt::CaseInsensitive) ? model.mid(maker.size()).trimmed() : model);
+    }
+    return parts.join(QLatin1Char(' '));
+}
+
+// A size in bytes as OS X writes one: 8 GB, 512.11 GB, 1.02 TB.
+QString size_text(qint64 bytes)
+{
+    if (bytes <= 0)
+    {
+        return QString();
+    }
+    const double gigabytes = double(bytes) / (1024.0 * 1024.0 * 1024.0);
+    if (gigabytes >= 1000.0)
+    {
+        const double terabytes = gigabytes / 1024.0;
+        QString text = QString::number(terabytes, 'f', terabytes < 10.0 ? 2 : 1);
+        text.remove(QRegularExpression(QStringLiteral("\\.?0+$")));
+        return text + QLatin1String(" TB");
+    }
+    QString text = QString::number(gigabytes, 'f', gigabytes < 10.0 ? (gigabytes < 1.0 ? 0 : 2) : 1);
+    if (!text.contains(QLatin1Char('.')))
+    {
+        return text + QLatin1String(" GB");
+    }
+    text.remove(QRegularExpression(QStringLiteral("\\.?0+$")));
+    return text + QLatin1String(" GB");
+}
+
+// A small size (a cache) in kilobytes or megabytes, as a Mac writes one.
+QString cache_text(qint64 bytes)
+{
+    if (bytes <= 0)
+    {
+        return QString();
+    }
+    const qint64 kilobytes = bytes / 1024;
+    if (kilobytes % 1024 == 0 && kilobytes >= 1024)
+    {
+        return QString::number(kilobytes / 1024) + QLatin1String(" MB");
+    }
+    return QString::number(kilobytes) + QLatin1String(" KB");
+}
+
+// A speed in gigahertz or megahertz: 2.8 GHz, 1600 MHz.
+QString speed_text(double gigahertz)
+{
+    if (gigahertz <= 0.0)
+    {
+        return QString();
+    }
+    if (gigahertz >= 1.0)
+    {
+        QString text = QString::number(gigahertz, 'f', 2);
+        text.remove(QRegularExpression(QStringLiteral("\\.?0+$")));
+        return text + QLatin1String(" GHz");
+    }
+    return QString::number(std::lround(gigahertz * 1000.0)) + QLatin1String(" MHz");
+}
+
+// The name of a PCI device from its maker's and its own number (four hex
+// digits each, as /sys gives them without the "0x"), looked up in the list of
+// the `hwdata` package. The maker's name alone if the device is not among its
+// entries, empty if the list or the device is not there.
+QString pci_name(const QString& maker_number, const QString& device_number)
+{
+    static QStringList lines = [] {
+        for (const char* path : {"/usr/share/hwdata/pci.ids", "/usr/share/misc/pci.ids"})
+        {
+            QStringList read = file_lines(QLatin1String(path));
+            if (!read.isEmpty())
+            {
+                return read;
+            }
+        }
+        return QStringList();
+    }();
+
+    QString maker;
+    bool in_maker = false;
+    for (const QString& line : lines)
+    {
+        if (line.isEmpty() || line.startsWith(QLatin1Char('#')))
+        {
+            continue;
+        }
+        if (!line.startsWith(QLatin1Char('\t')))
+        {
+            if (in_maker)
+            {
+                // The next maker begins: the device was not among this one's.
+                return maker;
+            }
+            if (line.startsWith(maker_number + QLatin1Char(' ')))
+            {
+                const QString whole = line.mid(maker_number.size()).trimmed();
+                const QRegularExpressionMatch bracket =
+                    QRegularExpression(QStringLiteral("\\[([^\\]/]+)")).match(whole);
+                maker = bracket.hasMatch() ? bracket.captured(1).trimmed() : whole.section(QLatin1Char(' '), 0, 0);
+                in_maker = true;
+            }
+            continue;
+        }
+        if (in_maker && line.startsWith(QLatin1String("\t") + device_number + QLatin1Char(' ')))
+        {
+            const QString whole = line.mid(device_number.size() + 1).trimmed();
+            const QRegularExpressionMatch bracket =
+                QRegularExpression(QStringLiteral("\\[([^\\]]+)\\]")).match(whole);
+            return bracket.hasMatch() ? bracket.captured(1).trimmed() : whole;
+        }
+    }
+    return maker;
+}
+
+// Four hex digits as /sys gives them, "0x" and all, for a report's row.
+QString hex_number(QString number)
+{
+    if (number.isEmpty())
+    {
+        return QString();
+    }
+    if (number.startsWith(QLatin1String("0x")))
+    {
+        number = number.mid(2);
+    }
+    return QStringLiteral("0x") + number.toLower();
+}
+
+// --- Facts about the processor ---------------------------------------------
+
+QString processor_name()
+{
+    const QMap<QString, QString> cpu = key_value_file(QStringLiteral("/proc/cpuinfo"), QLatin1Char(':'));
+    QString name = cpu.value(QStringLiteral("model name"));
+    if (name.isEmpty())
+    {
+        name = cpu.value(QStringLiteral("Model"));
+    }
+    // The maker's long form, "Intel(R) Core(TM) i5-8400 CPU @ 2.80GHz", as a
+    // Mac names it: "Intel Core i5-8400".
+    name.remove(QRegularExpression(QStringLiteral("\\(R\\)")));
+    name.remove(QRegularExpression(QStringLiteral("\\(TM\\)")));
+    name.remove(QRegularExpression(QStringLiteral("\\s+CPU\\b")));
+    name.remove(QRegularExpression(QStringLiteral("@.*$")));
+    return name.simplified();
+}
+
+// The speed the maker wrote into the processor's name or, failing that, the
+// highest speed the kernel reports for its first core.
+double processor_gigahertz()
+{
+    const QMap<QString, QString> cpu = key_value_file(QStringLiteral("/proc/cpuinfo"), QLatin1Char(':'));
+    const QRegularExpressionMatch written =
+        QRegularExpression(QStringLiteral("@\\s*([0-9.]+)\\s*GHz")).match(cpu.value(QStringLiteral("model name")));
+    if (written.hasMatch())
+    {
+        return written.captured(1).toDouble();
+    }
+    for (const char* path : {"/sys/devices/system/cpu/cpu0/cpufreq/base_frequency",
+             "/sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_max_freq"})
+    {
+        const double kilohertz = file_text(QLatin1String(path)).toDouble();
+        if (kilohertz > 0.0)
+        {
+            return kilohertz / 1000000.0;
+        }
+    }
+    return cpu.value(QStringLiteral("cpu MHz")).toDouble() / 1000.0;
+}
+
+int processor_sockets()
+{
+    int sockets = 0;
+    QStringList seen;
+    for (const QString& line : file_lines(QStringLiteral("/proc/cpuinfo")))
+    {
+        if (line.startsWith(QLatin1String("physical id")))
+        {
+            const QString id = line.section(QLatin1Char(':'), 1).trimmed();
+            if (!seen.contains(id))
+            {
+                seen.append(id);
+                ++sockets;
+            }
+        }
+    }
+    return sockets > 0 ? sockets : 1;
+}
+
+QString cache_of_level(const QString& level)
+{
+    qint64 biggest = 0;
+    for (const QString& index : folder_names(QStringLiteral("/sys/devices/system/cpu/cpu0/cache")))
+    {
+        const QString base = QStringLiteral("/sys/devices/system/cpu/cpu0/cache/") + index;
+        if (file_text(base + QStringLiteral("/level")) != level)
+        {
+            continue;
+        }
+        const qint64 bytes = file_text(base + QStringLiteral("/size")).remove(QLatin1Char('K')).toLongLong() * 1024;
+        biggest = qMax(biggest, bytes);
+    }
+    return cache_text(biggest);
+}
+
+// The memory the system can use: the kernel keeps a little of what is plugged
+// in for itself, so its figure is always somewhat short of the modules' size.
+QString total_memory()
+{
+    const QMap<QString, QString> facts = key_value_file(QStringLiteral("/proc/meminfo"), QLatin1Char(':'));
+    const double kilobytes = facts.value(QStringLiteral("MemTotal")).section(QLatin1Char(' '), 0, 0).toDouble();
+    return size_text(qint64(kilobytes * 1024.0));
+}
+
+// How long the machine has been up, as a Mac writes it: "3 days 4:05",
+// "1 day", "20 minutes".
+QString uptime_text()
+{
+    const double seconds = file_text(QStringLiteral("/proc/uptime")).section(QLatin1Char(' '), 0, 0).toDouble();
+    const int whole = int(seconds);
+    const int days = whole / 86400;
+    const int hours = (whole % 86400) / 3600;
+    const int minutes = (whole % 3600) / 60;
+    if (days > 1)
+    {
+        return QStringLiteral("%1 days %2:%3").arg(days).arg(hours).arg(minutes, 2, 10, QLatin1Char('0'));
+    }
+    if (days == 1)
+    {
+        return QStringLiteral("1 day %1:%2").arg(hours).arg(minutes, 2, 10, QLatin1Char('0'));
+    }
+    if (hours > 0)
+    {
+        return QStringLiteral("%1:%2").arg(hours).arg(minutes, 2, 10, QLatin1Char('0'));
+    }
+    if (minutes == 1)
+    {
+        return QStringLiteral("1 minute");
+    }
+    if (minutes > 1)
+    {
+        return QStringLiteral("%1 minutes").arg(minutes);
+    }
+    return QStringLiteral("%1 seconds").arg(whole);
+}
+
+// The name of the system as /etc/os-release gives it: "Arch Linux", "Debian
+// GNU/Linux 12 (bookworm)".
+QString system_name()
+{
+    for (const char* path : {"/etc/os-release", "/usr/lib/os-release"})
+    {
+        const QMap<QString, QString> release = key_value_file(QLatin1String(path), QLatin1Char('='));
+        const QString pretty = release.value(QStringLiteral("PRETTY_NAME"));
+        if (!pretty.isEmpty())
+        {
+            return pretty;
+        }
+    }
+    return QSysInfo::prettyProductName();
+}
+
+// The gateways of the machine's routes, from the kernel's own table.
+QStringList gateways()
+{
+    QStringList found;
+    bool header = true;
+    for (const QString& line : file_lines(QStringLiteral("/proc/net/route")))
+    {
+        if (header)
+        {
+            header = false;
+            continue;
+        }
+        const QStringList fields = line.split(QRegularExpression(QStringLiteral("\\s+")), Qt::SkipEmptyParts);
+        if (fields.size() < 3)
+        {
+            continue;
+        }
+        if (fields.size() < 8)
+        {
+            continue;
+        }
+        const auto dotted = [](quint32 address) {
+            return QStringLiteral("%1.%2.%3.%4")
+                .arg(address & 0xff)
+                .arg((address >> 8) & 0xff)
+                .arg((address >> 16) & 0xff)
+                .arg((address >> 24) & 0xff);
+        };
+        // A route to everywhere with no mask is the one the machine sends its
+        // traffic through, and the third field is the gateway it sends it to.
+        if (fields[1].toUInt(nullptr, 16) == 0 && fields[7].toUInt(nullptr, 16) == 0)
+        {
+            const QString gateway = dotted(fields[2].toUInt(nullptr, 16));
+            if (!found.contains(gateway))
+            {
+                found.append(gateway);
+            }
+        }
+    }
+    return found;
+}
+
+QStringList name_servers()
+{
+    QStringList servers;
+    for (const QString& line : file_lines(QStringLiteral("/etc/resolv.conf")))
+    {
+        if (line.startsWith(QLatin1String("nameserver")))
+        {
+            const QString server = line.section(QRegularExpression(QStringLiteral("\\s+")), 1, 1).trimmed();
+            if (!server.isEmpty() && !servers.contains(server))
+            {
+                servers.append(server);
+            }
+        }
+    }
+    return servers;
+}
+
+// A .desktop file's keys, as the desktop's own library reads them.
+QMap<QString, QString> desktop_entry(const QString& path)
+{
+    QMap<QString, QString> keys;
+    bool in_entry = false;
+    for (const QString& line : file_lines(path))
+    {
+        const QString trimmed = line.trimmed();
+        if (trimmed.startsWith(QLatin1Char('[')))
+        {
+            in_entry = trimmed == QLatin1String("[Desktop Entry]");
+            continue;
+        }
+        if (!in_entry || trimmed.startsWith(QLatin1Char('#')))
+        {
+            continue;
+        }
+        const int at = trimmed.indexOf(QLatin1Char('='));
+        if (at > 0)
+        {
+            keys.insert(trimmed.left(at).trimmed(), trimmed.mid(at + 1).trimmed());
+        }
+    }
+    return keys;
+}
+
+// Every folder the desktop keeps .desktop entries in, the user's own first
+// and each once.
+QStringList desktop_folders()
+{
+    QStringList folders = QStandardPaths::standardLocations(QStandardPaths::ApplicationsLocation);
+    for (const QString& data_dir : QString::fromLocal8Bit(qgetenv("XDG_DATA_DIRS")).split(QLatin1Char(':'), Qt::SkipEmptyParts))
+    {
+        folders.append(data_dir + QLatin1String("/applications"));
+    }
+    folders.removeDuplicates();
+    return folders;
+}
+
+// The interface's kind, in the words a report uses.
+QString interface_kind(QNetworkInterface::InterfaceType type)
+{
+    switch (type)
+    {
+        case QNetworkInterface::Ethernet:
+            return QStringLiteral("Ethernet");
+        case QNetworkInterface::Wifi:
+            return QStringLiteral("AirPort");
+        case QNetworkInterface::Loopback:
+            return QStringLiteral("Loopback");
+        case QNetworkInterface::Virtual:
+            return QStringLiteral("Virtual");
+        case QNetworkInterface::CanBus:
+            return QStringLiteral("CAN Bus");
+        default:
+            return QString();
+    }
+}
+
+// One row, unless the machine had nothing to say.
+void add_row(QList<ReportRow>& rows, const QString& label, const QString& value)
+{
+    if (!value.isEmpty())
+    {
+        rows.append({label, value, false});
+    }
+}
+
+void add_paragraph(QList<ReportRow>& rows, const QString& text)
+{
+    if (!text.isEmpty())
+    {
+        rows.append({QString(), text, true});
+    }
+}
+
+// The display's diagonal in inches, as a Mac writes it: 13.3-inch.
+QString display_inches(const QScreen* screen)
+{
+    const QSizeF millimetres = screen->physicalSize();
+    if (millimetres.isEmpty())
+    {
+        return QString();
+    }
+    const double inches = std::hypot(millimetres.width(), millimetres.height()) / 25.4;
+    QString text = QString::number(inches, 'f', 1);
+    text.remove(QRegularExpression(QStringLiteral("\\.0$")));
+    return text + QLatin1String("-inch");
+}
+
+} // namespace
+
+Report::Report(const Session& session)
+{
+    const auto word = [&session](const char* key, const char* fallback) { return session.word(key, fallback); };
+
+    // --- Hardware -----------------------------------------------------------
+
+    ReportSection hardware;
+    hardware.name = word("hardware", "Hardware");
+
+    ReportItem overview;
+    overview.name = word("hardware_overview", "Hardware Overview");
+    const QString model = computer_name();
+    add_row(overview.rows, word("model_name", "Model Name"),
+        model.isEmpty() ? word("computer", "Computer") : model);
+    add_row(overview.rows, word("model_identifier", "Model Identifier"), board_fact("product_version"));
+    add_row(overview.rows, word("processor_name", "Processor Name"), processor_name());
+    add_row(overview.rows, word("processor_speed", "Processor Speed"), speed_text(processor_gigahertz()));
+    if (processor_sockets() > 1)
+    {
+        add_row(overview.rows, word("number_of_processors", "Number of Processors"),
+            QString::number(processor_sockets()));
+    }
+    add_row(overview.rows, word("total_cores", "Total Number of Cores"),
+        QString::number(QThread::idealThreadCount()));
+    add_row(overview.rows, word("l2_cache", "L2 Cache (per Core)"), cache_of_level(QStringLiteral("2")));
+    add_row(overview.rows, word("l3_cache", "L3 Cache"), cache_of_level(QStringLiteral("3")));
+    add_row(overview.rows, word("memory", "Memory"), total_memory());
+    add_row(overview.rows, word("serial_number", "Serial Number (system)"), board_fact("product_serial"));
+    add_row(overview.rows, word("hardware_uuid", "Hardware UUID"), board_fact("product_uuid"));
+    add_row(overview.rows, word("system_firmware", "System Firmware Version"), board_fact("bios_version"));
+    add_row(overview.rows, word("firmware_vendor", "Firmware Vendor"), board_fact("bios_vendor"));
+    if (!overview.rows.isEmpty())
+    {
+        hardware.overview.append(overview);
+    }
+
+    // Graphics/Displays: one item per graphics card, then one per screen.
+    ReportPart graphics;
+    graphics.name = word("graphics_displays", "Graphics/Displays");
+    for (const QString& address : folder_names(QStringLiteral("/sys/bus/pci/devices")))
+    {
+        const QString base = QStringLiteral("/sys/bus/pci/devices/") + address;
+        const QString pci_class = file_text(base + QStringLiteral("/class"));
+        // Class 0x03 is a display controller: 030000 VGA, 030200 3D, 038000 other.
+        if (!pci_class.startsWith(QLatin1String("0x03")))
+        {
+            continue;
+        }
+        const QString maker_number = file_text(base + QStringLiteral("/vendor")).remove(QLatin1String("0x"));
+        const QString device_number = file_text(base + QStringLiteral("/device")).remove(QLatin1String("0x"));
+        ReportItem card;
+        card.name = pci_name(maker_number, device_number);
+        if (card.name.isEmpty())
+        {
+            card.name = word("graphics_card", "Graphics Card");
+        }
+        add_row(card.rows, word("chipset_model", "Chipset Model"), pci_name(maker_number, device_number));
+        add_row(card.rows, word("type", "Type"), QStringLiteral("GPU"));
+        add_row(card.rows, word("vendor_id", "Vendor ID"), hex_number(maker_number));
+        add_row(card.rows, word("device_id", "Device ID"), hex_number(device_number));
+        add_row(card.rows, word("revision_id", "Revision ID"), hex_number(file_text(base + QStringLiteral("/revision"))));
+        const QString driver = QFileInfo(base + QStringLiteral("/driver")).symLinkTarget().section(QLatin1Char('/'), -1);
+        add_row(card.rows, word("driver", "Driver"), driver);
+        add_row(card.rows, word("pci_address", "PCI Address"), address);
+        graphics.items.append(card);
+    }
+    for (const QScreen* screen : QGuiApplication::screens())
+    {
+        ReportItem display;
+        display.name = screen->name().isEmpty() ? word("display", "Display") : screen->name();
+        add_row(display.rows, word("resolution", "Resolution"),
+            QStringLiteral("%1 x %2").arg(screen->geometry().width()).arg(screen->geometry().height()));
+        add_row(display.rows, word("display_type", "Display Type"), display_inches(screen));
+        const qreal ratio = screen->devicePixelRatio();
+        add_row(display.rows, word("pixel_depth", "Pixel Depth"), QStringLiteral("32-Bit Colour (ARGB8888)"));
+        add_row(display.rows, word("main_display", "Main Display"),
+            screen == QGuiApplication::primaryScreen() ? QStringLiteral("Yes") : QStringLiteral("No"));
+        add_row(display.rows, word("refresh_rate", "Refresh Rate"),
+            screen->refreshRate() > 0.0 ? QStringLiteral("%1 Hz").arg(screen->refreshRate(), 0, 'f', 0) : QString());
+        if (ratio > 1.0)
+        {
+            add_row(display.rows, word("scale", "Scale"), QString::number(ratio));
+        }
+        graphics.items.append(display);
+    }
+    if (!graphics.items.isEmpty())
+    {
+        hardware.parts.append(graphics);
+    }
+
+    // Memory: the slots the board describes, as udev notes them.
+    ReportPart memory;
+    memory.name = word("memory", "Memory");
+    {
+        const QMap<QString, QString> notes = board_notes();
+        QList<int> slot_numbers;
+        for (auto it = notes.constBegin(); it != notes.constEnd(); ++it)
+        {
+            const QRegularExpressionMatch match =
+                QRegularExpression(QStringLiteral("^MEMORY_DEVICE_([0-9]+)_SIZE$")).match(it.key());
+            if (match.hasMatch())
+            {
+                slot_numbers.append(match.captured(1).toInt());
+            }
+        }
+        std::sort(slot_numbers.begin(), slot_numbers.end());
+        if (!slot_numbers.isEmpty())
+        {
+            ReportItem slots_item;
+            slots_item.name = word("memory_slots", "Memory Slots");
+            const qint64 biggest = [&] {
+                qint64 largest = 0;
+                for (const int slot : slot_numbers)
+                {
+                    largest = qMax(largest, notes.value(QStringLiteral("MEMORY_DEVICE_%1_SIZE").arg(slot)).toLongLong());
+                }
+                return largest;
+            }();
+            const QString size = size_text(biggest);
+            add_paragraph(slots_item.rows,
+                slot_numbers.size() == 1
+                    ? QStringLiteral("This computer contains a single memory slot, which accepts a %1 memory module.").arg(size)
+                    : QStringLiteral("This computer contains %1 memory slots, each of which accepts a %2 memory module.")
+                          .arg(slot_numbers.size())
+                          .arg(size));
+            memory.items.append(slots_item);
+
+            for (const int slot : slot_numbers)
+            {
+                const QString key = QStringLiteral("MEMORY_DEVICE_%1_").arg(slot);
+                ReportItem module;
+                const QString locator = notes.value(key + QStringLiteral("LOCATOR"));
+                const QString bank = notes.value(key + QStringLiteral("BANK_LOCATOR"));
+                module.name = !bank.isEmpty() && bank != QLatin1String("Not Specified")
+                    ? QStringLiteral("%1/%2").arg(bank, locator)
+                    : locator;
+                if (module.name.isEmpty())
+                {
+                    module.name = QStringLiteral("DIMM %1").arg(slot);
+                }
+                const qint64 bytes = notes.value(key + QStringLiteral("SIZE")).toLongLong();
+                add_row(module.rows, word("size", "Size"), bytes > 0 ? size_text(bytes) : word("empty", "Empty"));
+                add_row(module.rows, word("type", "Type"),
+                    notes.value(key + QStringLiteral("TYPE_DETAIL")) == QLatin1String("Other")
+                        ? notes.value(key + QStringLiteral("TYPE"))
+                        : notes.value(key + QStringLiteral("TYPE_DETAIL")));
+                add_row(module.rows, word("form_factor", "Form Factor"), notes.value(key + QStringLiteral("FORM_FACTOR")));
+                add_row(module.rows, word("manufacturer", "Manufacturer"),
+                    said(notes.value(key + QStringLiteral("MANUFACTURER"))));
+                add_row(module.rows, word("serial_number", "Serial Number"),
+                    said(notes.value(key + QStringLiteral("SERIAL_NUMBER"))));
+                add_row(module.rows, word("part_number", "Part Number"),
+                    said(notes.value(key + QStringLiteral("PART_NUMBER"))));
+                add_row(module.rows, word("status", "Status"), bytes > 0 ? word("ok", "OK") : word("empty", "Empty"));
+                memory.items.append(module);
+            }
+        }
+        // The total, at least: a board that says nothing about its slots still
+        // has the memory the kernel counts.
+        if (memory.items.isEmpty())
+        {
+            ReportItem whole;
+            whole.name = word("memory", "Memory");
+            add_row(whole.rows, word("memory", "Memory"), total_memory());
+            memory.items.append(whole);
+        }
+    }
+    hardware.parts.append(memory);
+
+    // PCI: every device on the bus, as a Mac lists them.
+    ReportPart pci;
+    pci.name = word("pci", "PCI");
+    for (const QString& address : folder_names(QStringLiteral("/sys/bus/pci/devices")))
+    {
+        const QString base = QStringLiteral("/sys/bus/pci/devices/") + address;
+        const QString maker_number = file_text(base + QStringLiteral("/vendor")).remove(QLatin1String("0x"));
+        const QString device_number = file_text(base + QStringLiteral("/device")).remove(QLatin1String("0x"));
+        ReportItem device;
+        device.name = pci_name(maker_number, device_number);
+        if (device.name.isEmpty())
+        {
+            device.name = address;
+        }
+        add_row(device.rows, word("name", "Name"), pci_name(maker_number, device_number));
+        add_row(device.rows, word("type", "Type"), file_text(base + QStringLiteral("/class")).startsWith(QLatin1String("0x03"))
+                ? QStringLiteral("Display Controller") : QStringLiteral("PCI Device"));
+        add_row(device.rows, word("driver", "Driver"),
+            QFileInfo(base + QStringLiteral("/driver")).symLinkTarget().section(QLatin1Char('/'), -1));
+        add_row(device.rows, word("vendor_id", "Vendor ID"), hex_number(maker_number));
+        add_row(device.rows, word("device_id", "Device ID"), hex_number(device_number));
+        add_row(device.rows, word("pci_address", "PCI Address"), address);
+        pci.items.append(device);
+    }
+    if (!pci.items.isEmpty())
+    {
+        hardware.parts.append(pci);
+    }
+
+    // Power: what the machine runs on, and its batteries.
+    ReportPart power;
+    power.name = word("power", "Power");
+    {
+        ReportItem settings_item;
+        settings_item.name = word("system_power_settings", "System Power Settings");
+        const QString state = file_text(QStringLiteral("/sys/power/state"));
+        add_row(settings_item.rows, word("sleep_modes", "Sleep Modes"), state);
+        add_row(settings_item.rows, word("hibernate_mode", "Hibernate Mode"),
+            file_text(QStringLiteral("/sys/power/disk")));
+        power.items.append(settings_item);
+
+        bool on_battery = false;
+        for (const QString& supply : folder_names(QStringLiteral("/sys/class/power_supply")))
+        {
+            const QString base = QStringLiteral("/sys/class/power_supply/") + supply;
+            const QString kind = file_text(base + QStringLiteral("/type"));
+            if (kind == QLatin1String("Mains"))
+            {
+                ReportItem mains;
+                mains.name = file_text(base + QStringLiteral("/manufacturer"));
+                if (mains.name.isEmpty())
+                {
+                    mains.name = word("ac_charger", "AC Charger Information");
+                }
+                add_row(mains.rows, word("connected", "Connected"),
+                    file_text(base + QStringLiteral("/online")) == QLatin1String("1") ? QStringLiteral("Yes")
+                                                                                      : QStringLiteral("No"));
+                add_row(mains.rows, word("charging", "Charging"),
+                    file_text(base + QStringLiteral("/online")) == QLatin1String("1") ? QStringLiteral("Yes")
+                                                                                      : QStringLiteral("No"));
+                power.items.append(mains);
+                continue;
+            }
+            if (kind != QLatin1String("Battery"))
+            {
+                continue;
+            }
+            on_battery = file_text(base + QStringLiteral("/status")) == QLatin1String("Discharging");
+            ReportItem battery;
+            battery.name = file_text(base + QStringLiteral("/model_name"));
+            if (battery.name.isEmpty())
+            {
+                battery.name = word("battery", "Battery Information");
+            }
+            const auto microvolts = [&](const char* key) {
+                const qint64 value = file_text(base + QLatin1Char('/') + QLatin1String(key)).toLongLong();
+                return value > 0 ? QStringLiteral("%1 V").arg(QString::number(value / 1000000.0, 'f', 2)) : QString();
+            };
+            add_row(battery.rows, word("manufacturer", "Manufacturer"), file_text(base + QStringLiteral("/manufacturer")));
+            add_row(battery.rows, word("model", "Model"), file_text(base + QStringLiteral("/model_name")));
+            add_row(battery.rows, word("serial_number", "Serial Number"), file_text(base + QStringLiteral("/serial_number")));
+            add_row(battery.rows, word("firmware_version", "Firmware Version"), file_text(base + QStringLiteral("/technology")));
+            add_row(battery.rows, word("charge_remaining", "Charge Remaining"),
+                file_text(base + QStringLiteral("/capacity")).isEmpty()
+                    ? QString()
+                    : file_text(base + QStringLiteral("/capacity")) + QStringLiteral("%"));
+            add_row(battery.rows, word("full_charge_capacity", "Full Charge Capacity"),
+                size_text(file_text(base + QStringLiteral("/energy_full")).toLongLong() * 1000));
+            const qint64 cycles = file_text(base + QStringLiteral("/cycle_count")).toLongLong();
+            if (cycles > 0)
+            {
+                add_row(battery.rows, word("cycle_count", "Cycle Count"), QString::number(cycles));
+            }
+            add_row(battery.rows, word("voltage", "Voltage"), microvolts("voltage_now"));
+            add_row(battery.rows, word("condition", "Condition"),
+                file_text(base + QStringLiteral("/status")) == QLatin1String("Full") ? word("good", "Good")
+                                                                                     : file_text(base + QStringLiteral("/status")));
+            power.items.append(battery);
+        }
+        if (!power.items.isEmpty())
+        {
+            // The source the machine runs on, as the first row of the part's
+            // first item, as a Mac words it.
+            power.items.first().rows.prepend(
+                {word("current_power_source", "Current Power Source"),
+                    on_battery ? word("battery_power", "Battery Power") : word("ac_power", "AC Power"), false});
+            hardware.parts.append(power);
+        }
+    }
+
+    // Storage: the disks, then the volumes mounted from them.
+    ReportPart storage;
+    storage.name = word("storage", "Storage");
+    for (const QString& disk : folder_names(QStringLiteral("/sys/block")))
+    {
+        if (disk.startsWith(QLatin1String("loop")) || disk.startsWith(QLatin1String("zram"))
+            || disk.startsWith(QLatin1String("dm-")) || disk.startsWith(QLatin1String("md")))
+        {
+            continue;
+        }
+        const QString base = QStringLiteral("/sys/block/") + disk;
+        if (file_text(base + QStringLiteral("/removable")) == QLatin1String("1")
+            || !QFileInfo(base + QStringLiteral("/device")).exists())
+        {
+            continue;
+        }
+        const qint64 sectors = file_text(base + QStringLiteral("/size")).toLongLong();
+        ReportItem disk_item;
+        QString model = file_text(base + QStringLiteral("/device/model"));
+        if (model.isEmpty())
+        {
+            model = file_text(base + QStringLiteral("/device/name"));
+        }
+        disk_item.name = model.isEmpty() ? disk : model;
+        // Two disks of the same model read the same: the name each is known by
+        // tells them apart, as a Mac's own list does.
+        for (const ReportItem& other : storage.items)
+        {
+            if (other.name == disk_item.name)
+            {
+                disk_item.name = QStringLiteral("%1 (%2)").arg(disk_item.name, disk);
+                break;
+            }
+        }
+        add_row(disk_item.rows, word("capacity", "Capacity"), size_text(sectors * 512));
+        add_row(disk_item.rows, word("media_name", "Media Name"), model);
+        add_row(disk_item.rows, word("media_type", "Media Type"),
+            file_text(base + QStringLiteral("/queue/rotational")) == QLatin1String("1")
+                ? word("rotational", "Rotational") : word("solid_state", "Solid State"));
+        add_row(disk_item.rows, word("device", "Device"), QStringLiteral("/dev/") + disk);
+        add_row(disk_item.rows, word("revision", "Revision"), file_text(base + QStringLiteral("/device/rev")));
+        add_row(disk_item.rows, word("serial_number", "Serial Number"), file_text(base + QStringLiteral("/device/serial")));
+        storage.items.append(disk_item);
+    }
+    // The volumes a person could open, not the filesystems the system keeps
+    // to itself under /run and /var.
+    const QString pseudo = QStringLiteral(
+        "proc|sysfs|devtmpfs|devpts|cgroup|cgroup2|tmpfs|ramfs|overlay|squashfs|mqueue|debugfs|tracefs|securityfs|"
+        "pstore|bpf|autofs|fusectl|configfs|hugetlbfs|binfmt_misc|rpc_pipefs|nsfs|efivarfs|nothing");
+    for (const QStorageInfo& volume : QStorageInfo::mountedVolumes())
+    {
+        if (!volume.isValid() || !volume.isReady() || volume.bytesTotal() <= 0)
+        {
+            continue;
+        }
+        const QString format = QString::fromUtf8(volume.fileSystemType());
+        const QString where = volume.rootPath();
+        if (QRegularExpression(pseudo).match(format).hasMatch()
+            || where.startsWith(QLatin1String("/run/")) || where.startsWith(QLatin1String("/var/lib/"))
+            || where.startsWith(QLatin1String("/sys/")) || where.startsWith(QLatin1String("/proc/")))
+        {
+            continue;
+        }
+        ReportItem volume_item;
+        volume_item.name = volume.displayName().isEmpty() ? where : volume.displayName();
+        add_row(volume_item.rows, word("capacity", "Capacity"), size_text(volume.bytesTotal()));
+        add_row(volume_item.rows, word("available", "Available"), size_text(volume.bytesAvailable()));
+        add_row(volume_item.rows, word("format", "Format"), format);
+        add_row(volume_item.rows, word("mount_point", "Mount Point"), where);
+        add_row(volume_item.rows, word("device", "Device"), QString::fromUtf8(volume.device()));
+        add_row(volume_item.rows, word("writable", "Writable"),
+            volume.isReadOnly() ? QStringLiteral("No") : QStringLiteral("Yes"));
+        storage.items.append(volume_item);
+    }
+    if (!storage.items.isEmpty())
+    {
+        hardware.parts.append(storage);
+    }
+
+    // USB: the tree the kernel keeps of what is plugged in.
+    ReportPart usb;
+    usb.name = word("usb", "USB");
+    for (const QString& device : folder_names(QStringLiteral("/sys/bus/usb/devices")))
+    {
+        const QString base = QStringLiteral("/sys/bus/usb/devices/") + device;
+        const QString vendor_number = file_text(base + QStringLiteral("/idVendor"));
+        if (vendor_number.isEmpty())
+        {
+            continue;
+        }
+        ReportItem item;
+        item.name = file_text(base + QStringLiteral("/product"));
+        if (item.name.isEmpty())
+        {
+            item.name = file_text(base + QStringLiteral("/manufacturer"));
+        }
+        if (item.name.isEmpty())
+        {
+            item.name = device;
+        }
+        add_row(item.rows, word("product_id", "Product ID"), hex_number(file_text(base + QStringLiteral("/idProduct"))));
+        add_row(item.rows, word("vendor_id", "Vendor ID"), hex_number(vendor_number));
+        add_row(item.rows, word("version", "Version"), file_text(base + QStringLiteral("/version")));
+        add_row(item.rows, word("serial_number", "Serial Number"), file_text(base + QStringLiteral("/serial")));
+        const QString speed = file_text(base + QStringLiteral("/speed"));
+        add_row(item.rows, word("speed", "Speed"), speed.isEmpty() ? QString() : speed + QStringLiteral(" Mb/s"));
+        add_row(item.rows, word("manufacturer", "Manufacturer"), file_text(base + QStringLiteral("/manufacturer")));
+        add_row(item.rows, word("bus_power", "Bus Power (mA)"),
+            file_text(base + QStringLiteral("/bMaxPower")).remove(QLatin1String("mA")));
+        usb.items.append(item);
+    }
+    if (!usb.items.isEmpty())
+    {
+        hardware.parts.append(usb);
+    }
+
+    // Audio: the cards the kernel's sound layer lists.
+    ReportPart audio;
+    audio.name = word("audio", "Audio");
+    {
+        ReportItem card;
+        for (const QString& line : file_lines(QStringLiteral("/proc/asound/cards")))
+        {
+            if (line.trimmed().isEmpty())
+            {
+                continue;
+            }
+            // A card is two lines: " 1 [NVidia         ]: HDA-Intel - HDA
+            // NVidia", then where it sits, "HDA NVidia at 0x81000000 irq 17".
+            const QRegularExpressionMatch match =
+                QRegularExpression(QStringLiteral("^\\s*([0-9]+)\\s*\\[([^\\]]*)\\]\\s*:\\s*(.*)$")).match(line);
+            if (match.hasMatch())
+            {
+                if (!card.name.isEmpty())
+                {
+                    audio.items.append(card);
+                }
+                card = ReportItem();
+                card.name = match.captured(2).trimmed();
+                add_row(card.rows, word("audio_device", "Audio Device"), match.captured(2).trimmed());
+                add_row(card.rows, word("driver", "Driver"), match.captured(3).trimmed());
+                add_row(card.rows, word("index", "Index"), match.captured(1));
+                continue;
+            }
+            if (!card.name.isEmpty())
+            {
+                add_row(card.rows, word("location", "Location"), line.trimmed());
+            }
+        }
+        if (!card.name.isEmpty())
+        {
+            audio.items.append(card);
+        }
+    }
+    if (!audio.items.isEmpty())
+    {
+        hardware.parts.append(audio);
+    }
+
+    built.append(hardware);
+
+    // --- Network ------------------------------------------------------------
+
+    ReportSection network;
+    network.name = word("network", "Network");
+    {
+        ReportItem network_overview;
+        network_overview.name = word("network_overview", "Network Overview");
+        for (const QNetworkInterface& interface : QNetworkInterface::allInterfaces())
+        {
+            if (!(interface.flags() & QNetworkInterface::IsUp) || (interface.flags() & QNetworkInterface::IsLoopBack))
+            {
+                continue;
+            }
+            QStringList addresses;
+            for (const QNetworkAddressEntry& entry : interface.addressEntries())
+            {
+                if (entry.ip().protocol() == QAbstractSocket::IPv4Protocol)
+                {
+                    addresses.append(entry.ip().toString());
+                }
+            }
+            add_row(network_overview.rows, interface.humanReadableName(),
+                addresses.isEmpty() ? word("inactive", "Inactive") : addresses.join(QStringLiteral(", ")));
+        }
+        if (!network_overview.rows.isEmpty())
+        {
+            network.overview.append(network_overview);
+        }
+
+        ReportPart interfaces;
+        interfaces.name = word("interfaces", "Interfaces");
+        const QStringList routers = gateways();
+        const QStringList servers = name_servers();
+        for (const QNetworkInterface& interface : QNetworkInterface::allInterfaces())
+        {
+            ReportItem item;
+            item.name = interface.humanReadableName();
+            if (item.name.isEmpty())
+            {
+                continue;
+            }
+            add_row(item.rows, word("type", "Type"), interface_kind(interface.type()));
+            add_row(item.rows, word("hardware_address", "Hardware Address"),
+                interface.hardwareAddress() == QLatin1String("00:00:00:00:00:00") ? QString() : interface.hardwareAddress());
+            for (const QNetworkAddressEntry& entry : interface.addressEntries())
+            {
+                if (entry.ip().protocol() == QAbstractSocket::IPv4Protocol)
+                {
+                    add_row(item.rows, word("ipv4_address", "IPv4 Address"), entry.ip().toString());
+                    add_row(item.rows, word("subnet_mask", "Subnet Mask"), entry.netmask().toString());
+                    add_row(item.rows, word("broadcast_address", "Broadcast Address"), entry.broadcast().toString());
+                }
+                if (entry.ip().protocol() == QAbstractSocket::IPv6Protocol)
+                {
+                    add_row(item.rows, word("ipv6_address", "IPv6 Address"), entry.ip().toString());
+                }
+            }
+            const bool up = interface.flags() & QNetworkInterface::IsUp;
+            add_row(item.rows, word("status", "Status"),
+                up ? word("active", "Active") : word("inactive", "Inactive"));
+            if (!interface.flags().testFlag(QNetworkInterface::IsLoopBack))
+            {
+                if (!routers.isEmpty() && up)
+                {
+                    add_row(item.rows, word("router", "Router"), routers.join(QStringLiteral(", ")));
+                }
+                if (!servers.isEmpty())
+                {
+                    add_row(item.rows, word("dns_servers", "DNS Servers"), servers.join(QStringLiteral(", ")));
+                }
+            }
+            add_row(item.rows, word("interface_name", "Interface Name"), interface.name());
+            interfaces.items.append(item);
+        }
+        if (!interfaces.items.isEmpty())
+        {
+            network.parts.append(interfaces);
+        }
+    }
+    built.append(network);
+
+    // --- Software -----------------------------------------------------------
+
+    ReportSection software;
+    software.name = word("software", "Software");
+    {
+        ReportItem system;
+        system.name = word("software_overview", "System Software Overview");
+        add_row(system.rows, word("system_version", "System Version"), system_name());
+        QString kernel = file_text(QStringLiteral("/proc/sys/kernel/ostype"));
+        if (kernel.isEmpty())
+        {
+            kernel = QSysInfo::kernelType();
+        }
+        add_row(system.rows, word("kernel_version", "Kernel Version"),
+            QStringLiteral("%1 %2").arg(kernel, QSysInfo::kernelVersion()));
+        const QStorageInfo boot = QStorageInfo::root();
+        add_row(system.rows, word("boot_volume", "Boot Volume"),
+            !boot.displayName().isEmpty() ? boot.displayName()
+                : !QString::fromUtf8(boot.device()).isEmpty() ? QString::fromUtf8(boot.device())
+                                                              : boot.rootPath());
+        add_row(system.rows, word("computer_name", "Computer Name"), QSysInfo::machineHostName());
+        add_row(system.rows, word("user_name", "User Name"), qEnvironmentVariable("USER"));
+        add_row(system.rows, word("time_since_boot", "Time since boot"), uptime_text());
+        add_row(system.rows, word("kernel_architecture", "Kernel Architecture"),
+            QSysInfo::buildAbi().split(QLatin1Char('-')).value(0));
+        const QString cmdline = file_text(QStringLiteral("/proc/cmdline"));
+        const bool safe = cmdline.contains(QLatin1String(" single")) || cmdline.contains(QLatin1String(" emergency"));
+        add_row(system.rows, word("boot_mode", "Boot Mode"),
+            safe ? word("safe", "Safe") : word("normal", "Normal"));
+        bool swollen = false;
+        for (const QString& line : file_lines(QStringLiteral("/proc/swaps")))
+        {
+            if (line.contains(QLatin1String("crypt")) || line.contains(QLatin1String("zram")))
+            {
+                swollen = true;
+            }
+        }
+        add_row(system.rows, word("secure_virtual_memory", "Secure Virtual Memory"),
+            swollen ? word("enabled", "Enabled") : word("not_enabled", "Not Enabled"));
+        software.overview.append(system);
+
+        // Applications: the desktop's tree of .desktop entries, as a Mac lists
+        // the applications it finds.
+        ReportPart applications;
+        applications.name = word("applications", "Applications");
+        QStringList seen;
+        for (const QString& folder : desktop_folders())
+        {
+            const QDir directory(folder);
+            for (const QString& file : directory.entryList({QStringLiteral("*.desktop")}, QDir::Files, QDir::Name))
+            {
+                const QString path = directory.filePath(file);
+                if (seen.contains(path))
+                {
+                    continue;
+                }
+                seen.append(path);
+                const QMap<QString, QString> entry = desktop_entry(path);
+                if (entry.value(QStringLiteral("Hidden")) == QLatin1String("true")
+                    || entry.value(QStringLiteral("NoDisplay")) == QLatin1String("true"))
+                {
+                    continue;
+                }
+                ReportItem application;
+                application.name = entry.value(QStringLiteral("Name"));
+                if (application.name.isEmpty())
+                {
+                    continue;
+                }
+                add_row(application.rows, word("version", "Version"), entry.value(QStringLiteral("Version")));
+                add_row(application.rows, word("last_modified", "Last Modified"),
+                    QFileInfo(path).lastModified().toString(QStringLiteral("dd/MM/yy HH:mm")));
+                add_row(application.rows, word("location", "Location"), path);
+                add_row(application.rows, word("kind", "Kind"), entry.value(QStringLiteral("Type")));
+                applications.items.append(application);
+            }
+        }
+        std::sort(applications.items.begin(), applications.items.end(),
+            [](const ReportItem& left, const ReportItem& right) { return left.name.localeAwareCompare(right.name) < 0; });
+        if (!applications.items.isEmpty())
+        {
+            software.parts.append(applications);
+        }
+    }
+    built.append(software);
+}
+
+QList<ReportSection> Report::sections() const
+{
+    return built;
+}
+
+QString Report::as_text() const
+{
+    QString text;
+    QTextStream out(&text);
+    for (const ReportSection& section : built)
+    {
+        out << section.name << ":\n\n";
+        const auto write_item = [&out](const ReportItem& item, int depth) {
+            const QString indent(depth * 2, QLatin1Char(' '));
+            out << indent << item.name << ":\n\n";
+            for (const ReportRow& row : item.rows)
+            {
+                if (row.paragraph)
+                {
+                    out << indent << "  " << row.value << "\n\n";
+                }
+                else
+                {
+                    out << indent << "  " << row.label << ": " << row.value << "\n";
+                }
+            }
+            out << "\n";
+        };
+        for (const ReportItem& item : section.overview)
+        {
+            write_item(item, 1);
+        }
+        for (const ReportPart& part : section.parts)
+        {
+            out << "  " << part.name << ":\n\n";
+            for (const ReportItem& item : part.items)
+            {
+                write_item(item, 2);
+            }
+        }
+    }
+    return text;
+}
