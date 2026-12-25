@@ -54,7 +54,7 @@ static QVariantMap read_settings()
 static void print_facts(const Machine& machine)
 {
     const char* names[] = {"os_name", "os_version", "kernel", "host_name", "computer", "processor", "memory",
-        "graphics", "startup_disk", "serial_number", "software"};
+        "graphics", "startup_disk", "serial_number", "software", "copyright_year"};
     for (const char* name : names)
     {
         std::printf("%-13s %s\n", name, qPrintable(machine.fact(QString::fromLatin1(name))));

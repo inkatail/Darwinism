@@ -82,12 +82,30 @@ class AboutThemeTest(unittest.TestCase):
             with Image.open(output / "about.png") as picture:
                 self.assertEqual(picture.getpixel((0, 0)), (1, 2, 3, 255))
 
+    def test_reference_overview_uses_the_silver_cinema_display(self):
+        self.assertEqual(make_theme.ABOUT_PICTURE, "com.apple.cinema-display.icns")
+        self.assertEqual(make_theme.ABOUT_DISPLAY_PICTURE, "com.apple.led-cinema-display-27.icns")
+        self.assertEqual(make_theme.ABOUT_FONT_FAMILY, "System Font")
+
+    def test_overview_values_follow_their_own_labels(self):
+        qml = (BACKEND.parents[3] / "src/apps/about/qml/Mavericks.qml").read_text()
+        overview = qml.split("{ top: 97", 1)[1].split("Shell.PushButton", 1)[0]
+        self.assertIn("x: 306", overview)
+        self.assertIn("width: 263", overview)
+        self.assertIn("spacing: 8", overview)
+        self.assertIn("width: implicitWidth", overview)
+        self.assertIn("horizontalAlignment: Text.AlignLeft", overview)
+        self.assertIn("263 - labelText.implicitWidth - 8", overview)
+        self.assertNotIn("Text.AlignRight", overview)
+
     def test_both_about_windows_have_their_own_settings(self):
         classic = tomllib.loads(make_theme.about_classic_table())["about_classic"]
         self.assertEqual(classic["layout"], "plain")
         self.assertEqual(classic["width"], 307)
         self.assertEqual(classic["picture"], "images/about-os.png")
         self.assertEqual(classic["picture_size"], [214, 124])
+        self.assertEqual(classic["footer_color"], "#808080")
+        self.assertEqual(make_theme.ABOUT_BACKGROUND, "#f7f7f7")
 
         config = tomllib.loads((BACKEND / "looks/sea-lion/sea-lion.toml").read_text())
         apple_about = config["panel"]["logo_menu"][0]
@@ -95,6 +113,12 @@ class AboutThemeTest(unittest.TestCase):
         self.assertEqual(apple_about["command"], ["darwinism-about", "--classic"])
         self.assertEqual(config["about"]["name"], "About This Mac")
         self.assertEqual(config["about_classic"]["name"], "About This Mac")
+        self.assertEqual(config["about_classic"]["version_lines"][:2],
+                         ["Version {os_version}", "Version {kernel}"])
+        self.assertEqual(config["about_classic"]["footer"], [
+            "TM and © 1983–{copyright_year} Apple Inc.",
+            "All Rights Reserved. License Agreement",
+        ])
         self.assertEqual(config["about"]["more_command"], ["darwinism-system-information"])
         self.assertEqual(config["about_classic"]["more_command"], ["darwinism-system-information"])
         self.assertNotIn("darwinism-about-classic", config["window"]["joined_tool_bar_apps"])
@@ -165,7 +189,7 @@ button_text_baseline_row = 16
     def test_installer_lists_every_new_source(self):
         needed = (BACKEND / "looks/sea-lion/needed-files.txt").read_text()
         for path in (
-            "CoreTypes.bundle/Contents/Resources/com.apple.imac-iSight-24.icns",
+            "CoreTypes.bundle/Contents/Resources/com.apple.cinema-display.icns",
             "System Information.app/Contents/Resources/MacOSX.png",
             "System Information.app/Contents/Resources/AppleCareBox.png",
         ):
@@ -175,6 +199,10 @@ button_text_baseline_row = 16
                 part, checksum, _ = lines[0].split("\t")
                 self.assertIn(part, {"BaseSystem", "Essentials"})
                 self.assertEqual(len(checksum), 64)
+        cinema = next(line for line in needed.splitlines() if line.endswith("com.apple.cinema-display.icns"))
+        self.assertEqual(cinema.split("\t")[:2], [
+            "BaseSystem", "97d7858c1442ca7beead9f407e57de7af9e6e7b99d7189b69a590910f7c75d56",
+        ])
 
 
 if __name__ == "__main__":

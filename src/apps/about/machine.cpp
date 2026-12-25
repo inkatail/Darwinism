@@ -1,5 +1,6 @@
 #include "machine.hpp"
 
+#include <QDate>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -572,5 +573,7 @@ QString Machine::fact(const QString& name) const
         return serialNumber();
     if (name == QLatin1String("software"))
         return software();
+    if (name == QLatin1String("copyright_year"))
+        return QString::number(QDate::currentDate().year());
     return QString();
 }

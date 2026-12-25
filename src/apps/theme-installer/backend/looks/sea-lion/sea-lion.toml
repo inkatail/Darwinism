@@ -432,7 +432,7 @@ search = ""
 icon = "com.apple.SystemProfiler"
 
 [about]
-# About This Mac as OS X 10.9 draws it: the computer picture, six toolbar
+# About This Mac as OS X 10.9 draws it: the Cinema Display, six toolbar
 # pages, and the facts this machine can actually report.
 name = "About This Mac"
 heading = "{computer}"
@@ -504,10 +504,12 @@ service_plan = "Tell me more about the AppleCare Protection Plan"
 # the Apple menu. System Information's Window menu opens the Mavericks one.
 [about_classic]
 name = "About This Mac"
-version_lines = ["{os_name}", "Version {os_version}", "Kernel {kernel}", "{host_name}"]
+# A rolling release has no VERSION_ID, so its kernel supplies the Version line.
+version_lines = ["Version {os_version}", "Version {kernel}", "{host_name}"]
 rows = ["processor", "memory", "startup_disk"]
 more_rows = []
-footer = ["Darwinism", "A desktop for Linux, after OS X 10.9"]
+# Apple's panel uses the current year; the references from 2014 and 2016 differ here.
+footer = ["TM and © 1983–{copyright_year} Apple Inc.", "All Rights Reserved. License Agreement"]
 keep_idle_buttons = true
 more_command = ["darwinism-system-information"]
 update_command = ["darwinism-settings", "update"]

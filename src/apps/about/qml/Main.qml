@@ -22,7 +22,7 @@ Window {
     // `settings`, `machine`, `launcher` and `aboutVariant` come from main.cpp.
     readonly property var theme: settings.theme
     // Sea Lion has two About windows. --classic selects the original OS X
-    // logo panel; the default is the computer picture and its six pages.
+    // logo panel; the default is the machine picture and its six pages.
     readonly property var looks: aboutVariant === "classic"
         ? (theme.about_classic ?? theme.about ?? ({}))
         : (theme.about ?? ({}))
@@ -899,7 +899,7 @@ Window {
     }
     }
 
-    // --- Mavericks: a computer picture and a text-only toolbar ----------------
+    // --- Mavericks: a machine picture and a text-only toolbar ----------------
     Loader {
         id: mavericksLoader
         visible: window.mavericks

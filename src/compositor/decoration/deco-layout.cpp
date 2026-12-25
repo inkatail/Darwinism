@@ -127,7 +127,9 @@ wf::geometry_t decoration_layout_t::create_buttons(int width, int)
     this->layout_areas.push_back(std::make_unique<decoration_area_t>(
         DECORATION_AREA_BUTTON_BOUNDING_RECT, button_bounding_geometry));
 
-    if ((theme.button_flags & BUTTON_FULLSCREEN) && theme.has_fullscreen_button())
+    // A fixed-size window has no fullscreen action. Do not leave a disabled
+    // arrow beside its title, as Mavericks' About panels have no such button.
+    if ((theme.button_flags & BUTTON_FULLSCREEN) && theme.has_fullscreen_button() && !fixed_size)
     {
         const int fs_x = on_left
             ? (width - looks.button_edge_inset - looks.button_width)
@@ -139,7 +141,6 @@ wf::geometry_t decoration_layout_t::create_buttons(int width, int)
         this->layout_areas.push_back(std::make_unique<decoration_area_t>(
             fs_geometry, damage_callback, theme));
         this->layout_areas.back()->as_button().set_button_type(BUTTON_FULLSCREEN);
-        this->layout_areas.back()->as_button().set_enabled(!fixed_size);
     }
 
     return {
@@ -200,7 +201,8 @@ void decoration_layout_t::resize(int width, int height)
 
         /* The rest of the title bar shows the title, and allows move. */
         const bool buttons_on_left = (button_strip.x == 0);
-        const bool has_fs_opposite = (theme.button_flags & BUTTON_FULLSCREEN) && theme.has_fullscreen_button();
+        const bool has_fs_opposite =
+            (theme.button_flags & BUTTON_FULLSCREEN) && theme.has_fullscreen_button() && !fixed_size;
         const double opposite_strip = has_fs_opposite
             ? (theme.values().button_width + theme.values().button_edge_inset)
             : 0.0;

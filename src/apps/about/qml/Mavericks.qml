@@ -83,7 +83,7 @@ Item {
 
     Rectangle {
         anchors.fill: parent
-        color: ThemeValues.color(looks.background ?? "#ededed")
+        color: ThemeValues.color(looks.background ?? "#f7f7f7")
     }
 
     // --- The toolbar -------------------------------------------------------------
@@ -208,17 +208,19 @@ Item {
 
                 Row {
                     required property var modelData
-                    x: 290
+                    // SPInfoSystemView.nib gives every row one 263-pixel field
+                    // at x=306. The value follows its own label, not a fixed column.
+                    x: 306
                     y: modelData.top
-                    width: 279
+                    width: 263
                     height: 14
                     visible: modelData.value !== ""
-                    spacing: 6
+                    spacing: 8
 
                     Text {
-                        width: 80
-                        horizontalAlignment: Text.AlignRight
-                        elide: Text.ElideRight
+                        id: labelText
+                        width: implicitWidth
+                        horizontalAlignment: Text.AlignLeft
                         text: modelData.label
                         color: root.textColor()
                         font.family: root.host.typeFor("about_label").family
@@ -226,7 +228,7 @@ Item {
                         font.bold: true
                     }
                     Text {
-                        width: 193
+                        width: Math.max(0, 263 - labelText.implicitWidth - 8)
                         elide: Text.ElideRight
                         text: modelData.value
                         color: root.textColor()

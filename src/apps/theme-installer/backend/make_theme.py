@@ -66,6 +66,9 @@ TITLE_INACTIVE_OPACITY = 0.63
 
 # The system's interface face in LucidaGrande.ttc.
 TITLE_FONT_FAMILY = "Lucida Grande"
+# SPInfoSystemView.nib uses .LucidaGrandeUI for About's fields. Fontconfig
+# exposes that face in the same collection under this family name.
+ABOUT_FONT_FAMILY = "System Font"
 
 # The App Store, as OS X 10.9.5's draws it (measured from its window): a grey
 # toolbar that carries on the title bar (sea-lion.toml joins the two), a
@@ -657,11 +660,13 @@ DIALOG_PICTURES = {
 }
 DIALOG_ICON_SIZE = 64
 
-# The Mavericks About window's computer picture, and the separate OS wordmark
+# The Mavericks About window's machine picture, and the separate OS wordmark
 # that the classic panel and Support use. The latter's file holds it at
-# 428 by 248 and at 214 by 124.
-ABOUT_PICTURE = "com.apple.imac-iSight-24.icns"
+# 428 by 248 and at 214 by 124. The reference Overview uses the silver Cinema
+# Display, not one of the iMac icons; Displays keeps its own black LED display.
+ABOUT_PICTURE = "com.apple.cinema-display.icns"
 ABOUT_PICTURE_SIZE = (248, 248)
+ABOUT_BACKGROUND = "#f7f7f7"
 ABOUT_OS_PICTURE = "MacOSX.tiff"
 ABOUT_OS_PICTURE_SIZE = (214, 124)
 ABOUT_DISPLAY_PICTURE = "com.apple.led-cinema-display-27.icns"
@@ -1286,8 +1291,8 @@ def make_dialog_pictures(root, images_dir):
 def copy_about_pictures(root, images_dir):
     """Writes the Mavericks About window's pictures at both densities.
 
-    The computer, display and disk come from CoreTypes' own icons. The OS
-    wordmark stays separate: the dark theme repaints its name, not the computer.
+    The machine, display and disk come from CoreTypes' own icons. The OS
+    wordmark stays separate: the dark theme repaints its name, not the machine.
     """
     for source_name, output_name, size in (
         (ABOUT_PICTURE, "about", ABOUT_PICTURE_SIZE[0]),
@@ -1524,7 +1529,7 @@ width = 307
 background = "{CONTROL_WINDOW_COLOR}"
 text_color = "#000000"
 version_color = "#808080"
-footer_color = "#5f5f5f"
+footer_color = "#808080"
 picture = "images/about-os.png"
 picture_size = [{ABOUT_OS_PICTURE_SIZE[0]}, {ABOUT_OS_PICTURE_SIZE[1]}]
 picture_top = 29
@@ -1594,10 +1599,11 @@ dialog_title = {{ family = "{TITLE_FONT_FAMILY}", size = 13, bold = true }}
 dialog_text  = {{ family = "{TITLE_FONT_FAMILY}", size = 11 }}
 theme_installer_heading = {{ family = "{TITLE_FONT_FAMILY}", size = 15, bold = true }}
 theme_installer_text    = {{ family = "{TITLE_FONT_FAMILY}", size = 13 }}
+about_heading = {{ family = "{ABOUT_FONT_FAMILY}", size = 24, bold = true }}
 about_version = {{ family = "{TITLE_FONT_FAMILY}", size = 12 }}
-about_label   = {{ family = "{TITLE_FONT_FAMILY}", size = 11, bold = true }}
-about_value   = {{ family = "{TITLE_FONT_FAMILY}", size = 11 }}
-about_button  = {{ family = "{TITLE_FONT_FAMILY}", size = 11 }}
+about_label   = {{ family = "{ABOUT_FONT_FAMILY}", size = 11, bold = true }}
+about_value   = {{ family = "{ABOUT_FONT_FAMILY}", size = 11 }}
+about_button  = {{ family = "{ABOUT_FONT_FAMILY}", size = 11 }}
 about_footer  = {{ family = "{TITLE_FONT_FAMILY}", size = 10 }}
 app_store_tab     = {{ family = "{TITLE_FONT_FAMILY}", size = 11 }}
 app_store_heading = {{ family = "{TITLE_FONT_FAMILY}", size = 14 }}
@@ -1741,7 +1747,7 @@ top_share = 0.22
 # other layouts for the other looks.
 layout = "mavericks"
 width = 586
-background = "{CONTROL_WINDOW_COLOR}"
+background = "{ABOUT_BACKGROUND}"
 text_color = "#000000"
 version_color = "#808080"
 footer_color = "#5f5f5f"
