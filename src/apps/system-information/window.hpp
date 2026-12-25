@@ -16,7 +16,10 @@
 #include "report.hpp"
 
 class QBoxLayout;
+class QEvent;
+class QShowEvent;
 class QSplitter;
+class QStyledItemDelegate;
 class QTextEdit;
 class QTreeWidget;
 class QTreeWidgetItem;
@@ -38,6 +41,14 @@ class SystemInformationWindow : public QMainWindow
     // "Storage", "Applications". Does nothing for a name the report lacks.
     void selectPart(const QString& name);
 
+  protected:
+    // A Mac opens its window with the keys in the list of items, not in the
+    // sections, so the window hands them over once it stands in front.
+    void showEvent(QShowEvent* event) override;
+    // A Mac greys the choice in its lists while the window is not the one in
+    // front; both lists are asked again whenever that changes.
+    void changeEvent(QEvent* event) override;
+
   private:
     // Fills the sidebar from the report, keeping the place chosen.
     void buildSidebar();
@@ -57,6 +68,10 @@ class SystemInformationWindow : public QMainWindow
     Report report;
     QTreeWidget* sidebar = nullptr;
     QTreeWidget* contents = nullptr;
+    // Draws the rows of the Contents list; it steps them in for a part whose
+    // items open, and sets them flush under the column's name for one that does
+    // not, as showPart tells it.
+    QStyledItemDelegate* contents_rows = nullptr;
     QTextEdit* details = nullptr;
     QWidget* path_bar = nullptr;
     QBoxLayout* path_steps = nullptr;

@@ -25,11 +25,16 @@
 #include <QLinearGradient>
 #include <QMenu>
 #include <QMenuBar>
+#include <QMouseEvent>
 #include <QPainter>
 #include <QPalette>
+#include <QProxyStyle>
+#include <QShowEvent>
 #include <QSignalBlocker>
 #include <QSplitter>
 #include <QStandardPaths>
+#include <QStyledItemDelegate>
+#include <QStyleOptionViewItem>
 #include <QTextCursor>
 #include <QTextEdit>
 #include <QTextDocument>
@@ -57,10 +62,7 @@ enum RowData
 class PathBar : public QWidget
 {
   public:
-    explicit PathBar(QWidget* parent) : QWidget(parent)
-    {
-        setFixedHeight(21);
-    }
+    explicit PathBar(QWidget* parent) : QWidget(parent) { setFixedHeight(21); }
 
   protected:
     void paintEvent(QPaintEvent*) override
@@ -94,10 +96,256 @@ QLabel* path_separator(QWidget* parent)
     return separator;
 }
 
+// The colours a Mac gives the row a list is standing on: the blue of a list that
+// is taking keys, and the grey of one that is not, both read off the reference
+// windows of 10.8 and 10.9.
+const QColor chosen_blue(0x3c, 0x78, 0xd0);
+const QColor chosen_grey(0xd3, 0xd3, 0xd3);
+// The grey of the triangle that opens a row, as a source list draws it.
+const QColor branch_grey(0x66, 0x66, 0x66);
+
+// How far in a column's own name stands from the list's left edge, as this
+// style sets a header's words; the rows of a plain list start under it, so that
+// nothing stands between the edge and an item.
+const int column_inset = 5;
+// How wide one step in is in the list of items: as wide as the triangle a row
+// that opens carries before its words.
+const int item_step = 10;
+
+// How deep in a row stands: none of the window's lists goes further than three.
+int depth_of(const QModelIndex& index)
+{
+    int depth = 0;
+    for (QModelIndex up = index.parent(); up.isValid(); up = up.parent())
+    {
+        ++depth;
+    }
+    return depth;
+}
+
+// A style that leaves two marks of a desktop's list alone: the dotted ring that
+// a keyboard would step around, and the boxes and dashes set before a row that
+// opens. A Mac draws neither — the words are simply stepped in, and the small
+// triangle is the only mark a row carries (MacRowDelegate draws it).
+class MacListStyle : public QProxyStyle
+{
+  public:
+    using QProxyStyle::QProxyStyle;
+
+    void drawPrimitive(PrimitiveElement element, const QStyleOption* option, QPainter* painter,
+        const QWidget* widget = nullptr) const override
+    {
+        if (element == PE_FrameFocusRect || element == PE_IndicatorBranch)
+        {
+            return;
+        }
+        QProxyStyle::drawPrimitive(element, option, painter, widget);
+    }
+};
+
+// Draws the names over the list of items. The theme draws the ground each
+// column stands on and the line after it; the words are set here, at the same
+// place in from the column's edge that a row's words keep to, so that a row
+// stands under its column's name and nothing looks stepped in.
+class MacHeader : public QHeaderView
+{
+  public:
+    explicit MacHeader(QWidget* parent) : QHeaderView(Qt::Horizontal, parent) {}
+
+  protected:
+    void paintSection(QPainter* painter, const QRect& rect, int section) const override
+    {
+        QStyleOptionHeader ground;
+        initStyleOption(&ground);
+        ground.rect = rect;
+        ground.section = section;
+        ground.position = QStyleOptionHeader::Middle;
+        // The words are left to this class, so the ground is drawn without them.
+        ground.text.clear();
+        style()->drawControl(QStyle::CE_Header, &ground, painter, this);
+
+        const QRect room = rect.adjusted(column_inset, 0, -4, 0);
+        if (room.width() <= 0)
+        {
+            return;
+        }
+        painter->save();
+        painter->setFont(font());
+        painter->setPen(palette().color(QPalette::ButtonText));
+        const QString words = painter->fontMetrics().elidedText(
+            model()->headerData(section, Qt::Horizontal, Qt::DisplayRole).toString(), Qt::ElideRight, room.width());
+        painter->drawText(room, Qt::AlignLeft | Qt::AlignVCenter, words);
+        painter->restore();
+    }
+};
+
+// Draws a row of one of the window's lists as a Mac draws it: a band across the
+// row for the choice, blue while that list is the one taking keys and grey while
+// it is not, the small triangle for a row that opens, and the words stepped in by
+// the depth of their row. `inset` is where the words of a top-level row begin,
+// `step` how much further each step in moves them, so that a row that opens
+// carries its triangle in the step before its words.
+class MacRowDelegate : public QStyledItemDelegate
+{
+  public:
+    // `triangle` says whether a row that opens carries a triangle and its class
+    // of rows their heavier face, as a source list does; a plain list of items
+    // sets every row alike.
+    MacRowDelegate(int inset, int step, bool triangle, QObject* parent = nullptr)
+        : QStyledItemDelegate(parent), inset(inset), step(step), triangle(triangle)
+    {}
+
+    // Where the words of a row at this depth begin, measured from the list's own
+    // left edge; the window asks so it can set its columns wide enough.
+    int words_left(int depth) const { return inset + depth * step; }
+
+    void set_inset(int where) { inset = where; }
+
+    void paint(QPainter* painter, const QStyleOptionViewItem& option, const QModelIndex& index) const override
+    {
+        painter->save();
+        painter->setFont(option.font);
+        const QRect cell = option.rect;
+        // Every row starts on the list's own ground, so a repaint never leaves
+        // the marks of the row that was there before.
+        painter->fillRect(cell, option.palette.brush(QPalette::Base));
+
+        const bool chosen = option.state & QStyle::State_Selected;
+        // The style sets State_Active for the window; MacTree takes it away
+        // while this list is not the one taking keys, as a Mac greys its own
+        // choice then.
+        const bool awake = option.state & QStyle::State_Active;
+        if (chosen)
+        {
+            QRect band = cell;
+            // The band runs on to the list's own edge past the last column, as
+            // it does under the empty room beside the last one a Mac draws.
+            if (auto* view = qobject_cast<QAbstractItemView*>(parent()))
+            {
+                if (index.column() == index.model()->columnCount() - 1)
+                {
+                    band.setRight(view->viewport()->width() - 1);
+                }
+            }
+            painter->fillRect(band, awake ? chosen_blue : chosen_grey);
+        }
+
+        const int depth = depth_of(index);
+        // Only the column of the names is stepped in; the ones beside it keep
+        // to the little room their words need.
+        const int words = cell.left() + (index.column() == 0 ? words_left(depth) : column_inset);
+        const bool opens = triangle && index.column() == 0 && index.model()->hasChildren(index);
+        if (opens && step > 0)
+        {
+            // Seven points of triangle in the step before the words, pointing
+            // down while the row is open and right while it is shut.
+            const QRectF room(words - step, cell.top(), step, cell.height());
+            // The list tells the delegate which of its rows stand open.
+            const bool open = option.state & QStyle::State_Open;
+            const QPointF middle(room.center().x(), std::floor(room.center().y()) + 0.5);
+            QPolygonF mark;
+            if (open)
+            {
+                mark << QPointF(middle.x() - 3.5, middle.y() - 2.0) << QPointF(middle.x() + 3.5, middle.y() - 2.0)
+                     << QPointF(middle.x(), middle.y() + 2.5);
+            }
+            else
+            {
+                mark << QPointF(middle.x() - 2.0, middle.y() - 3.5) << QPointF(middle.x() + 2.5, middle.y())
+                     << QPointF(middle.x() - 2.0, middle.y() + 3.5);
+            }
+            painter->setRenderHint(QPainter::Antialiasing, true);
+            painter->setPen(Qt::NoPen);
+            painter->setBrush(chosen ? (awake ? QColor(Qt::white) : QColor(0x55, 0x55, 0x55)) : branch_grey);
+            painter->drawPolygon(mark);
+            painter->setRenderHint(QPainter::Antialiasing, false);
+        }
+
+        QFont face = option.font;
+        // A source list sets the names of its groups heavier than the rows
+        // under them.
+        if (triangle && depth == 0)
+        {
+            face.setBold(true);
+        }
+        painter->setFont(face);
+        const QRect room(words, cell.top(), cell.right() - words, cell.height());
+        if (room.width() > 8)
+        {
+            const QString text = painter->fontMetrics().elidedText(
+                index.data(Qt::DisplayRole).toString(), Qt::ElideRight, room.width() - 4);
+            QColor ink = option.palette.color(QPalette::Text);
+            if (chosen)
+            {
+                ink = awake ? QColor(Qt::white) : option.palette.color(QPalette::Text);
+            }
+            painter->setPen(ink);
+            painter->drawText(room.adjusted(0, 0, -4, 0), Qt::AlignLeft | Qt::AlignVCenter, text);
+        }
+        painter->restore();
+    }
+
+    bool editorEvent(
+        QEvent* event, QAbstractItemModel* model, const QStyleOptionViewItem& option, const QModelIndex& index) override
+    {
+        // The triangle a Mac puts before a row is what opens it, so a click
+        // there opens and shuts it as a Mac's own list does.
+        if (triangle && step > 0 && event->type() == QEvent::MouseButtonRelease && index.column() == 0 &&
+            model->hasChildren(index))
+        {
+            const auto* click = static_cast<QMouseEvent*>(event);
+            const int depth = depth_of(index);
+            const QRect room(
+                option.rect.left() + words_left(depth) - step, option.rect.top(), step, option.rect.height());
+            if (room.contains(click->pos()))
+            {
+                auto* list = static_cast<QTreeWidget*>(parent());
+                list->setExpanded(index, !(option.state & QStyle::State_Open));
+                return true;
+            }
+        }
+        return QStyledItemDelegate::editorEvent(event, model, option, index);
+    }
+
+  private:
+    int inset;
+    int step;
+    bool triangle;
+};
+
+// A list that greys the row it stands on while it is not the list taking keys,
+// as a Mac's lists do: the choice stays put, it just stops being blue.
+class MacTree : public QTreeWidget
+{
+  public:
+    explicit MacTree(QWidget* parent = nullptr) : QTreeWidget(parent) {}
+
+  protected:
+    void initViewItemOption(QStyleOptionViewItem* option) const override
+    {
+        QTreeWidget::initViewItemOption(option);
+        if (!hasFocus() || !isActiveWindow())
+        {
+            option->state &= ~QStyle::State_Active;
+        }
+    }
+
+    void focusInEvent(QFocusEvent* event) override
+    {
+        QTreeWidget::focusInEvent(event);
+        viewport()->update();
+    }
+
+    void focusOutEvent(QFocusEvent* event) override
+    {
+        QTreeWidget::focusOutEvent(event);
+        viewport()->update();
+    }
+};
+
 } // namespace
 
-SystemInformationWindow::SystemInformationWindow(const Session& session)
-    : session(session), report(session)
+SystemInformationWindow::SystemInformationWindow(const Session& session) : session(session), report(session)
 {
     setWindowTitle(session.name());
     setWindowIcon(QIcon::fromTheme(session.iconName(), QIcon::fromTheme(QStringLiteral("preferences-system"))));
@@ -109,14 +357,23 @@ SystemInformationWindow::SystemInformationWindow(const Session& session)
     middle->setChildrenCollapsible(false);
     middle->setHandleWidth(1);
 
-    // The sections, as the window's own outline view lists them.
-    sidebar = new QTreeWidget(middle);
+    // The sections, as the window's own outline view lists them. A Mac's list
+    // steps a row in by itself and marks a group with the small triangle before
+    // it, so the boxes and dashes a desktop's style draws are left out and the
+    // rows are drawn as MacRowDelegate draws them.
+    sidebar = new MacTree(middle);
     sidebar->setHeaderHidden(true);
-    sidebar->setRootIsDecorated(true);
+    sidebar->setRootIsDecorated(false);
     sidebar->setUniformRowHeights(true);
     sidebar->setSelectionMode(QAbstractItemView::SingleSelection);
     sidebar->setFrameShape(QFrame::NoFrame);
-    sidebar->setIndentation(14);
+    // No indent of the style's own: the delegate sets each row's words in as
+    // far as the row's depth asks for, and not a point further.
+    sidebar->setIndentation(0);
+    sidebar->setStyle(new MacListStyle(sidebar->style()));
+    auto* section_rows = new MacRowDelegate(13, 11, true);
+    section_rows->setParent(sidebar);
+    sidebar->setItemDelegate(section_rows);
 
     auto* right = new QSplitter(Qt::Vertical, middle);
     right->setChildrenCollapsible(false);
@@ -124,16 +381,28 @@ SystemInformationWindow::SystemInformationWindow(const Session& session)
 
     // The items of the chosen part, under the column Mavericks names for them
     // ("Contents", or "USB Device Tree" over the buses).
-    contents = new QTreeWidget(right);
+    contents = new MacTree(right);
     contents->setColumnCount(1);
+    // The names over the columns are set by this window, in the same place in
+    // from each column's edge that its rows keep to.
+    contents->setHeader(new MacHeader(contents));
     contents->setHeaderLabels({session.word("contents", "Contents")});
-    contents->header()->setStretchLastSection(false);
-    contents->setRootIsDecorated(true);
+    // The room past the last column is the last column's own, so the band of a
+    // chosen row and the header run on to the list's edge as a Mac's do.
+    contents->header()->setStretchLastSection(true);
+    contents->setRootIsDecorated(false);
     contents->setUniformRowHeights(true);
     contents->setSelectionMode(QAbstractItemView::SingleSelection);
     contents->setFrameShape(QFrame::NoFrame);
-    contents->header()->setStretchLastSection(true);
-    contents->setIndentation(14);
+    contents->setIndentation(0);
+    contents->setStyle(new MacListStyle(contents->style()));
+    // A plain list of items starts its words right under the column's own name;
+    // only a list that opens (the buses of USB) steps its rows in, and showPart
+    // sets the delegate that far in when it fills the list.
+    auto* item_rows = new MacRowDelegate(column_inset, item_step, false);
+    item_rows->setParent(contents);
+    contents->setItemDelegate(item_rows);
+    contents_rows = item_rows;
 
     // The chosen item's rows, as the report's own text view has them.
     details = new QTextEdit(right);
@@ -205,9 +474,8 @@ SystemInformationWindow::SystemInformationWindow(const Session& session)
             QApplication::clipboard()->setText(details->toPlainText());
         }
     });
-    edit->addAction(session.word("menu_select_all", "Select All"), QKeySequence::SelectAll, this, [this]() {
-        details->selectAll();
-    });
+    edit->addAction(session.word("menu_select_all", "Select All"), QKeySequence::SelectAll, this,
+        [this]() { details->selectAll(); });
     // A Mac's own window has no View menu; reading the machine again stays on
     // a key of its own.
     auto* refresh = new QAction(this);
@@ -288,6 +556,27 @@ void SystemInformationWindow::buildSidebar()
     else if (wanted)
     {
         showSection(wanted);
+    }
+}
+
+void SystemInformationWindow::showEvent(QShowEvent* event)
+{
+    QMainWindow::showEvent(event);
+    // A Mac opens its window with the keys in the list of items, so the sidebar
+    // shows its choice greyed until the person clicks a section of their own.
+    if (contents->isVisible())
+    {
+        contents->setFocus();
+    }
+}
+
+void SystemInformationWindow::changeEvent(QEvent* event)
+{
+    QMainWindow::changeEvent(event);
+    if (event->type() == QEvent::ActivationChange || event->type() == QEvent::WindowStateChange)
+    {
+        sidebar->viewport()->update();
+        contents->viewport()->update();
     }
 }
 
@@ -395,26 +684,42 @@ void SystemInformationWindow::showPart(QTreeWidgetItem* part)
     }
     contents->setVisible(true);
     list_shown = true;
+    // A part whose items open is the only one that steps its rows in; every
+    // other part sets its names flush under the first column's own name, and
+    // the rows that open carry their triangle in the step before them.
+    const bool opens = std::any_of(chosen_part.items.cbegin(), chosen_part.items.cend(),
+        [](const ReportItem& item) { return !item.children.isEmpty(); });
+    auto* rows = static_cast<MacRowDelegate*>(contents_rows);
+    // A column's own name is set in off the list's edge; a row of a list that
+    // does not open starts under it, and one of a list that does starts a step
+    // further in, with its triangle in the step before it.
+    rows->set_inset(column_inset + (opens ? item_step : 0));
     fillContents(chosen_part.items, nullptr);
     // Each column as wide as what it holds, now that it holds it: the widest
     // row of the column with the place its branch takes, its header included.
     const QFontMetrics measures(contents->font());
     for (int column = 0; column < headers.size(); ++column)
     {
-        int widest = measures.horizontalAdvance(headers[column]);
+        int widest = measures.horizontalAdvance(headers[column]) + (column == 0 ? rows->words_left(0) : column_inset);
         // Only the first column carries the branch that steps a row in.
-        const int branch = column == 0 ? contents->indentation() : 0;
+        const auto wide_enough = [&](const QString& text, int depth) {
+            const int inset = column == 0 ? rows->words_left(depth) : column_inset;
+            return measures.horizontalAdvance(text) + inset;
+        };
         for (int row = 0; row < contents->topLevelItemCount(); ++row)
         {
             QTreeWidgetItem* item = contents->topLevelItem(row);
-            widest = qMax(widest, measures.horizontalAdvance(item->text(column)) + branch);
+            widest = qMax(widest, wide_enough(item->text(column), 0));
             for (int child = 0; child < item->childCount(); ++child)
             {
-                widest = qMax(widest,
-                    measures.horizontalAdvance(item->child(child)->text(column)) + 2 * branch);
+                widest = qMax(widest, wide_enough(item->child(child)->text(column), 1));
+                for (int under = 0; under < item->child(child)->childCount(); ++under)
+                {
+                    widest = qMax(widest, wide_enough(item->child(child)->child(under)->text(column), 2));
+                }
             }
         }
-        contents->setColumnWidth(column, widest + 16);
+        contents->setColumnWidth(column, widest + 14);
     }
     contents->expandAll();
     if (contents->topLevelItemCount() > 0)
