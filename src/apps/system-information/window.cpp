@@ -73,11 +73,23 @@ class PathBar : public QWidget
     {
         QPainter painter(this);
         const QPalette colours = palette();
+        // A Mac's path bar is a pale blue-white, a shade deeper at its top, with
+        // a grey line over it — read off the reference window. A dark theme
+        // keeps its own ground and line.
+        const bool light = colours.color(QPalette::Base).lightness() >= 128;
         QLinearGradient gradient(0, 1, 0, height());
-        gradient.setColorAt(0.0, colours.color(QPalette::Base));
-        gradient.setColorAt(1.0, colours.color(QPalette::Window));
+        if (light)
+        {
+            gradient.setColorAt(0.0, QColor(0xdf, 0xed, 0xf8));
+            gradient.setColorAt(1.0, QColor(0xe8, 0xeb, 0xfb));
+        }
+        else
+        {
+            gradient.setColorAt(0.0, colours.color(QPalette::Base));
+            gradient.setColorAt(1.0, colours.color(QPalette::Window));
+        }
         painter.fillRect(rect(), gradient);
-        painter.setPen(colours.color(QPalette::Mid));
+        painter.setPen(light ? QColor(0xaa, 0xb1, 0xb1) : colours.color(QPalette::Mid));
         painter.drawLine(0, 0, width() - 1, 0);
     }
 };
@@ -482,6 +494,8 @@ SystemInformationWindow::SystemInformationWindow(const Session& session) : sessi
 
     // The way to what is shown, along the window's bottom edge.
     auto* path_bar = new PathBar(this);
+    // A Mac sets the way along the path bar in its small face too.
+    path_bar->setFont(small);
     auto* path_layout = new QHBoxLayout(path_bar);
     path_layout->setContentsMargins(6, 0, 6, 0);
     path_layout->setSpacing(4);
