@@ -15,6 +15,7 @@
 #include <QApplication>
 
 #include <algorithm>
+#include <functional>
 #include <QClipboard>
 #include <QContextMenuEvent>
 #include <QDialog>
@@ -27,8 +28,10 @@
 #include <QIcon>
 #include <QLabel>
 #include <QLinearGradient>
+#include <QMap>
 #include <QMenu>
 #include <QMenuBar>
+#include <QMessageBox>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QInputDialog>
@@ -40,6 +43,7 @@
 #include <QSignalBlocker>
 #include <QSplitter>
 #include <QStandardPaths>
+#include <QStringConverter>
 #include <QStyledItemDelegate>
 #include <QStyleOptionViewItem>
 #include <QTextCursor>
@@ -224,6 +228,14 @@ class MacReportText : public QTextEdit
             QTextEdit::contextMenuEvent(event);
             return;
         }
+        const QTextCursor clicked = cursorForPosition(event->pos());
+        const QTextCursor current = textCursor();
+        const int selection_start = qMin(current.anchor(), current.position());
+        const int selection_end = qMax(current.anchor(), current.position());
+        if (!current.hasSelection() || clicked.position() < selection_start || clicked.position() > selection_end)
+        {
+            setTextCursor(clicked);
+        }
         report_menu->exec(event->globalPos());
         event->accept();
     }
@@ -243,15 +255,18 @@ QString menu_bar_name(const Session& session)
 {
     // Where the desktop looks for the programs on it, in the order it looks.
     const QString id = QGuiApplication::desktopFileName();
-    QStringList folders;
-    const QString home = QString::fromLocal8Bit(qgetenv("XDG_DATA_HOME"));
-    folders.append(
-        (home.isEmpty() ? QDir::homePath() + QStringLiteral("/.local/share") : home) + QStringLiteral("/applications"));
-    for (const QString& data_dir :
-        QString::fromLocal8Bit(qgetenv("XDG_DATA_DIRS")).split(QLatin1Char(':'), Qt::SkipEmptyParts))
+    if (id.isEmpty())
+    {
+        return session.name();
+    }
+    QStringList folders = QStandardPaths::standardLocations(QStandardPaths::ApplicationsLocation);
+    const QString data_dirs = qEnvironmentVariable("XDG_DATA_DIRS").isEmpty()
+        ? QStringLiteral("/usr/local/share:/usr/share") : qEnvironmentVariable("XDG_DATA_DIRS");
+    for (const QString& data_dir : data_dirs.split(QLatin1Char(':'), Qt::SkipEmptyParts))
     {
         folders.append(data_dir + QStringLiteral("/applications"));
     }
+    folders.removeDuplicates();
     for (const QString& folder : folders)
     {
         QFile entry(folder + QLatin1Char('/') + id + QStringLiteral(".desktop"));
@@ -478,11 +493,11 @@ class MacHeader : public QHeaderView
 class MacRowDelegate : public QStyledItemDelegate
 {
   public:
-    // `triangle` says whether a row that opens carries a triangle and its class
-    // of rows their heavier face, as a source list does; `stripes` whether every
-    // second row is set on a band of its own, as a Mac's table sets them.
-    MacRowDelegate(int inset, int step, bool triangle, bool stripes, QObject* parent = nullptr)
-        : QStyledItemDelegate(parent), inset(inset), step(step), triangle(triangle), stripes(stripes)
+    // `triangle` says whether a row that opens carries a triangle; `stripes`
+    // whether every second row is set on a band of its own. Source-list group
+    // headings are bold independently: USB item names are not group headings.
+    MacRowDelegate(int inset, int step, bool triangle, bool stripes, bool bold_groups = true, QObject* parent = nullptr)
+        : QStyledItemDelegate(parent), inset(inset), step(step), triangle(triangle), stripes(stripes), bold_groups(bold_groups)
     {}
 
     // Where the words of a row at this depth begin, measured from the list's own
@@ -586,7 +601,7 @@ class MacRowDelegate : public QStyledItemDelegate
         QFont face = option.font;
         // A source list sets the names of its groups heavier than the rows
         // under them.
-        if (triangle && depth == 0)
+        if (bold_groups && depth == 0)
         {
             face.setBold(true);
         }
@@ -599,7 +614,12 @@ class MacRowDelegate : public QStyledItemDelegate
             QColor ink = option.palette.color(QPalette::Text);
             if (chosen)
             {
-                ink = awake ? QColor(Qt::white) : option.palette.color(QPalette::Text);
+                // The inactive Mac selection is a light grey even when the
+                // desktop's ordinary text colour is white (a dark theme).
+                // Keep its label dark instead of painting white on white.
+                ink = awake ? QColor(Qt::white)
+                    : chosen_grey.lightness() >= 128 ? QColor(0x20, 0x20, 0x20)
+                                                     : option.palette.color(QPalette::Text);
             }
             painter->setPen(ink);
             painter->drawText(room.adjusted(0, 0, -4, 0), Qt::AlignLeft | Qt::AlignVCenter, text);
@@ -634,7 +654,24 @@ class MacRowDelegate : public QStyledItemDelegate
     int step;
     bool triangle;
     bool stripes;
+    bool bold_groups;
     int row_height = 0;
+};
+
+// QTreeWidgetItem's default comparison is case-sensitive and uses the raw
+// Unicode value. Mac tables compare the displayed words in the user's locale.
+class MacTreeItem : public QTreeWidgetItem
+{
+  public:
+    explicit MacTreeItem(QTreeWidget* tree) : QTreeWidgetItem(tree) {}
+    explicit MacTreeItem(QTreeWidgetItem* parent) : QTreeWidgetItem(parent) {}
+
+    bool operator<(const QTreeWidgetItem& other) const override
+    {
+        const int column = treeWidget() ? treeWidget()->sortColumn() : 0;
+        const int result = text(column).localeAwareCompare(other.text(column));
+        return result != 0 ? result < 0 : text(0).localeAwareCompare(other.text(0)) < 0;
+    }
 };
 
 // A list that greys the row it stands on while it is not the list taking keys,
@@ -671,7 +708,7 @@ class MacTree : public QTreeWidget
 
 SystemInformationWindow::SystemInformationWindow(const Session& session) : session(session), report(session)
 {
-    setWindowTitle(session.name());
+    setWindowTitle(report.computerName().isEmpty() ? session.name() : report.computerName());
     setWindowIcon(QIcon::fromTheme(session.iconName(), QIcon::fromTheme(QStringLiteral("preferences-system"))));
     // Mavericks' own window is 751 by 498, and no smaller than 400 by 322.
     resize(751, 498);
@@ -699,6 +736,7 @@ SystemInformationWindow::SystemInformationWindow(const Session& session) : sessi
     // it, so the boxes and dashes a desktop's style draws are left out and the
     // rows are drawn as MacRowDelegate draws them.
     sidebar = new MacTree(middle);
+    sidebar->setObjectName(QStringLiteral("sectionList"));
     sidebar->setHeaderHidden(true);
     sidebar->setRootIsDecorated(false);
     sidebar->setUniformRowHeights(true);
@@ -723,17 +761,18 @@ SystemInformationWindow::SystemInformationWindow(const Session& session) : sessi
     // The items of the chosen part, under the column Mavericks names for them
     // ("Contents", or "USB Device Tree" over the buses).
     contents = new MacTree(right);
+    contents->setObjectName(QStringLiteral("contentsList"));
     contents->setColumnCount(1);
     // The names over the columns are set by this window, in the same place in
     // from each column's edge that its rows keep to.
     contents->setHeader(new MacHeader(contents));
     contents->setHeaderLabels({session.word("contents", "Contents")});
-    // The room past the last column is the last column's own, so the band of a
-    // chosen row and the header run on to the list's edge as a Mac's do.
+    // The outline column takes the remaining room, so the band of a chosen row
+    // and the header run on to the list's edge as a Mac's do.
     // The band over the columns is as deep as a Mac's own header view, which
     // takes seventeen points of the window's height and no more.
     contents->header()->setFixedHeight(header_depth);
-    contents->header()->setStretchLastSection(true);
+    contents->header()->setStretchLastSection(false);
     // A click on a column's name sorts the list by that column, so the names
     // have to take a click. The arrow Qt would draw for the sorted column is
     // left to MacHeader, which sets it as a Mac's own tables do.
@@ -750,7 +789,7 @@ SystemInformationWindow::SystemInformationWindow(const Session& session) : sessi
     // A plain list of items starts its words right under the column's own name;
     // only a list that opens (the buses of USB) steps its rows in, and showPart
     // sets the delegate that far in when it fills the list.
-    auto* item_rows = new MacRowDelegate(column_inset, item_step, false, true);
+    auto* item_rows = new MacRowDelegate(column_inset, item_step, true, true, false);
     item_rows->setParent(contents);
     item_rows->set_row_height(row_pitch);
     contents->setItemDelegate(item_rows);
@@ -758,10 +797,13 @@ SystemInformationWindow::SystemInformationWindow(const Session& session) : sessi
 
     // The chosen item's rows, as the report's own text view has them.
     details = new MacReportText(right);
+    details->setObjectName(QStringLiteral("reportDetails"));
     details->setReadOnly(true);
     details->setFrameShape(QFrame::NoFrame);
-    details->setLineWrapMode(QTextEdit::NoWrap);
-    details->setWordWrapMode(QTextOption::NoWrap);
+    // The nib's text container tracks the view's width; long values wrap
+    // instead of disappearing behind a horizontal scroll bar.
+    details->setLineWrapMode(QTextEdit::WidgetWidth);
+    details->setWordWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
     details->document()->setDocumentMargin(10);
     // A Mac sets each row's value in a column of its own, about 115 points in.
     details->setTabStopDistance(120);
@@ -843,6 +885,8 @@ SystemInformationWindow::SystemInformationWindow(const Session& session) : sessi
             showItem(item->data(0, ItemRole).toInt());
         }
     });
+    connect(contents, &QTreeWidget::itemExpanded, this, [this](QTreeWidgetItem*) { numberRows(); });
+    connect(contents, &QTreeWidget::itemCollapsed, this, [this](QTreeWidgetItem*) { numberRows(); });
 
     buildSidebar();
 }
@@ -893,17 +937,19 @@ void SystemInformationWindow::buildMenus()
     services->addAction(word("menu_no_services", "No Services Apply"))->setEnabled(false);
     application->addSeparator();
     item(application, session.word("menu_hide", "Hide System Information"), keys(Qt::NoModifier, Qt::Key_H),
-        [this]() { showMinimized(); });
+        [this]() { hide(); });
     item(application, session.word("menu_hide_others", "Hide Others"), keys(Qt::ALT, Qt::Key_H),
         std::function<void()>());
     item(application, session.word("menu_show_all", "Show All"), QKeySequence(), [this]() {
-        if (isMinimized())
+        if (isMinimized() || isHidden())
         {
             showNormal();
         }
         raise();
         activateWindow();
     });
+    // Darwinism's app-name menu appends Quit itself (PanelItems.qml), so this
+    // menu deliberately does not add a second Quit entry.
 
     QMenu* file = menuBar()->addMenu(word("menu_file", "File"));
     // The window shows the report itself, so this brings the report back in
@@ -918,7 +964,13 @@ void SystemInformationWindow::buildMenus()
     item(recent, session.word("menu_recent_clear", "Clear Menu"), QKeySequence(), std::function<void()>());
     file->addSeparator();
     item(file, session.word("menu_close", "Close"), keys(Qt::NoModifier, Qt::Key_W), [this]() { close(); });
-    item(file, session.word("menu_save", "Save…"), QKeySequence::Save, [this]() { saveReport(); });
+    item(file, session.word("menu_save", "Save…"), QKeySequence::Save, [this]() {
+        const QString error = saveReport();
+        if (!error.isEmpty())
+        {
+            QMessageBox::warning(this, session.word("menu_save", "Save…"), error);
+        }
+    });
     file->addSeparator();
     item(file, session.word("menu_refresh", "Refresh Information"), keys(Qt::NoModifier, Qt::Key_R),
         [this]() { refreshReport(); });
@@ -933,8 +985,38 @@ void SystemInformationWindow::buildMenus()
     QMenu* edit = menuBar()->addMenu(word("menu_edit", "Edit"));
     // The report cannot be written in, so only the items that read it answer.
     item(edit, session.word("menu_cut", "Cut"), QKeySequence::Cut, std::function<void()>());
-    copy_action = item(edit, session.word("menu_copy", "Copy"), QKeySequence::Copy, [this]() {
-        if (details->textCursor().hasSelection())
+    const auto focused_list = [this]() -> QTreeWidget* {
+        if (contents->hasFocus())
+        {
+            return contents;
+        }
+        if (sidebar->hasFocus())
+        {
+            return sidebar;
+        }
+        return list_with_focus;
+    };
+    copy_action = item(edit, session.word("menu_copy", "Copy"), QKeySequence::Copy, [this, focused_list]() {
+        if (QTreeWidget* list = focused_list())
+        {
+            QStringList lines;
+            QList<QTreeWidgetItem*> selected = list->selectedItems();
+            if (selected.isEmpty() && list->currentItem())
+            {
+                selected.append(list->currentItem());
+            }
+            for (QTreeWidgetItem* row : selected)
+            {
+                QStringList columns;
+                for (int column = 0; column < list->columnCount(); ++column)
+                {
+                    columns.append(row->text(column));
+                }
+                lines.append(columns.join(QLatin1Char('\t')));
+            }
+            QApplication::clipboard()->setText(lines.join(QLatin1Char('\n')));
+        }
+        else if (details->textCursor().hasSelection())
         {
             details->copy();
         }
@@ -947,7 +1029,16 @@ void SystemInformationWindow::buildMenus()
     item(edit, session.word("menu_paste", "Paste"), QKeySequence::Paste, std::function<void()>());
     item(edit, session.word("menu_delete", "Delete"), QKeySequence(), std::function<void()>());
     select_all_action = item(edit, session.word("menu_select_all", "Select All"), QKeySequence::SelectAll,
-        [this]() { details->selectAll(); });
+        [this, focused_list]() {
+            if (QTreeWidget* list = focused_list())
+            {
+                list->selectAll();
+            }
+            else
+            {
+                details->selectAll();
+            }
+        });
     edit->addSeparator();
     QMenu* find = edit->addMenu(word("menu_find", "Find"));
     item(find, session.word("menu_find_find", "Find…"), keys(Qt::NoModifier, Qt::Key_F),
@@ -958,7 +1049,19 @@ void SystemInformationWindow::buildMenus()
         [this]() { findStep(false); });
     item(
         find, session.word("menu_find_selection", "Use Selection for Find"), keys(Qt::NoModifier, Qt::Key_E), [this]() {
-        const QString chosen_words = details->textCursor().selectedText();
+        QString chosen_words;
+        if ((contents->hasFocus() || sidebar->hasFocus()))
+        {
+            QTreeWidget* list = contents->hasFocus() ? contents : sidebar;
+            if (list->currentItem())
+            {
+                chosen_words = list->currentItem()->text(0);
+            }
+        }
+        else
+        {
+            chosen_words = details->textCursor().selectedText();
+        }
         if (!chosen_words.isEmpty())
         {
             find_term = chosen_words;
@@ -989,10 +1092,31 @@ void SystemInformationWindow::buildMenus()
     // Copy is there to take the words a person has chosen, and nothing else, as
     // a Mac leaves it greyed.
     const auto offer_copy = [this]() {
-        copy_action->setEnabled(details->textCursor().hasSelection() || contents->hasFocus() || sidebar->hasFocus());
+        copy_action->setEnabled(details->textCursor().hasSelection() || list_with_focus
+            || contents->hasFocus() || sidebar->hasFocus());
     };
     connect(details, &QTextEdit::copyAvailable, this, [offer_copy](bool) { offer_copy(); });
-    connect(qApp, &QApplication::focusChanged, this, [offer_copy](QWidget*, QWidget*) { offer_copy(); });
+    connect(qApp, &QApplication::focusChanged, this, [this, offer_copy](QWidget*, QWidget* now) {
+        if (now == contents || (now && contents->isAncestorOf(now)))
+        {
+            list_with_focus = contents;
+        }
+        else if (now == sidebar || (now && sidebar->isAncestorOf(now)))
+        {
+            list_with_focus = sidebar;
+        }
+        else if (now == details || (now && details->isAncestorOf(now)))
+        {
+            list_with_focus = nullptr;
+        }
+        else if (!QApplication::activePopupWidget())
+        {
+            // A menu popup preserves the list that was using the keys; an
+            // ordinary focus change away from it does not.
+            list_with_focus = nullptr;
+        }
+        offer_copy();
+    });
     offer_copy();
 
     QMenu* window = menuBar()->addMenu(word("menu_window", "Window"));
@@ -1026,6 +1150,14 @@ void SystemInformationWindow::buildMenus()
     QMenu* help = menuBar()->addMenu(word("menu_help", "Help"));
     item(help, session.word("menu_help_page", "System Information Help"), keys(Qt::SHIFT, Qt::Key_Question),
         std::function<void()>());
+
+    // The shell owns the visible Quit item. Keep a window-local shortcut for
+    // standalone Linux runs without exporting a duplicate menu entry.
+    auto* quit_shortcut = new QAction(this);
+    quit_shortcut->setShortcut(QKeySequence(QStringLiteral("Ctrl+Q")));
+    quit_shortcut->setShortcutContext(Qt::ApplicationShortcut);
+    connect(quit_shortcut, &QAction::triggered, qApp, []() { QApplication::closeAllWindows(); });
+    addAction(quit_shortcut);
 }
 
 void SystemInformationWindow::findInReport(bool forward)
@@ -1053,21 +1185,133 @@ void SystemInformationWindow::findStep(bool forward)
     {
         direction |= QTextDocument::FindBackward;
     }
-    // From where the person stands, then round the report's end if the words
-    // are not below.
+    // Continue inside the displayed item before moving to another one.
     QTextCursor found = details->document()->find(find_term, details->textCursor(), direction);
-    if (found.isNull())
+    if (!found.isNull())
     {
+        details->setTextCursor(found);
+        details->ensureCursorVisible();
+        return;
+    }
+
+    // Keep pointers into this immutable snapshot while navigating. Each
+    // location identifies its section, part and item, so duplicate names in
+    // different USB buses cannot send Find to the wrong row.
+    struct Location
+    {
+        int section;
+        int part;
+        const ReportItem* item;
+    };
+    QList<Location> locations;
+    const QList<ReportSection> sections = report.sections();
+    std::function<void(const ReportItem&, int, int)> add_item = [&](const ReportItem& item, int section, int part) {
+        locations.append({section, part, &item});
+        for (const ReportItem& child : item.children)
+        {
+            add_item(child, section, part);
+        }
+    };
+    for (int section = 0; section < sections.size(); ++section)
+    {
+        for (const ReportItem& item : sections[section].overview)
+        {
+            add_item(item, section, -1);
+        }
+        for (int part = 0; part < sections[section].parts.size(); ++part)
+        {
+            for (const ReportItem& item : sections[section].parts[part].items)
+            {
+                add_item(item, section, part);
+            }
+        }
+    }
+    const auto matches = [this](const ReportItem& item) {
+        if (item.name.contains(find_term, Qt::CaseInsensitive))
+        {
+            return true;
+        }
+        return std::any_of(item.rows.cbegin(), item.rows.cend(), [this](const ReportRow& row) {
+            return row.label.contains(find_term, Qt::CaseInsensitive) || row.value.contains(find_term, Qt::CaseInsensitive);
+        });
+    };
+
+    const int current_section = chosen ? chosen->data(0, SectionRole).toInt() : -1;
+    const int current_part = chosen ? chosen->data(0, PartRole).toInt() : -1;
+    QString current_name;
+    QStringList current_trail;
+    if (contents->currentItem())
+    {
+        const int index = contents->currentItem()->data(0, ItemRole).toInt();
+        if (index >= 0 && index < shown_items.size())
+        {
+            current_name = shown_items.at(index).name;
+            current_trail = shown_items.at(index).trail;
+        }
+    }
+    int current = -1;
+    for (int index = 0; index < locations.size(); ++index)
+    {
+        const Location& location = locations.at(index);
+        if (location.section == current_section && location.part == current_part
+            && location.item->name == current_name && location.item->trail == current_trail)
+        {
+            current = index;
+            break;
+        }
+    }
+    int start = current < 0 ? (forward ? 0 : locations.size() - 1) : current + (forward ? 1 : -1);
+    for (int step = 0; step < locations.size(); ++step)
+    {
+        const int index = (start + (forward ? step : -step) + locations.size() * 2) % locations.size();
+        const Location& location = locations.at(index);
+        if (!matches(*location.item))
+        {
+            continue;
+        }
+        for (int row = 0; row < sidebar->topLevelItemCount(); ++row)
+        {
+            QTreeWidgetItem* section_item = sidebar->topLevelItem(row);
+            if (section_item->data(0, SectionRole).toInt() != location.section)
+            {
+                continue;
+            }
+            if (location.part < 0)
+            {
+                sidebar->setCurrentItem(section_item);
+                break;
+            }
+            for (int child = 0; child < section_item->childCount(); ++child)
+            {
+                if (section_item->child(child)->data(0, PartRole).toInt() == location.part)
+                {
+                    sidebar->setCurrentItem(section_item->child(child));
+                    break;
+                }
+            }
+            break;
+        }
+        for (QTreeWidgetItemIterator it(contents); *it; ++it)
+        {
+            const int item_index = (*it)->data(0, ItemRole).toInt();
+            if (item_index >= 0 && item_index < shown_items.size()
+                && shown_items.at(item_index).name == location.item->name
+                && shown_items.at(item_index).trail == location.item->trail)
+            {
+                contents->setCurrentItem(*it);
+                break;
+            }
+        }
         QTextCursor from(details->document());
         from.movePosition(forward ? QTextCursor::Start : QTextCursor::End);
         found = details->document()->find(find_term, from, direction);
-    }
-    if (found.isNull())
-    {
+        if (!found.isNull())
+        {
+            details->setTextCursor(found);
+            details->ensureCursorVisible();
+        }
         return;
     }
-    details->setTextCursor(found);
-    details->ensureCursorVisible();
 }
 
 void SystemInformationWindow::buildSidebar()
@@ -1122,11 +1366,19 @@ void SystemInformationWindow::buildSidebar()
 void SystemInformationWindow::showEvent(QShowEvent* event)
 {
     QMainWindow::showEvent(event);
-    // A Mac opens its window with the keys in the list of items, so the sidebar
-    // shows its choice greyed until the person clicks a section of their own.
-    if (contents->isVisible())
+    // Steer focus only on the first show. On later raises, keep the widget the
+    // person was using; on the overview page the sidebar is the visible list.
+    if (first_show)
     {
-        contents->setFocus();
+        first_show = false;
+        if (contents->isVisible())
+        {
+            contents->setFocus();
+        }
+        else
+        {
+            sidebar->setFocus();
+        }
     }
 }
 
@@ -1147,7 +1399,7 @@ void SystemInformationWindow::fillContents(const QList<ReportItem>& items, QTree
 {
     for (const ReportItem& item : items)
     {
-        auto* row = parent ? new QTreeWidgetItem(parent) : new QTreeWidgetItem(contents);
+        auto* row = parent ? new MacTreeItem(parent) : new MacTreeItem(contents);
         row->setText(0, item.name);
         row->setData(0, ItemRole, shown_items.size());
         // A Mac's list carries a column for some of an item's rows beside its
@@ -1171,10 +1423,28 @@ void SystemInformationWindow::fillContents(const QList<ReportItem>& items, QTree
 void SystemInformationWindow::numberRows()
 {
     int number = 0;
-    for (QTreeWidgetItemIterator it(contents); *it; ++it)
+    // Stripes follow the rows a person can actually see. QTreeWidgetItemIterator
+    // also visits collapsed children, which made parity jump after expanding a
+    // USB bus; walk only expanded branches instead.
+    std::function<void(QTreeWidgetItem*)> visit = [&](QTreeWidgetItem* item) {
+        if (item->isHidden())
+        {
+            return;
+        }
+        item->setData(0, RowNumberRole, number++);
+        if (item->isExpanded())
+        {
+            for (int child = 0; child < item->childCount(); ++child)
+            {
+                visit(item->child(child));
+            }
+        }
+    };
+    for (int row = 0; row < contents->topLevelItemCount(); ++row)
     {
-        (*it)->setData(0, RowNumberRole, number++);
+        visit(contents->topLevelItem(row));
     }
+    contents->viewport()->update();
 }
 
 void SystemInformationWindow::showSection(QTreeWidgetItem* section)
@@ -1191,6 +1461,7 @@ void SystemInformationWindow::showSection(QTreeWidgetItem* section)
     shown_note.clear();
     shown_items.clear();
     shown_columns.clear();
+    static_cast<MacHeader*>(contents->header())->set_sorted(0, Qt::AscendingOrder);
     const QSignalBlocker quiet(contents);
     contents->clear();
     contents->setColumnCount(1);
@@ -1203,8 +1474,9 @@ void SystemInformationWindow::showSection(QTreeWidgetItem* section)
     list_shown = false;
     if (contents->topLevelItemCount() > 0)
     {
-        contents->setCurrentItem(contents->topLevelItem(0));
-        showItem(0);
+        QTreeWidgetItem* first = contents->topLevelItem(0);
+        contents->setCurrentItem(first);
+        showItem(first->data(0, ItemRole).toInt());
     }
     else
     {
@@ -1229,33 +1501,25 @@ void SystemInformationWindow::showPart(QTreeWidgetItem* part)
     const QSignalBlocker quiet(contents);
     contents->clear();
     const ReportPart& chosen_part = sections[index].parts[number];
-    // A column no item can fill is left out, as a Mac leaves out a column a
-    // machine has nothing for.
+    // Reporter-defined columns stay in the table even when a particular
+    // machine has no value for them (Mavericks still shows Graphics/Displays'
+    // Slot column with empty cells). An empty part has no item table to fill.
     shown_columns.clear();
-    for (const QString& column : chosen_part.extra_columns)
+    if (!chosen_part.items.isEmpty())
     {
-        for (const ReportItem& item : chosen_part.items)
-        {
-            const bool filled = std::any_of(item.rows.cbegin(), item.rows.cend(), [&column](const ReportRow& row) {
-                return !row.heading && row.label == column && !row.value.isEmpty();
-            });
-            if (filled)
-            {
-                shown_columns.append(column);
-                break;
-            }
-        }
+        shown_columns = chosen_part.extra_columns;
     }
     QStringList headers;
     headers.append(chosen_part.column.isEmpty() ? chosen_part.name : chosen_part.column);
     headers.append(shown_columns);
     contents->setColumnCount(headers.size());
     contents->setHeaderLabels(headers);
-    // The room left over past the last column stays empty, as in a Mac's own
-    // list: the widths are worked out once the rows are in.
+    // The outline/name column takes the room left after the reporter's
+    // fixed-width value columns, as the Mavericks table does.
     for (int column = 0; column < headers.size(); ++column)
     {
-        contents->header()->setSectionResizeMode(column, QHeaderView::Fixed);
+        contents->header()->setSectionResizeMode(
+            column, column == 0 ? QHeaderView::Stretch : QHeaderView::Fixed);
     }
     contents->setVisible(true);
     list_shown = true;
@@ -1273,46 +1537,46 @@ void SystemInformationWindow::showPart(QTreeWidgetItem* part)
     // The order the person chose by clicking a column's name stays as they move
     // from part to part, as it does in a Mac's report.
     auto* head = static_cast<MacHeader*>(contents->header());
-    if (head->sorted_section() >= 0)
+    if (head->sorted_section() < 0 || head->sorted_section() >= headers.size())
     {
-        contents->sortItems(head->sorted_section(), head->sorted_order());
+        head->set_sorted(0, Qt::AscendingOrder);
     }
+    contents->sortItems(head->sorted_section(), head->sorted_order());
     numberRows();
     // Each column as wide as what it holds, now that it holds it: the widest
     // row of the column with the place its branch takes, its header included.
     const QFontMetrics measures(contents->font());
-    for (int column = 0; column < headers.size(); ++column)
+    for (int column = 1; column < headers.size(); ++column)
     {
-        int widest = measures.horizontalAdvance(headers[column]) + (column == 0 ? rows->words_left(0) : column_inset);
+        // The header is drawn at column_inset, while rows in a tree may be
+        // deeper. Measure every depth, not just the first three. Column zero
+        // is the stretching outline column and needs no fixed width.
+        int widest = measures.horizontalAdvance(headers[column]) + column_inset;
         if (column == head->sorted_section())
         {
             widest += MacHeader::arrow_room;
         }
-        // Only the first column carries the branch that steps a row in.
         const auto wide_enough = [&](const QString& text, int depth) {
             const int inset = column == 0 ? rows->words_left(depth) : column_inset;
             return measures.horizontalAdvance(text) + inset;
         };
-        for (int row = 0; row < contents->topLevelItemCount(); ++row)
+        for (QTreeWidgetItemIterator it(contents); *it; ++it)
         {
-            QTreeWidgetItem* item = contents->topLevelItem(row);
-            widest = qMax(widest, wide_enough(item->text(column), 0));
-            for (int child = 0; child < item->childCount(); ++child)
+            int depth = 0;
+            for (QTreeWidgetItem* parent = (*it)->parent(); parent; parent = parent->parent())
             {
-                widest = qMax(widest, wide_enough(item->child(child)->text(column), 1));
-                for (int under = 0; under < item->child(child)->childCount(); ++under)
-                {
-                    widest = qMax(widest, wide_enough(item->child(child)->child(under)->text(column), 2));
-                }
+                ++depth;
             }
+            widest = qMax(widest, wide_enough((*it)->text(column), depth));
         }
         contents->setColumnWidth(column, widest + 14);
     }
     contents->expandAll();
     if (contents->topLevelItemCount() > 0)
     {
-        contents->setCurrentItem(contents->topLevelItem(0));
-        showItem(0);
+        QTreeWidgetItem* first = contents->topLevelItem(0);
+        contents->setCurrentItem(first);
+        showItem(first->data(0, ItemRole).toInt());
     }
     else
     {
@@ -1356,6 +1620,9 @@ void SystemInformationWindow::showDetails(const ReportItem& item)
     // space after the label, as a Mac's own report does.
     const QString step = QStringLiteral("   ");
     const QFontMetricsF measures(details->font());
+    QFont bold_face = details->font();
+    bold_face.setBold(true);
+    const QFontMetricsF bold_measures(bold_face);
     const qreal stop = measures.horizontalAdvance(QStringLiteral("        ")) * (110.0 / 26.5);
     details->setTabStopDistance(qBound<qreal>(110.0, std::round(stop), 200.0));
 
@@ -1378,7 +1645,7 @@ void SystemInformationWindow::showDetails(const ReportItem& item)
         const QString label = step.repeated(row.indent) + row.label + QLatin1String(":");
         cursor.insertText(label);
         // Past the column already: one space is all a Mac leaves.
-        const bool past = measures.horizontalAdvance(label) + 4.0 >= details->tabStopDistance();
+        const bool past = (row.bold ? bold_measures : measures).horizontalAdvance(label) + 4.0 >= details->tabStopDistance();
         cursor.insertText(past ? QStringLiteral(" ") : QStringLiteral("\t"));
         cursor.insertText(row.value);
         cursor.insertBlock();
@@ -1394,29 +1661,67 @@ void SystemInformationWindow::showPath(int index)
         delete step->widget();
         delete step;
     }
-    const auto add_step = [this](const QString& text, QTreeWidgetItem* select) {
+    // Path components keep stable report indexes, not QTreeWidgetItem pointers.
+    // A refresh clears those items; a captured pointer would then be dangling.
+    const auto select_content = [this](int wanted) {
+        for (QTreeWidgetItemIterator it(contents); *it; ++it)
+        {
+            if ((*it)->data(0, ItemRole).toInt() == wanted)
+            {
+                contents->setCurrentItem(*it);
+                return;
+            }
+        }
+    };
+    const auto select_sidebar = [this](int section_index, int part_index) {
+        for (int section = 0; section < sidebar->topLevelItemCount(); ++section)
+        {
+            QTreeWidgetItem* section_item = sidebar->topLevelItem(section);
+            if (section_item->data(0, SectionRole).toInt() != section_index)
+            {
+                continue;
+            }
+            if (part_index < 0)
+            {
+                sidebar->setCurrentItem(section_item);
+                return;
+            }
+            for (int part = 0; part < section_item->childCount(); ++part)
+            {
+                QTreeWidgetItem* part_item = section_item->child(part);
+                if (part_item->data(0, PartRole).toInt() == part_index)
+                {
+                    sidebar->setCurrentItem(part_item);
+                    return;
+                }
+            }
+        }
+    };
+    const auto add_step = [this](const QString& text, const std::function<void()>& action) {
         if (path_steps->count() > 0)
         {
             path_steps->addWidget(path_separator(path_steps->parentWidget()));
         }
         auto* button = path_button(text, path_steps->parentWidget());
-        if (select)
+        if (action)
         {
-            connect(button, &QToolButton::clicked, this, [this, select]() { contents->setCurrentItem(select); });
+            connect(button, &QToolButton::clicked, this, [action]() { action(); });
         }
         path_steps->addWidget(button);
     };
 
     // The computer, as NSPathControl names it, then the section and the part.
     const QString computer = QSysInfo::machineHostName();
-    add_step(computer.isEmpty() ? session.word("computer", "Computer") : computer, nullptr);
-    if (!shown_section.isEmpty())
+    add_step(computer.isEmpty() ? session.word("computer", "Computer") : computer, std::function<void()>());
+    const int section_index = chosen ? chosen->data(0, SectionRole).toInt() : -1;
+    const int part_index = chosen ? chosen->data(0, PartRole).toInt() : -1;
+    if (!shown_section.isEmpty() && section_index >= 0)
     {
-        add_step(shown_section, chosen);
+        add_step(shown_section, [select_sidebar, section_index]() { select_sidebar(section_index, -1); });
     }
-    if (!shown_part.isEmpty())
+    if (!shown_part.isEmpty() && section_index >= 0 && part_index >= 0)
     {
-        add_step(shown_part, chosen);
+        add_step(shown_part, [select_sidebar, section_index, part_index]() { select_sidebar(section_index, part_index); });
     }
     if (index < 0 || index >= shown_items.size())
     {
@@ -1430,31 +1735,118 @@ void SystemInformationWindow::showPath(int index)
 
     // Then each item the chosen one hangs under, and the chosen one itself.
     const ReportItem& item = shown_items[index];
-    for (const QString& step : item.trail)
+    for (int step = 0; step < item.trail.size(); ++step)
     {
-        QTreeWidgetItem* found = nullptr;
-        for (QTreeWidgetItemIterator it(contents); *it; ++it)
+        const QString name = item.trail.at(step);
+        const QStringList parent_trail = item.trail.mid(0, step);
+        int found = -1;
+        for (int candidate = 0; candidate < shown_items.size(); ++candidate)
         {
-            if ((*it)->text(0) == step)
+            if (shown_items.at(candidate).name == name && shown_items.at(candidate).trail == parent_trail)
             {
-                found = *it;
+                found = candidate;
                 break;
             }
         }
-        add_step(step, found);
+        add_step(name, found >= 0 ? std::function<void()>([select_content, found]() { select_content(found); })
+                                  : std::function<void()>());
     }
-    if (!item.name.isEmpty() && !item.trail.contains(item.name))
+    if (!item.name.isEmpty())
     {
-        QTreeWidgetItem* current = contents->currentItem();
-        add_step(item.name, current);
+        add_step(item.name, [select_content, index]() { select_content(index); });
     }
 }
 
 void SystemInformationWindow::refreshReport()
 {
+    const QString wanted_section = shown_section;
+    const QString wanted_part = shown_part;
+    QString wanted_item;
+    QStringList wanted_trail;
+    if (contents->currentItem())
+    {
+        const int current = contents->currentItem()->data(0, ItemRole).toInt();
+        if (current >= 0 && current < shown_items.size())
+        {
+            wanted_item = shown_items.at(current).name;
+            wanted_trail = shown_items.at(current).trail;
+        }
+    }
+    const auto item_key = [](const ReportItem& item) {
+        return item.trail.join(QChar(0x1f)) + QChar(0x1e) + item.name;
+    };
+    QMap<QString, bool> section_expansion;
+    for (int section = 0; section < sidebar->topLevelItemCount(); ++section)
+    {
+        QTreeWidgetItem* item = sidebar->topLevelItem(section);
+        section_expansion.insert(item->text(0), item->isExpanded());
+    }
+    QMap<QString, bool> expansion;
+    for (QTreeWidgetItemIterator it(contents); *it; ++it)
+    {
+        const int index = (*it)->data(0, ItemRole).toInt();
+        if (index >= 0 && index < shown_items.size() && (*it)->childCount() > 0)
+        {
+            expansion.insert(item_key(shown_items.at(index)), (*it)->isExpanded());
+        }
+    }
+
     report = Report(session);
     chosen = nullptr;
     buildSidebar();
+    for (int section = 0; section < sidebar->topLevelItemCount(); ++section)
+    {
+        QTreeWidgetItem* item = sidebar->topLevelItem(section);
+        if (section_expansion.contains(item->text(0)))
+        {
+            item->setExpanded(section_expansion.value(item->text(0)));
+        }
+    }
+    setWindowTitle(report.computerName().isEmpty() ? session.name() : report.computerName());
+
+    // buildSidebar has a valid default selection. Move it back to the same
+    // section/part by name, since reporter indexes can change after refresh.
+    for (int section = 0; section < sidebar->topLevelItemCount(); ++section)
+    {
+        QTreeWidgetItem* section_item = sidebar->topLevelItem(section);
+        if (section_item->text(0) != wanted_section)
+        {
+            continue;
+        }
+        if (wanted_part.isEmpty())
+        {
+            sidebar->setCurrentItem(section_item);
+            break;
+        }
+        for (int part = 0; part < section_item->childCount(); ++part)
+        {
+            QTreeWidgetItem* part_item = section_item->child(part);
+            if (part_item->text(0) == wanted_part)
+            {
+                sidebar->setCurrentItem(part_item);
+                break;
+            }
+        }
+        break;
+    }
+    for (QTreeWidgetItemIterator it(contents); *it; ++it)
+    {
+        const int index = (*it)->data(0, ItemRole).toInt();
+        if (index < 0 || index >= shown_items.size())
+        {
+            continue;
+        }
+        const ReportItem& item = shown_items.at(index);
+        if (expansion.contains(item_key(item)))
+        {
+            (*it)->setExpanded(expansion.value(item_key(item)));
+        }
+        if (!wanted_item.isEmpty() && item.name == wanted_item && item.trail == wanted_trail)
+        {
+            contents->setCurrentItem(*it);
+        }
+    }
+    numberRows();
 }
 
 void SystemInformationWindow::selectPart(const QString& name)
@@ -1487,9 +1879,9 @@ QString SystemInformationWindow::saveReport()
 {
     const QString folder = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
     const QString name = session.word("report_file", "System Report.txt");
-    const QString path = QFileDialog::getSaveFileName(const_cast<SystemInformationWindow*>(this),
+    const QString path = QFileDialog::getSaveFileName(this,
         session.word("menu_save", "Save…"), folder.isEmpty() ? name : folder + QLatin1Char('/') + name,
-        QStringLiteral("Text (*.txt *.spx)"));
+        QStringLiteral("Text (*.txt)"));
     if (path.isEmpty())
     {
         return QString();
@@ -1500,6 +1892,12 @@ QString SystemInformationWindow::saveReport()
         return QStringLiteral("Could not write %1").arg(path);
     }
     QTextStream out(&file);
+    out.setEncoding(QStringConverter::Utf8);
     out << reportText();
+    out.flush();
+    if (out.status() != QTextStream::Ok || file.error() != QFile::NoError)
+    {
+        return QStringLiteral("Could not write %1").arg(path);
+    }
     return QString();
 }

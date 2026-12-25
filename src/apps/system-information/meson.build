@@ -7,7 +7,7 @@ moc_sources = qt.compile_moc(
     dependencies: qt_widgets,
 )
 
-executable(
+system_information_executable = executable(
     'darwinism-system-information',
     ['main.cpp', 'session.cpp', 'report.cpp', 'window.cpp', moc_sources],
     dependencies: [qt_widgets],

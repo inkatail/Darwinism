@@ -95,3 +95,12 @@ test(
     # default is 30 seconds, and the sanitizer builds are slower still.
     timeout: 180,
 )
+
+test(
+    'system-information',
+    python,
+    args: [files('test_system_information.py')],
+    env: {'SYSTEM_INFORMATION_BINARY': system_information_executable.full_path()},
+    depends: system_information_executable,
+    timeout: 120,
+)

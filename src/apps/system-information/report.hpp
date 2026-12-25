@@ -9,8 +9,9 @@
 // Everything is read from files any user may read (/proc, /sys, udev's notes,
 // /etc/os-release), from the toolkit's own answers about the screens and the
 // network, and from the desktop's tree of .desktop entries; nothing here needs
-// root or starts a program. A fact that cannot be found out leaves its row
-// out, as a Mac leaves out the rows a machine cannot tell.
+// root. The framework inventory asks ldconfig for its public cache when that
+// tool is available. A fact that cannot be found out leaves its row out, as a
+// Mac leaves out the rows a machine cannot tell.
 
 #pragma once
 
@@ -79,9 +80,13 @@ class Report
     explicit Report(const Session& session);
 
     QList<ReportSection> sections() const;
+    // The model name Mavericks puts in the window title (for example MacBook
+    // Pro), which is distinct from the computer's host name in the path bar.
+    QString computerName() const;
     // The whole report as text, as "System Report" saves and prints it.
     QString as_text() const;
 
   private:
     QList<ReportSection> built;
+    QString machine_name;
 };
