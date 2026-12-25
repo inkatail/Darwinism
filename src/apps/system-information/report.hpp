@@ -35,6 +35,10 @@ struct ReportItem
 {
     QString name;
     QList<ReportRow> rows;
+    // For a part that lists its items as a tree (USB's buses and what hangs
+    // off them), the items it sits under, outermost first.
+    QStringList trail;
+    QList<ReportItem> children;
 };
 
 // A part of a section, as the window's sidebar lists it ("Graphics/Displays",
@@ -43,6 +47,9 @@ struct ReportPart
 {
     QString name;
     QList<ReportItem> items;
+    // The title of the list of this part's items, as a Mac names it: "USB
+    // Device Tree" over a tree, "Contents" otherwise.
+    QString column;
 };
 
 // A section of the report: its own overview, and the parts under it.

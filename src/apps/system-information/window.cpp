@@ -1,60 +1,80 @@
+// OS X 10.9's System Information window (SystemProfiler), as Mavericks lays it
+// out: the report's sections down the left, the items of the chosen part in
+// the Contents list at the top right, and the chosen item's own rows under it,
+// with the path to it along the window's bottom edge (SPWindow.nib).
+//
+// The details are set the way 10.8 and 10.9 set them: the item's name in bold,
+// then its rows with their values in a column of their own, as the reference
+// windows show. The path bar names the computer first and then each step down
+// to what is shown, as NSPathControl draws it.
+
 #include "window.hpp"
 
 #include "session.hpp"
 
-#include <QAction>
 #include <QApplication>
 #include <QClipboard>
 #include <QFileDialog>
 #include <QFont>
-#include <QFontDatabase>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QIcon>
 #include <QLabel>
+#include <QLinearGradient>
 #include <QMenu>
 #include <QMenuBar>
-#include <QMessageBox>
-#include <QPlainTextEdit>
+#include <QPainter>
+#include <QPalette>
 #include <QSignalBlocker>
 #include <QSplitter>
 #include <QStandardPaths>
+#include <QTextCursor>
+#include <QTextEdit>
+#include <QTextDocument>
 #include <QTextStream>
 #include <QToolButton>
 #include <QTreeWidget>
 #include <QVBoxLayout>
+#include <QSysInfo>
 
 namespace
 {
 
-// Where a part stores which section and which part of it a row stands for.
+// Where a row of the sidebar says which section and which part of it it stands
+// for; and where a row of the Contents list says which item it is.
 enum RowData
 {
     SectionRole = Qt::UserRole,
     PartRole = Qt::UserRole + 1,
+    ItemRole = Qt::UserRole + 2,
+    TrailRole = Qt::UserRole + 3,
 };
 
-// The words under a heading, as a Mac sets them: the item's name, a blank line,
-// then one "Label: value" line each.
-QString item_text(const ReportItem& item)
+// The bar along the window's bottom edge: a light gradient under a hairline,
+// as a Mac paints its path bar.
+class PathBar : public QWidget
 {
-    QString text = item.name + QLatin1String(":\n\n");
-    for (const ReportRow& row : item.rows)
+  public:
+    explicit PathBar(QWidget* parent) : QWidget(parent)
     {
-        if (row.paragraph)
-        {
-            text += row.value + QLatin1String("\n\n");
-        }
-        else
-        {
-            text += row.label + QLatin1String(": ") + row.value + QLatin1Char('\n');
-        }
+        setFixedHeight(21);
     }
-    return text;
-}
 
-// A flat button for the path along the window's bottom edge, as NSPathControl
-// draws one.
+  protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter painter(this);
+        const QPalette colours = palette();
+        QLinearGradient gradient(0, 1, 0, height());
+        gradient.setColorAt(0.0, colours.color(QPalette::Base));
+        gradient.setColorAt(1.0, colours.color(QPalette::Window));
+        painter.fillRect(rect(), gradient);
+        painter.setPen(colours.color(QPalette::Mid));
+        painter.drawLine(0, 0, width() - 1, 0);
+    }
+};
+
+// A flat button for one step of the way, as NSPathControl draws one.
 QToolButton* path_button(const QString& text, QWidget* parent)
 {
     auto* button = new QToolButton(parent);
@@ -94,35 +114,39 @@ SystemInformationWindow::SystemInformationWindow(const Session& session)
     sidebar->setUniformRowHeights(true);
     sidebar->setSelectionMode(QAbstractItemView::SingleSelection);
     sidebar->setFrameShape(QFrame::NoFrame);
+    sidebar->setIndentation(14);
 
     auto* right = new QSplitter(Qt::Vertical, middle);
     right->setChildrenCollapsible(false);
     right->setHandleWidth(1);
 
-    // The items of the chosen part, under the column Mavericks names Contents.
+    // The items of the chosen part, under the column Mavericks names for them
+    // ("Contents", or "USB Device Tree" over the buses).
     contents = new QTreeWidget(right);
     contents->setColumnCount(1);
     contents->setHeaderLabels({session.word("contents", "Contents")});
-    contents->setRootIsDecorated(false);
+    contents->setRootIsDecorated(true);
     contents->setUniformRowHeights(true);
     contents->setSelectionMode(QAbstractItemView::SingleSelection);
     contents->setFrameShape(QFrame::NoFrame);
     contents->header()->setStretchLastSection(true);
+    contents->setIndentation(14);
 
     // The chosen item's rows, as the report's own text view has them.
-    details = new QPlainTextEdit(right);
+    details = new QTextEdit(right);
     details->setReadOnly(true);
     details->setFrameShape(QFrame::NoFrame);
-    details->setLineWrapMode(QPlainTextEdit::NoWrap);
+    details->setLineWrapMode(QTextEdit::NoWrap);
     details->setWordWrapMode(QTextOption::NoWrap);
-    QFont words = QApplication::font();
-    details->setFont(words);
+    details->document()->setDocumentMargin(10);
+    // A Mac sets each row's value in a column of its own, 190 points in.
+    details->setTabStopDistance(190);
+    details->setFont(QApplication::font());
 
     right->addWidget(contents);
     right->addWidget(details);
     // The nib's split: the items 192 points deep, the rows under them 275.
     right->setSizes({192, 275});
-    items_splitter = right;
 
     middle->addWidget(sidebar);
     middle->addWidget(right);
@@ -130,13 +154,9 @@ SystemInformationWindow::SystemInformationWindow(const Session& session)
     // The sidebar keeps its width as the window grows, the rows take the room.
     middle->setStretchFactor(0, 0);
     middle->setStretchFactor(1, 1);
-    side_splitter = middle;
 
-    // The way to what is shown, along the window's bottom edge, as the report
-    // window's path control has it.
-    path_bar = new QWidget(this);
-    path_bar->setFixedHeight(21);
-    path_bar->setObjectName(QStringLiteral("pathBar"));
+    // The way to what is shown, along the window's bottom edge.
+    auto* path_bar = new PathBar(this);
     auto* path_layout = new QHBoxLayout(path_bar);
     path_layout->setContentsMargins(6, 0, 6, 0);
     path_layout->setSpacing(4);
@@ -145,13 +165,15 @@ SystemInformationWindow::SystemInformationWindow(const Session& session)
     path_layout->addWidget(computer);
     // The way itself, rebuilt as the person moves: a bar of its own keeps the
     // computer's picture where it is.
-    auto* segments = new QWidget(path_bar);
-    segments->setObjectName(QStringLiteral("pathSteps"));
-    auto* segments_layout = new QHBoxLayout(segments);
-    segments_layout->setContentsMargins(0, 0, 0, 0);
-    segments_layout->setSpacing(2);
-    path_layout->addWidget(segments, 0);
+    auto* steps = new QWidget(path_bar);
+    steps->setObjectName(QStringLiteral("pathSteps"));
+    auto* steps_layout = new QHBoxLayout(steps);
+    steps_layout->setContentsMargins(0, 0, 0, 0);
+    steps_layout->setSpacing(2);
+    path_layout->addWidget(steps, 0);
     path_layout->addStretch(1);
+    this->path_bar = path_bar;
+    this->path_steps = steps_layout;
 
     auto* central = new QWidget(this);
     auto* column = new QVBoxLayout(central);
@@ -164,7 +186,8 @@ SystemInformationWindow::SystemInformationWindow(const Session& session)
     // The menus a Mac's System Information has, as far as this program can
     // carry them out.
     QMenu* file = menuBar()->addMenu(session.word("menu_file", "File"));
-    file->addAction(session.word("menu_save", "Save Report…"), QKeySequence::Save, this, &SystemInformationWindow::saveReport);
+    file->addAction(
+        session.word("menu_save", "Save Report…"), QKeySequence::Save, this, &SystemInformationWindow::saveReport);
     file->addSeparator();
     file->addAction(session.word("menu_close", "Close"), QKeySequence::Close, this, &QWidget::close);
     QMenu* edit = menuBar()->addMenu(session.word("menu_edit", "Edit"));
@@ -183,13 +206,11 @@ SystemInformationWindow::SystemInformationWindow(const Session& session)
         details->selectAll();
     });
     QMenu* view = menuBar()->addMenu(session.word("menu_view", "View"));
-    view->addAction(
-        session.word("menu_refresh", "Refresh Information"), QKeySequence(Qt::CTRL | Qt::Key_R), this, [this]() {
-            refreshReport();
-        });
+    view->addAction(session.word("menu_refresh", "Refresh Information"), QKeySequence(Qt::CTRL | Qt::Key_R), this,
+        [this]() { refreshReport(); });
     QMenu* window = menuBar()->addMenu(session.word("menu_window", "Window"));
-    window->addAction(session.word("menu_minimize", "Minimize"), QKeySequence(Qt::CTRL | Qt::Key_M), this,
-        &QWidget::showMinimized);
+    window->addAction(
+        session.word("menu_minimize", "Minimize"), QKeySequence(Qt::CTRL | Qt::Key_M), this, &QWidget::showMinimized);
 
     connect(sidebar, &QTreeWidget::currentItemChanged, this, [this](QTreeWidgetItem* item, QTreeWidgetItem*) {
         if (!item)
@@ -206,10 +227,9 @@ SystemInformationWindow::SystemInformationWindow(const Session& session)
         }
     });
     connect(contents, &QTreeWidget::currentItemChanged, this, [this](QTreeWidgetItem* item, QTreeWidgetItem*) {
-        const int row = item ? contents->indexOfTopLevelItem(item) : -1;
-        if (row >= 0 && row < shown_items.size())
+        if (item)
         {
-            showItem(row);
+            showItem(item->data(0, ItemRole).toInt());
         }
     });
 
@@ -265,6 +285,18 @@ void SystemInformationWindow::buildSidebar()
     }
 }
 
+void SystemInformationWindow::fillContents(const QList<ReportItem>& items, QTreeWidgetItem* parent)
+{
+    for (const ReportItem& item : items)
+    {
+        auto* row = parent ? new QTreeWidgetItem(parent) : new QTreeWidgetItem(contents);
+        row->setText(0, item.name);
+        row->setData(0, ItemRole, shown_items.size());
+        shown_items.append(item);
+        fillContents(item.children, row);
+    }
+}
+
 void SystemInformationWindow::showSection(QTreeWidgetItem* section)
 {
     const QList<ReportSection> sections = report.sections();
@@ -274,15 +306,14 @@ void SystemInformationWindow::showSection(QTreeWidgetItem* section)
         return;
     }
     chosen = section;
-    shown_items = sections[index].overview;
+    shown_section = sections[index].name;
+    shown_part.clear();
+    shown_items.clear();
     const QSignalBlocker quiet(contents);
     contents->clear();
-    for (const ReportItem& item : shown_items)
-    {
-        contents->addTopLevelItem(new QTreeWidgetItem(contents, {item.name}));
-    }
-    shown_title = sections[index].name;
-    if (!shown_items.isEmpty())
+    contents->setHeaderLabels({session.word("contents", "Contents")});
+    fillContents(sections[index].overview, nullptr);
+    if (contents->topLevelItemCount() > 0)
     {
         contents->setCurrentItem(contents->topLevelItem(0));
         showItem(0);
@@ -303,15 +334,16 @@ void SystemInformationWindow::showPart(QTreeWidgetItem* part)
         return;
     }
     chosen = part;
-    shown_items = sections[index].parts[number].items;
+    shown_section = sections[index].name;
+    shown_part = sections[index].parts[number].name;
+    shown_items.clear();
     const QSignalBlocker quiet(contents);
     contents->clear();
-    for (const ReportItem& item : shown_items)
-    {
-        contents->addTopLevelItem(new QTreeWidgetItem(contents, {item.name}));
-    }
-    shown_title = sections[index].parts[number].name;
-    if (!shown_items.isEmpty())
+    const QString column = sections[index].parts[number].column;
+    contents->setHeaderLabels({column.isEmpty() ? session.word("contents", "Contents") : column});
+    fillContents(sections[index].parts[number].items, nullptr);
+    contents->expandAll();
+    if (contents->topLevelItemCount() > 0)
     {
         contents->setCurrentItem(contents->topLevelItem(0));
         showItem(0);
@@ -326,63 +358,105 @@ void SystemInformationWindow::showItem(int index)
 {
     if (index >= 0 && index < shown_items.size())
     {
-        details->setPlainText(item_text(shown_items[index]));
-        details->moveCursor(QTextCursor::Start);
+        showDetails(shown_items[index]);
     }
     else
     {
-        details->setPlainText(session.word("no_information", "No information is available about this machine here."));
+        QTextDocument* document = details->document();
+        document->clear();
+        QTextCursor cursor(document);
+        cursor.insertText(session.word("no_information", "No information is available about this machine here."));
     }
+    showPath(index);
+}
 
-    // The way to what is shown: the computer, the section, and the part of it
-    // the person went into, each a step back up.
-    auto* segments = path_bar->findChild<QWidget*>(QStringLiteral("pathSteps"));
-    auto* segments_layout = segments ? qobject_cast<QHBoxLayout*>(segments->layout()) : nullptr;
-    if (!segments_layout)
+void SystemInformationWindow::showDetails(const ReportItem& item)
+{
+    QTextDocument* document = details->document();
+    document->clear();
+    QTextCursor cursor(document);
+
+    QTextCharFormat bold;
+    bold.setFontWeight(QFont::Bold);
+    cursor.setCharFormat(bold);
+    cursor.insertText(item.name + QLatin1Char(':'));
+    cursor.insertBlock();
+
+    QTextCharFormat plain;
+    cursor.setCharFormat(plain);
+    for (const ReportRow& row : item.rows)
+    {
+        if (row.paragraph)
+        {
+            cursor.insertBlock();
+            cursor.insertText(row.value);
+            cursor.insertBlock();
+            continue;
+        }
+        cursor.insertText(row.label + QLatin1String(":"));
+        // The value in its own column, as a Mac sets the report's rows.
+        cursor.insertText(QStringLiteral("\t"));
+        cursor.insertText(row.value);
+        cursor.insertBlock();
+    }
+    details->moveCursor(QTextCursor::Start);
+}
+
+void SystemInformationWindow::showPath(int index)
+{
+    while (QLayoutItem* step = path_steps->takeAt(0))
+    {
+        delete step->widget();
+        delete step;
+    }
+    const auto add_step = [this](const QString& text, QTreeWidgetItem* select) {
+        if (path_steps->count() > 0)
+        {
+            path_steps->addWidget(path_separator(path_steps->parentWidget()));
+        }
+        auto* button = path_button(text, path_steps->parentWidget());
+        if (select)
+        {
+            connect(button, &QToolButton::clicked, this, [this, select]() { contents->setCurrentItem(select); });
+        }
+        path_steps->addWidget(button);
+    };
+
+    // The computer, as NSPathControl names it, then the section and the part.
+    const QString computer = QSysInfo::machineHostName();
+    add_step(computer.isEmpty() ? session.word("computer", "Computer") : computer, nullptr);
+    if (!shown_section.isEmpty())
+    {
+        add_step(shown_section, chosen);
+    }
+    if (!shown_part.isEmpty())
+    {
+        add_step(shown_part, chosen);
+    }
+    if (index < 0 || index >= shown_items.size())
     {
         return;
     }
-    while (QLayoutItem* item = segments_layout->takeAt(0))
-    {
-        delete item->widget();
-        delete item;
-    }
-    const auto add_step = [this, segments_layout](const QString& text, QTreeWidgetItem* go_to) {
-        if (segments_layout->count() > 0)
-        {
-            segments_layout->addWidget(path_separator(segments_layout->parentWidget()));
-        }
-        auto* button = path_button(text, segments_layout->parentWidget());
-        if (go_to)
-        {
-            connect(button, &QToolButton::clicked, this, [this, go_to]() { sidebar->setCurrentItem(go_to); });
-        }
-        segments_layout->addWidget(button);
-    };
 
-    QTreeWidgetItem* section_item = nullptr;
-    if (chosen)
+    // Then each item the chosen one hangs under, and the chosen one itself.
+    const ReportItem& item = shown_items[index];
+    for (const QString& step : item.trail)
     {
-        section_item = chosen->data(0, PartRole).toInt() >= 0 ? chosen->parent() : chosen;
-    }
-    QTreeWidgetItem* first = sidebar->topLevelItemCount() > 0 ? sidebar->topLevelItem(0) : nullptr;
-    add_step(session.word("my_computer", "My Computer"), first);
-    if (section_item)
-    {
-        add_step(section_item->text(0), section_item);
-        if (chosen && chosen->data(0, PartRole).toInt() >= 0 && chosen->text(0) != section_item->text(0))
+        QTreeWidgetItem* found = nullptr;
+        for (QTreeWidgetItemIterator it(contents); *it; ++it)
         {
-            add_step(chosen->text(0), chosen);
+            if ((*it)->text(0) == step)
+            {
+                found = *it;
+                break;
+            }
         }
+        add_step(step, found);
     }
-    if (index >= 0 && index < shown_items.size() && !shown_items[index].name.isEmpty())
+    if (!item.name.isEmpty() && !item.trail.contains(item.name))
     {
-        const QString name = shown_items[index].name;
-        const bool already = (chosen && name == chosen->text(0)) || (section_item && name == section_item->text(0));
-        if (!already)
-        {
-            add_step(name, nullptr);
-        }
+        QTreeWidgetItem* current = contents->currentItem();
+        add_step(item.name, current);
     }
 }
 
@@ -423,9 +497,9 @@ QString SystemInformationWindow::saveReport()
 {
     const QString folder = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
     const QString name = session.word("report_file", "System Report.txt");
-    const QString path = QFileDialog::getSaveFileName(
-        const_cast<SystemInformationWindow*>(this), session.word("menu_save", "Save Report…"),
-        folder.isEmpty() ? name : folder + QLatin1Char('/') + name, QStringLiteral("Text (*.txt *.spx)"));
+    const QString path = QFileDialog::getSaveFileName(const_cast<SystemInformationWindow*>(this),
+        session.word("menu_save", "Save Report…"), folder.isEmpty() ? name : folder + QLatin1Char('/') + name,
+        QStringLiteral("Text (*.txt *.spx)"));
     if (path.isEmpty())
     {
         return QString();

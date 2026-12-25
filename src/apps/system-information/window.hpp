@@ -11,13 +11,13 @@
 #include <QList>
 #include <QMainWindow>
 #include <QString>
+#include <QStringList>
 
 #include "report.hpp"
 
-class QPlainTextEdit;
+class QBoxLayout;
 class QSplitter;
-class QTableWidget;
-class QToolButton;
+class QTextEdit;
 class QTreeWidget;
 class QTreeWidgetItem;
 class Session;
@@ -44,22 +44,27 @@ class SystemInformationWindow : public QMainWindow
     // Shows a section's overview or a part's items.
     void showSection(QTreeWidgetItem* section);
     void showPart(QTreeWidgetItem* part);
+    // Fills the Contents list with these items, a tree of them where they have
+    // children, and remembers each by its place in shown_items.
+    void fillContents(const QList<ReportItem>& items, QTreeWidgetItem* parent);
     // Shows one item's rows under the Contents list, and the way to it.
     void showItem(int index);
+    void showDetails(const ReportItem& item);
+    void showPath(int index);
     void refreshReport();
 
     const Session& session;
     Report report;
     QTreeWidget* sidebar = nullptr;
     QTreeWidget* contents = nullptr;
-    QPlainTextEdit* details = nullptr;
+    QTextEdit* details = nullptr;
     QWidget* path_bar = nullptr;
-    QSplitter* side_splitter = nullptr;
-    QSplitter* items_splitter = nullptr;
+    QBoxLayout* path_steps = nullptr;
 
     // Where in the report the window stands: the section and its part, and the
     // items shown in the Contents list.
     QTreeWidgetItem* chosen = nullptr;
+    QString shown_section;
+    QString shown_part;
     QList<ReportItem> shown_items;
-    QString shown_title;
 };

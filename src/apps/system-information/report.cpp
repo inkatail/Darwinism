@@ -19,6 +19,7 @@
 #include <QThread>
 
 #include <algorithm>
+#include <functional>
 #include <cmath>
 
 namespace
@@ -738,7 +739,7 @@ Report::Report(const Session& session)
 
     // PCI: every device on the bus, as a Mac lists them.
     ReportPart pci;
-    pci.name = word("pci", "PCI");
+    pci.name = word("pci_cards", "PCI Cards");
     for (const QString& address : folder_names(QStringLiteral("/sys/bus/pci/devices")))
     {
         const QString base = QStringLiteral("/sys/bus/pci/devices/") + address;
@@ -925,37 +926,119 @@ Report::Report(const Session& session)
         hardware.parts.append(storage);
     }
 
-    // USB: the tree the kernel keeps of what is plugged in.
+    // USB: the tree the kernel keeps of what is plugged in, as a Mac draws it,
+    // the machine's own devices hanging under the bus they are plugged into.
     ReportPart usb;
     usb.name = word("usb", "USB");
-    for (const QString& device : folder_names(QStringLiteral("/sys/bus/usb/devices")))
+    usb.column = word("usb_tree", "USB Device Tree");
     {
-        const QString base = QStringLiteral("/sys/bus/usb/devices/") + device;
-        const QString vendor_number = file_text(base + QStringLiteral("/idVendor"));
-        if (vendor_number.isEmpty())
+        const auto bus_name = [&word](const QString& speed) {
+            // Mavericks names a bus by what it can carry.
+            const double megabits = speed.toDouble();
+            if (megabits >= 10000.0)
+            {
+                return word("usb_bus_superspeed_plus", "USB SuperSpeed+ Bus");
+            }
+            if (megabits >= 5000.0)
+            {
+                return word("usb_bus_superspeed", "USB SuperSpeed Bus");
+            }
+            if (megabits >= 480.0)
+            {
+                return word("usb_bus_high", "USB Hi-Speed Bus");
+            }
+            if (megabits >= 12.0)
+            {
+                return word("usb_bus_full", "USB Full-Speed Bus");
+            }
+            return word("usb_bus_low", "USB Low-Speed Bus");
+        };
+
+        // Each device by the name /sys gives it ("usb1", "1-4", "1-4.2"); a
+        // folder with a colon is one of its interfaces, not a device.
+        QMap<QString, ReportItem> devices;
+        QStringList order;
+        for (const QString& device : folder_names(QStringLiteral("/sys/bus/usb/devices")))
         {
-            continue;
+            if (device.contains(QLatin1Char(':')))
+            {
+                continue;
+            }
+            const QString base = QStringLiteral("/sys/bus/usb/devices/") + device;
+            const QString speed = file_text(base + QStringLiteral("/speed"));
+            const bool bus = device.startsWith(QLatin1String("usb"));
+
+            ReportItem item;
+            item.name = bus ? bus_name(speed) : file_text(base + QStringLiteral("/product"));
+            if (item.name.isEmpty())
+            {
+                item.name = file_text(base + QStringLiteral("/manufacturer"));
+            }
+            if (item.name.isEmpty())
+            {
+                item.name = device;
+            }
+            add_row(item.rows, word("product_id", "Product ID"), hex_number(file_text(base + QStringLiteral("/idProduct"))));
+            add_row(item.rows, word("vendor_id", "Vendor ID"), hex_number(file_text(base + QStringLiteral("/idVendor"))));
+            add_row(item.rows, word("version", "Version"), file_text(base + QStringLiteral("/version")));
+            add_row(item.rows, word("serial_number", "Serial Number"), file_text(base + QStringLiteral("/serial")));
+            add_row(item.rows, word("speed", "Speed"),
+                speed.isEmpty() ? QString() : QStringLiteral("Up to %1 Mb/sec").arg(speed));
+            add_row(item.rows, word("manufacturer", "Manufacturer"), file_text(base + QStringLiteral("/manufacturer")));
+            add_row(item.rows, word("bus_number", "Bus Number"), file_text(base + QStringLiteral("/busnum")));
+            add_row(item.rows, word("location_id", "Location ID"), device);
+            add_row(item.rows, word("current_available", "Current Available (mA)"),
+                file_text(base + QStringLiteral("/bMaxPower")).remove(QLatin1String("mA")));
+            devices.insert(device, item);
+            order.append(device);
         }
-        ReportItem item;
-        item.name = file_text(base + QStringLiteral("/product"));
-        if (item.name.isEmpty())
+
+        // Hanging each device under its parent: "1-4.2" sits on "1-4", which
+        // sits on "usb1". A device whose bus has no folder of its own is a
+        // top-level entry rather than one lost.
+        const auto parent_of = [](const QString& device) {
+            if (device.startsWith(QLatin1String("usb")))
+            {
+                return QString();
+            }
+            const int dot = device.lastIndexOf(QLatin1Char('.'));
+            if (dot > 0)
+            {
+                return device.left(dot);
+            }
+            const int dash = device.indexOf(QLatin1Char('-'));
+            return dash > 0 ? QStringLiteral("usb") + device.left(dash) : QString();
+        };
+
+        std::function<void(ReportItem&, const QString&, const QStringList&)> hang =
+            [&](ReportItem& under, const QString& parent, const QStringList& trail) {
+                for (const QString& device : order)
+                {
+                    if (parent_of(device) != parent || !devices.contains(device))
+                    {
+                        continue;
+                    }
+                    ReportItem child = devices.value(device);
+                    child.trail = trail;
+                    QStringList deeper = trail;
+                    deeper.append(child.name);
+                    hang(child, device, deeper);
+                    under.children.append(child);
+                }
+            };
+
+        for (const QString& device : order)
         {
-            item.name = file_text(base + QStringLiteral("/manufacturer"));
+            if (!parent_of(device).isEmpty() && devices.contains(parent_of(device)))
+            {
+                continue;
+            }
+            ReportItem top = devices.value(device);
+            QStringList deeper;
+            deeper.append(top.name);
+            hang(top, device, deeper);
+            usb.items.append(top);
         }
-        if (item.name.isEmpty())
-        {
-            item.name = device;
-        }
-        add_row(item.rows, word("product_id", "Product ID"), hex_number(file_text(base + QStringLiteral("/idProduct"))));
-        add_row(item.rows, word("vendor_id", "Vendor ID"), hex_number(vendor_number));
-        add_row(item.rows, word("version", "Version"), file_text(base + QStringLiteral("/version")));
-        add_row(item.rows, word("serial_number", "Serial Number"), file_text(base + QStringLiteral("/serial")));
-        const QString speed = file_text(base + QStringLiteral("/speed"));
-        add_row(item.rows, word("speed", "Speed"), speed.isEmpty() ? QString() : speed + QStringLiteral(" Mb/s"));
-        add_row(item.rows, word("manufacturer", "Manufacturer"), file_text(base + QStringLiteral("/manufacturer")));
-        add_row(item.rows, word("bus_power", "Bus Power (mA)"),
-            file_text(base + QStringLiteral("/bMaxPower")).remove(QLatin1String("mA")));
-        usb.items.append(item);
     }
     if (!usb.items.isEmpty())
     {
@@ -1187,7 +1270,9 @@ QString Report::as_text() const
     for (const ReportSection& section : built)
     {
         out << section.name << ":\n\n";
-        const auto write_item = [&out](const ReportItem& item, int depth) {
+        // The item, then whatever hangs under it, deeper, as a Mac's own
+        // report sets a tree of buses out.
+        std::function<void(const ReportItem&, int)> write_item = [&out, &write_item](const ReportItem& item, int depth) {
             const QString indent(depth * 2, QLatin1Char(' '));
             out << indent << item.name << ":\n\n";
             for (const ReportRow& row : item.rows)
@@ -1202,6 +1287,10 @@ QString Report::as_text() const
                 }
             }
             out << "\n";
+            for (const ReportItem& child : item.children)
+            {
+                write_item(child, depth + 1);
+            }
         };
         for (const ReportItem& item : section.overview)
         {
