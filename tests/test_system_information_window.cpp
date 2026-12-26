@@ -5,6 +5,7 @@
 #include "session.hpp"
 #include "report.hpp"
 #include "report_text.hpp"
+#include "menu_style.hpp"
 
 #include <QAction>
 #include <QApplication>
@@ -12,6 +13,7 @@
 #include <QColorDialog>
 #include <QContextMenuEvent>
 #include <QDialog>
+#include <QDir>
 #include <QFile>
 #include <QFontDialog>
 #include <QHeaderView>
@@ -20,6 +22,8 @@
 #include <QLineEdit>
 #include <QLocale>
 #include <QMenu>
+#include <QMenuBar>
+#include <QPainter>
 #include <QPointer>
 #include <QPushButton>
 #include <QRadioButton>
@@ -27,6 +31,7 @@
 #include <QSignalBlocker>
 #include <QSplitter>
 #include <QStandardPaths>
+#include <QStyleOptionMenuItem>
 #include <QSysInfo>
 #include <QTemporaryDir>
 #include <QTest>
@@ -38,6 +43,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <functional>
 
 #define CHECK(condition) do { if (!(condition)) { \
     std::fprintf(stderr, "%s:%d: check failed: %s\n", __FILE__, __LINE__, #condition); return 1; \
@@ -166,6 +172,11 @@ struct SystemInformationWindowTestAccess
         window.list_shown = true;
         window.contents->setVisible(true);
     }
+
+    static void showPath(SystemInformationWindow& window, int index)
+    {
+        window.showPath(index);
+    }
 };
 
 int main(int argc, char** argv)
@@ -175,6 +186,332 @@ int main(int argc, char** argv)
     QFont font = QApplication::font();
     font.setPixelSize(13);
     QApplication::setFont(font);
+
+    // The report's app-local menu style uses the recovered CoreUI pixels, not
+    // the shared Aqua style's approximate white fill, flat metrics or gradient.
+    MavericksReportMenuStyle menu_style;
+    QStyleOption menu_background_option;
+    menu_background_option.rect = QRect(0, 0, 20, 20);
+    QImage menu_background(20, 20, QImage::Format_ARGB32);
+    menu_background.fill(Qt::transparent);
+    {
+        QPainter painter(&menu_background);
+        menu_style.drawPrimitive(QStyle::PE_PanelMenu, &menu_background_option, &painter);
+    }
+    const QImage expected_background = QImage(QStringLiteral(":/system-information/menu-allround.png"))
+                                           .convertToFormat(QImage::Format_ARGB32);
+    CHECK(menu_background == expected_background);
+    CHECK(menu_background.pixelColor(10, 10) == QColor(247, 247, 247, 251));
+    CHECK(menu_background.pixelColor(0, 0).alpha() == 0);
+
+    QStyleOptionMenuItem selection_option;
+    selection_option.rect = QRect(0, 0, 11, 22);
+    selection_option.state = QStyle::State_Enabled | QStyle::State_Selected;
+    selection_option.menuItemType = QStyleOptionMenuItem::Normal;
+    QImage selection(11, 22, QImage::Format_ARGB32);
+    selection.fill(Qt::transparent);
+    {
+        QPainter painter(&selection);
+        menu_style.drawControl(QStyle::CE_MenuItem, &selection_option, &painter);
+    }
+    const QImage expected_selection = QImage(QStringLiteral(":/system-information/menu-selection.png"))
+                                          .convertToFormat(QImage::Format_ARGB32);
+    CHECK(selection == expected_selection);
+    CHECK(selection.pixelColor(5, 1) != selection.pixelColor(5, 20));
+    CHECK(selection.pixelColor(0, 10) == QColor(0, 72, 231));
+
+    // Stretching a wide row preserves the one-pixel border and the exact
+    // vertical gradient instead of scaling the border into a wide blue band.
+    selection_option.rect = QRect(0, 0, 31, 22);
+    QImage wide_selection(31, 22, QImage::Format_ARGB32);
+    wide_selection.fill(Qt::transparent);
+    {
+        QPainter painter(&wide_selection);
+        menu_style.drawControl(QStyle::CE_MenuItem, &selection_option, &painter);
+    }
+    for (int y = 0; y < 22; ++y)
+    {
+        CHECK(wide_selection.pixelColor(0, y) == expected_selection.pixelColor(0, y));
+        CHECK(wide_selection.pixelColor(30, y) == expected_selection.pixelColor(10, y));
+        CHECK(wide_selection.pixelColor(15, y) == expected_selection.pixelColor(5, y));
+    }
+
+    QStyleOptionMenuItem separator_option;
+    separator_option.rect = QRect(0, 0, 20, 12);
+    separator_option.menuItemType = QStyleOptionMenuItem::Separator;
+    QImage separator(20, 12, QImage::Format_ARGB32);
+    separator.fill(Qt::transparent);
+    {
+        QPainter painter(&separator);
+        menu_style.drawControl(QStyle::CE_MenuItem, &separator_option, &painter);
+    }
+    CHECK(separator.pixelColor(0, 5).alpha() == 0);
+    CHECK(separator.pixelColor(1, 5) == QColor(0, 0, 0, 26));
+    CHECK(separator.pixelColor(18, 5) == QColor(0, 0, 0, 26));
+    CHECK(separator.pixelColor(19, 5).alpha() == 0);
+    CHECK(separator.pixelColor(1, 4).alpha() == 0);
+    CHECK(menu_style.sizeFromContents(QStyle::CT_MenuItem, &selection_option, QSize(40, 17), nullptr).height() == 22);
+    CHECK(menu_style.sizeFromContents(QStyle::CT_MenuItem, &separator_option, QSize(40, 17), nullptr).height() == 12);
+    CHECK(menu_style.pixelMetric(QStyle::PM_MenuVMargin) == 4);
+    CHECK(menu_style.pixelMetric(QStyle::PM_MenuPanelWidth) == 0);
+
+    QStyleOptionMenuItem mnemonic_option;
+    mnemonic_option.rect = QRect(0, 0, 100, 22);
+    mnemonic_option.state = QStyle::State_Enabled;
+    mnemonic_option.menuItemType = QStyleOptionMenuItem::Normal;
+    mnemonic_option.text = QStringLiteral("A&B");
+    QStyleOptionMenuItem plain_option = mnemonic_option;
+    plain_option.text = QStringLiteral("AB");
+    CHECK(menu_style.sizeFromContents(QStyle::CT_MenuItem, &mnemonic_option, QSize(40, 17), nullptr).width()
+        == menu_style.sizeFromContents(QStyle::CT_MenuItem, &plain_option, QSize(40, 17), nullptr).width());
+    QImage mnemonic_image(100, 22, QImage::Format_ARGB32);
+    QImage plain_image(100, 22, QImage::Format_ARGB32);
+    mnemonic_image.fill(Qt::transparent);
+    plain_image.fill(Qt::transparent);
+    {
+        QPainter mnemonic_painter(&mnemonic_image);
+        QPainter plain_painter(&plain_image);
+        menu_style.drawControl(QStyle::CE_MenuItem, &mnemonic_option, &mnemonic_painter);
+        menu_style.drawControl(QStyle::CE_MenuItem, &plain_option, &plain_painter);
+    }
+    CHECK(mnemonic_image == plain_image);
+
+    QMenu styled_root;
+    QMenu* styled_submenu = styled_root.addMenu(QStringLiteral("Submenu"));
+    QMenu unrelated_menu;
+    QStyle* unrelated_style = unrelated_menu.style();
+    QPalette dark_palette;
+    dark_palette.setColor(QPalette::Active, QPalette::WindowText, Qt::white);
+    dark_palette.setColor(QPalette::Active, QPalette::Window, QColor(30, 30, 30));
+    styled_root.setPalette(dark_palette);
+    styled_submenu->setPalette(dark_palette);
+    configureMavericksReportContextMenu(&styled_root);
+    CHECK(dynamic_cast<MavericksReportMenuStyle*>(styled_root.style()));
+    CHECK(dynamic_cast<MavericksReportMenuStyle*>(styled_submenu->style()));
+    CHECK(styled_root.font().pixelSize() == 14 && styled_submenu->font().pixelSize() == 14);
+    CHECK(styled_root.testAttribute(Qt::WA_TranslucentBackground));
+    CHECK(styled_submenu->testAttribute(Qt::WA_TranslucentBackground));
+    CHECK(styled_root.palette().color(QPalette::Active, QPalette::WindowText) == QColor(Qt::black));
+    CHECK(styled_root.palette().color(QPalette::Active, QPalette::Window) == QColor(247, 247, 247, 251));
+    CHECK(unrelated_menu.style() == unrelated_style);
+    styled_root.resize(120, styled_root.sizeHint().height());
+    styled_root.show();
+    application.processEvents();
+    const QImage grabbed_menu = styled_root.grab().toImage().convertToFormat(QImage::Format_ARGB32);
+    CHECK(grabbed_menu.pixelColor(0, 0).alpha() == 0);
+    CHECK(grabbed_menu.pixelColor(2, 15) == QColor(247, 247, 247, 251));
+    styled_root.hide();
+
+    // Recursive reporter items retain final-_items semantics and stable
+    // identities even when two devices have exactly the same display name.
+    const auto make_item = [](const QString& name) {
+        ReportItem item;
+        item.name = name;
+        return item;
+    };
+    CHECK(is_thunderbolt_domain(QStringLiteral("domain0")));
+    CHECK(is_thunderbolt_domain(QStringLiteral("domain42")));
+    CHECK(!is_thunderbolt_domain(QStringLiteral("domain0.0")));
+    CHECK(!is_thunderbolt_domain(QStringLiteral("domain")));
+    CHECK(!is_thunderbolt_domain(QStringLiteral("domainX")));
+    CHECK(!is_thunderbolt_domain(QStringLiteral("0-0")));
+    const QStringList device_order = {"domain0", "0-1", "0-2", "0-1-1", "0-2-1", "orphan"};
+    QMap<QString, ReportItem> device_items;
+    device_items.insert(QStringLiteral("domain0"), make_item(QStringLiteral("Thunderbolt Bus")));
+    device_items.insert(QStringLiteral("0-1"), make_item(QStringLiteral("Dock")));
+    device_items.insert(QStringLiteral("0-2"), make_item(QStringLiteral("Dock")));
+    device_items.insert(QStringLiteral("0-1-1"), make_item(QStringLiteral("Device")));
+    device_items.insert(QStringLiteral("0-2-1"), make_item(QStringLiteral("Device")));
+    device_items.insert(QStringLiteral("orphan"), make_item(QStringLiteral("Orphan")));
+    device_items.insert(QStringLiteral("ignored"), make_item(QStringLiteral("Ignored")));
+    QMap<QString, QString> device_parents = {
+        {QStringLiteral("domain0"), QStringLiteral("ignored")},
+        {QStringLiteral("0-1"), QStringLiteral("domain0")},
+        {QStringLiteral("0-2"), QStringLiteral("domain0")},
+        {QStringLiteral("0-1-1"), QStringLiteral("0-1")},
+        {QStringLiteral("0-2-1"), QStringLiteral("0-2")},
+        {QStringLiteral("orphan"), QStringLiteral("missing")},
+    };
+    const QList<ReportItem> device_roots = rooted_report_items(device_order, device_items, device_parents);
+    CHECK(device_roots.size() == 2);
+    const ReportItem& bus = device_roots.at(0);
+    CHECK(bus.name == QLatin1String("Thunderbolt Bus") && bus.identifier == QLatin1String("domain0"));
+    CHECK(bus.has_items && bus.children.size() == 2 && bus.group_row == -1);
+    const ReportItem& first_dock = bus.children.at(0);
+    const ReportItem& second_dock = bus.children.at(1);
+    CHECK(first_dock.name == second_dock.name);
+    CHECK(first_dock.identifier == QLatin1String("0-1") && second_dock.identifier == QLatin1String("0-2"));
+    CHECK(first_dock.trail == QStringList{"Thunderbolt Bus"});
+    CHECK(first_dock.trail_identifiers == QStringList{"domain0"});
+    CHECK(second_dock.trail_identifiers == QStringList{"domain0"});
+    CHECK(first_dock.children.size() == 1 && second_dock.children.size() == 1);
+    const ReportItem& first_device = first_dock.children.at(0);
+    const ReportItem& second_device = second_dock.children.at(0);
+    CHECK(first_device.trail == QStringList({"Thunderbolt Bus", "Dock"}));
+    CHECK(first_device.trail_identifiers == QStringList({"domain0", "0-1"}));
+    CHECK(second_device.trail_identifiers == QStringList({"domain0", "0-2"}));
+    CHECK(!first_device.has_items && !second_device.has_items);
+    CHECK(reportItemKey(first_dock) != reportItemKey(second_dock));
+    CHECK(reportItemKey(first_device) != reportItemKey(second_device));
+    CHECK(device_roots.at(1).name == QLatin1String("Orphan"));
+
+    // Existing final children reconcile has_items, array-property children do
+    // not, and pre-existing child trails are not rewritten by this helper.
+    ReportItem preexisting = make_item(QStringLiteral("Root"));
+    preexisting.group_row = 7;
+    ReportItem tree_final_child = make_item(QStringLiteral("Final"));
+    tree_final_child.group_row = -1;
+    tree_final_child.trail = QStringList{"Already rooted"};
+    preexisting.children.append(tree_final_child);
+    ReportItem group_child = make_item(QStringLiteral("Group"));
+    group_child.group_row = 3;
+    preexisting.children.append(group_child);
+    ReportItem tree_present_empty = make_item(QStringLiteral("Present empty"));
+    tree_present_empty.has_items = true;
+    QMap<QString, ReportItem> preexisting_items = {
+        {QStringLiteral("A"), preexisting}, {QStringLiteral("E"), tree_present_empty},
+    };
+    const QList<ReportItem> preexisting_roots = rooted_report_items(
+        {"A", "E"}, preexisting_items, {});
+    CHECK(preexisting_roots.size() == 2);
+    CHECK(preexisting_roots.at(0).group_row == -1 && preexisting_roots.at(0).has_items);
+    CHECK(preexisting_roots.at(0).children.size() == 2);
+    CHECK(preexisting_roots.at(0).children.at(0).trail == QStringList{"Already rooted"});
+    CHECK(preexisting_roots.at(1).has_items && preexisting_roots.at(1).children.isEmpty());
+
+    // Detail filtering keeps group_row attached to the same property and
+    // removes children whose array-valued property itself was filtered out.
+    ReportItem detail_parent = make_item(QStringLiteral("Parent"));
+    ReportRow keep_row;
+    keep_row.label = QStringLiteral("Keep");
+    detail_parent.rows.append(keep_row);
+    ReportRow removed_row;
+    removed_row.label = QStringLiteral("Removed");
+    removed_row.detail_level = 1;
+    detail_parent.rows.append(removed_row);
+    ReportRow shifted_row;
+    shifted_row.label = QStringLiteral("Shifted");
+    shifted_row.detail_level = 0;
+    detail_parent.rows.append(shifted_row);
+    ReportItem detail_final = make_item(QStringLiteral("Final"));
+    detail_final.group_row = -1;
+    ReportItem detail_removed = make_item(QStringLiteral("Removed child"));
+    detail_removed.group_row = 1;
+    ReportItem detail_shifted = make_item(QStringLiteral("Shifted child"));
+    detail_shifted.group_row = 2;
+    detail_parent.children = {detail_final, detail_removed, detail_shifted};
+    detail_parent.has_items = true;
+    const ReportItem filtered_detail = reportItemAtDetail(detail_parent, 0);
+    CHECK(filtered_detail.rows.size() == 2);
+    CHECK(filtered_detail.rows.at(0).label == QLatin1String("Keep"));
+    CHECK(filtered_detail.rows.at(1).label == QLatin1String("Shifted"));
+    CHECK(filtered_detail.children.size() == 2);
+    CHECK(filtered_detail.children.at(0).name == QLatin1String("Final"));
+    CHECK(filtered_detail.children.at(0).group_row == -1);
+    CHECK(filtered_detail.children.at(1).name == QLatin1String("Shifted child"));
+    CHECK(filtered_detail.children.at(1).group_row == 1);
+    CHECK(filtered_detail.has_items);
+
+    // Cycles, incoming branches, self-loops and duplicate order entries never
+    // recurse forever or emit a device twice.
+    QMap<QString, ReportItem> cycle_items = {
+        {QStringLiteral("A"), make_item(QStringLiteral("A"))},
+        {QStringLiteral("B"), make_item(QStringLiteral("B"))},
+        {QStringLiteral("C"), make_item(QStringLiteral("C"))},
+    };
+    const QMap<QString, QString> cycle_parents = {
+        {QStringLiteral("A"), QStringLiteral("B")},
+        {QStringLiteral("B"), QStringLiteral("A")},
+        {QStringLiteral("C"), QStringLiteral("A")},
+    };
+    const QList<ReportItem> cycle_roots = rooted_report_items({"A", "B", "C", "A"}, cycle_items, cycle_parents);
+    CHECK(cycle_roots.size() == 1);
+    int cycle_count = 0;
+    std::function<void(const QList<ReportItem>&)> count_cycle = [&](const QList<ReportItem>& items) {
+        for (const ReportItem& item : items)
+        {
+            ++cycle_count;
+            count_cycle(item.children);
+        }
+    };
+    count_cycle(cycle_roots);
+    CHECK(cycle_count == 3);
+    QMap<QString, ReportItem> self_items = {
+        {QStringLiteral("S"), make_item(QStringLiteral("S"))},
+        {QStringLiteral("T"), make_item(QStringLiteral("T"))},
+    };
+    const QList<ReportItem> self_roots = rooted_report_items({"S", "T"}, self_items,
+        {{QStringLiteral("S"), QStringLiteral("S")}, {QStringLiteral("T"), QStringLiteral("S")}});
+    CHECK(self_roots.size() == 1 && self_roots.at(0).identifier == QLatin1String("S"));
+    CHECK(self_roots.at(0).children.size() == 1
+        && self_roots.at(0).children.at(0).identifier == QLatin1String("T"));
+
+    // Canonical sysfs ancestry respects path-component boundaries and never
+    // falls back to inventing fwX.Y nesting for flat sibling entries.
+    QTemporaryDir sysfs_folder;
+    CHECK(sysfs_folder.isValid());
+    const QString devices_path = sysfs_folder.filePath(QStringLiteral("devices"));
+    const QString bus_path = sysfs_folder.filePath(QStringLiteral("bus"));
+    CHECK(QDir().mkpath(devices_path + QStringLiteral("/domain0/0-1/0-1-1")));
+    CHECK(QDir().mkpath(devices_path + QStringLiteral("/domain0/0-10")));
+    CHECK(QDir().mkpath(devices_path + QStringLiteral("/fw0")));
+    CHECK(QDir().mkpath(devices_path + QStringLiteral("/fw0.0")));
+    CHECK(QDir().mkpath(bus_path));
+    const auto link_device = [&](const QString& target, const QString& name) {
+        return QFile::link(devices_path + QLatin1Char('/') + target, bus_path + QLatin1Char('/') + name);
+    };
+    CHECK(link_device(QStringLiteral("domain0"), QStringLiteral("domain0")));
+    CHECK(link_device(QStringLiteral("domain0/0-1"), QStringLiteral("0-1")));
+    CHECK(link_device(QStringLiteral("domain0/0-1/0-1-1"), QStringLiteral("0-1-1")));
+    CHECK(link_device(QStringLiteral("domain0/0-10"), QStringLiteral("0-10")));
+    CHECK(link_device(QStringLiteral("fw0"), QStringLiteral("fw0")));
+    CHECK(link_device(QStringLiteral("fw0.0"), QStringLiteral("fw0.0")));
+    const QStringList sysfs_order = {"domain0", "0-1", "0-1-1", "0-10", "fw0", "fw0.0"};
+    const QMap<QString, QString> sysfs_parents = canonical_sysfs_parents(sysfs_order, bus_path);
+    CHECK(sysfs_parents.value(QStringLiteral("0-1")) == QLatin1String("domain0"));
+    CHECK(sysfs_parents.value(QStringLiteral("0-1-1")) == QLatin1String("0-1"));
+    CHECK(sysfs_parents.value(QStringLiteral("0-10")) == QLatin1String("domain0"));
+    CHECK(!sysfs_parents.contains(QStringLiteral("fw0")));
+    CHECK(!sysfs_parents.contains(QStringLiteral("fw0.0")));
+    QMap<QString, ReportItem> firewire_items = {
+        {QStringLiteral("fw0"), make_item(QStringLiteral("fw0"))},
+        {QStringLiteral("fw0.0"), make_item(QStringLiteral("fw0.0"))},
+    };
+    const QList<ReportItem> flat_firewire = rooted_report_items({"fw0", "fw0.0"}, firewire_items, sysfs_parents);
+    CHECK(flat_firewire.size() == 2);
+
+    // SPFireWireDevice/Unit route _isUnitDirectory children to the separate
+    // units property ("Sub-units"), while other children stay in final _items.
+    ReportItem firewire_node = make_item(QStringLiteral("fw0"));
+    ReportRow guid_row;
+    guid_row.label = QStringLiteral("GUID");
+    guid_row.value = QStringLiteral("1234");
+    firewire_node.rows.append(guid_row);
+    QMap<QString, ReportItem> unit_tree_items = {
+        {QStringLiteral("fw0"), firewire_node},
+        {QStringLiteral("fw0.0"), make_item(QStringLiteral("fw0.0"))},
+        {QStringLiteral("fw1"), make_item(QStringLiteral("fw1"))},
+    };
+    QList<ReportItem> unit_tree = rooted_report_items({"fw0", "fw0.0", "fw1"}, unit_tree_items,
+        {{QStringLiteral("fw0.0"), QStringLiteral("fw0")}, {QStringLiteral("fw1"), QStringLiteral("fw0")}});
+    CHECK(unit_tree.size() == 1 && unit_tree.at(0).children.size() == 2);
+    apply_firewire_unit_properties(unit_tree, QStringLiteral("Sub-units"));
+    CHECK(unit_tree.at(0).has_items); // fw1 remains a final-_items child
+    CHECK(unit_tree.at(0).rows.size() == 2);
+    CHECK(unit_tree.at(0).rows.at(1).heading);
+    CHECK(unit_tree.at(0).rows.at(1).label == QLatin1String("Sub-units"));
+    CHECK(unit_tree.at(0).children.at(0).group_row == 1);
+    CHECK(unit_tree.at(0).children.at(1).group_row == -1);
+    CHECK(!unit_tree.at(0).children.at(0).has_items);
+    const QString unit_text = ReportText::plainItem(unit_tree.at(0));
+    CHECK(unit_text.contains(QLatin1String("Sub-units")));
+    CHECK(unit_text.contains(QLatin1String("fw0.0")) && unit_text.contains(QLatin1String("fw1")));
+
+    QList<ReportItem> units_only = rooted_report_items({"fw0", "fw0.0"}, unit_tree_items,
+        {{QStringLiteral("fw0.0"), QStringLiteral("fw0")}});
+    apply_firewire_unit_properties(units_only, QStringLiteral("Sub-units"));
+    CHECK(units_only.size() == 1 && !units_only.at(0).has_items);
+    CHECK(units_only.at(0).children.at(0).group_row == 1);
 
     QTemporaryDir folder;
     CHECK(folder.isValid());
@@ -719,7 +1056,7 @@ int main(int argc, char** argv)
 
     contents->setFocus();
     application.processEvents();
-    QAction* copy = action(window, QStringLiteral("Copy"));
+    QAction* copy = menuAction(window, QStringLiteral("Edit"), QStringLiteral("Copy"));
     CHECK(copy && !copy->isEnabled());
     details->setFocus();
     application.processEvents();
@@ -862,6 +1199,15 @@ int main(int argc, char** argv)
     // shortcuts must not close the report out from under that popup.
     QPointer<QMenu> report_menu = window.findChild<QMenu*>(QStringLiteral("reportContextMenu"));
     CHECK(report_menu);
+    CHECK(dynamic_cast<MavericksReportMenuStyle*>(report_menu->style()));
+    CHECK(report_menu->testAttribute(Qt::WA_TranslucentBackground));
+    CHECK(!dynamic_cast<MavericksReportMenuStyle*>(window.menuBar()->style()));
+    for (QMenu* bar_menu : window.menuBar()->findChildren<QMenu*>())
+    {
+        CHECK(!dynamic_cast<MavericksReportMenuStyle*>(bar_menu->style()));
+    }
+    // Seven ordinary rows and one separator, plus four pixels above and below.
+    CHECK(report_menu->sizeHint().height() == 7 * 22 + 12 + 2 * 4);
     const QList<QAction*> context_entries = report_menu->actions();
     CHECK(context_entries.size() == 8);
     CHECK(context_entries.at(0)->text() == QLatin1String("Cut"));
@@ -880,6 +1226,12 @@ int main(int argc, char** argv)
     QMenu* spelling_menu = window.findChild<QMenu*>(QStringLiteral("reportSpellingMenu"));
     QMenu* substitutions_menu = window.findChild<QMenu*>(QStringLiteral("reportSubstitutionsMenu"));
     QMenu* speech_menu = window.findChild<QMenu*>(QStringLiteral("reportSpeechMenu"));
+    for (QMenu* submenu : {font_menu, spelling_menu, substitutions_menu, speech_menu})
+    {
+        CHECK(submenu && dynamic_cast<MavericksReportMenuStyle*>(submenu->style()));
+        CHECK(submenu->testAttribute(Qt::WA_TranslucentBackground));
+        CHECK(submenu->font().pixelSize() == 14);
+    }
     CHECK(font_menu && font_menu->actions().size() == 7);
     // NSTextView keeps the panel commands enabled for selectable rich text,
     // but greys font-trait changes while the report is not editable.
@@ -1223,6 +1575,40 @@ int main(int argc, char** argv)
     QTest::keyClick(details, Qt::Key_PageDown);
     application.processEvents();
     CHECK(details->textCursor().position() > 0 || details->verticalScrollBar()->value() > 0);
+
+    // Two docks with the same visible name still have different path links.
+    // Clicking the parent of the second dock's child must select the second
+    // dock, not the first row that happens to have the same title.
+    ReportItem first_path_dock = make_item(QStringLiteral("Dock"));
+    first_path_dock.identifier = QStringLiteral("0-1");
+    ReportItem first_path_device = make_item(QStringLiteral("Device"));
+    first_path_device.identifier = QStringLiteral("0-1-1");
+    first_path_device.trail = QStringList{"Dock"};
+    first_path_device.trail_identifiers = QStringList{"0-1"};
+    first_path_dock.children.append(first_path_device);
+    ReportItem second_path_dock = make_item(QStringLiteral("Dock"));
+    second_path_dock.identifier = QStringLiteral("0-2");
+    ReportItem second_path_device = make_item(QStringLiteral("Device"));
+    second_path_device.identifier = QStringLiteral("0-2-1");
+    second_path_device.trail = QStringList{"Dock"};
+    second_path_device.trail_identifiers = QStringList{"0-2"};
+    second_path_dock.children.append(second_path_device);
+    SystemInformationWindowTestAccess::setContentsItems(window, {first_path_dock, second_path_dock});
+    SystemInformationWindowTestAccess::showPath(window, 3);
+    application.processEvents();
+    QToolButton* second_dock_step = nullptr;
+    for (QToolButton* button : window.findChildren<QToolButton*>(QStringLiteral("pathComponent")))
+    {
+        if (button->isVisible() && button->text() == QLatin1String("Dock"))
+        {
+            second_dock_step = button;
+            break;
+        }
+    }
+    CHECK(second_dock_step);
+    QTest::mouseClick(second_dock_step, Qt::LeftButton);
+    application.processEvents();
+    CHECK(contents->currentItem() && contents->currentItem()->data(0, Qt::UserRole + 2).toInt() == 2);
 
     std::fprintf(stderr, "System Information window interaction checks passed (%d selections)\n", selections);
     return 0;

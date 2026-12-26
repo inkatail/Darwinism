@@ -264,6 +264,40 @@ A focused REA pass traced the complete report structure rather than inferring it
 
 Combined evidence export: `/tmp/si-rea-spdisplays-window-evidence.json` (13 records). SPDisplays-only export: `/tmp/si-rea-spdisplays-structure-evidence.json` (11 records).
 
+### FireWire and Thunderbolt: recursive `_items` is not the only tree path
+
+This pass corrected the reporter tree instead of flattening every Linux device into one list. The important distinction is between a dictionary's **final `_items` collection** and an **array-of-dictionaries property**. They have different rich/plain indentation, different `isUnit` behavior, and only final `_items` children appear in the Contents outline or set `has_items`.
+
+#### FireWire evidence
+
+REA evidence for SPFireWireReporter (binary SHA-256 `c3a2d7bf2fea5d87c12bbe69c7201dad88c5f2f9e771dafb1c54f4cdd4faacfc`):
+
+- `ev_0aad82ae4917fc1f5091fa919b68cac43a5e168090ae4a6300b3e45e4b856eca` — the reporter adds top-level `SPFireWireBus` dictionaries.
+- `ev_35ce27e6e30d9c85766efe8d8f8fb1070583bbec705fb76e3a23111afb242a53` — `SPFireWireBus::dictionaryRepresentation` puts its children in final `_items` only when the array is nonempty.
+- `ev_f289180ebdb2420f7c2701755ee4e0ccbca7a20efe7d8710fc7f55e7885fad96` and `ev_6b59e48bd28d742c3a862f4d32637a0bb55fb4f61bbcd39d41cfb275057fa26e` — `SPFireWireDevice` and `SPFireWireUnit` split their children between final `_items` and a separate `units` property. A units-only dictionary has no final `_items` key.
+- Local instruction annotation of `SPFireWireUnit::dictionaryRepresentation` at `0x3f32`–`0x3f50` resolved the previously ambiguous decompiler call: the key is literally **`_isUnitDirectory`**. A present key selects `units`; an absent key selects final `_items`. The stores at `0x3fa5` and `0x3fd8` independently resolve to `_items` and `units`.
+- The extracted English resources say **`units = "Sub-units"`** and SPProperties gives `units` order 80. Resource SHA-256 values are `942bf7155762464ddd9684a5bd5ab6eac052a0d4e613f48dc579e25102c37e51` (`Localizable.strings`) and `efa012d498e72649806ca27f45794d144c6b6076b38e090991570e1bb13423ce` (`SPProperties.plist`).
+
+Linux's stable [`sysfs-bus-firewire` ABI](https://github.com/torvalds/linux/blob/master/Documentation/ABI/stable/sysfs-bus-firewire) independently names `fwN` as a node and `fwN.M` as a unit. The port therefore uses canonical sysfs ancestry for topology and the ABI name only for the unit/property classification. It does **not** use `fwX.Y → fwX` as a topology fallback: a flat canonical topology must remain flat. `apply_firewire_unit_properties` adds the `Sub-units` heading, assigns the corresponding `group_row`, and recomputes `has_items` from final children only. Linux may not expose a distinct object for Apple's bus level; the port does not invent one.
+
+#### Thunderbolt evidence
+
+REA evidence for SPThunderboltReporter (binary SHA-256 `2f42c6d3bc52bb18b9d89c45de69045b8035fe7a18c042d416b7667992da492a`):
+
+- `ev_111dc23ddcc4f41c2d6233c2ccf19a8238481075e82b3e25d3a9c11be0f97b26` — top-level report objects are `SPThunderboltBus` instances.
+- `ev_42dea3e6b1e882f9aec89e08b53e51fb8c34dac6effd5b50f479ef5cd5baee81` — the bus dictionary and its naming behavior. Missing UID uses localized `thunderbolt_bus` (`Thunderbolt Bus`); other cases can use a numbered bus name. Linux `domainN` is not proof of Apple's UID/number, so the port uses the conservative generic name rather than inventing `Thunderbolt Bus (domainN)` or a number.
+- `ev_4eea881ec745adfac17c352c435fa4262572fe8b427e18d473cc88349d404d41` and `ev_913db93d6da8e8d9c2c2986669717745bb39f309fcede6bab54962921a0fc84b` — recursive device children use final `_items`. Volumes, switches and receptacles are separate properties, not reasons to flatten the device tree.
+
+The port retains roots matching anchored `domain[0-9]+` (so a device such as `domain0.0` cannot accidentally become a bus root) and uses canonical ancestry for other devices. It does not infer Thunderbolt topology from device names. Volumes/switches/receptacles and every original property row are not yet fully ported.
+
+#### Shared tree identity and verification
+
+`rooted_report_items` now records stable reporter/sysfs identifiers separately from display names. Path links, expansion keys and refresh selection use those identifiers, so two identical docks named `Dock` no longer select or link to one another accidentally. Older manual items without identifiers retain the display-name fallback.
+
+Hardware-independent tests cover final versus property children, units-only `has_items=false`, mixed units/final children, leaf and present-empty flags, trails and identifier trails, missing parents, cycles, self-loops, duplicate order entries, canonical symlink ancestry, the `0-1` versus `0-10` path boundary, flat FireWire siblings, anchored Thunderbolt domain names, detail-level `group_row` remapping/removal, and a real path-button click between two same-named docks. No physical FireWire/Thunderbolt topology was executed. The Linux `route`/`route_string` attribute coverage and present-empty metadata of other reporters remain unverified rather than guessed.
+
+Evidence exports: `/tmp/si-rea-firewire-structure-evidence.json` and `/tmp/si-rea-thunderbolt-structure-evidence.json`.
+
 ## 4. AppKit's dynamic context menu
 
 ### Archived structure
@@ -345,6 +379,45 @@ Current port limitations:
 - Keyboard-invoked Qt context menus preserve the current selection instead of hit-testing a synthetic mouse position; this is tested in the port. AppKit's inspected `menuForEvent:` uses `locationInWindow` and `_getGlyphIndex:characterIndex:forWindowPoint:...` (`0x70bb16`/`0x70bc44`), so a direct original keyboard-equivalent path was not established and is not claimed.
 - Speech is available only when a real Qt TextToSpeech engine initializes. An installed plugin is insufficient: its runtime library or daemon may be missing. Check `state()`, try real engines such as `flite` and `speechd`, and never substitute Qt's `mock` engine and claim that speech works.
 
+### Recovered Aqua rendering: translucency, dimensions, separator and hover
+
+The shared Darwinism Aqua menu style is not a sufficient 10.9 reference: it uses white alpha 242, a different approximation of the selection colors and 19 px items. This pass recovered the actual light CoreUI facets and kept the new style **local to System Information's report context menu and its submenus**. It does not alter the menu bar, shell QML, Finder or other apps.
+
+Artifacts:
+
+- CoreUI `ArtFile.bin`, SHA-256 `6be5c006ed828eeabdcaea80d94e3c0d581413dd05e5c49242b4a98e4bc00dbd`.
+- HIToolbox x86-64, SHA-256 `b42ea4d43a80b588ab86edfa2aadb2afb431043ab59dea49eb2458b84ebb19af` (universal binary `2907744af88b7acc4d3b1ffe96a5c2be8c8da26708eb3b51f5b4878dc93342d1`).
+- AppKit SHA-256 `4d2ea9611cd3a0d54924901e0a4333cd839647781bed2d924ce34c4d026a4f37`.
+
+#### Observed asset facts
+
+| Asset | Recovered facts |
+|---|---|
+| `0943-menu-allround.png` | 20×20; 3×3 slicing with columns **4/12/4** and rows **5/11/4**. Interior **#F7F7F7, alpha 251/255**. Antialiased rounded edges and **no dark border**. Thus the menu is slightly translucent, not opaque and not an arbitrary mostly-transparent window. |
+| `0948-menu-selection.png` | **11×22**, opaque. One-pixel **#0048E7** border; vertical gradient from row 1 **#3F77F3** through row 20 **#2560F5**. Hover/selection is definitely **not plain color**. |
+| `0949-menu-straighttop.png` | Pixel-identical to 0943 but different slicing metadata (rows 8/8/4). The complete popup-versus-hierarchical variant mapping was not proved, so the port uses 0943 for both rather than claiming a proven variant distinction. |
+
+The copied resources retain the original bytes: `menu-allround.png` SHA-256 `6e19dbbc23f2c50e0ec54df355b5be425a3dce5e840aef7e7be47bab36d03438`, `menu-selection.png` SHA-256 `ac05f105c87d1ed36ff94eb5f556d5af2f8789081b463632ceaed3aea6f76bf4`.
+
+#### Metrics and drawing evidence
+
+- **Observed locally in HIToolbox:** `__HIThemeDrawMenuBackgroundWithRenderer` at `0x6ddc8` expands the supplied rectangle by **4 points above and below** before calling CoreUI (`y - 4`, `height + 8` at `0x6e123`–`0x6e155`). The port uses a 4 px vertical menu margin.
+- **Observed locally in AppKit:** `NSMenuItemCell::calcSize` at `0x1ac2bc` assigns separator height **12.0** at `0x1ac3d2`. Ordinary height starts at 14, takes the maximum of title/image/state heights, then adds **5.0** at `0x1ac6a6`, followed by any border inset.
+- **Inferred, not an end-to-end runtime measurement:** the normal **22 px** item height follows from the recovered 14 px menu font's approximately 17 px line plus the 5 px padding, corroborated by the 22 px selection artifact. It is not justified by misreading the immediate 11.0 in HIToolbox's hierarchical path as a selection width.
+- **Observed locally:** `_HIThemeGetMenuExtra` at `0x75818` removes two pixels at the bottom of the default content rectangle, changes that to one above/three below for an icon, and reserves 39 pixels on the appropriate side for a hierarchical item. `HIThemeDrawMenuItemInternalWithRenderer` draws the selected widget with the original item rectangle, not that reduced content rectangle. The port therefore draws selection over the full 22 px row and text in the reduced content rectangle.
+- **Observed locally:** the light/non-dark CoreUI separator branch draws one black-alpha-0.1 line. `CUICalcAlignedBounds` centers a one-pixel line vertically; HIToolbox insets the separator rectangle horizontally by one pixel. The other, dark branch has separate white/black lines and is not used for this light facet.
+- **Inferred linkage:** HIToolbox state 1 selects `kCUIWidgetMenuItem` with pressed state, and CoreUI has a special menu-item path plus the unique `menu/selection` rendition 0948. The complete element-to-image call chain was not conclusively recovered. Using the actual 0948 PNG is an evidence-based implementation choice, not a claim that every call edge was proved.
+
+#### Implementation and checks
+
+`MavericksReportMenuStyle` is a Fusion-backed `QProxyStyle` installed only by `configureMavericksReportContextMenu`. It uses 14 px menu text, 22 px ordinary items, 12 px separators, 4 px vertical margins, the actual PNGs as nine-patches, and a one-pixel selection border that is preserved when the center stretches. The light palette is explicit even when Darwinism's shell is dark, matching Mavericks' light contextual-menu facet rather than inheriting a Linux dark theme.
+
+Tests compare rendered pixels byte-for-byte with both source PNGs at their native sizes; check the gradient and border after widening selection; verify separator alpha, inset and center line; check item/separator metrics and consistent mnemonic measuring/drawing; grab an actual offscreen `QMenu` and verify transparent corners plus alpha-251 interior; and verify root/submenu styling, the integrated menu height, and that the menu bar and unrelated menus keep their old style. Existing context-menu action and selection tests still pass.
+
+Remaining limits are explicit: dynamic menu **width** remains font/Qt-dependent rather than a recovered fixed metric; disabled grey and the submenu arrow retain port approximations; the system font family is not bundled; compositor backdrop blur, color management, HiDPI and every active/inactive variant are unverified. `Qt::WA_TranslucentBackground` reproduces alpha compositing, not a proven macOS WindowServer blur. No global “1:1 menu” claim is made from these tests.
+
+Local analysis files are under `/tmp/mavericks-rea/hitoolbox/`; the retained REA session was exported to `/tmp/si-rea-hitoolbox-menu-evidence.json` and `/tmp/si-rea-investigation-final.json`, then closed and reset.
+
 ## 5. Findings in other Darwinism apps
 
 There is no shared context-menu factory across Finder, iTunes/Music, TextEdit and System Information. Each port must be checked independently.
@@ -394,6 +467,8 @@ meson test -C build system-information-window --print-errorlogs
 meson test -C build --print-errorlogs
 ```
 
+Latest verification after the recursive-reporter and app-local menu changes: `meson compile -C build` passed and the full `meson test -C build --print-errorlogs` run passed **13/13**. In addition to the earlier report/window checks, `system-information-window` now covers the CoreUI source-pixel comparisons, wide selection, separator, real offscreen menu grab, app-local scope, synthetic sysfs/report trees and same-name path identity. These are private offscreen tests; they do not capture or alter the user's session.
+
 For interactive checks, use a private headless Wayfire and a separate runtime directory. Never capture or modify the user's real session:
 
 ```sh
@@ -413,6 +488,8 @@ Keep tests hardware-independent. Do not require a GeForce device, a particular G
 | Divider | Normal light style 2/3 facets are now implemented and pixel-tested. Capture the remaining appearance states before calling every state 1:1 |
 | Rich print | Shared rich builder is implemented for screen and print, with header, per-object tabs and the verified regular-13/small-11 font base. Capture AppKit pagination/paper output before calling the final renderer 1:1 |
 | Recursive report layout | `group_row` now preserves array-child versus final `_items` identity; independent measurements and +20/+40 paths are tested. Complete remaining reporter metadata and AppKit line-breaking comparison |
+| FireWire / Thunderbolt trees | Canonical recursive ancestry, stable identities and FireWire's separate `Sub-units` property are implemented and synthetically tested. Complete Thunderbolt's separate properties and validate real hardware/attribute coverage before claiming every reporter is complete |
+| Report context menu rendering | Actual CoreUI background/selection PNGs, translucency, separator and app-local scope are implemented and pixel-tested. The 22 px item height remains a strong inference; dynamic width, blur, HiDPI and every appearance variant still need reference evidence |
 | Plain-text representation / `--text` | Recovered formats, literal indentation, flat name sorting, plain/rich empty-report filtering and header are implemented and tested. Verify locale-specific date punctuation and every reporter's value metadata; do not treat `--text` as GUI Save equivalence |
 | Contents multi-selection | Implemented: every selected visible row is appended in visual order and selection resets to `{0,0}`; synthetic and offscreen interaction tests pass. Final scroll offset/animation remains unverified |
 | Text versus outline and empty views | Implemented with explicit `has_items`, the recovered condition, all-item append and formatted empty notes. Empty/single-absent/single-present-empty/multiple tests pass; complete per-reporter present-empty metadata remains unknown |

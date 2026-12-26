@@ -12,6 +12,7 @@
 
 #include "session.hpp"
 #include "report_text.hpp"
+#include "menu_style.hpp"
 
 #include <QApplication>
 
@@ -1456,6 +1457,7 @@ void SystemInformationWindow::buildMenus()
         copy_here->setEnabled(copy_action->isEnabled());
         updateSpeechActions();
     });
+    configureMavericksReportContextMenu(report_menu);
     static_cast<MacReportText*>(details)->set_report_menu(report_menu);
 
     connect(details, &QTextEdit::copyAvailable, this, [this](bool) { updateEditActions(); });
@@ -2335,15 +2337,20 @@ void SystemInformationWindow::showPath(int index)
     }
 
     // Then each item the chosen one hangs under, and the chosen one itself.
+    // Display names are not identities: two identical docks can have the same
+    // device_name, so path links follow the stable reporter identifiers.
     const ReportItem& item = shown_items[index];
+    const QStringList trail_identifiers = reportItemTrailIdentifiers(item);
     for (int step = 0; step < item.trail.size(); ++step)
     {
         const QString name = item.trail.at(step);
-        const QStringList parent_trail = item.trail.mid(0, step);
+        const QString identifier = trail_identifiers.at(step);
+        const QStringList parent_trail = trail_identifiers.mid(0, step);
         int found = -1;
         for (int candidate = 0; candidate < shown_items.size(); ++candidate)
         {
-            if (shown_items.at(candidate).name == name && shown_items.at(candidate).trail == parent_trail)
+            if (reportItemIdentifier(shown_items.at(candidate)) == identifier
+                && reportItemTrailIdentifiers(shown_items.at(candidate)) == parent_trail)
             {
                 found = candidate;
                 break;
@@ -2492,19 +2499,19 @@ void SystemInformationWindow::refreshReport()
 {
     const QString wanted_section = shown_section;
     const QString wanted_part = shown_part;
-    QString wanted_item;
-    QStringList wanted_trail;
+    QString wanted_identifier;
+    QStringList wanted_trail_identifiers;
     if (contents->currentItem())
     {
         const int current = contents->currentItem()->data(0, ItemRole).toInt();
         if (current >= 0 && current < shown_items.size())
         {
-            wanted_item = shown_items.at(current).name;
-            wanted_trail = shown_items.at(current).trail;
+            wanted_identifier = reportItemIdentifier(shown_items.at(current));
+            wanted_trail_identifiers = reportItemTrailIdentifiers(shown_items.at(current));
         }
     }
     const auto item_key = [](const ReportItem& item) {
-        return item.trail.join(QChar(0x1f)) + QChar(0x1e) + item.name;
+        return reportItemKey(item);
     };
     QMap<QString, bool> section_expansion;
     for (int section = 0; section < sidebar->topLevelItemCount(); ++section)
@@ -2581,9 +2588,11 @@ void SystemInformationWindow::refreshReport()
         {
             (*it)->setExpanded(expansion.value(item_key(item)));
         }
-        if (!wanted_item.isEmpty() && item.name == wanted_item && item.trail == wanted_trail)
+        if (!wanted_identifier.isEmpty() && reportItemIdentifier(item) == wanted_identifier
+            && reportItemTrailIdentifiers(item) == wanted_trail_identifiers)
         {
             contents->setCurrentItem(*it);
+            break;
         }
     }
     numberRows();

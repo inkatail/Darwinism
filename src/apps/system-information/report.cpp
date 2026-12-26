@@ -14,6 +14,7 @@
 #include <QNetworkInterface>
 #include <QRegularExpression>
 #include <QScreen>
+#include <QSet>
 #include <QProcess>
 #include <QStandardPaths>
 #include <QStorageInfo>
@@ -897,6 +898,165 @@ ReportPart mac_part(const QString& name, const QString& column, const QString& n
     return part;
 }
 
+QString reportItemIdentifier(const ReportItem& item)
+{
+    return item.identifier.isEmpty() ? item.name : item.identifier;
+}
+
+QStringList reportItemTrailIdentifiers(const ReportItem& item)
+{
+    return item.trail_identifiers.size() == item.trail.size() ? item.trail_identifiers : item.trail;
+}
+
+QString reportItemKey(const ReportItem& item)
+{
+    return reportItemTrailIdentifiers(item).join(QChar(0x1f)) + QChar(0x1e) + reportItemIdentifier(item);
+}
+
+QList<ReportItem> rooted_report_items(const QStringList& device_names,
+    const QMap<QString, ReportItem>& items, const QMap<QString, QString>& parent_names)
+{
+    QSet<QString> known;
+    for (const QString& device : device_names)
+    {
+        if (items.contains(device))
+        {
+            known.insert(device);
+        }
+    }
+
+    QSet<QString> emitted;
+    QList<ReportItem> roots;
+    std::function<void(const QString&, const QStringList&, const QStringList&, QList<ReportItem>&)> append =
+        [&](const QString& device, const QStringList& trail, const QStringList& identifier_trail,
+            QList<ReportItem>& destination) {
+            if (emitted.contains(device) || !known.contains(device))
+            {
+                return;
+            }
+            // Mark before descending so a cyclic parent map cannot recurse
+            // forever or attach the same device through two paths.
+            emitted.insert(device);
+            ReportItem item = items.value(device);
+            item.group_row = -1;
+            item.identifier = device;
+            item.trail = trail;
+            item.trail_identifiers = identifier_trail;
+            for (const ReportItem& child : item.children)
+            {
+                if (child.group_row < 0)
+                {
+                    item.has_items = true;
+                    break;
+                }
+            }
+            QStringList deeper = trail;
+            deeper.append(item.name);
+            QStringList deeper_identifiers = identifier_trail;
+            deeper_identifiers.append(device);
+            for (const QString& child_name : device_names)
+            {
+                if (emitted.contains(child_name) || parent_names.value(child_name) != device)
+                {
+                    continue;
+                }
+                const int before = item.children.size();
+                append(child_name, deeper, deeper_identifiers, item.children);
+                if (item.children.size() > before)
+                {
+                    // Only final _items children select the recursive outline
+                    // path. Existing array-of-dictionaries group properties do
+                    // not affect this flag.
+                    item.has_items = true;
+                }
+            }
+            destination.append(item);
+        };
+
+    // Missing parents are roots. A separate pass below handles cycles, which
+    // have no natural root and must not make their incoming branches orphans.
+    for (const QString& device : device_names)
+    {
+        if (known.contains(device) && !known.contains(parent_names.value(device)))
+        {
+            append(device, QStringList(), QStringList(), roots);
+        }
+    }
+    for (const QString& device : device_names)
+    {
+        if (emitted.contains(device) || !known.contains(device))
+        {
+            continue;
+        }
+        QString cursor = device;
+        QSet<QString> chain;
+        while (known.contains(cursor) && !emitted.contains(cursor) && !chain.contains(cursor))
+        {
+            chain.insert(cursor);
+            cursor = parent_names.value(cursor);
+        }
+        if (chain.contains(cursor))
+        {
+            // Break at the repeated device. Branches leading into the cycle
+            // remain attached when that device is assembled recursively.
+            append(cursor, QStringList(), QStringList(), roots);
+        }
+    }
+    // Defensive fallback for an inconsistent map: never drop a listed item.
+    for (const QString& device : device_names)
+    {
+        append(device, QStringList(), QStringList(), roots);
+    }
+    return roots;
+}
+
+// Finds the nearest known canonical sysfs ancestor for each device. The path
+// component check avoids treating names such as "0-1" and "0-10" as related.
+QMap<QString, QString> canonical_sysfs_parents(const QStringList& device_names, const QString& bus_path)
+{
+    QMap<QString, QString> paths;
+    for (const QString& device : device_names)
+    {
+        const QString path = QFileInfo(bus_path + QLatin1Char('/') + device).canonicalFilePath();
+        if (!path.isEmpty())
+        {
+            paths.insert(device, QDir::cleanPath(path));
+        }
+    }
+
+    QMap<QString, QString> parents;
+    for (const QString& device : device_names)
+    {
+        const QString path = paths.value(device);
+        if (path.isEmpty())
+        {
+            continue;
+        }
+        QString nearest;
+        int nearest_size = -1;
+        for (const QString& candidate : device_names)
+        {
+            const QString ancestor = paths.value(candidate);
+            if (candidate == device || ancestor.isEmpty() || ancestor.size() <= nearest_size
+                || path.size() <= ancestor.size() || !path.startsWith(ancestor))
+            {
+                continue;
+            }
+            if (!ancestor.endsWith(QLatin1Char('/')) && path.at(ancestor.size()) != QLatin1Char('/'))
+            {
+                continue;
+            }
+            nearest = candidate;
+            nearest_size = ancestor.size();
+        }
+        if (!nearest.isEmpty())
+        {
+            parents.insert(device, nearest);
+        }
+    }
+    return parents;
+}
+
 QString block_size(const QString& name)
 {
     return size_text(file_text(QStringLiteral("/sys/block/") + name + QStringLiteral("/size")).toLongLong() * 512, true);
@@ -1037,21 +1197,70 @@ ReportPart fibre_channel_part(const Words& word)
     return part;
 }
 
+void apply_firewire_unit_properties(QList<ReportItem>& items, const QString& units_label)
+{
+    static const QRegularExpression unit_name(QStringLiteral("^fw[0-9]+\\.[0-9]+$"));
+    for (ReportItem& item : items)
+    {
+        int units_row = -1;
+        bool has_final_items = false;
+        for (ReportItem& child : item.children)
+        {
+            // Linux's stable ABI calls fwN a node and fwN.M a unit. The
+            // shipped SPFireWireDevice/Unit split is exactly the dictionary's
+            // _isUnitDirectory key: units go to the separate units property;
+            // other children remain in final _items.
+            if (child.group_row < 0 && unit_name.match(child.identifier).hasMatch())
+            {
+                if (units_row < 0)
+                {
+                    ReportRow heading;
+                    heading.label = units_label;
+                    heading.heading = true;
+                    units_row = item.rows.size();
+                    item.rows.append(heading);
+                }
+                child.group_row = units_row;
+            }
+            if (child.group_row < 0)
+            {
+                has_final_items = true;
+            }
+        }
+        // Both shipped dictionary builders add _items only when their final
+        // array is nonempty; a units-only dictionary therefore has no key.
+        item.has_items = has_final_items;
+        apply_firewire_unit_properties(item.children, units_label);
+    }
+}
+
 // FireWire: the devices on the bus, under the words of a Mac's own reporter.
 ReportPart firewire_part(const Words& word)
 {
     ReportPart part = mac_part(word("firewire", "FireWire"), word("firewire_device_tree", "FireWire Device Tree"), word("firewire_note", "No FireWire ports were found."));
-    for (const QString& device : folder_names(QStringLiteral("/sys/bus/firewire/devices")))
+    const QString bus_path = QStringLiteral("/sys/bus/firewire/devices");
+    const QStringList order = folder_names(bus_path);
+    QMap<QString, ReportItem> devices;
+    for (const QString& device : order)
     {
-        const QString base = QStringLiteral("/sys/bus/firewire/devices/") + device;
+        const QString base = bus_path + QLatin1Char('/') + device;
         ReportItem one;
         one.name = device;
         add_row(one.rows, word("guid", "GUID"), file_text(base + QStringLiteral("/guid")));
         add_row(one.rows, word("vendor_id", "Vendor ID"), file_text(base + QStringLiteral("/vendor")));
         add_row(one.rows, word("product_id", "Product ID"), file_text(base + QStringLiteral("/product")));
         add_row(one.rows, word("connection_speed", "Connection Speed"), file_text(base + QStringLiteral("/speed")));
-        part.items.append(one);
+        devices.insert(device, one);
     }
+
+    const QMap<QString, QString> parents = canonical_sysfs_parents(order, bus_path);
+    // Do not infer FireWire topology from fwX.Y names: canonical ancestry can
+    // affirmatively show a flat topology. Linux may also expose no distinct
+    // object corresponding to SPFireWireBus. Never invent either level: an
+    // actual entry without a known parent stays a root, so the residual
+    // limitation is a possibly missing Apple bus level.
+    part.items = rooted_report_items(order, devices, parents);
+    apply_firewire_unit_properties(part.items, word("units", "Sub-units"));
     return part;
 }
 
@@ -1161,22 +1370,30 @@ ReportPart serial_ata_part(const Words& word)
     return part;
 }
 
+bool is_thunderbolt_domain(const QString& device)
+{
+    static const QRegularExpression domain_name(QStringLiteral("^domain[0-9]+$"));
+    return domain_name.match(device).hasMatch();
+}
+
 // Thunderbolt: the devices on the bus, under the words of a Mac's own reporter.
 ReportPart thunderbolt_part(const Words& word)
 {
     ReportPart part = mac_part(word("thunderbolt", "Thunderbolt"), word("thunderbolt_device_tree", "Thunderbolt Device Tree"), word("thunderbolt_note", "No hardware was found."));
-    for (const QString& device : folder_names(QStringLiteral("/sys/bus/thunderbolt/devices")))
+    const QString bus_path = QStringLiteral("/sys/bus/thunderbolt/devices");
+    const QStringList order = folder_names(bus_path);
+    QMap<QString, ReportItem> devices;
+    for (const QString& device : order)
     {
-        if (device.startsWith(QLatin1String("domain")))
-        {
-            continue;
-        }
-        const QString base = QStringLiteral("/sys/bus/thunderbolt/devices/") + device;
+        const bool domain = is_thunderbolt_domain(device);
+        const QString base = bus_path + QLatin1Char('/') + device;
         ReportItem one;
         one.name = file_text(base + QStringLiteral("/device_name"));
         if (one.name.isEmpty())
         {
-            one.name = device;
+            // SPThunderboltBus uses the localized thunderbolt_bus string as
+            // _name. The raw domain key remains only the internal identifier.
+            one.name = domain ? word("thunderbolt_bus", "Thunderbolt Bus") : device;
         }
         add_row(one.rows, word("vendor_name", "Vendor Name"), file_text(base + QStringLiteral("/vendor_name")));
         add_row(one.rows, word("vendor_id", "Vendor ID"), file_text(base + QStringLiteral("/vendor")));
@@ -1185,8 +1402,21 @@ ReportPart thunderbolt_part(const Words& word)
         const QString permitted = file_text(base + QStringLiteral("/authorized"));
         add_row(one.rows, word("enabled", "Enabled"),
             permitted.isEmpty() ? QString() : permitted == QLatin1String("1") ? word("yes", "Yes") : word("no", "No"));
-        part.items.append(one);
+        devices.insert(device, one);
     }
+
+    QMap<QString, QString> parents = canonical_sysfs_parents(order, bus_path);
+    for (const QString& device : order)
+    {
+        if (is_thunderbolt_domain(device))
+        {
+            // Each domain is the root dictionary for an SPThunderboltBus.
+            parents.remove(device);
+        }
+    }
+    // Do not infer Thunderbolt topology from device names. Canonical ancestry
+    // alone is used, and a device without a known ancestor remains a root.
+    part.items = rooted_report_items(order, devices, parents);
     return part;
 }
 
@@ -2754,27 +2984,41 @@ Report::Report(const Session& session)
     built.append(software);
 }
 
-namespace
-{
-
-ReportItem item_at_detail(const ReportItem& item, int detail_level)
+ReportItem reportItemAtDetail(const ReportItem& item, int detail_level)
 {
     ReportItem visible = item;
-    for (int row = visible.rows.size() - 1; row >= 0; --row)
+    visible.rows.clear();
+    visible.children.clear();
+    QList<int> row_map;
+    row_map.reserve(item.rows.size());
+    for (const ReportRow& row : item.rows)
     {
-        if (visible.rows.at(row).detail_level > detail_level)
+        if (row.detail_level > detail_level)
         {
-            visible.rows.removeAt(row);
+            row_map.append(-1);
+            continue;
         }
+        row_map.append(visible.rows.size());
+        visible.rows.append(row);
     }
-    for (int child = 0; child < visible.children.size(); ++child)
+    for (const ReportItem& child : item.children)
     {
-        visible.children[child] = item_at_detail(visible.children.at(child), detail_level);
+        ReportItem filtered = reportItemAtDetail(child, detail_level);
+        if (child.group_row >= 0)
+        {
+            // A child dictionary belongs to its array-valued property. If that
+            // property is filtered out, its children cannot remain behind or
+            // silently attach to a different row after indices move.
+            if (child.group_row >= row_map.size() || row_map.at(child.group_row) < 0)
+            {
+                continue;
+            }
+            filtered.group_row = row_map.at(child.group_row);
+        }
+        visible.children.append(filtered);
     }
     return visible;
 }
-
-} // namespace
 
 QList<ReportSection> Report::sections(int detail_level) const
 {
@@ -2791,7 +3035,7 @@ QList<ReportSection> Report::sections(int detail_level) const
         shown.name = section.name;
         for (const ReportItem& item : section.overview)
         {
-            shown.overview.append(item_at_detail(item, detail_level));
+            shown.overview.append(reportItemAtDetail(item, detail_level));
         }
         for (const ReportPart& part : section.parts)
         {
@@ -2805,7 +3049,7 @@ QList<ReportSection> Report::sections(int detail_level) const
             shown_part.items.clear();
             for (const ReportItem& item : part.items)
             {
-                shown_part.items.append(item_at_detail(item, detail_level));
+                shown_part.items.append(reportItemAtDetail(item, detail_level));
             }
             shown.parts.append(shown_part);
         }

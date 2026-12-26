@@ -1,0 +1,6 @@
+<RCC>
+  <qresource prefix="/system-information">
+    <file alias="menu-allround.png">resources/menu-allround.png</file>
+    <file alias="menu-selection.png">resources/menu-selection.png</file>
+  </qresource>
+</RCC>

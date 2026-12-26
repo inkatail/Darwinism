@@ -17,6 +17,7 @@
 
 #include <QDateTime>
 #include <QList>
+#include <QMap>
 #include <QString>
 #include <QStringList>
 
@@ -45,10 +46,18 @@ struct ReportRow
 struct ReportItem
 {
     QString name;
+    // Stable reporter/sysfs identity used only by the window for path links,
+    // expansion and selection restore. It is not printed in the report. Empty
+    // for older synthetic/manual items, which fall back to their display name.
+    QString identifier;
     QList<ReportRow> rows;
     // For a part that lists its items as a tree (USB's buses and what hangs
     // off them), the items it sits under, outermost first.
     QStringList trail;
+    // Stable identities corresponding one-to-one with trail. This keeps two
+    // devices with the same display name (for example two identical docks)
+    // distinct without changing the text shown by Mavericks.
+    QStringList trail_identifiers;
     // SPDocument has two recursive paths. group_row >= 0 attaches this child
     // to an array-of-dictionaries value at that row (rich +20, plain +4,
     // isUnit=true). group_row < 0 is the final _items collection (rich +40,
@@ -66,6 +75,34 @@ struct ReportItem
     // item uses the bold 11 pt face and isUnit-dependent blank line.
     bool report_root = false;
 };
+
+// Internal window identity, never part of the report's visible text.
+QString reportItemIdentifier(const ReportItem& item);
+QStringList reportItemTrailIdentifiers(const ReportItem& item);
+QString reportItemKey(const ReportItem& item);
+// Applies SPDetailLevel to rows and keeps group_row references attached to
+// the same property; children of a removed property are removed with it.
+ReportItem reportItemAtDetail(const ReportItem& item, int detail_level);
+// Nearest known canonical ancestor for each entry below bus_path. Kept pure
+// apart from filesystem reads so synthetic sysfs trees can verify boundaries.
+QMap<QString, QString> canonical_sysfs_parents(const QStringList& device_names, const QString& bus_path);
+
+// Builds a deterministic tree of final-_items children from stable device
+// names. device_names supplies the complete membership and order, items supplies
+// the rows and display names, and parent_names maps a child device name to its
+// parent device name; extra map keys are ignored. Missing parents and orphans
+// become roots. Every emitted item gets group_row=-1 and its stable identifier.
+// Existing children and their trails are preserved, and any existing final
+// child or newly attached child sets has_items. Cycles are broken
+// deterministically and every device_names entry appears at most once.
+QList<ReportItem> rooted_report_items(const QStringList& device_names,
+    const QMap<QString, ReportItem>& items, const QMap<QString, QString>& parent_names);
+// SPFireWireDevice/Unit put children marked _isUnitDirectory in the separate
+// units array property, not in final _items. Linux names those unit entries
+// fwN.M; this applies that distinction and its Sub-units heading recursively.
+void apply_firewire_unit_properties(QList<ReportItem>& items, const QString& units_label);
+// True only for a domain root such as domain0, not a device such as domain0.0.
+bool is_thunderbolt_domain(const QString& device);
 
 // A part of a section, as the window's sidebar lists it ("Graphics/Displays",
 // "Storage", "Applications").
