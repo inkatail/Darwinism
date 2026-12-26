@@ -76,17 +76,13 @@ static QImage blurQuickLookBackdrop(const QImage &src)
 {
     if (src.isNull() || src.width() < 4 || src.height() < 4)
         return QImage();
-    // Fast smooth frosted vibrancy approximation via multi-stage downscale/upscale.
-    QImage img = src.convertToFormat(QImage::Format_RGB32);
-    const QSize targetSize = img.size();
-    img = img.scaled(qMax(1, targetSize.width() / 6), qMax(1, targetSize.height() / 6),
-                     Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
-    img = img.scaled(qMax(1, img.width() / 3), qMax(1, img.height() / 3),
-                     Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
-    img = img.scaled(qMax(1, img.width() * 2), qMax(1, img.height() * 2),
-                     Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
-    img = img.scaled(targetSize, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
-    return img;
+    // Keep the blurred image small (~1/12 linear size) and let QPainter upscale
+    // smoothly when painting, avoiding a slow full-resolution CPU upscale pass.
+    const QImage small = src.scaled(qMax(1, src.width() / 6), qMax(1, src.height() / 6),
+                                    Qt::IgnoreAspectRatio, Qt::SmoothTransformation)
+                             .convertToFormat(QImage::Format_RGB32);
+    return small.scaled(qMax(1, small.width() / 2), qMax(1, small.height() / 2),
+                        Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
 }
 
 QuickLook::QuickLook(QWidget *parent)
@@ -106,6 +102,7 @@ QuickLook::QuickLook(QWidget *parent)
 
     connect(m_anim, &QVariantAnimation::valueChanged, this, [this](const QVariant &v) {
         m_animProgress = v.toReal();
+        const QRect prev = m_lastMaskRect;
         if (m_animMode == Resizing) {
             m_panelRect = lerpRect(m_animFrom, m_animTo, m_animProgress).toAlignedRect();
             updateTextGeometry();
@@ -114,7 +111,7 @@ QuickLook::QuickLook(QWidget *parent)
             const QRectF cur = lerpRect(m_animFrom, m_animTo, m_animProgress);
             updateMaskFor(isIconOnlyPreview() ? cur.united(m_sourceRect) : cur);
         }
-        update();
+        update(prev.united(m_lastMaskRect));
     });
     connect(m_anim, &QVariantAnimation::finished, this, [this]() {
         const AnimMode finishedMode = m_animMode;
@@ -126,6 +123,7 @@ QuickLook::QuickLook(QWidget *parent)
             m_panelSnap = QPixmap();
             m_textSnap = QPixmap();
             m_backdrop = QImage();
+            m_backdropLogicalSize = QSize();
             hide();
             if (parentWidget()) {
                 parentWidget()->update(dirty);
@@ -138,7 +136,7 @@ QuickLook::QuickLook(QWidget *parent)
         if (m_hasText)
             m_text->show();
         updateTextGeometry();
-        updateMaskFor(m_panelRect);
+        updateMaskFor(m_panelRect, true);
         update();
     });
 }
@@ -202,6 +200,7 @@ QRect QuickLook::fitPanelRect(const QSize &want, const QPoint &preferredCenter, 
 void QuickLook::captureBackdrop()
 {
     m_backdrop = QImage();
+    m_backdropLogicalSize = QSize();
     if (!Theme::mojave() || !parentWidget())
         return;
     const bool wasVis = isVisible();
@@ -210,11 +209,13 @@ void QuickLook::captureBackdrop()
     const QPixmap shot = parentWidget()->grab();
     if (wasVis)
         show();
-    if (!shot.isNull())
+    if (!shot.isNull()) {
+        m_backdropLogicalSize = parentWidget()->size();
         m_backdrop = blurQuickLookBackdrop(shot.toImage());
+    }
 }
 
-void QuickLook::updateMaskFor(const QRectF &r)
+void QuickLook::updateMaskFor(const QRectF &r, bool forceChildRepaint)
 {
     const QRect prev = m_lastMaskRect;
     if (r.isEmpty()) {
@@ -222,24 +223,27 @@ void QuickLook::updateMaskFor(const QRectF &r)
         clearMask();
     } else {
         const QRect padded = r.toAlignedRect().adjusted(-kShadowPad, -kShadowPad, kShadowPad, kShadowPad).intersected(rect());
-        m_lastMaskRect = padded;
-        setMask(QRegion(padded));
+        if (padded != m_lastMaskRect) {
+            m_lastMaskRect = padded;
+            setMask(QRegion(padded));
+        }
     }
-    // Always repaint the area that just became uncovered in the underlying Finder view.
-    if (parentWidget() && !prev.isEmpty()) {
-        const QRegion exposed = QRegion(prev).subtracted(QRegion(m_lastMaskRect));
-        if (!exposed.isEmpty()) {
-            for (const QRect &er : exposed)
-                parentWidget()->update(er);
-            // Also force child viewports (icon/list/column) to repaint cleanly.
-            const QRect eb = exposed.boundingRect();
-            for (QWidget *child : parentWidget()->findChildren<QWidget *>()) {
-                if (child == this || isAncestorOf(child) || !child->isVisible())
-                    continue;
-                const QRect childLocal = QRect(child->mapFrom(parentWidget(), eb.topLeft()), eb.size());
-                if (child->rect().intersects(childLocal))
-                    child->update(child->rect().intersected(childLocal));
-            }
+    if (!parentWidget() || prev.isEmpty())
+        return;
+    const QRegion exposed = QRegion(prev).subtracted(QRegion(m_lastMaskRect));
+    if (exposed.isEmpty())
+        return;
+    for (const QRect &er : exposed)
+        parentWidget()->update(er);
+    // Avoid walking the entire widget tree on every animation frame.
+    if (forceChildRepaint) {
+        const QRect eb = exposed.boundingRect();
+        for (QWidget *child : parentWidget()->findChildren<QWidget *>()) {
+            if (child == this || isAncestorOf(child) || !child->isVisible())
+                continue;
+            const QRect childLocal = QRect(child->mapFrom(parentWidget(), eb.topLeft()), eb.size());
+            if (child->rect().intersects(childLocal))
+                child->update(child->rect().intersected(childLocal));
         }
     }
 }
@@ -533,10 +537,12 @@ void QuickLook::paintPanel(QPainter &p, const QRect &panel, bool drawTextSnap, c
         clip.addRoundedRect(QRectF(panel).adjusted(0.5, 0.5, -0.5, -0.5), radius, radius);
         p.setClipPath(clip);
 
-        if (Theme::mojave() && !m_backdrop.isNull()) {
-            const qreal dpr = m_backdrop.devicePixelRatio();
+        if (Theme::mojave() && !m_backdrop.isNull() && m_backdropLogicalSize.width() > 0 && m_backdropLogicalSize.height() > 0) {
+            const qreal sx = qreal(m_backdrop.width()) / m_backdropLogicalSize.width();
+            const qreal sy = qreal(m_backdrop.height()) / m_backdropLogicalSize.height();
             const QPoint bgOrigin = backdropOrigin.x() >= 0 ? backdropOrigin : panel.topLeft();
-            const QRectF src(bgOrigin.x() * dpr, bgOrigin.y() * dpr, panel.width() * dpr, panel.height() * dpr);
+            const QRectF src(bgOrigin.x() * sx, bgOrigin.y() * sy, panel.width() * sx, panel.height() * sy);
+            p.setRenderHint(QPainter::SmoothPixmapTransform, true);
             p.drawImage(panel, m_backdrop, src.intersected(m_backdrop.rect()));
             p.fillRect(panel, c.dark ? QColor(42, 42, 46, 192) : QColor(232, 232, 238, 178));
         } else {
@@ -552,14 +558,16 @@ void QuickLook::paintPanel(QPainter &p, const QRect &panel, bool drawTextSnap, c
         // Close button in top-left corner (matching Apple's compact Quick Look card).
         Glyph::trafficLight(p, QRectF(panel.left() + 10, panel.top() + 10, 12, 12), Glyph::CloseLight, true, m_closePressed, m_closePressed);
 
-        // Large icon on the left (draw full pixmap so Qt doesn't cap @2x 256px icons to 128 logical px).
+        // Large icon on the left (cached per path; draw full pixmap so Qt doesn't cap @2x 256px icons to 128 logical px).
         const QRect ir = iconPreviewRect(panel);
-        const QIcon ic = FileUtil::icon(fi);
-        const QPixmap pm = ic.pixmap(QSize(512, 512));
-        if (!pm.isNull()) {
+        if (m_cachedIconPath != m_path || m_cachedIcon.isNull()) {
+            m_cachedIconPath = m_path;
+            m_cachedIcon = FileUtil::icon(fi).pixmap(QSize(512, 512));
+        }
+        if (!m_cachedIcon.isNull()) {
             p.save();
             p.setRenderHint(QPainter::SmoothPixmapTransform, true);
-            p.drawPixmap(ir, pm, pm.rect());
+            p.drawPixmap(ir, m_cachedIcon, m_cachedIcon.rect());
             p.restore();
         }
 

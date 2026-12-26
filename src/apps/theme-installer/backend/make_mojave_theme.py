@@ -392,7 +392,8 @@ def tint_mask(image, hex_color):
 
 
 def extract_icns_image(icns_path, wanted_size=128):
-    """Reads the closest PNG element >= wanted_size from an .icns file."""
+    """Reads the closest PNG element >= wanted_size from an .icns file, falling
+    back to `icns2png -x` for non-PNG icon encodings (e.g. Mojave Sidebar*.icns)."""
     if not icns_path.is_file():
         return None
     data = icns_path.read_bytes()
@@ -417,7 +418,22 @@ def extract_icns_image(icns_path, wanted_size=128):
     if best is not None:
         from io import BytesIO
         return Image.open(BytesIO(best)).convert("RGBA")
-    return None
+    if shutil.which("icns2png") is None:
+        return None
+    import re
+    with tempfile.TemporaryDirectory() as td:
+        subprocess.run(["icns2png", "-x", "-o", td, str(icns_path)], capture_output=True, text=True)
+        candidates = []
+        for pic in Path(td).glob("*.png"):
+            m = re.search(r"_(\d+)x(\d+)x32\.png$", pic.name)
+            if m and m.group(1) == m.group(2):
+                candidates.append((int(m.group(1)), pic))
+        if not candidates:
+            return None
+        ge = [c for c in candidates if c[0] >= wanted_size]
+        chosen = min(ge, key=lambda c: c[0]) if ge else max(candidates, key=lambda c: c[0])
+        with Image.open(chosen[1]) as im:
+            return im.convert("RGBA")
 
 
 def find_icon_asset(root, names, size_1x):

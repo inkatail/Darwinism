@@ -8,7 +8,10 @@ own macOS installer when the Theme Installer runs.
 
 from __future__ import annotations
 
+import re
 import shutil
+import subprocess
+import tempfile
 from io import BytesIO
 from pathlib import Path
 from typing import Callable
@@ -71,10 +74,31 @@ def _unwrap_icns_element(data: bytes, element_type: bytes) -> bytes | None:
 
 
 def extract_icns_image(icns_path: Path, wanted_size: int = 128) -> Image.Image | None:
-    """Reads the closest PNG element >= wanted_size from an .icns file."""
+    """Reads the closest PNG element >= wanted_size from an .icns file, falling
+    back to `icns2png -x` for packed/JP2/older icon kinds used in Mojave."""
     if not icns_path.is_file():
         return None
-    return _extract_icns_from_bytes(icns_path.read_bytes(), wanted_size)
+    img = _extract_icns_from_bytes(icns_path.read_bytes(), wanted_size)
+    if img is not None:
+        return img
+    if shutil.which("icns2png") is None:
+        return None
+    with tempfile.TemporaryDirectory() as td:
+        subprocess.run(
+            ["icns2png", "-x", "-o", td, str(icns_path)],
+            capture_output=True, text=True,
+        )
+        candidates: list[tuple[int, Path]] = []
+        for pic in Path(td).glob("*.png"):
+            m = re.search(r"_(\d+)x(\d+)x32\.png$", pic.name)
+            if m and m.group(1) == m.group(2):
+                candidates.append((int(m.group(1)), pic))
+        if not candidates:
+            return None
+        ge = [c for c in candidates if c[0] >= wanted_size]
+        best = min(ge, key=lambda c: c[0]) if ge else max(candidates, key=lambda c: c[0])
+        with Image.open(best[1]) as im:
+            return im.convert("RGBA")
 
 CORETYPES_RESOURCES = "System/Library/CoreServices/CoreTypes.bundle/Contents/Resources"
 

@@ -45,7 +45,7 @@ private:
     QRect iconPreviewRect(const QRect &panel) const;
     bool isIconOnlyPreview() const;
     bool showsControls() const;
-    void updateMaskFor(const QRectF &r);
+    void updateMaskFor(const QRectF &r, bool forceChildRepaint = false);
     void updateTextGeometry();
     void startAnim(AnimMode mode, int durationMs, bool easeIn);
     void paintPanel(QPainter &p, const QRect &panel, bool drawTextSnap, const QPoint &backdropOrigin = QPoint(-1, -1));
@@ -78,6 +78,9 @@ private:
     QPixmap m_panelSnap;
     QPixmap m_textSnap;
     QImage m_backdrop;
+    QSize m_backdropLogicalSize;
+    QString m_cachedIconPath;
+    QPixmap m_cachedIcon;
     qreal m_animProgress = 1.0;
     AnimMode m_animMode = Idle;
     QVariantAnimation *m_anim = nullptr;

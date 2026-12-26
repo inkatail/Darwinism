@@ -269,10 +269,62 @@ static QIcon musicIcon()
     return glyph([](QPainter &p, const QColor &c) { noteGlyph(p, c, 2.2, 1.6, 1.0); });
 }
 
+static QIcon playlistIcon();
+static QIcon smartIcon();
+
 static QIcon mojIcon(const QString &name)
 {
-    const QImage img = itunesTemplate(QStringLiteral("side-") + name, Theme::dark() ? QColor(223, 223, 225) : QColor(118, 118, 117));
-    return QIcon(QPixmap::fromImage(img));
+    const QColor tint = Theme::dark() ? QColor(223, 223, 225) : QColor(118, 118, 117);
+    const QImage img = itunesTemplate(QStringLiteral("side-") + name, tint);
+    if (!img.isNull())
+        return QIcon(QPixmap::fromImage(img));
+    if (name == QLatin1String("playlist"))
+        return playlistIcon();
+    if (name == QLatin1String("smart"))
+        return smartIcon();
+    if (name == QLatin1String("songs"))
+        return musicIcon();
+    return glyph([name](QPainter &p, const QColor &c) {
+        p.setPen(QPen(c, 1.2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.setBrush(Qt::NoBrush);
+        if (name == QLatin1String("recent")) {
+            p.drawEllipse(QRectF(2.2, 2.2, 11.6, 11.6));
+            p.drawLine(QPointF(8, 4.8), QPointF(8, 8.2));
+            p.drawLine(QPointF(8, 8.2), QPointF(10.6, 9.6));
+        } else if (name == QLatin1String("artists")) {
+            p.drawRoundedRect(QRectF(5.7, 2.0, 4.6, 7.6), 2.3, 2.3);
+            p.drawArc(QRectF(3.6, 5.2, 8.8, 6.2), 180 * 16, 180 * 16);
+            p.drawLine(QPointF(8, 11.4), QPointF(8, 13.8));
+            p.drawLine(QPointF(5.8, 13.8), QPointF(10.2, 13.8));
+        } else if (name == QLatin1String("albums")) {
+            p.drawRoundedRect(QRectF(2.2, 4.2, 11.6, 9.6), 1.4, 1.4);
+            p.drawLine(QPointF(3.8, 2.5), QPointF(12.2, 2.5));
+        } else if (name == QLatin1String("genres")) {
+            QPainterPath tag;
+            tag.moveTo(2.4, 8.2);
+            tag.lineTo(8.2, 2.4);
+            tag.lineTo(13.2, 2.4);
+            tag.lineTo(13.2, 7.4);
+            tag.lineTo(7.4, 13.2);
+            tag.closeSubpath();
+            p.drawPath(tag);
+            p.drawEllipse(QPointF(10.6, 5.0), 0.9, 0.9);
+        } else if (name == QLatin1String("genius")) {
+            p.drawEllipse(QPointF(8, 8), 2.2, 5.8);
+            p.save();
+            p.translate(8, 8);
+            p.rotate(60);
+            p.drawEllipse(QPointF(0, 0), 2.2, 5.8);
+            p.rotate(60);
+            p.drawEllipse(QPointF(0, 0), 2.2, 5.8);
+            p.restore();
+            p.setPen(Qt::NoPen);
+            p.setBrush(c);
+            p.drawEllipse(QPointF(8, 8), 1.2, 1.2);
+        } else {
+            noteGlyph(p, c, 2.2, 1.6, 1.0);
+        }
+    });
 }
 
 static QIcon playlistIcon()
@@ -1388,7 +1440,32 @@ void ITunesWindow::buildToolbar()
         airplay->addSegment(
             [](QPainter &p, const QRectF &r, const QColor &c) {
                 const QImage img = itunesTemplate(QStringLiteral("airplay"), c);
-                p.drawImage(QPointF(qRound(r.center().x() - 9.0), qRound(r.center().y() - 8.0)), img);
+                if (!img.isNull()) {
+                    p.drawImage(QPointF(qRound(r.center().x() - 9.0), qRound(r.center().y() - 8.0)), img);
+                    return;
+                }
+                p.save();
+                p.setRenderHint(QPainter::Antialiasing);
+                const QPointF ctr = r.center();
+                p.setPen(QPen(c, 1.25, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+                p.setBrush(Qt::NoBrush);
+                QPainterPath screen;
+                screen.moveTo(ctr.x() - 3.6, ctr.y() + 3.0);
+                screen.lineTo(ctr.x() - 6.0, ctr.y() + 3.0);
+                screen.lineTo(ctr.x() - 6.0, ctr.y() - 4.8);
+                screen.lineTo(ctr.x() + 6.0, ctr.y() - 4.8);
+                screen.lineTo(ctr.x() + 6.0, ctr.y() + 3.0);
+                screen.lineTo(ctr.x() + 3.6, ctr.y() + 3.0);
+                p.drawPath(screen);
+                QPainterPath tri;
+                tri.moveTo(ctr.x(), ctr.y() + 0.8);
+                tri.lineTo(ctr.x() - 3.2, ctr.y() + 5.2);
+                tri.lineTo(ctr.x() + 3.2, ctr.y() + 5.2);
+                tri.closeSubpath();
+                p.setPen(Qt::NoPen);
+                p.setBrush(c);
+                p.drawPath(tri);
+                p.restore();
             },
             39);
         airplay->setSegmentToolTip(0, tr("AirPlay"));
@@ -1401,8 +1478,20 @@ void ITunesWindow::buildToolbar()
         upNext->addSegment(
             [](QPainter &p, const QRectF &r, const QColor &c) {
                 const QImage img = itunesTemplate(QStringLiteral("upnext"), c);
-                const QSizeF sz = QSizeF(img.size()) / 2;
-                p.drawImage(QPointF(qRound(r.center().x() - sz.width() / 2), qRound(r.center().y() - sz.height() / 2)), img);
+                if (!img.isNull()) {
+                    const QSizeF sz = QSizeF(img.size()) / 2;
+                    p.drawImage(QPointF(qRound(r.center().x() - sz.width() / 2), qRound(r.center().y() - sz.height() / 2)), img);
+                    return;
+                }
+                p.save();
+                p.setRenderHint(QPainter::Antialiasing);
+                const QPointF ctr = r.center();
+                p.setPen(QPen(c, 1.3, Qt::SolidLine, Qt::RoundCap));
+                for (int i = -1; i <= 1; ++i) {
+                    const qreal y = ctr.y() + i * 3.6;
+                    p.drawLine(QPointF(ctr.x() - 5.2, y), QPointF(ctr.x() + 5.6, y));
+                }
+                p.restore();
             },
             40);
         upNext->setSegmentToolTip(0, tr("Up Next"));
