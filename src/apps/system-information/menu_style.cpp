@@ -4,6 +4,7 @@
 #include <QFontMetrics>
 #include <QHash>
 #include <QImage>
+#include <QLinearGradient>
 #include <QMenu>
 #include <QPainter>
 #include <QStyleOptionMenuItem>
@@ -14,6 +15,14 @@ namespace
 constexpr int item_height = 22;
 constexpr int separator_height = 12;
 constexpr int menu_vertical_margin = 4;
+constexpr int menu_text_left = 20;
+constexpr int menu_text_right = 18;
+constexpr int menu_submenu_right = 39;
+constexpr int menu_icon_width = 21;
+constexpr int menu_shortcut_gap = 24;
+constexpr int submenu_arrow_width = 11;
+constexpr int submenu_arrow_height = 11;
+constexpr int submenu_arrow_right_margin = 10;
 
 QFont menuFont(const QWidget* widget)
 {
@@ -28,12 +37,6 @@ QFont menuFont(const QWidget* widget)
 const QImage& menuBackground()
 {
     static const QImage image(QStringLiteral(":/system-information/menu-allround.png"));
-    return image;
-}
-
-const QImage& menuSelection()
-{
-    static const QImage image(QStringLiteral(":/system-information/menu-selection.png"));
     return image;
 }
 
@@ -71,6 +74,37 @@ void drawNinePatch(QPainter* painter, const QRect& target, const QImage& image,
                 QRect(source_x[column], source_y[row], source_w[column], source_h[row]));
         }
     }
+}
+
+void drawMenuSelection(QPainter* painter, const QRect& bounds)
+{
+    if (bounds.isEmpty())
+    {
+        return;
+    }
+
+    // HIStandardMenuView::DrawItem passes orientation zero, so HIToolbox
+    // flips the context around the item. CoreUI DrawGradient(10051) then
+    // paints only two horizontal hairlines (flags 8 and 1), never the
+    // vertical edges. These are the default Aqua colors in device space.
+    constexpr int hairline = 1;
+    painter->fillRect(QRect(bounds.left(), bounds.top(), bounds.width(), hairline),
+        QColor(88, 127, 238));
+    painter->fillRect(QRect(bounds.left(), bounds.bottom() - hairline + 1, bounds.width(), hairline),
+        QColor(13, 82, 235));
+
+    const QRect interior = bounds.adjusted(0, hairline, 0, -hairline);
+    if (interior.isEmpty())
+    {
+        return;
+    }
+    // CoreUI's axial shade ends at the exclusive bottom edge. After the
+    // HIToolbox flip, color 331 is at the visual top and color 330 below it.
+    QLinearGradient gradient(bounds.left(), interior.top(),
+        bounds.left(), interior.top() + interior.height());
+    gradient.setColorAt(0.0, QColor(99, 137, 248));
+    gradient.setColorAt(1.0, QColor(33, 96, 246));
+    painter->fillRect(interior, gradient);
 }
 
 QString shortcutText(const QString& qt)
@@ -115,12 +149,41 @@ QString shortcutText(const QString& qt)
     return modifiers + names.value(key, key);
 }
 
-void drawSubmenuArrow(QPainter* painter, const QPointF& center, const QColor& color)
+int itemTextLeft(const QStyleOptionMenuItem* item)
+{
+    return menu_text_left + (item && !item->icon.isNull() ? menu_icon_width : 0);
+}
+
+int itemTextRightMargin(const QStyleOptionMenuItem* item)
+{
+    return item && item->menuItemType == QStyleOptionMenuItem::SubMenu ? menu_submenu_right
+                                                                       : menu_text_right;
+}
+
+int shortcutWidth(const QFontMetrics& metrics, const QString& shortcut)
+{
+    return shortcut.isEmpty() ? 0 : metrics.horizontalAdvance(shortcut) + menu_shortcut_gap;
+}
+
+QRect submenuArrowRect(const QRect& bounds)
+{
+    // REA's __HIThemeDrawMenuItemInternalWithRenderer measures an 11x11
+    // CoreUI image, puts it 10 points from the trailing edge and centers it
+    // vertically with ceil((item height - image height) / 2).
+    const int x = bounds.right() - submenu_arrow_right_margin - submenu_arrow_width + 1;
+    const int y = bounds.top() + qMax(0, (bounds.height() - submenu_arrow_height + 1) / 2);
+    return QRect(x, y, submenu_arrow_width, submenu_arrow_height);
+}
+
+void drawSubmenuArrow(QPainter* painter, const QRect& canvas, const QColor& color)
 {
     painter->save();
     painter->setRenderHint(QPainter::Antialiasing, true);
     painter->setPen(Qt::NoPen);
     painter->setBrush(color);
+    // CoreUI supplies the actual image; this polygon remains a port approximation.
+    // It now stays inside the recovered image canvas and position.
+    const QPointF center = QRectF(canvas).center();
     const qreal half = 4.0;
     painter->drawPolygon(QPolygonF()
         << QPointF(center.x() - half * 0.6, center.y() - half)
@@ -173,19 +236,22 @@ QSize MavericksReportMenuStyle::sizeFromContents(ContentsType type, const QStyle
     {
         const QFontMetrics metrics(menuFont(widget));
         QString text = item->text;
-        int shortcut_width = 0;
+        QString shortcut;
         const int tab = text.indexOf(QLatin1Char('\t'));
         if (tab >= 0)
         {
-            shortcut_width = metrics.horizontalAdvance(shortcutText(text.mid(tab + 1))) + 24;
+            shortcut = shortcutText(text.mid(tab + 1));
             text = text.left(tab);
         }
         text.remove(QLatin1Char('&'));
-        const int icon_width = item->icon.isNull() ? 0 : 21;
-        width = qMax(width, 20 + icon_width + metrics.horizontalAdvance(text) + 34 + shortcut_width);
+        // Keep measurement and drawing on the same horizontal layout. In
+        // particular, AppKit reserves 39 points for a hierarchical item;
+        // using the old generic 34 here clipped long submenu titles.
+        width = qMax(width, itemTextLeft(item) + metrics.horizontalAdvance(text)
+                            + itemTextRightMargin(item) + shortcutWidth(metrics, shortcut));
     }
     // NSMenuItemCell calcSize: max(14, title/image height) + 5. The recovered
-    // 14 px menu font has a 17 px line and the selection artifact is 22 px high.
+    // 14 px menu font has a 17 px line; the port uses the resulting 22 px row.
     return QSize(width, item_height);
 }
 
@@ -234,10 +300,7 @@ void MavericksReportMenuStyle::drawControl(ControlElement element, const QStyleO
     const bool selected = (option->state & State_Selected) && enabled;
     if (selected)
     {
-        // CoreUI image 948 is an 11x22 vertical gradient with a #0048E7
-        // one-pixel border. It is not a plain hover color. Preserve that border
-        // while stretching only the uniform center to the menu's width.
-        drawNinePatch(painter, bounds, menuSelection(), 1, 1, 1, 1);
+        drawMenuSelection(painter, bounds);
     }
 
     const QColor foreground = selected ? QColor(Qt::white)
@@ -268,29 +331,30 @@ void MavericksReportMenuStyle::drawControl(ControlElement element, const QStyleO
         text = text.left(tab);
     }
     text.remove(QLatin1Char('&'));
-    int left = bounds.left() + 20;
+    const int left = bounds.left() + itemTextLeft(item);
     if (!item->icon.isNull())
     {
         const int icon_size = 16;
-        item->icon.paint(painter, QRect(left, content.top() + (content.height() - icon_size) / 2,
+        item->icon.paint(painter, QRect(bounds.left() + menu_text_left,
+                                     content.top() + (content.height() - icon_size) / 2,
                                      icon_size, icon_size),
             Qt::AlignCenter, enabled ? QIcon::Normal : QIcon::Disabled);
-        left += icon_size + 5;
     }
-    const int right = item->menuItemType == QStyleOptionMenuItem::SubMenu ? bounds.right() - 39
-                                                                          : bounds.right() - 18;
+    const int right_margin = itemTextRightMargin(item);
+    const int shortcut_width = shortcutWidth(painter->fontMetrics(), shortcut);
+    const int right = bounds.right() - right_margin - shortcut_width;
     const QRect text_rect(left, content.top(), qMax(0, right - left + 1), content.height());
     painter->setClipRect(text_rect);
     painter->drawText(text_rect, Qt::AlignLeft | Qt::AlignVCenter | Qt::TextSingleLine, text);
     painter->setClipping(false);
     if (!shortcut.isEmpty())
     {
-        painter->drawText(QRect(bounds.left(), content.top(), bounds.width() - 18, content.height()),
+        painter->drawText(QRect(bounds.left(), content.top(), bounds.width() - right_margin, content.height()),
             Qt::AlignRight | Qt::AlignVCenter | Qt::TextSingleLine, shortcut);
     }
     if (item->menuItemType == QStyleOptionMenuItem::SubMenu)
     {
-        drawSubmenuArrow(painter, QPointF(bounds.right() - 11, bounds.center().y() + 0.5), foreground);
+        drawSubmenuArrow(painter, submenuArrowRect(bounds), foreground);
     }
     painter->restore();
 }

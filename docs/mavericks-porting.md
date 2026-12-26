@@ -387,6 +387,7 @@ Artifacts:
 
 - CoreUI `ArtFile.bin`, SHA-256 `6be5c006ed828eeabdcaea80d94e3c0d581413dd05e5c49242b4a98e4bc00dbd`.
 - HIToolbox x86-64, SHA-256 `b42ea4d43a80b588ab86edfa2aadb2afb431043ab59dea49eb2458b84ebb19af` (universal binary `2907744af88b7acc4d3b1ffe96a5c2be8c8da26708eb3b51f5b4878dc93342d1`).
+- CoreUI x86-64, SHA-256 `b928618c86c56e8c083fdc81d9f97e99d3741ba58e53737a2bf18fe7d6a08881`.
 - AppKit SHA-256 `4d2ea9611cd3a0d54924901e0a4333cd839647781bed2d924ce34c4d026a4f37`.
 
 #### Observed asset facts
@@ -394,29 +395,62 @@ Artifacts:
 | Asset | Recovered facts |
 |---|---|
 | `0943-menu-allround.png` | 20×20; 3×3 slicing with columns **4/12/4** and rows **5/11/4**. Interior **#F7F7F7, alpha 251/255**. Antialiased rounded edges and **no dark border**. Thus the menu is slightly translucent, not opaque and not an arbitrary mostly-transparent window. |
-| `0948-menu-selection.png` | **11×22**, opaque. One-pixel **#0048E7** border; vertical gradient from row 1 **#3F77F3** through row 20 **#2560F5**. Hover/selection is definitely **not plain color**. |
+| `0948-menu-selection.png` | **11×22**, opaque. One-pixel **#0048E7** border; vertical gradient from row 1 **#3F77F3** through row 20 **#2560F5**. These are facts about the PNG only: the later IDA call-chain recovery proves that this is **not** the rendition used for an ordinary `HIStandardMenuView` selected item. Do not infer the normal hover path from the asset name. |
 | `0949-menu-straighttop.png` | Pixel-identical to 0943 but different slicing metadata (rows 8/8/4). The complete popup-versus-hierarchical variant mapping was not proved, so the port uses 0943 for both rather than claiming a proven variant distinction. |
 
-The copied resources retain the original bytes: `menu-allround.png` SHA-256 `6e19dbbc23f2c50e0ec54df355b5be425a3dce5e840aef7e7be47bab36d03438`, `menu-selection.png` SHA-256 `ac05f105c87d1ed36ff94eb5f556d5af2f8789081b463632ceaed3aea6f76bf4`.
+The copied resources retain the original bytes: `menu-allround.png` SHA-256 `6e19dbbc23f2c50e0ec54df355b5be425a3dce5e840aef7e7be47bab36d03438`, `menu-selection.png` SHA-256 `ac05f105c87d1ed36ff94eb5f556d5af2f8789081b463632ceaed3aea6f76bf4`. The selection PNG is retained only as a reference artifact; ordinary selection no longer renders it.
 
 #### Metrics and drawing evidence
 
 - **Observed locally in HIToolbox:** `__HIThemeDrawMenuBackgroundWithRenderer` at `0x6ddc8` expands the supplied rectangle by **4 points above and below** before calling CoreUI (`y - 4`, `height + 8` at `0x6e123`–`0x6e155`). The port uses a 4 px vertical menu margin.
 - **Observed locally in AppKit:** `NSMenuItemCell::calcSize` at `0x1ac2bc` assigns separator height **12.0** at `0x1ac3d2`. Ordinary height starts at 14, takes the maximum of title/image/state heights, then adds **5.0** at `0x1ac6a6`, followed by any border inset.
-- **Inferred, not an end-to-end runtime measurement:** the normal **22 px** item height follows from the recovered 14 px menu font's approximately 17 px line plus the 5 px padding, corroborated by the 22 px selection artifact. It is not justified by misreading the immediate 11.0 in HIToolbox's hierarchical path as a selection width.
+- **Inferred, not an end-to-end runtime measurement:** the normal **22 px** item height follows from the recovered 14 px menu font's approximately 17 px line plus the 5 px padding. The 22 px size of PNG 0948 is not independent proof because that rendition is not the ordinary selection path. The height is not justified by misreading the immediate 11.0 in HIToolbox's hierarchical path as a selection width.
 - **Observed locally:** `_HIThemeGetMenuExtra` at `0x75818` removes two pixels at the bottom of the default content rectangle, changes that to one above/three below for an icon, and reserves 39 pixels on the appropriate side for a hierarchical item. `HIThemeDrawMenuItemInternalWithRenderer` draws the selected widget with the original item rectangle, not that reduced content rectangle. The port therefore draws selection over the full 22 px row and text in the reduced content rectangle.
 - **Observed locally:** the light/non-dark CoreUI separator branch draws one black-alpha-0.1 line. `CUICalcAlignedBounds` centers a one-pixel line vertically; HIToolbox insets the separator rectangle horizontally by one pixel. The other, dark branch has separate white/black lines and is not used for this light facet.
-- **Inferred linkage:** HIToolbox state 1 selects `kCUIWidgetMenuItem` with pressed state, and CoreUI has a special menu-item path plus the unique `menu/selection` rendition 0948. The complete element-to-image call chain was not conclusively recovered. Using the actual 0948 PNG is an evidence-based implementation choice, not a claim that every call edge was proved.
+- **Observed locally:** HIToolbox state 1 selects `kCUIWidgetMenuItem` with pressed state. The earlier inference that this leads to the `menu/selection` PNG 0948 was wrong; the completed HIToolbox → CoreUI call chain and the actual normal gradient are documented in the REA/IDA follow-up below.
 
 #### Implementation and checks
 
-`MavericksReportMenuStyle` is a Fusion-backed `QProxyStyle` installed only by `configureMavericksReportContextMenu`. It uses 14 px menu text, 22 px ordinary items, 12 px separators, 4 px vertical margins, the actual PNGs as nine-patches, and a one-pixel selection border that is preserved when the center stretches. The light palette is explicit even when Darwinism's shell is dark, matching Mavericks' light contextual-menu facet rather than inheriting a Linux dark theme.
+`MavericksReportMenuStyle` is a Fusion-backed `QProxyStyle` installed only by `configureMavericksReportContextMenu`. It uses 14 px menu text, 22 px ordinary items, 12 px separators, 4 px vertical margins and the actual background PNG as a nine-patch. Ordinary selection uses the recovered CoreUI axial gradient and two horizontal hairlines, with no vertical border. The light palette is explicit even when Darwinism's shell is dark, matching Mavericks' light contextual-menu facet rather than inheriting a Linux dark theme.
 
-Tests compare rendered pixels byte-for-byte with both source PNGs at their native sizes; check the gradient and border after widening selection; verify separator alpha, inset and center line; check item/separator metrics and consistent mnemonic measuring/drawing; grab an actual offscreen `QMenu` and verify transparent corners plus alpha-251 interior; and verify root/submenu styling, the integrated menu height, and that the menu bar and unrelated menus keep their old style. Existing context-menu action and selection tests still pass.
+Tests compare the background byte-for-byte with its source PNG; check every selection row against an independent CoreGraphics interpolation calculation, both hairline colors and the absence of the old `#0048E7` pixels; verify that widening leaves left/center/right pixels identical; verify separator alpha, inset and center line; check item/separator metrics and consistent mnemonic measuring/drawing; grab an actual offscreen `QMenu` and verify transparent corners plus alpha-251 interior; and verify root/submenu styling, the integrated menu height, and that the menu bar and unrelated menus keep their old style. Existing context-menu action and selection tests still pass.
 
-Remaining limits are explicit: dynamic menu **width** remains font/Qt-dependent rather than a recovered fixed metric; disabled grey and the submenu arrow retain port approximations; the system font family is not bundled; compositor backdrop blur, color management, HiDPI and every active/inactive variant are unverified. `Qt::WA_TranslucentBackground` reproduces alpha compositing, not a proven macOS WindowServer blur. No global “1:1 menu” claim is made from these tests.
+#### Follow-up: dynamic width and the submenu image canvas
 
-Local analysis files are under `/tmp/mavericks-rea/hitoolbox/`; the retained REA session was exported to `/tmp/si-rea-hitoolbox-menu-evidence.json` and `/tmp/si-rea-investigation-final.json`, then closed and reset.
+A fresh REA CLI 7.2.0 / Ghidra 12.2 pass followed the actual sizing and drawing path instead of treating Finder's stylesheet as the Mavericks reference:
+
+- `_CalcMenuSizeOnDevice` (`ev_dcd950a5d35a6c571a146b721750955374811778aa8738e14e37186d00c99c0d`) sends the calculate-size event; `HandleCalculateMenuSize` (`ev_163273da1e7831f740d21bf88e01601a9ad4212a518d99191226cc41836621dd`) forwards it to the menu view's optimal-size implementation.
+- `HIStandardMenuView::GetItemWidth` (`ev_84879d82287fa996d51aefbc9e3a08e71215a2f6ef2506b7e786a8504a82b60f`) computes a dynamic sum of item, text, image and command-key metrics. It does not justify one fixed menu width.
+- `_HIThemeGetMenuExtra` (`ev_d7396e8cf37ccefcbaa1ef59a7c56a1b624d67416df998dee0e63d3fdff0f181`) writes top/left/bottom/right insets: two points at the bottom normally, one above and three below with an icon, and **39 points** on the appropriate side for a hierarchical item.
+- `__HIThemeDrawMenuItemInternalWithRenderer` (`ev_5f05bd09d4c34f917df75de2ac489f5c9b23d4eb3ae23905af504a8561a13ee8`) selects `image.MenuSubmenu` or `image.MenuSubmenuLeft` with active/pressed/disabled state. Its default image canvas is **11×11**, positioned **10 points** from the trailing edge and vertically centered with `ceil((itemHeight - imageHeight) / 2)`.
+
+The port now uses the same left margin, right margin and shortcut reservation in `sizeFromContents` and `drawControl`. This fixes the reproduced five-pixel clipping of “Spelling and Grammar”; the integrated menu grows from 205 to 210 px with the reference Lucida Grande 14 px font. The submenu polygon stays inside the recovered 11×11 canvas and uses the recovered position. The CoreUI background, separator, 22 px rows and 12 px separator are unchanged; the selection rendering is corrected separately in the REA/IDA follow-up below. Finder was used only as a secondary Qt layout reference, not as the visual authority.
+
+New regression checks cover the long submenu title, shortcut width, every arrow pixel staying inside the recovered canvas, and the integrated report menu's width. Evidence exports are `/tmp/rea-sysinfo-menu-extra-evidence.json`, `/tmp/rea-sysinfo-calcmenu-device-evidence.json`, `/tmp/rea-sysinfo-handle-calcsize-evidence.json`, `/tmp/rea-sysinfo-getitemwidth-evidence.json` and `/tmp/rea-sysinfo-drawmenuitem-evidence.json`.
+
+#### Follow-up: ordinary selection gradient and removal of the false outline (REA + IDA)
+
+A REA 7.2.0 headless **IDA** pass followed the normal `HIStandardMenuView` path instead of choosing a rendition from the PNG name. This disproved the earlier 0948 linkage and identified the actual cause of the dark outline:
+
+- `HIStandardMenuView::DrawItem` at `0x75cb0` sets the orientation argument to **0** at `0x76331` before calling `DrawThemeItem` at `0x76334`; `DrawThemeItem` forwards it at `0x76445`. `__HIThemeFlipIfRequired` at `0x2644a` consequently translates by `2*y + height` and scales Y by `-1` around the item. Local disassembly is saved in `/tmp/mavericks-rea/hi-standard-menu-view-draw-item.txt` and `/tmp/mavericks-rea/hi-standard-menu-view-draw-theme-item.txt`.
+- IDA's `CUIArtFileRenderer::DrawMenuItem` at `0x14922` (`ev_9d5d18d6985b342e40f8852f4c07fa7394e2456e6a1e72d3e3d8a9dc8bd6e79d`) sends state **212 / pressed** to `DrawGradient(..., 10051)` at `0x149be`–`0x149d8`, not to `Draw1PieceWithImage`. Descriptor decoding (`ev_b4d306a6b5ddd9f85f25d8ec2aad2bd0d55b012f93fa2d17b4eaa50141004d95`) and the local constant-table recovery in `/tmp/mavericks-rea/map-cui-constants.py` confirm `pressed = 212`, `kCUIWidgetMenu = 365` and `kCUIWidgetMenuItem = 367`.
+- `CUIGetTheme` (`ev_80e51c9e431443c7872dcc52b7831ff3450f2ffbca1ecaa2a1525e24ef65e391`) selects the default Aqua path unless `AppleAquaColorVariant == 6`. IDA's `DrawGradient` (`ev_2dcfef14ffa228d5ab418ad6a430d2f62b78f76ac99e5fd702e013d308ba6a18`) then chooses pair **62** and flags **9**: only the two horizontal edges are filled; flags 2 and 4 for vertical edges are absent. `HairlineThickness` (`ev_66773967eceaae7ba9da0c52f147c161c3ba2d49225205503a828b91bb5bc292`) is `floor(scale)`, hence 1 px at the reference scale.
+- The color-table reader (`ev_77dc6616ce7b5b3d82f366f0b3acef1fda5b2b5e7ba440201cbed4eacb05da73`), axial-function construction (`ev_2e8f695c219795afa88f7165714f3a422dde44d6dd9c929931494b4e12ff2fd2`), rect shading (`ev_7e3e4b4c8cc7af58abb70ac497ca7db797206291ce8a337cd67aa06dd93dcdad`) and linear evaluator (`ev_40f72c7ad11f8c1a1ac6899f2d9937a809183208467bff7c16206ed82923b77a`) recover the exact colors and interpolation. After the HIToolbox flip, the visual result is:
+
+| Facet | Recovered default-Aqua result |
+|---|---|
+| Top hairline | **#587FEE** (color 328), full row width |
+| Interior | axial **#6389F8 → #2160F6** from visual top to bottom (colors 331 → 330), sampled at pixel centers over the 20 px interior |
+| Bottom hairline | **#0D52EB** (color 325), full row width |
+| Left / right edges | **No separate border or fill** |
+
+The port previously treated 0948 as a nine-patch and deliberately preserved its `#0048E7` border on all four sides. That was the reported dark outline. The implementation now draws the recovered gradient and hairlines directly. Tests check the independent interpolation formula, both hairlines, complete absence of `#0048E7`, and identical left/center/right pixels after widening. The offscreen before/after capture is `/tmp/darwinism-menu-compare/system-gradient-before-after.png`: the old capture contains 460 old-border pixels in the selected row; the new one contains zero, with unchanged menu dimensions.
+
+The complete IDA evidence bundle is `/tmp/rea-sysinfo-menu-gradient-coreui-evidence.json` (24 records). Additional local pseudocode is under `/tmp/mavericks-rea/coreui-*-ida.txt`. This conclusion covers the ordinary default-Aqua selected item at 1x; it does not claim the graphite, search/help, active/inactive or HiDPI variants.
+
+Remaining limits are explicit: Qt's complete width is font-dependent and is not claimed to be pixel-identical to every AppKit menu; disabled grey and the submenu polygon's shape remain port approximations even though the arrow canvas and position are now recovered; the system font family is not bundled; compositor backdrop blur, color management, HiDPI, graphite selection and every active/inactive variant are unverified. `Qt::WA_TranslucentBackground` reproduces alpha compositing, not a proven macOS WindowServer blur. No global “1:1 menu” claim is made from these tests.
+
+Local analysis files are under `/tmp/mavericks-rea/hitoolbox/`. The older `/tmp/si-rea-hitoolbox-menu-evidence.json` and `/tmp/si-rea-investigation-final.json` paths were reused and overwritten by later reporter investigations; they are not reliable menu evidence. Use the new exports listed above for this follow-up.
 
 ## 5. Findings in other Darwinism apps
 
@@ -467,7 +501,7 @@ meson test -C build system-information-window --print-errorlogs
 meson test -C build --print-errorlogs
 ```
 
-Latest verification after the recursive-reporter and app-local menu changes: `meson compile -C build` passed and the full `meson test -C build --print-errorlogs` run passed **13/13**. In addition to the earlier report/window checks, `system-information-window` now covers the CoreUI source-pixel comparisons, wide selection, separator, real offscreen menu grab, app-local scope, synthetic sysfs/report trees and same-name path identity. These are private offscreen tests; they do not capture or alter the user's session.
+Latest verification after the recursive-reporter, app-local menu and selection-gradient changes: `meson compile -C build` passed and the full `meson test -C build --print-errorlogs` run passed **13/13**; `git diff --check` also passed. In addition to the earlier report/window checks, `system-information-window` now covers the CoreUI background source-pixel comparison, exact default-Aqua selection interpolation and hairlines, absence of the false `#0048E7` outline, width-invariant edge pixels, separator, real offscreen menu grab, app-local scope, synthetic sysfs/report trees and same-name path identity. These are private offscreen tests; they do not capture or alter the user's session.
 
 For interactive checks, use a private headless Wayfire and a separate runtime directory. Never capture or modify the user's real session:
 
@@ -489,9 +523,10 @@ Keep tests hardware-independent. Do not require a GeForce device, a particular G
 | Rich print | Shared rich builder is implemented for screen and print, with header, per-object tabs and the verified regular-13/small-11 font base. Capture AppKit pagination/paper output before calling the final renderer 1:1 |
 | Recursive report layout | `group_row` now preserves array-child versus final `_items` identity; independent measurements and +20/+40 paths are tested. Complete remaining reporter metadata and AppKit line-breaking comparison |
 | FireWire / Thunderbolt trees | Canonical recursive ancestry, stable identities and FireWire's separate `Sub-units` property are implemented and synthetically tested. Complete Thunderbolt's separate properties and validate real hardware/attribute coverage before claiming every reporter is complete |
-| Report context menu rendering | Actual CoreUI background/selection PNGs, translucency, separator and app-local scope are implemented and pixel-tested. The 22 px item height remains a strong inference; dynamic width, blur, HiDPI and every appearance variant still need reference evidence |
+| Report context menu rendering | Actual CoreUI background PNG, recovered default-Aqua `DrawGradient(10051)` selection with horizontal-only hairlines, translucency, separator, app-local scope, consistent text/shortcut sizing and the recovered 11×11 submenu canvas are implemented and pixel-tested. The 22 px item height remains a strong inference; complete AppKit width parity, the arrow polygon shape, disabled grey, graphite/other appearance variants, blur and HiDPI still need reference evidence |
 | Plain-text representation / `--text` | Recovered formats, literal indentation, flat name sorting, plain/rich empty-report filtering and header are implemented and tested. Verify locale-specific date punctuation and every reporter's value metadata; do not treat `--text` as GUI Save equivalence |
 | Contents multi-selection | Implemented: every selected visible row is appended in visual order and selection resets to `{0,0}`; synthetic and offscreen interaction tests pass. Final scroll offset/animation remains unverified |
+| Contents sorting | Fresh REA recovered localized case-insensitive numeric comparison, top-level-only `_items` sorting, ascending reset on each LTR display and detail-selection reset after a click. These are implemented and synthetically tested. QCollator is not byte-identical to CFString in every locale; raw NSArray/non-NSString comparator branches and RTL column order remain unverified |
 | Text versus outline and empty views | Implemented with explicit `has_items`, the recovered condition, all-item append and formatted empty notes. Empty/single-absent/single-present-empty/multiple tests pass; complete per-reporter present-empty metadata remains unknown |
 | GUI Save formats | Original maps `System Report` to XML UTF-8, `NSRTFPboardType` to RTF and `NSStringPboardType` to plain UTF-16. Port still writes UTF-8 TXT; native `.spx`, RTF, exact BOM/encoding and async progress remain separate work |
 | Open / Open Recent / `.spx` | Feasible as a larger document-controller project. Start with the declared document types and `SPDocument` read/write procedures, then add file-backed validation and recent-document menu population |
@@ -499,6 +534,58 @@ Keep tests hardware-independent. Do not require a GeForce device, a particular G
 | Network Utility | Requires a separate application port or an explicitly supported external equivalent. The original selector only launches `com.apple.NetworkUtility` |
 | Send to Apple | UI and serialization are portable; the real upload is an external privacy/network operation. Keep it disabled until the endpoint, data and user authorization are explicit |
 | Aqua panels and speech | Font/Color panels can be approximated with shared Darwinism Aqua widgets. Spelling and real speech need actual backend implementations; grey placeholders and Qt's mock speech engine are not 1:1 |
+
+## 9. Final pre-tester audit (2026-12-26)
+
+**Verdict:** the audited build is suitable only for external testing as an explicitly incomplete port, not as a certified overall `1:1` replacement. The known feature and platform gaps in sections 2–8 still apply.
+
+### Fresh REA evidence
+
+The MCP connection retained an incomplete IDA cleanup from an earlier investigation, so this pass used a separate REA CLI 7.2.0 / Ghidra 12.2 process rather than repeating the failed cleanup or changing the user's registration. Conclusions below are static shipped-artifact evidence, not a macOS runtime capture.
+
+- System Information executable SHA-256 `822caed296833886fee9c6a9ab6973a996dda5c0e4300d89019722e9186b561b`.
+- English `SPApp.nib` SHA-256 `e5db6a78ac634a11e2dbeac8291ef828f946487178b60be14993e7886d07de5c`.
+- Complete eight-record bundle: `/tmp/si-final-audit/rea-final-evidence.json`; `rea evidence-import` validated and imported all eight records.
+
+| Evidence | Established fact |
+|---|---|
+| `ev_23c96fd22f8fa39d8b01e222932535b4481fbca8d14cc5a7c0dd764beb66aff3` | `SPWindowController::validateMenuItem:` detail-level title/enablement, serial-number speech validation and file-backed Refresh validation |
+| `ev_85703232866ddc4b38fbb140405049be94f7b584e0ad2eab419ea77ec965f1a5` | `SPApp::validateMenuItem:` checks the About window's key state |
+| `ev_0dc0769cd31551ae30b4e3a98d5dd61bd85c2cb7551f816046daaf197ccfec40` | `sortTableColumn:` toggles direction, clears other indicators, sorts the top-level `_items` array, reloads and calls `outlineViewSelectionDidChange:` |
+| `ev_9e30832463f3080a72e67de0c3e7905cb7b5a89a2b6d46cfd10c7cea06c65111` | Ascending comparator localizes strings and uses CF flags `0x71` (case-insensitive, nonliteral, localized, numeric); arrays use their first object; there is no column-zero tie-break |
+| `ev_d719234f43668cf018857524d59a9d14559355050434d80f8141ad3e4ac83b65` | Descending swaps the ascending comparator's arguments |
+| `ev_fac4e0cd13ee61dc41bd21454489f46b57a6b38f71f5c535ebd036438f78633d` | Every result display calls `sortTableColumn:` on the first LTR column (last in the original RTL layout) |
+| `ev_7f7888cc24dc04f394461f152ea4ff513b961bc362b74bd20d0f8bff7cd23685` | Display preparation clears reused columns' old indicator images |
+| `ev_61d1ee096561030d6e84926b1a1aae8b73dcc2a789e4123b426b301c5d069b8e` | The nib explicitly gives Speak Serial Number Command+4; the port's Ctrl+4 shortcut is accurate, not invented |
+
+### Sorting and interaction fixes from this pass
+
+- `MacTreeItem` now uses localized, case-insensitive, numeric `QCollator` comparison and no invented name-column tie-break. A collator is created for each sort operation rather than capturing the locale forever in a static object.
+- A dedicated top-level sort prevents `QTreeWidget::sortItems()` from recursively alphabetizing USB/FireWire/Thunderbolt children. Child arrays retain reporter order, while expanded/hidden state, current column and the exact selected/unselected state of the current row are restored after detaching and reinserting rows.
+- Every LTR `showPart` restores column zero ascending. Header clicks toggle only the visible list and then rebuild the selected detail objects with cursor `{0,0}`, matching the original callback sequence.
+- The natural-order, navigation-reset and detail-selection regressions failed before their fixes and pass afterward. Synthetic child-order, expansion/hidden-state, current-row selection, equal-collation-peer, clear/refill and repeated Window-menu checks also pass. The expansion regression failed before its fix; the reset test no longer depends on real hardware.
+- A suspected Qt clear/refill cache bug was **not reproduced**; its regression remains. Find Next Ctrl+G with the separate panel focused also passed on the unchanged implementation, so no shortcut rewrite was made.
+
+QCollator remains an approximation of CFString collation in every locale. The port's already-localized string rows do not preserve every original raw NSArray/non-NSString comparator branch. RTL column ordering is separate unverified work.
+
+### Final verification and release boundary
+
+- `meson compile -C build` passed; full `meson test -C build --print-errorlogs` passed **13/13** after the final sorting changes; `git diff --check` passed.
+- A fresh application process launched successfully in a private headless Wayfire with an empty application log. Window capture: `/tmp/si-final-audit/system-information-runtime.png`.
+- A keyboard-driven compositor capture of the context menu was inconclusive: virtual input reached Wayfire but no popup or focus change appeared. This is not counted as either a pass or an application failure. Offscreen `QMenu` pixel/action tests and the earlier REA/IDA gradient evidence remain the valid menu checks.
+- No system package was rebuilt or installed during the audit, and no commit was created.
+
+External testers must receive the known-issues list: native `.spx`/XML/RTF Save and Open/Open Recent, Help, Network Utility, Send to Apple (also requiring separate privacy/network authorization), Spelling, complete reporter metadata/hardware coverage, AppKit print/pagination/locale parity, graphite/HiDPI/blur/RTL and remaining menu variants, plus the documented Hide Others/Show All compositor races. Passing tests do not close those gaps.
+
+## 10. Tester archive verification (2026-12-26)
+
+The tested delivery is `/home/inkatail/System-Information-testers.tar.gz` (SHA-256 `b99027c10c171643361cc10ce81ddfe55a12557be71c718691a079f74b3b4ed7`), with an unpacked staging folder at `/home/inkatail/System-Information-testers`. It contains the stripped x86-64 binary, desktop entry, original Mavericks application icon converted to 512×512 PNG, payload checksums, installer, README and known-issues list.
+
+`install.sh` defaults to a user-local `~/.local` installation without root. `--prefix ABSOLUTE_PATH` isolates every file under that prefix; `--uninstall` removes only the installed binary, desktop entry and icon. It refuses to overwrite package-managed files under `/usr`, checks payload hashes, architecture and unresolved libraries, and writes an absolute desktop `Exec=` path so an older system binary is not launched accidentally.
+
+Verification used the files extracted from the final archive, not only the staging folder: external and payload SHA-256 checks passed; clean-prefix installation passed; `desktop-file-validate` passed; the installed stripped binary passed `--text`; `gio launch` opened the GUI successfully in a private headless Wayfire with an empty launch log; and uninstall removed the three installed files. A prefix containing spaces, artificial default `HOME`, custom `XDG_DATA_HOME`, and their uninstall paths also passed. No test processes remain and no system package was installed or replaced.
+
+Compatibility is deliberately bounded: this is Linux x86-64 with `Qt_6.12` symbols (built with Qt 6.12.1), not macOS, ARM, or a universal all-distro binary. The archive's README lists the Arch dependencies and the installer reports missing libraries on other systems.
 
 ## Definition of done for another port
 

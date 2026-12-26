@@ -173,6 +173,16 @@ struct SystemInformationWindowTestAccess
         window.contents->setVisible(true);
     }
 
+    static void sortContents(SystemInformationWindow& window, int column, Qt::SortOrder order)
+    {
+        window.sortContents(column, order);
+    }
+
+    static void resetContentsSort(SystemInformationWindow& window)
+    {
+        window.resetContentsSort();
+    }
+
     static void showPath(SystemInformationWindow& window, int index)
     {
         window.showPath(index);
@@ -214,14 +224,39 @@ int main(int argc, char** argv)
         QPainter painter(&selection);
         menu_style.drawControl(QStyle::CE_MenuItem, &selection_option, &painter);
     }
-    const QImage expected_selection = QImage(QStringLiteral(":/system-information/menu-selection.png"))
-                                          .convertToFormat(QImage::Format_ARGB32);
-    CHECK(selection == expected_selection);
+    // REA/IDA recovered CoreUI DrawGradient(10051), not the similarly named
+    // menu-selection PNG: two horizontal hairlines and no vertical border.
+    for (int x = 0; x < 11; ++x)
+    {
+        CHECK(selection.pixelColor(x, 0) == QColor(88, 127, 238));
+        CHECK(selection.pixelColor(x, 21) == QColor(13, 82, 235));
+    }
+    const auto expected_gradient = [](int y) {
+        // CoreGraphics samples the 20-point axial shade at pixel centers.
+        const qreal t = (static_cast<qreal>(y) + 0.5 - 1.0) / 20.0;
+        const auto channel = [t](int top, int bottom) {
+            return qRound(top + (bottom - top) * t);
+        };
+        return QColor(channel(99, 33), channel(137, 96), channel(248, 246));
+    };
+    for (int y = 1; y < 21; ++y)
+    {
+        const QColor expected = expected_gradient(y);
+        CHECK(selection.pixelColor(0, y) == expected);
+        CHECK(selection.pixelColor(5, y) == expected);
+        CHECK(selection.pixelColor(10, y) == expected);
+    }
     CHECK(selection.pixelColor(5, 1) != selection.pixelColor(5, 20));
-    CHECK(selection.pixelColor(0, 10) == QColor(0, 72, 231));
+    for (int y = 0; y < 22; ++y)
+    {
+        for (int x = 0; x < 11; ++x)
+        {
+            CHECK(selection.pixelColor(x, y) != QColor(0, 72, 231));
+        }
+    }
 
-    // Stretching a wide row preserves the one-pixel border and the exact
-    // vertical gradient instead of scaling the border into a wide blue band.
+    // Widening changes only the horizontal extent. In particular, the old
+    // nine-patch's dark left/right outline must not reappear at the edges.
     selection_option.rect = QRect(0, 0, 31, 22);
     QImage wide_selection(31, 22, QImage::Format_ARGB32);
     wide_selection.fill(Qt::transparent);
@@ -231,9 +266,9 @@ int main(int argc, char** argv)
     }
     for (int y = 0; y < 22; ++y)
     {
-        CHECK(wide_selection.pixelColor(0, y) == expected_selection.pixelColor(0, y));
-        CHECK(wide_selection.pixelColor(30, y) == expected_selection.pixelColor(10, y));
-        CHECK(wide_selection.pixelColor(15, y) == expected_selection.pixelColor(5, y));
+        CHECK(wide_selection.pixelColor(0, y) == wide_selection.pixelColor(15, y));
+        CHECK(wide_selection.pixelColor(30, y) == wide_selection.pixelColor(15, y));
+        CHECK(wide_selection.pixelColor(15, y) == selection.pixelColor(5, y));
     }
 
     QStyleOptionMenuItem separator_option;
@@ -275,6 +310,57 @@ int main(int argc, char** argv)
         menu_style.drawControl(QStyle::CE_MenuItem, &plain_option, &plain_painter);
     }
     CHECK(mnemonic_image == plain_image);
+
+    QFont menu_font = QApplication::font();
+    menu_font.setPixelSize(14);
+    menu_font.setHintingPreference(QFont::PreferNoHinting);
+    const QFontMetrics menu_metrics(menu_font);
+    QStyleOptionMenuItem long_submenu_option;
+    long_submenu_option.state = QStyle::State_Enabled;
+    long_submenu_option.menuItemType = QStyleOptionMenuItem::SubMenu;
+    long_submenu_option.text = QStringLiteral("Spelling and Grammar");
+    const int long_text_width = menu_metrics.horizontalAdvance(long_submenu_option.text);
+    const QSize long_submenu_size = menu_style.sizeFromContents(
+        QStyle::CT_MenuItem, &long_submenu_option, QSize(40, 17), nullptr);
+    // AppKit reserves 39 points for the hierarchical image. The title must
+    // fit beside it rather than being clipped by a generic smaller margin.
+    CHECK(long_submenu_size.width() >= 20 + long_text_width + 39);
+    CHECK(long_submenu_size.height() == 22);
+
+    long_submenu_option.rect = QRect(0, 0, long_submenu_size.width(), 22);
+    QImage submenu_image(long_submenu_size.width(), 22, QImage::Format_ARGB32);
+    submenu_image.fill(Qt::transparent);
+    {
+        QPainter painter(&submenu_image);
+        menu_style.drawControl(QStyle::CE_MenuItem, &long_submenu_option, &painter);
+    }
+    // REA recovered an 11x11 CoreUI canvas, 10 points from the trailing edge,
+    // vertically centered with ceil((22 - 11) / 2) = 6.
+    const QRect arrow_canvas(long_submenu_size.width() - 21, 6, 11, 11);
+    bool arrow_pixel_seen = false;
+    for (int y = 0; y < 22; ++y)
+    {
+        for (int x = long_submenu_size.width() - 39; x < long_submenu_size.width(); ++x)
+        {
+            if (submenu_image.pixelColor(x, y).alpha() == 0)
+            {
+                continue;
+            }
+            arrow_pixel_seen = true;
+            CHECK(arrow_canvas.contains(x, y));
+        }
+    }
+    CHECK(arrow_pixel_seen);
+
+    QStyleOptionMenuItem shortcut_option;
+    shortcut_option.state = QStyle::State_Enabled;
+    shortcut_option.menuItemType = QStyleOptionMenuItem::Normal;
+    shortcut_option.text = QStringLiteral("A long title\tC");
+    const int shortcut_width = menu_metrics.horizontalAdvance(QStringLiteral("C")) + 24;
+    const QSize shortcut_size = menu_style.sizeFromContents(
+        QStyle::CT_MenuItem, &shortcut_option, QSize(40, 17), nullptr);
+    CHECK(shortcut_size.width() >= 20 + menu_metrics.horizontalAdvance(QStringLiteral("A long title"))
+            + 18 + shortcut_width);
 
     QMenu styled_root;
     QMenu* styled_submenu = styled_root.addMenu(QStringLiteral("Submenu"));
@@ -1131,6 +1217,134 @@ int main(int argc, char** argv)
     contents->clearSelection();
     application.processEvents();
 
+    // Rebuilding Contents must not leave Qt's cached (column, order) sort
+    // looking completed while the new rows are still in reporter order.
+    const auto row_titles = [](QTreeWidget* tree) {
+        QStringList titles;
+        for (int row = 0; row < tree->topLevelItemCount(); ++row)
+        {
+            titles.append(tree->topLevelItem(row)->text(0));
+        }
+        return titles;
+    };
+
+    // _displayResultsForDataType: calls sortTableColumn: for the first column
+    // after every report display, and preparation clears the old indicator.
+    // The synthetic reset check needs no particular hardware report.
+    SystemInformationWindowTestAccess::setContentsItems(window,
+        {named_item(QStringLiteral("Zulu")), named_item(QStringLiteral("Alpha")),
+         named_item(QStringLiteral("Mike"))});
+    SystemInformationWindowTestAccess::sortContents(window, 0, Qt::DescendingOrder);
+    CHECK(row_titles(contents) == QStringList({QStringLiteral("Zulu"), QStringLiteral("Mike"),
+                                               QStringLiteral("Alpha")}));
+    SystemInformationWindowTestAccess::resetContentsSort(window);
+    CHECK(row_titles(contents) == QStringList({QStringLiteral("Alpha"), QStringLiteral("Mike"),
+                                               QStringLiteral("Zulu")}));
+
+    SystemInformationWindowTestAccess::setContentsItems(window,
+        {named_item(QStringLiteral("Zulu")), named_item(QStringLiteral("Alpha")),
+         named_item(QStringLiteral("Mike"))});
+    SystemInformationWindowTestAccess::sortContents(window, 0, Qt::DescendingOrder);
+    SystemInformationWindowTestAccess::sortContents(window, 0, Qt::AscendingOrder);
+    CHECK(row_titles(contents) == QStringList({QStringLiteral("Alpha"), QStringLiteral("Mike"),
+                                               QStringLiteral("Zulu")}));
+    SystemInformationWindowTestAccess::setContentsItems(window,
+        {named_item(QStringLiteral("Beta")), named_item(QStringLiteral("Zulu")),
+         named_item(QStringLiteral("Alpha"))});
+    SystemInformationWindowTestAccess::sortContents(window, 0, Qt::AscendingOrder);
+    CHECK(row_titles(contents) == QStringList({QStringLiteral("Alpha"), QStringLiteral("Beta"),
+                                               QStringLiteral("Zulu")}));
+
+    // SPWindowController's comparator uses localized, case-insensitive,
+    // numeric comparison (CFString flags 0x71), not raw Unicode order.
+    SystemInformationWindowTestAccess::setContentsItems(window,
+        {named_item(QStringLiteral("item10")), named_item(QStringLiteral("banana")),
+         named_item(QStringLiteral("Item2")), named_item(QStringLiteral("apple")),
+         named_item(QStringLiteral("item1"))});
+    SystemInformationWindowTestAccess::sortContents(window, 0, Qt::DescendingOrder);
+    SystemInformationWindowTestAccess::sortContents(window, 0, Qt::AscendingOrder);
+    const QStringList natural_order({QStringLiteral("apple"), QStringLiteral("banana"),
+        QStringLiteral("item1"), QStringLiteral("Item2"), QStringLiteral("item10")});
+    CHECK(row_titles(contents) == natural_order);
+    SystemInformationWindowTestAccess::resetContentsSort(window);
+    CHECK(row_titles(contents) == natural_order);
+    contents->setCurrentItem(contents->topLevelItem(0));
+    details->selectAll();
+    CHECK(details->textCursor().hasSelection());
+    contents->header()->sectionClicked(0);
+    // sortTableColumn: ends with outlineViewSelectionDidChange:, which resets
+    // the detail selection to {0,0} after rebuilding the selected objects.
+    CHECK(details->textCursor().position() == 0 && !details->textCursor().hasSelection());
+    CHECK(row_titles(contents) == QStringList({QStringLiteral("item10"), QStringLiteral("Item2"),
+        QStringLiteral("item1"), QStringLiteral("banana"), QStringLiteral("apple")}));
+    contents->header()->sectionClicked(0);
+    CHECK(row_titles(contents) == natural_order);
+
+    // The recovered comparator returns equality for case and numeric peers;
+    // it does not invent a second comparison against the name column.
+    SystemInformationWindowTestAccess::setContentsItems(window,
+        {named_item(QStringLiteral("A")), named_item(QStringLiteral("a")),
+         named_item(QStringLiteral("item02")), named_item(QStringLiteral("Item2"))});
+    SystemInformationWindowTestAccess::sortContents(window, 0, Qt::DescendingOrder);
+    SystemInformationWindowTestAccess::sortContents(window, 0, Qt::AscendingOrder);
+    const auto row_named = [](QTreeWidget* tree, const QString& title) -> QTreeWidgetItem* {
+        for (int row = 0; row < tree->topLevelItemCount(); ++row)
+        {
+            if (tree->topLevelItem(row)->text(0) == title)
+            {
+                return tree->topLevelItem(row);
+            }
+        }
+        return nullptr;
+    };
+    QTreeWidgetItem* upper = row_named(contents, QStringLiteral("A"));
+    QTreeWidgetItem* lower = row_named(contents, QStringLiteral("a"));
+    QTreeWidgetItem* padded = row_named(contents, QStringLiteral("item02"));
+    QTreeWidgetItem* numeric = row_named(contents, QStringLiteral("Item2"));
+    CHECK(upper && lower && padded && numeric);
+    CHECK(!(*upper < *lower) && !(*lower < *upper));
+    CHECK(!(*padded < *numeric) && !(*numeric < *padded));
+
+    // sortTableColumn: sorts only the report's top-level _items array. Child
+    // arrays keep reporter order instead of being recursively alphabetized.
+    ReportItem zulu_parent = named_item(QStringLiteral("Zulu parent"));
+    zulu_parent.has_items = true;
+    zulu_parent.children = {named_item(QStringLiteral("Zulu child")),
+                            named_item(QStringLiteral("Alpha child"))};
+    ReportItem alpha_parent = named_item(QStringLiteral("Alpha parent"));
+    alpha_parent.has_items = true;
+    alpha_parent.children = {named_item(QStringLiteral("Beta child")),
+                             named_item(QStringLiteral("Alpha child"))};
+    SystemInformationWindowTestAccess::setContentsItems(window, {zulu_parent, alpha_parent});
+    SystemInformationWindowTestAccess::sortContents(window, 0, Qt::AscendingOrder);
+    CHECK(contents->topLevelItem(0)->text(0) == QLatin1String("Alpha parent"));
+    CHECK(contents->topLevelItem(1)->text(0) == QLatin1String("Zulu parent"));
+    CHECK(contents->topLevelItem(0)->child(0)->text(0) == QLatin1String("Beta child"));
+    CHECK(contents->topLevelItem(0)->child(1)->text(0) == QLatin1String("Alpha child"));
+    CHECK(contents->topLevelItem(1)->child(0)->text(0) == QLatin1String("Zulu child"));
+    CHECK(contents->topLevelItem(1)->child(1)->text(0) == QLatin1String("Alpha child"));
+
+    // Detaching and reinserting rows must not collapse expanded branches.
+    QTreeWidgetItem* alpha_row = contents->topLevelItem(0);
+    QTreeWidgetItem* zulu_row = contents->topLevelItem(1);
+    alpha_row->setExpanded(true);
+    zulu_row->setExpanded(true);
+    SystemInformationWindowTestAccess::sortContents(window, 0, Qt::DescendingOrder);
+    CHECK(alpha_row->isExpanded() && zulu_row->isExpanded());
+
+    // Current and selected rows are independent in ExtendedSelection. Sorting
+    // must not select a current row that was deliberately left unselected.
+    QTreeWidgetItem* selected_child = alpha_row->child(0);
+    contents->clearSelection();
+    selected_child->setSelected(true);
+    contents->setCurrentItem(zulu_row, 0, QItemSelectionModel::NoUpdate);
+    CHECK(contents->currentItem() == zulu_row && !zulu_row->isSelected());
+    CHECK(selected_child->isSelected());
+    SystemInformationWindowTestAccess::sortContents(window, 0, Qt::AscendingOrder);
+    CHECK(contents->currentItem() == zulu_row && !zulu_row->isSelected());
+    CHECK(selected_child->isSelected());
+    CHECK(alpha_row->isExpanded() && zulu_row->isExpanded());
+
     // SPWindow.nib allows multiple selection in Contents, but not in the
     // sections outline. Select All follows the first responder accordingly.
     QAction* select_all = action(window, QStringLiteral("Select All"));
@@ -1168,6 +1382,8 @@ int main(int argc, char** argv)
     QAction* hide_others = action(window, QStringLiteral("Hide Others"));
     QAction* show_all = action(window, QStringLiteral("Show All"));
     QAction* about_mac = action(window, QStringLiteral("About This Mac"));
+    QAction* speak_serial = action(window, QStringLiteral("Speak Serial Number"));
+    CHECK(speak_serial && speak_serial->shortcut() == QKeySequence(QStringLiteral("Ctrl+4")));
     CHECK(hide_others && !hide_others->isEnabled()); // offscreen has no foreign-toplevel protocol
     CHECK(show_all && show_all->isEnabled()); // the local half still works
     CHECK(about_mac);
@@ -1194,6 +1410,24 @@ int main(int argc, char** argv)
         }
     }
     CHECK(current_document && current_document->isCheckable());
+    // Reopening Window deletes and rebuilds only its dynamic trailing items;
+    // repeated validation must not accumulate documents or delete fixed items.
+    QMetaObject::invokeMethod(window_menu, "aboutToShow", Qt::DirectConnection);
+    int document_entries = 0;
+    for (QAction* entry : window_menu->actions())
+    {
+        if (entry->text() == window.windowTitle())
+        {
+            ++document_entries;
+        }
+    }
+    CHECK(document_entries == 1);
+    for (const QString& fixed : {QStringLiteral("Minimize"), QStringLiteral("Zoom"),
+             QStringLiteral("About This Mac"), QStringLiteral("Network Utility"),
+             QStringLiteral("Bring All to Front")})
+    {
+        CHECK(menuAction(window, QStringLiteral("Window"), fixed));
+    }
 
     // An exec'ing context menu owns key input. In particular, the window
     // shortcuts must not close the report out from under that popup.
@@ -1208,6 +1442,9 @@ int main(int argc, char** argv)
     }
     // Seven ordinary rows and one separator, plus four pixels above and below.
     CHECK(report_menu->sizeHint().height() == 7 * 22 + 12 + 2 * 4);
+    const QFontMetrics report_menu_metrics(report_menu->font());
+    CHECK(report_menu->sizeHint().width()
+        >= 20 + report_menu_metrics.horizontalAdvance(QStringLiteral("Spelling and Grammar")) + 39);
     const QList<QAction*> context_entries = report_menu->actions();
     CHECK(context_entries.size() == 8);
     CHECK(context_entries.at(0)->text() == QLatin1String("Cut"));
@@ -1386,6 +1623,18 @@ int main(int argc, char** argv)
     application.processEvents();
     CHECK(details->textCursor().selectedText() == needle);
     CHECK(sidebar->currentItem() && sidebar->currentItem()->text(0) == selected_part);
+
+    // Find Next keeps its menu key equivalent while the separate floating
+    // panel and its field are key, as AppKit's standard find panel does.
+    details->moveCursor(QTextCursor::Start);
+    CHECK(!details->textCursor().hasSelection());
+    panel->activateWindow();
+    field->setFocus();
+    application.processEvents();
+    CHECK(QApplication::activeWindow() == panel);
+    QTest::keyClick(field, Qt::Key_G, Qt::ControlModifier);
+    application.processEvents();
+    CHECK(details->textCursor().selectedText() == needle);
     done->click();
     application.processEvents();
     CHECK(!panel || !panel->isVisible());

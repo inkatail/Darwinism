@@ -26,6 +26,7 @@
 #include <algorithm>
 #include <functional>
 #include <QClipboard>
+#include <QCollator>
 #include <QColorDialog>
 #include <QContextMenuEvent>
 #include <QDialog>
@@ -40,6 +41,7 @@
 #include <QImage>
 #include <QLabel>
 #include <QLinearGradient>
+#include <QLocale>
 #include <QMap>
 #include <QMenu>
 #include <QMenuBar>
@@ -562,10 +564,9 @@ class MacHeader : public QHeaderView
   public:
     explicit MacHeader(QWidget* parent) : QHeaderView(Qt::Horizontal, parent) {}
 
-    // The column the list is sorted by, and which way round, as a Mac keeps it
-    // while the person moves about the report. The first column and A to Z
-    // until another column's name is clicked: a Mac's report opens sorted by
-    // the name of what it lists, its band blue over that column's name.
+    // The column and direction painted for the visible list. Every newly
+    // displayed part restores the first column and A to Z; clicking a column
+    // then toggles that list. The sorted column's band turns blue.
     void set_sorted(int section, Qt::SortOrder order)
     {
         sorted_column = section;
@@ -853,8 +854,19 @@ class MacRowDelegate : public QStyledItemDelegate
     int row_height = 0;
 };
 
-// QTreeWidgetItem's default comparison is case-sensitive and uses the raw
-// Unicode value. Mac tables compare the displayed words in the user's locale.
+// SPWindowController's ascending comparator localizes both values and calls
+// CFStringCompareWithOptions with flags 0x71: case-insensitive, nonliteral,
+// localized and numeric. The port's rows already contain localized display
+// values, so QCollator supplies the corresponding locale, case and numeric
+// behavior. Equal values stay equal; the original has no column-zero tie-break.
+QCollator macTableCollator()
+{
+    QCollator result(QLocale::system());
+    result.setCaseSensitivity(Qt::CaseInsensitive);
+    result.setNumericMode(true);
+    return result;
+}
+
 class MacTreeItem : public QTreeWidgetItem
 {
   public:
@@ -863,11 +875,66 @@ class MacTreeItem : public QTreeWidgetItem
 
     bool operator<(const QTreeWidgetItem& other) const override
     {
+        const QCollator collator = macTableCollator();
         const int column = treeWidget() ? treeWidget()->sortColumn() : 0;
-        const int result = text(column).localeAwareCompare(other.text(column));
-        return result != 0 ? result < 0 : text(0).localeAwareCompare(other.text(0)) < 0;
+        return collator.compare(text(column), other.text(column)) < 0;
     }
 };
+
+void sortTopLevelItems(QTreeWidget* tree, int column, Qt::SortOrder order)
+{
+    if (!tree || column < 0 || column >= tree->columnCount())
+    {
+        return;
+    }
+    QTreeWidgetItem* current = tree->currentItem();
+    const int current_column = tree->currentColumn();
+    const QList<QTreeWidgetItem*> selected = tree->selectedItems();
+    struct ViewState
+    {
+        QTreeWidgetItem* row;
+        bool expanded;
+        bool hidden;
+    };
+    QList<ViewState> view_states;
+    for (QTreeWidgetItemIterator it(tree); *it; ++it)
+    {
+        view_states.append({*it, (*it)->isExpanded(), (*it)->isHidden()});
+    }
+    const QSignalBlocker quiet(tree);
+    QList<QTreeWidgetItem*> rows;
+    while (tree->topLevelItemCount() > 0)
+    {
+        rows.append(tree->takeTopLevelItem(0));
+    }
+    // Record Qt's sort column/order on an empty model. The actual comparison
+    // below is deliberately external: sorting a populated QTreeWidget would
+    // recursively reorder children, while sortTableColumn: sorts only _items.
+    tree->sortItems(column, order);
+    const QCollator collator = macTableCollator();
+    std::sort(rows.begin(), rows.end(), [&](const QTreeWidgetItem* left, const QTreeWidgetItem* right) {
+        const int result = collator.compare(left->text(column), right->text(column));
+        return order == Qt::AscendingOrder ? result < 0 : result > 0;
+    });
+    for (QTreeWidgetItem* row : rows)
+    {
+        tree->addTopLevelItem(row);
+    }
+    for (const ViewState& state : view_states)
+    {
+        state.row->setHidden(state.hidden);
+        state.row->setExpanded(state.expanded);
+    }
+    tree->clearSelection();
+    if (current)
+    {
+        tree->setCurrentItem(current, current_column, QItemSelectionModel::NoUpdate);
+    }
+    for (QTreeWidgetItem* row : selected)
+    {
+        row->setSelected(true);
+    }
+}
 
 // A list that greys the row it stands on while it is not the list taking keys,
 // as a Mac's lists do: the choice stays put, it just stops being blue.
@@ -1090,8 +1157,10 @@ SystemInformationWindow::SystemInformationWindow(const Session& session) : sessi
                                         ? Qt::DescendingOrder
                                         : Qt::AscendingOrder;
         head->set_sorted(column, order);
-        contents->sortItems(column, order);
-        numberRows();
+        sortContents(column, order);
+        // sortTableColumn: finishes through outlineViewSelectionDidChange:.
+        // Rebuild every selected object and reset the detail selection to zero.
+        showItem(contents->currentItem() ? contents->currentItem()->data(0, ItemRole).toInt() : -1);
     });
     // outlineViewSelectionDidChange: iterates selectedRowIndexes, not just the
     // current row. SelectionChanged also avoids rendering an intermediate
@@ -1942,6 +2011,19 @@ void SystemInformationWindow::fillContents(const QList<ReportItem>& items, QTree
     }
 }
 
+void SystemInformationWindow::sortContents(int column, Qt::SortOrder order)
+{
+    sortTopLevelItems(contents, column, order);
+    numberRows();
+}
+
+void SystemInformationWindow::resetContentsSort()
+{
+    auto* head = static_cast<MacHeader*>(contents->header());
+    head->set_sorted(0, Qt::AscendingOrder);
+    sortContents(0, Qt::AscendingOrder);
+}
+
 void SystemInformationWindow::numberRows()
 {
     int number = 0;
@@ -1983,8 +2065,8 @@ void SystemInformationWindow::showSection(QTreeWidgetItem* section)
     shown_note.clear();
     shown_items.clear();
     shown_columns.clear();
-    // Keep the chosen sort while the list is hidden; showPart validates the
-    // column when the contents return.
+    // Contents is hidden on this text path. The next showPart restores the
+    // recovered initial sort instead of carrying a click over from another part.
     const QSignalBlocker quiet(contents);
     contents->clear();
     contents->setColumnCount(1);
@@ -2055,14 +2137,12 @@ void SystemInformationWindow::showPart(QTreeWidgetItem* part)
     // further in, with its triangle in the step before it.
     rows->set_inset(column_inset + (opens ? item_step : 0));
     fillContents(chosen_part.items, nullptr);
-    // The order the person chose by clicking a column's name stays as they move
-    // from part to part, as it does in a Mac's report.
+    // _prepareToDisplayDataType: clears the old indicator and
+    // _displayResultsForDataType: calls sortTableColumn: on the first column
+    // after every display. In the verified left-to-right path every part thus
+    // starts ascending by name; a header click toggles only the visible list.
     auto* head = static_cast<MacHeader*>(contents->header());
-    if (head->sorted_section() < 0 || head->sorted_section() >= headers.size())
-    {
-        head->set_sorted(0, Qt::AscendingOrder);
-    }
-    contents->sortItems(head->sorted_section(), head->sorted_order());
+    resetContentsSort();
     // Each column as wide as what it holds, now that it holds it: the widest
     // row of the column with the place its branch takes, its header included.
     const QFontMetrics measures(contents->font());

@@ -91,6 +91,10 @@ class SystemInformationWindow : public QMainWindow
     // Fills the Contents list with these items, a tree of them where they have
     // children, and remembers each by its place in shown_items.
     void fillContents(const QList<ReportItem>& items, QTreeWidgetItem* parent);
+    // Sorts only the top-level report objects, preserving every child array's
+    // reporter order. resetContentsSort restores the initial LTR display state.
+    void sortContents(int column, Qt::SortOrder order);
+    void resetContentsSort();
     // Numbers the rows in the order they stand in the list, so that the stripes
     // of a Mac's table fall on every second one however the list is sorted.
     void numberRows();
