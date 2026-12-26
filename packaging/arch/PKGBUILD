@@ -2,10 +2,10 @@
 
 pkgname=darwinism
 _reponame=Darwinism
-pkgver=0.9.9
+pkgver=1.0.1
 pkgrel=1
 pkgdesc='A lightweight Wayland desktop session with a classic look'
-arch=('x86_64')
+arch=('x86_64' 'aarch64')
 url='https://github.com/Davit-2100/Darwinism'
 license=('GPL-3.0-or-later' 'MIT')
 provides=('mavernix' 'mavernix-darwinism')
@@ -15,7 +15,7 @@ install=darwinism.install
 depends=(
   'wayfire>=0.11.0' 'wayfire<0.12'
   'quickshell'
-  'qt6-base' 'qt6-declarative' 'qt6-multimedia' 'qt6-wayland' 'qt6-svg' 'qt6-imageformats'
+  'qt6-base' 'qt6-declarative' 'qt6-multimedia' 'qt6-wayland' 'qt6-svg' 'qt6-imageformats' 'qt6-websockets'
   'librsvg' 'glib2' 'tomlplusplus' 'libxcb'
   'python' 'python-pillow'
   'kvantum'
@@ -27,7 +27,6 @@ depends=(
 )
 makedepends=('meson' 'ninja' 'cmake' 'glm' 'vulkan-headers')
 optdepends=(
-  'foot: the terminal the dock and Super+Enter open'
   "pipewire: sound, and the panel's volume item"
   'wireplumber: sound'
   "networkmanager: the panel's network item"
@@ -47,7 +46,7 @@ optdepends=(
   'sddm: Darwinism Mojave and Sea Lion login themes'
 )
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('d0f2da4f9f7edbccc30b90cfb345893c4d58667987638b80fd245a8e888a1481')
+sha256sums=('c4ce02a2a442178fae17cf2217fbcf7d989ec58d607894d52f1c8406f723e170')
 
 build() {
   arch-meson "$_reponame-$pkgver" build
