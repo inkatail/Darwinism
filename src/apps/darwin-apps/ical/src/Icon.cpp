@@ -102,13 +102,6 @@ static bool mojaveIcon();
 
 static QImage loadBlankIcon()
 {
-    const QIcon icon = QIcon::fromTheme(QStringLiteral("darwinism-ical-blank"));
-    if (!icon.isNull()) {
-        QImage img = icon.pixmap(512, 512).toImage();
-        img.setDevicePixelRatio(1.0);
-        if (img.size() == QSize(512, 512))
-            return img;
-    }
     const QString themesRoot = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)
         + QStringLiteral("/darwinism/themes");
     const QStringList order = mojaveIcon()
@@ -129,6 +122,7 @@ static QImage loadBlankIcon()
             }
         }
     }
+    const QIcon icon = QIcon::fromTheme(QStringLiteral("darwinism-ical-blank"));
     if (!icon.isNull()) {
         QImage img = icon.pixmap(512, 512).toImage();
         img.setDevicePixelRatio(1.0);

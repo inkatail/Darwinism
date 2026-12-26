@@ -402,6 +402,10 @@ switch)
     configure_everything
     tell_services
     restart_shell
+    # Keep Calendar's launcher icon synced with the newly selected theme.
+    if command -v darwinism-ical > /dev/null; then
+        darwinism-ical --update-icon > /dev/null 2>&1 &
+    fi
     # On a scaled screen the compositor sizes the pointer for the new theme
     # only once the theme is in place; a second reload a moment later does.
     ( sleep 1; write_compositor_settings > /dev/null 2>&1 ) &

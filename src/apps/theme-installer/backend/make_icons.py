@@ -808,8 +808,10 @@ def main():
             if wrote_any:
                 written += 1
 
+        full_color_written = set()
         for icon_name, (context, source) in ICONS.items():
             write_icon(icon_name, context, source)
+            full_color_written.add(icon_name)
         for icon_name, (context, source) in OPTIONAL_ICONS.items():
             resolved = resolve_source(root, source)
             exists = (root / resolved / "Contents" / "Info.plist").is_file() if not resolved.endswith(".icns") else (
@@ -817,6 +819,7 @@ def main():
             ).is_file()
             if exists:
                 write_icon(icon_name, context, source)
+                full_color_written.add(icon_name)
         for bundle in BUNDLES:
             resolved = resolve_source(root, bundle)
             plist_path = root / resolved / "Contents" / "Info.plist"
@@ -825,8 +828,13 @@ def main():
             bundle_id = bundle_info(root / resolved).get("CFBundleIdentifier")
             if bundle_id:
                 write_icon(bundle_id, "apps", resolved)
+                full_color_written.add(bundle_id)
 
         for icon_name, (context, source) in SIDE_BAR_ICONS.items():
+            # Never overwrite full-color device/place icons (e.g. drive-harddisk)
+            # with a 22px monochrome sidebar glyph.
+            if icon_name in full_color_written:
+                continue
             whole_file = icns_file_for(root, source, allow_missing=arguments.allow_missing)
             if whole_file is None or not whole_file.is_file():
                 if arguments.allow_missing:

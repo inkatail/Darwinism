@@ -86,12 +86,15 @@ SIDEBAR_ICNS: dict[str, str] = {
     "downloads": "SidebarDownloadsFolder.icns",
     "eject": "EjectMediaIcon.icns",
     "folder": "SidebarGenericFolder.icns",
+    "harddisk": "SidebarInternalDisk.icns",
     "home": "SidebarHomeFolder.icns",
     "movies": "SidebarMoviesFolder.icns",
     "music": "SidebarMusicFolder.icns",
     "network": "SidebarNetwork.icns",
+    "phone": "SidebarIPhone.icns",
     "pictures": "SidebarPicturesFolder.icns",
     "recents": "SidebarRecents.icns",
+    "server": "SidebarNetwork.icns",
     "smartfolder": "SidebarSmartFolder.icns",
     "timemachine": "SidebarTimeMachine.icns",
     "trash": "SidebarTrash.icns",
@@ -173,7 +176,10 @@ def _extract_folder_icons(
         if img2.size != (256, 256):
             img2 = img2.resize((256, 256), Image.LANCZOS)
         img1 = img2.resize((128, 128), Image.LANCZOS)
-        for p in (prefix,):
+        # Finder maps Sea Lion (design=1) to "mav-folder-*" and Snow Leopard
+        # (design=0) to "sl-folder-*"; write both when building Sea Lion.
+        prefixes = ("sl", "mav") if prefix == "sl" else (prefix,)
+        for p in prefixes:
             img1.save(dest / f"{p}-folder-{name}.png", "PNG")
             img2.save(dest / f"{p}-folder-{name}@2x.png", "PNG")
             count += 2
@@ -216,16 +222,85 @@ def _extract_sidebar_icons(
 
 
 def _mirror_generated_app_art(images_dir: Path, app_assets: Path) -> int:
-    """Copies any toolbar/app PNGs already extracted under images/apps/ into app-assets/."""
+    """Copies toolbar/app PNGs extracted under images/apps/ into the exact
+    app-assets/ subdirectories that Aqua, Finder, Mail, Notes, iCal, and iTunes read.
+    """
     apps_dir = images_dir / "apps"
     if not apps_dir.is_dir():
         return 0
     count = 0
     aqua_art = app_assets / "aqua" / "art"
     aqua_art.mkdir(parents=True, exist_ok=True)
+
+    # Top-level PNGs (if any) go into aqua/art/.
     for src in sorted(apps_dir.glob("*.png")):
         shutil.copy2(src, aqua_art / src.name)
         count += 1
+
+    # Subdirectories map to each app's expected Theme::assetPath() folder.
+    direct_subdirs = {"mail", "ical", "itunes"}
+    for subdir in sorted(p for p in apps_dir.iterdir() if p.is_dir()):
+        if subdir.name in direct_subdirs:
+            dest = app_assets / subdir.name
+            dest.mkdir(parents=True, exist_ok=True)
+            for src in sorted(subdir.glob("*.png")):
+                shutil.copy2(src, dest / src.name)
+                count += 1
+            continue
+
+        # activity-monitor, font-book, preview, notes, textedit -> aqua/art/
+        for src in sorted(subdir.glob("*.png")):
+            shutil.copy2(src, aqua_art / src.name)
+            count += 1
+            # TextEdit's Ruler.cpp asks for "mav-align-*" / "mav-list" while
+            # make_theme.py writes "align-*" / "list".
+            if subdir.name == "textedit" and not src.name.startswith("mav-"):
+                shutil.copy2(src, aqua_art / f"mav-{src.name}")
+                count += 1
+            # NotesApp.cpp reads ml-leather / ml-torn from app-assets/notes/.
+            if subdir.name == "notes" and src.name.startswith("ml-"):
+                notes_dest = app_assets / "notes"
+                notes_dest.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(src, notes_dest / src.name)
+                count += 1
+    return count
+
+
+def _extract_classic_linen(root: Path, images_dir: Path, app_assets: Path) -> int:
+    """Copies Mountain Lion / Sea Lion linen background tiles into classic-images/
+    when present in the unpacked installer or generated images/.
+    """
+    dest = app_assets / "classic-images"
+    candidates = [
+        ("linen.png", [
+            root / "System/Library/CoreServices/NotificationCenter.app/Contents/Resources/linen.png",
+            root / "System/Library/CoreServices/NotificationCenter.app/Contents/Resources/linen.tiff",
+            images_dir / "app_grid" / "folder-tile.png",
+        ]),
+        ("linen@2x.png", [
+            root / "System/Library/CoreServices/NotificationCenter.app/Contents/Resources/linen@2x.png",
+            images_dir / "app_grid" / "folder-tile@2x.png",
+        ]),
+        ("list-linen.png", [
+            root / "System/Library/CoreServices/NotificationCenter.app/Contents/Resources/linen.png",
+            images_dir / "app_grid" / "folder-tile.png",
+        ]),
+    ]
+    count = 0
+    for out_name, srcs in candidates:
+        target = dest / out_name
+        if target.exists():
+            continue
+        for src in srcs:
+            if not src.is_file():
+                continue
+            dest.mkdir(parents=True, exist_ok=True)
+            if src.suffix.lower() == ".tiff":
+                Image.open(src).convert("RGBA").save(target, "PNG")
+            else:
+                shutil.copy2(src, target)
+            count += 1
+            break
     return count
 
 
@@ -250,4 +325,6 @@ def populate_app_assets(
     total += _extract_folder_icons(root, app_assets, design_prefix, extract_icns_fn)
     total += _extract_sidebar_icons(root, app_assets, design_prefix, extract_icns_fn)
     total += _mirror_generated_app_art(images_dir, app_assets)
+    if design_prefix == "sl":
+        total += _extract_classic_linen(root, images_dir, app_assets)
     return total

@@ -829,7 +829,10 @@ void Theme::watchDesign()
     connect(settle, &QTimer::timeout, this, [this] {
         const Design m = appsDesign();
         const bool wantDark = (m_mode == Mode::Dark) || (m_mode == Mode::Auto && systemPrefersDark());
-        if (m == m_design && wantDark == m_colors.dark)
+        const QString prevTheme = QIcon::themeName();
+        readGSettings();
+        const bool iconsChanged = (QIcon::themeName() != prevTheme);
+        if (m == m_design && wantDark == m_colors.dark && !iconsChanged)
             return;
         const bool designChangedNow = (m != m_design);
         m_design = m;
@@ -947,10 +950,32 @@ static QString unquote(QString v)
     return v;
 }
 
+static QString shellSettingsIconTheme()
+{
+    const QString cfgPath = aquaShellSettingsPath();
+    if (cfgPath.isEmpty())
+        return {};
+    QFile cfg(cfgPath);
+    if (!cfg.open(QIODevice::ReadOnly))
+        return {};
+    const QJsonObject root = QJsonDocument::fromJson(cfg.readAll()).object();
+    return root.value(QStringLiteral("theme")).toObject()
+        .value(QStringLiteral("icons")).toObject()
+        .value(QStringLiteral("theme")).toString().trimmed();
+}
+
 static void adoptIconTheme(const QString &name)
 {
-    QStringList paths = QIcon::themeSearchPaths();
+    QStringList paths;
+    for (const QString &existing : QIcon::themeSearchPaths()) {
+        if (existing.contains(QLatin1String("/darwinism/themes/")) && existing.endsWith(QLatin1String("/share/icons")))
+            continue;
+        paths.append(existing);
+    }
     QStringList extra = {QDir::homePath() + QStringLiteral("/.icons")};
+    const QString themeDir = Theme::themeDirectory();
+    if (!themeDir.isEmpty())
+        extra.prepend(themeDir + QStringLiteral("/share/icons"));
     for (const QString &d : QStandardPaths::standardLocations(QStandardPaths::GenericDataLocation))
         extra << d + QStringLiteral("/icons");
     for (int i = extra.size() - 1; i >= 0; --i)
@@ -982,9 +1007,10 @@ static QString gtkSettingsIconTheme()
 
 void Theme::readGSettings()
 {
+    const QString shellIcons = shellSettingsIconTheme();
     const QString gs = QStandardPaths::findExecutable(QStringLiteral("gsettings"));
     if (gs.isEmpty()) {
-        adoptIconTheme(gtkSettingsIconTheme());
+        adoptIconTheme(!shellIcons.isEmpty() ? shellIcons : gtkSettingsIconTheme());
         return;
     }
     auto get = [&](const QString &key) {
@@ -996,7 +1022,9 @@ void Theme::readGSettings()
     };
     m_colorScheme = get(QStringLiteral("color-scheme"));
     m_gtkTheme = get(QStringLiteral("gtk-theme"));
-    QString icons = get(QStringLiteral("icon-theme"));
+    QString icons = shellIcons;
+    if (icons.isEmpty())
+        icons = get(QStringLiteral("icon-theme"));
     if (icons.isEmpty())
         icons = gtkSettingsIconTheme();
     adoptIconTheme(icons);
@@ -1081,7 +1109,15 @@ QString Theme::themeDirectory()
     const QString dir = root.value(QStringLiteral("theme_directory")).toString();
     if (!dir.isEmpty())
         return dir;
-    return QString();
+    QFile f(desktopFile());
+    if (!f.open(QIODevice::ReadOnly))
+        return QString();
+    const QString desk = QString::fromUtf8(f.readLine()).trimmed();
+    if (desk.isEmpty() || desk == QLatin1String("plain"))
+        return QString();
+    const QString candidate = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)
+        + QStringLiteral("/darwinism/themes/") + desk;
+    return QFileInfo(candidate).isDir() ? candidate : QString();
 }
 
 bool Theme::plain()
@@ -1090,7 +1126,7 @@ bool Theme::plain()
     const QString name = root.value(QStringLiteral("config")).toObject().value(QStringLiteral("theme")).toString();
     if (name == QLatin1String("plain"))
         return true;
-    const QString dir = root.value(QStringLiteral("theme_directory")).toString();
+    const QString dir = themeDirectory();
     return dir.isEmpty() || dir.endsWith(QLatin1String("/plain"));
 }
 
