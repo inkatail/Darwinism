@@ -88,6 +88,14 @@ enum RowData
     RowNumberRole = Qt::UserRole + 4,
 };
 
+QFont regular_report_font()
+{
+    // SPSupport applies smallSystemFontSize/systemFontSize itself. Its rich
+    // builder therefore needs the regular 13 pt base, not the report widget's
+    // already-small 11 pt font; passing the latter would shrink rows twice.
+    return QApplication::font();
+}
+
 // SPWindow.nib uses NSSplitViewDividerStyleThin (2) for the sidebar and
 // NSSplitViewDividerStylePaneSplitter (3) between Contents and the report.
 // AppKit 10.9 makes those 1 and 10 points thick respectively. The latter is
@@ -406,15 +414,22 @@ class MacReportText : public QTextEdit
         }
         // A context click makes the report the first responder, including when
         // the Find field was key a moment earlier.
-        setFocus(Qt::MouseFocusReason);
-        const QTextCursor clicked = cursorForPosition(event->pos());
-        const QTextCursor current = textCursor();
-        const int selection_start = qMin(current.anchor(), current.position());
-        const int selection_end = qMax(current.anchor(), current.position());
-        if (!current.hasSelection() || clicked.position() < selection_start || clicked.position() > selection_end)
+        const bool mouse = event->reason() == QContextMenuEvent::Mouse;
+        setFocus(mouse ? Qt::MouseFocusReason : Qt::OtherFocusReason);
+        if (mouse)
         {
-            setTextCursor(clicked);
+            const QTextCursor clicked = cursorForPosition(event->pos());
+            const QTextCursor current = textCursor();
+            const int selection_start = qMin(current.anchor(), current.position());
+            const int selection_end = qMax(current.anchor(), current.position());
+            if (!current.hasSelection() || clicked.position() < selection_start || clicked.position() > selection_end)
+            {
+                setTextCursor(clicked);
+            }
         }
+        // Keyboard invocation has no mouse hit to test. Hit-testing its event
+        // position would move the caret and destroy the selection that Copy and
+        // Start Speaking are supposed to use, so preserve the current range.
         report_menu->exec(event->globalPos());
         event->accept();
     }
@@ -894,9 +909,10 @@ SystemInformationWindow::SystemInformationWindow(const Session& session) : sessi
     resize(751, 498);
     setMinimumSize(400, 322);
 
-    // A Mac sets this window's lists and its report in its small face, eleven
-    // points where the rest of the desktop is set in thirteen (SPWindow.nib
-    // gives the lists' cells 11 and the report is written in the same size).
+    // A Mac sets this window's lists, report rows and empty notes in its small
+    // face, eleven points where the rest of the desktop is set in thirteen.
+    // SPSupport separately uses regular 13 pt for a whole-report title; the
+    // rich builder receives that regular base through regular_report_font().
     QFont small = QApplication::font();
     const int body = small.pixelSize() > 0 ? small.pixelSize() : qRound(small.pointSizeF() * 4.0 / 3.0);
     small.setPixelSize(qMax(9, qRound(body * 11.0 / 13.0)));
@@ -1076,11 +1092,11 @@ SystemInformationWindow::SystemInformationWindow(const Session& session) : sessi
         contents->sortItems(column, order);
         numberRows();
     });
-    connect(contents, &QTreeWidget::currentItemChanged, this, [this](QTreeWidgetItem* item, QTreeWidgetItem*) {
-        if (item)
-        {
-            showItem(item->data(0, ItemRole).toInt());
-        }
+    // outlineViewSelectionDidChange: iterates selectedRowIndexes, not just the
+    // current row. SelectionChanged also avoids rendering an intermediate
+    // current-row-only result while an extended selection is being changed.
+    connect(contents, &QTreeWidget::itemSelectionChanged, this, [this]() {
+        showItem(contents->currentItem() ? contents->currentItem()->data(0, ItemRole).toInt() : -1);
     });
     connect(contents, &QTreeWidget::itemExpanded, this, [this](QTreeWidgetItem*) { numberRows(); });
     connect(contents, &QTreeWidget::itemCollapsed, this, [this](QTreeWidgetItem*) { numberRows(); });
@@ -1360,9 +1376,12 @@ void SystemInformationWindow::buildMenus()
     report_menu->addSeparator();
 
     // AppKit keeps these submenus even where validation greys their items.
-    // Panel commands remain enabled for selectable rich text, while trait and
-    // substitution commands require an editable view. Darwinism has no Aqua
-    // Spelling or Substitutions panel, so only those entries stay grey.
+    // Font panel commands remain enabled for selectable rich text, while trait
+    // changes require editing. validateUserInterfaceItem: also routes
+    // orderFrontSubstitutionsPanel: through isEditable, so Show Substitutions
+    // is correctly grey here. Show Spelling and Grammar instead uses the
+    // isSelectable branch in Mavericks; it stays grey only because Darwinism
+    // has no spelling backend, which remains a known functional limitation.
     const auto grey_item = [](QMenu* menu, const QString& title) {
         QAction* entry = menu->addAction(title);
         entry->setEnabled(false);
@@ -1974,16 +1993,10 @@ void SystemInformationWindow::showSection(QTreeWidgetItem* section)
     // taking the whole side.
     contents->setVisible(false);
     list_shown = false;
-    if (contents->topLevelItemCount() > 0)
-    {
-        QTreeWidgetItem* first = contents->topLevelItem(0);
-        contents->setCurrentItem(first);
-        showItem(first->data(0, ItemRole).toInt());
-    }
-    else
-    {
-        showItem(-1);
-    }
+    // The section overview takes the text path and appends every overview
+    // object. It does not display only whichever row happens to be current in
+    // the hidden Contents outline.
+    showItems(sections[index].overview, -1);
 }
 
 void SystemInformationWindow::showPart(QTreeWidgetItem* part)
@@ -2023,8 +2036,9 @@ void SystemInformationWindow::showPart(QTreeWidgetItem* part)
         contents->header()->setSectionResizeMode(
             column, column == 0 ? QHeaderView::Stretch : QHeaderView::Fixed);
     }
-    contents->setVisible(true);
-    list_shown = true;
+    const bool text_view = shouldUseTextView(headers.size(), chosen_part.items);
+    contents->setVisible(!text_view);
+    list_shown = !text_view;
     // A part whose items open is the only one that steps its rows in; every
     // other part sets its names flush under the first column's own name, and
     // the rows that open carry their triangle in the step before them.
@@ -2079,7 +2093,13 @@ void SystemInformationWindow::showPart(QTreeWidgetItem* part)
     // expandAll is deliberately inside the signal blocker above, so number the
     // now-visible tree rows here rather than while every branch is collapsed.
     numberRows();
-    if (contents->topLevelItemCount() > 0)
+    if (text_view)
+    {
+        // _displayResultsForDataType: removes the outline and appends all items
+        // to the same selectable text view, including the empty-report note.
+        showItems(chosen_part.items, -1);
+    }
+    else if (contents->topLevelItemCount() > 0)
     {
         QTreeWidgetItem* first = contents->topLevelItem(0);
         contents->setCurrentItem(first);
@@ -2091,41 +2111,135 @@ void SystemInformationWindow::showPart(QTreeWidgetItem* part)
     }
 }
 
+bool SystemInformationWindow::shouldUseTextView(int column_count, const QList<ReportItem>& items)
+{
+    if (column_count == 0 || items.isEmpty())
+    {
+        return true;
+    }
+    if (items.size() > 1)
+    {
+        return false;
+    }
+    // Port items are dictionaries, so the original's "does not respond to
+    // objectForKey:" branch cannot occur here. The remaining decisive branch
+    // is lastObject[_items] == nil. A present-empty array therefore still uses
+    // the outline; spdisplays_ndrvs and other property arrays do not count.
+    return !items.last().has_items;
+}
+
 void SystemInformationWindow::showItem(int index)
 {
+    QList<ReportItem> selected;
+    if (list_shown)
+    {
+        // selectedRowIndexes is in visual row order. QTreeWidgetItemIterator
+        // also visits collapsed children, so explicitly exclude those; they are
+        // not rows in the original outline's current selection indexes.
+        const auto visible = [](QTreeWidgetItem* row) {
+            if (row->isHidden())
+            {
+                return false;
+            }
+            for (QTreeWidgetItem* parent = row->parent(); parent; parent = parent->parent())
+            {
+                if (parent->isHidden() || !parent->isExpanded())
+                {
+                    return false;
+                }
+            }
+            return true;
+        };
+        for (QTreeWidgetItemIterator it(contents, QTreeWidgetItemIterator::Selected); *it; ++it)
+        {
+            const int selected_index = (*it)->data(0, ItemRole).toInt();
+            if (visible(*it) && selected_index >= 0 && selected_index < shown_items.size())
+            {
+                selected.append(shown_items.at(selected_index));
+            }
+        }
+
+        QTextDocument* document = details->document();
+        document->clear();
+        for (const ReportItem& item : selected)
+        {
+            ReportText::appendRichItem(*document, item, regular_report_font(), 0.0, false);
+        }
+        QTextCursor reset(document);
+        reset.setPosition(0);
+        details->setTextCursor(reset);
+        showPath(index);
+        return;
+    }
+
     if (index >= 0 && index < shown_items.size())
     {
-        showDetails(shown_items[index]);
+        showItems({shown_items.at(index)}, index);
     }
     else
     {
-        QTextDocument* document = details->document();
-        document->clear();
-        QTextCursor cursor(document);
-        // A part with nothing to list says what a Mac's reporter says about the
-        // machine having none of what it looks for.
-        cursor.insertText(shown_note.isEmpty()
-                ? session.word("no_information", "No information is available about this machine here.")
-                : shown_note);
+        showItems({}, index);
     }
-    showPath(index);
+}
+
+void SystemInformationWindow::showItems(const QList<ReportItem>& items, int path_index)
+{
+    QTextDocument* document = details->document();
+    document->clear();
+    if (items.isEmpty())
+    {
+        QTextCursor cursor(document);
+        QFont note_font = details->font();
+        note_font.setBold(false);
+        note_font.setItalic(false);
+        note_font.setUnderline(false);
+        QTextCharFormat note_format;
+        note_format.setFont(note_font);
+        // error_format is "%@": no added newline. The note is regular small
+        // system text in the same selectable/searchable view as report rows.
+        cursor.insertText(shown_note.isEmpty()
+                ? session.word("no_information", "No information found.")
+                : shown_note,
+            note_format);
+    }
+    else
+    {
+        // The screen uses attributedStringForItem:dataType: directly: no
+        // reportHeader, per-object tabs, and the same builder that print uses.
+        for (const ReportItem& item : items)
+        {
+            ReportText::appendRichItem(*document, item, regular_report_font(), 0.0, false);
+        }
+    }
+    QTextCursor reset(document);
+    reset.setPosition(0);
+    details->setTextCursor(reset);
+    showPath(path_index);
 }
 
 void SystemInformationWindow::showDetails(const ReportItem& item)
 {
     QTextDocument* document = details->document();
     document->clear();
-    // The screen uses attributedStringForItem:dataType: directly: no
-    // reportHeader, per-object tabs, and the same builder that print uses.
-    ReportText::appendRichItem(*document, item, details->font(), 0.0, false);
-    details->moveCursor(QTextCursor::Start);
+    ReportText::appendRichItem(*document, item, regular_report_font(), 0.0, false);
+    QTextCursor reset(document);
+    reset.setPosition(0);
+    details->setTextCursor(reset);
 }
 
 void SystemInformationWindow::showPath(int index)
 {
     while (QLayoutItem* step = path_steps->takeAt(0))
     {
-        delete step->widget();
+        // A path button can rebuild this bar from inside its own clicked()
+        // emission. Deleting it here would free the sender while QAbstractButton
+        // and QMetaObject are still using it; hide immediately and defer only
+        // the destruction until control returns to the event loop.
+        if (QWidget* widget = step->widget())
+        {
+            widget->hide();
+            widget->deleteLater();
+        }
         delete step;
     }
     path_buttons.clear();
@@ -2537,13 +2651,13 @@ void SystemInformationWindow::printReport()
         part = chosen->data(0, PartRole).toInt();
     }
     QTextDocument document;
-    document.setDefaultFont(details->font());
+    document.setDefaultFont(regular_report_font());
     // printOperationWithSettings:error: appends richTextRepresentation to an
     // NSTextView, not plainTextRepresentation. Keep the header, fonts and
-    // per-object tabs instead of printing Save's literal-space text.
+    // per-object tabs instead of printing the port TXT/--text literal spaces.
     ReportText::appendRichRepresentation(document,
         report.textReports(detail_level, section, part),
-        report.hostName(), report.timestamp(), details->font());
+        report.hostName(), report.timestamp(), regular_report_font());
     document.print(&printer);
 }
 

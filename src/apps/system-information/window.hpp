@@ -46,7 +46,8 @@ class SystemInformationWindow : public QMainWindow
     // Writes the whole report where the person asks for it; returns what went
     // wrong, else empty.
     QString saveReport();
-    // The whole report as text, as Save… writes it.
+    // The whole report as plain text for the port's current TXT/--text path.
+    // Original GUI Save uses this representation with UTF-16 encoding.
     QString reportText() const;
     // Chooses a part of the report by its name, as a click in the sidebar does:
     // "Storage", "Applications". Does nothing for a name the report lacks.
@@ -93,8 +94,16 @@ class SystemInformationWindow : public QMainWindow
     // Numbers the rows in the order they stand in the list, so that the stripes
     // of a Mac's table fall on every second one however the list is sorted.
     void numberRows();
-    // Shows one item's rows under the Contents list, and the way to it.
+    // SPWindowController's text-versus-outline condition. Kept pure so empty,
+    // single, present-empty and multiple-item reports can be tested without
+    // depending on the machine's hardware.
+    static bool shouldUseTextView(int column_count, const QList<ReportItem>& items);
+    // Shows the selected Contents rows in visual order, or one programmatic
+    // selection, and updates the path to the current row.
     void showItem(int index);
+    // Appends every supplied item to one cleared text storage, then resets the
+    // selection to {0,0}. An empty list displays the reporter's note instead.
+    void showItems(const QList<ReportItem>& items, int path_index);
     void showDetails(const ReportItem& item);
     void showPath(int index);
     void updatePathWidths();

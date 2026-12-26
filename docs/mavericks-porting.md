@@ -79,7 +79,7 @@ Not every grey item is a placeholder:
 
 Deliberate limitations must remain visible in the port and its report:
 
-- Open/Open Recent and real `.spx` document I/O are not implemented; Save currently writes plain text.
+- Open/Open Recent and real `.spx` document I/O are not implemented. Current GUI Save offers only UTF-8 `Text (*.txt)`; the original `dataOfType:error:` supports native XML, RTF and UTF-16 plain text, detailed in the re-audit below.
 - Print uses Qt's dialog and paper rendering, but now builds the same rich `QTextDocument` representation as the screen, including `reportHeader`, 11/13 pt fonts and per-object tabs. It is not AppKit's print renderer, so pagination and final paper metrics still need reference captures.
 - Send to Apple needs an upload flow and separate network authorization.
 - Network Utility has no Darwinism equivalent.
@@ -110,7 +110,7 @@ Qt trap: `QTextEdit::setReadOnly(true)` alone did not include `Qt::TextSelectabl
 
 ### SPDocument's report layout
 
-The original `SPSupport.framework` binary (SHA-256 `b637bae3b3dba03c7e39679d4ea7e29634d2a173fcd4a18f04a9466c6fe6d1ea`) provides decisive evidence for three different representations. Do not conflate them: the screen uses `attributedStringForItem:dataType:` without a header, Save/`--text` uses `plainTextRepresentationForDataTypes:`, and print uses `richTextRepresentationForDataTypes:`.
+The original `SPSupport.framework` binary (SHA-256 `b637bae3b3dba03c7e39679d4ea7e29634d2a173fcd4a18f04a9466c6fe6d1ea`) provides decisive evidence for several different representations. Do not conflate them: the screen uses `attributedStringForItem:dataType:` without a header, print uses `richTextRepresentationForDataTypes:`, and `plainTextRepresentationForDataTypes:` is one of three original Save formats. The port's additional `--text` option uses the plain representation, but `--text` is not a byte-for-byte equivalent of the original GUI Save panel.
 
 #### Rich screen and print
 
@@ -126,9 +126,9 @@ For **each recursive object**, SPDocument measures every ordered key, including 
 
 Named item titles use bold small system font; report-root titles use bold regular system font. Local shipped-AppKit disassembly (SHA-256 `4d2ea9611cd3a0d54924901e0a4333cd839647781bed2d924ce34c4d026a4f37`) confirms the sizes: `+[NSFont systemFontSizeForControlSize:]` at `0x63beb` reads 13.0 at `0xd1efb0` and 11.0 at `0xd1f0b0`; `systemFontSize`/`smallSystemFontSize` at `0xb3452`/`0x90a86` pass control size 0/1. Fresh REA AppKit queries timed out during cold analysis, so these font facts are local artifact observations, not fresh REA Evidence.
 
-The port now has one shared builder in `report_text.cpp` for screen and print. `ReportItem::group_row` preserves the two recursion identities instead of inferring them from a flattened indentation integer. `Graphics/Displays` stores each monitor as its own child object, while `fillContents` deliberately excludes group children from the outline. Tests inspect actual rendered X coordinates for two children with different key widths, verify independent value columns, include headings in the widest-key measurement, and check the distinct +20/+40 paths and 11/13 pt title fonts.
+The port now has one shared builder in `report_text.cpp` for screen and print. Its `base_font` argument is the **regular 13 pt face**, because SPSupport applies `smallSystemFontSize` itself for rows and named titles. The report widget's already-small 11 pt font must not be passed as that base. `ReportItem::group_row` preserves the two recursion identities instead of inferring them from a flattened indentation integer. `Graphics/Displays` stores each monitor as its own child object, while `fillContents` deliberately excludes group children from the outline. Tests inspect actual rendered X coordinates for two children with different key widths, verify independent value columns, include headings in the widest-key measurement, and check the distinct +20/+40 paths and 11/13 pt title fonts.
 
-#### Plain Save and `--text`
+#### Plain text representation and `--text`
 
 `_stringForItem:dataType:indentation:isUnit:` at `0x3f007cdf` uses literal spaces, not text tabs. Instruction-level REA assembly (`ev_cae7cfc5fd7e27b195385f8b540130f23b9b321c63c9e0862e5294269f92d9e7`) and CFString reads establish these exact formats:
 
@@ -146,7 +146,7 @@ The arguments are indentation, localized key/title, colon and value as applicabl
 
 #### Export order and `reportHeader`
 
-`dataTypes` is a flat collection sorted by localized name with `compare:` (`ev_11f0d110bf4f879a6d982f3954b614e0d3b32c7e5a9070e784790a148d8940fd` and comparator `ev_2337b49c583a81cf81128b3f82943bf13b33e3dcb2fb1d6b1900dc5b9dad7f0f`). `reportsForDataTypes:` returns one report per data type (`ev_6733e3eff69bc68996805761e85ab5445bf39847afbbbfcea97a8100694a7701`); it does not build the sidebar's Hardware/Network/Software tree. `stringForDataTypes:` skips a report whose `_items` count is zero. The port therefore sorts flat export roots independently of GUI order and does not export a part's `note` as an invented item.
+`dataTypes` is a flat collection sorted by localized name with `compare:` (`ev_11f0d110bf4f879a6d982f3954b614e0d3b32c7e5a9070e784790a148d8940fd` and comparator `ev_2337b49c583a81cf81128b3f82943bf13b33e3dcb2fb1d6b1900dc5b9dad7f0f`). `reportsForDataTypes:` returns one report per data type (`ev_6733e3eff69bc68996805761e85ab5445bf39847afbbbfcea97a8100694a7701`); it does not build the sidebar's Hardware/Network/Software tree. `stringForDataTypes:` skips a report whose `_items` count is zero. For these plain/rich representations, the port therefore sorts flat export roots independently of GUI order and does not export a part's `note` as an invented item. Native XML saving is a separate case, covered below.
 
 That empty-report distinction is verified, not inferred from the old port test. `SPReporter::updateDictionary:` only initializes metadata, `_items`, properties and `_timeStamp` (`ev_b4c8a63cdc25c001bae591f1ac443d125a14f8c564780255ce08651d5a1d87da`). When the count is zero, `SPWindowController::_displayResultsForDataType:` localizes `no_info_found` or `reporter_error` for the window's text view (`ev_5617c62dde0b01b0e49bfdf48532592b83fb4d12b12c6432e9cd3062ac17e997`; CFString xref `ev_bd25d520ddba92b97df270945358fcdc1c03a4049fb8abccf9a65fadce9b119f`). Thus `note` belongs to GUI presentation, while plain/rich export omits the empty report.
 
@@ -165,6 +165,89 @@ That empty-report distinction is verified, not inferred from the old port test. 
 - Current reporters store already localized/formatted row values. They do not yet preserve every original property metadata path, including all `_isByteSize`/`_suppressLocalization` decisions, hyperlinks, warning colors and cursor attributes.
 - Qt's rich-text layout and print renderer are not AppKit. Dynamic tabs and indentation are tested, but line breaking, pagination and final paper metrics still need reference captures.
 - These changes do not prove that every reporter's hardware inventory or value localization is complete. No Linux hardware value was altered to imitate a Mac.
+
+#### Re-audit: selection, empty views and actual Save formats
+
+This pass re-checked behavior rather than only layout. It used the System Information executable (SHA-256 `822caed296833886fee9c6a9ab6973a996dda5c0e4300d89019722e9186b561b`) and SPSupport. No application code was changed during this review.
+
+##### Text view versus outline view
+
+`SPWindowController::_displayResultsForDataType:` (`0x10000f9b9`, assembly `ev_d213fed92f77431693bf6f1e6e1d382652675a31d6620d74efdfbc900c9c1635`) chooses the text path when any of these is true:
+
+- `_columnCount == 0`;
+- the report has at most one item and `lastObject` does not respond to `objectForKey:`;
+- the report has at most one item and `lastObject[_items] == nil`.
+
+Otherwise it uses the outline/table path. The selector and key are explicitly `objectForKey:` (`ev_f754f72fa44844671ee02636def404285153ac6296889c75c5286ad22dc976db`, `ev_81bd2d304d125742bd92acd06762c96db32bccf425e4c882e44e68b0aea30e01`) and `_items` (`ev_52716dae50d0148e1d43b1bfe596592947527867e90a9810ef8a3c74a4d65a7c`). It is therefore not correct to choose the view solely from whether the item count is zero or one.
+
+The text path calls `textStorage`, `removeFromSuperview`, `adjustSubviews`, `setString:`, `beginEditing`, `appendAttributedString:` and `endEditing`, then resets the selection with `setSelectedRange:{0,0}`. For multiple items in this path it appends every item, not only the first. At count zero it localizes `no_info_found`, `reporter_error` or `reporter_timeout`, uses regular small system font and formats the message with `error_format`.
+
+The English SPSupport resources (SHA-256 `ce71b1a5c9bf6b103c92516c88e59bfc5fa1efe1a278ee6d1b68c9086117e68`, locally decoded UTF-16) give:
+
+```text
+error_format = "%@";
+no_info_found = "No information found.";
+reporter_error = "There was an error while gathering this information.";
+reporter_timeout = "The plug-in did not respond quickly enough while gathering this information.";
+```
+
+Thus the empty message has no extra newline from `error_format`. It is appended to the same selectable/searchable text view as ordinary results.
+
+##### Contents multi-selection and navigation
+
+`SPWindowController::outlineViewSelectionDidChange:` (`0x100010f39`, REA `ev_648abf3c1e7998f696700875c286f3f300a5e88e46abebab32e1d27b761e9bc5`) does the following for the Contents outline:
+
+1. Clears the text storage and calls `beginEditing`.
+2. Iterates **every index in `selectedRowIndexes`**, in index order.
+3. Calls `attributedStringForItem:dataType:` for every selected row and appends each result.
+4. Calls `endEditing`, resets with `setSelectedRange:{0,0}` and updates the path control.
+
+The original therefore aggregates all selected items. Merely enabling extended selection in Qt is not equivalent behavior.
+
+Sidebar selection is different: it clears `selectedDataType`, then dispatches a block after 100,000,000 ns (0.1 s). The block checks that the selection is unchanged before calling `_prepareToDisplayDataType:` (`ev_a29bbdd633334a1ce452b853ef868960b943ca8a0b90b3055e5afbd78b2e4bdf`). Preparation clears text/columns, reloads the outline, updates the path and dispatches report gathering asynchronously (`ev_f9bf5abf275cc20c6795db2926ba5ce5dce732e73db3317a6a92df3ed1a8083d`). The port gathers its report up front and switches immediately, so its timing and progress behavior are not the same.
+
+`performFindPanelAction:` makes the current text view first responder and forwards the action to that same view (`ev_db763cdf677c320477eeb996c9c7cddf6df8604c3ea9db32496f8d90e4e92e78`). This confirms the port's current-detail Find scope. Wrap-on-no-match behavior was not established in this pass.
+
+##### What `dataOfType:error:` actually saves
+
+`SPDocument::dataOfType:error:` (`0x3f009958`, pseudocode `ev_fa56cb3ec08de18b0530043aae40fea9a2ac8324abb964064e5cfdf7efa0e0ca`, assembly `ev_45ed1fbd310f82a5b0ae0126224041be85110a9dd9d98cd91c2de1864c35e209`) maps types as follows:
+
+| Requested type | Original representation and encoding | Current port at `6e2ad9d` |
+|---|---|---|
+| `System Report` (CFString value confirmed by `ev_c5e424bae3c90b3e04bd1a94211be3158faf96383770e89677dcca6a914ea423`) | `xmlPropertyListRepresentation`, encoding `4` = UTF-8 | Not implemented |
+| `NSRTFPboardType` | `richTextRepresentation` rendered to RTF by `NSTextView` | Not implemented |
+| `NSStringPboardType` | `plainTextRepresentation`, encoding `10` = UTF-16 | Only `Text (*.txt)`, written as UTF-8 |
+
+`saveToURL:ofType:forSaveOperation:completionHandler:` performs the work asynchronously with progress (`ev_38e89c69f1497fd7a5bc8bf9fa9d1c045b42d870ee09399c9a3ff35940261a87`). The current synchronous UTF-8 text write is therefore not the original GUI Save behavior, including for plain text.
+
+The empty-report skip is format-specific. Both `attributedStringForDataTypes:` and `stringForDataTypes:` test `_items.count != 0` before appending (`ev_9a8978dcfb883aabb8a0940db30ff87a5ce6d5ac5b8abd4f976e98cbf57c5aa6` and `ev_241e9de0bc9e5d91a531aa8953cba612da7323f9ed0be822d5b923bc486dc1ff`). In contrast, `_xmlPropertyListRepresentationForArray:` serializes the supplied report array directly as XML property list format `100`, without that count filter (`ev_664413eae338cd9c2dd36ed7ab6968f1284838a2ef2e8c352e34cff401d4366e`). Do not generalize the plain/rich skip to native `.spx` saving.
+
+##### Comparison with the port and remaining unknowns
+
+- **Observed mismatch:** Contents uses extended selection, but `currentItemChanged` calls `showItem` only for the current row. The original aggregates every selected row.
+- **Observed mismatch:** `showSection` displays only the first overview item. The original text path appends every item; this becomes visible whenever an overview contains more than one.
+- **Observed mismatch:** `showPart` unconditionally calls `contents->setVisible(true)`. Empty parts and a single item without `_items` take the original text path, while the port leaves an empty or single-row Contents table visible.
+- **Observed wording mismatch:** the generic fallback is `No information is available about this machine here.` in the port, versus `No information found.` in SPSupport. Reporter-specific notes such as `No FireWire ports were found.` already have separate port strings and are not covered by this fallback criticism.
+- **Matching facts:** `error_format` adds no newline; the note uses the same selectable/searchable view; the port widget's small font is also 11 pt. The note path lacks an explicit attributed-format construction and has no direct test.
+- **Selection reset:** the original explicitly uses `{0,0}`. `showDetails` uses `moveCursor(Start)` for one item, but `showItem(-1)` has no explicit reset. `document->clear()` side effects and actual scroll position need a Qt/runtime test. Original evidence proves selection reset, not a particular scroll animation or final scrollbar offset.
+- **Find:** current-detail scope matches the forwarded text-view action. Wrap/on-no-match behavior, multi-selection Copy validation and font/color persistence across navigation remain unverified here.
+- **Save:** `report.hpp` calls `as_text` “Save/--text output”, and `window.cpp` refers to “Save's literal-space text”. Those comments describe the port's current TXT shortcut, not the original `dataOfType:error:` mapping, and should be corrected with the next code change. The port's `--text` remains useful as an additional plain-text inspection option, not proof of GUI Save compatibility.
+
+The focused existing tests `system-information` and `system-information-window` still pass, but they do not cover these new multi-selection, empty-view, navigation-reset or Save-format cases. Passing them is not evidence that the mismatches above are fixed.
+
+##### Implemented follow-up after `6e2ad9d`
+
+The next code change addressed the established text/view mismatches without treating the historical audit above as a description of the new working tree:
+
+- `ReportItem::has_items` now records whether the item dictionary itself has a final `_items` key. It is independent of `children` and of array-valued properties. Fresh SPDisplays REA evidence `ev_4a111dc06077f743a02966fd66300592f2cdd72f7a62ba57f6ddcc63ff7bf867` shows `SPDisplaysDevice::dictionaryRepresentation` building `spdisplays_ndrvs` separately and setting final `_items` only when its own registry-child array is nonempty. Therefore a monitor count must never set `has_items`. USB sets the flag when it appends final `_items` children; the present-empty metadata of every Linux reporter has not been recovered and remains unknown rather than guessed.
+- A pure `shouldUseTextView` helper implements the recovered condition: zero columns, no items, or one dictionary whose own `_items` is absent takes the text path; multiple dictionaries or a present `_items` array takes the outline path when columns exist. Synthetic tests cover zero columns, empty, single-absent, single-present-empty and multiple-item cases, including multiple columns.
+- Section overviews and text-path parts append **all** their top-level items to one cleared document. Contents now listens to `itemSelectionChanged`, walks selected visible rows in visual order and appends every selected object. Collapsed children are excluded. Clearing the selection clears the detail text rather than inventing an empty-report note.
+- Empty text-path reports use regular, non-italic, non-underlined small text and no added newline. The generic fallback is now `No information found.`; reporter-specific notes remain separate. Navigation and multi-selection explicitly set a collapsed cursor at position zero. This proves selection reset only: no scrollbar reset was added because the original evidence does not establish the final scroll offset.
+- Independent diff review found that rebuilding the path bar could delete a button during its own `clicked()` emission. `showPath` now hides old widgets and uses `deleteLater()`, with a real `QTest::mouseClick` regression test rather than only programmatic `click()`.
+- A font-size question exposed a real double-scaling bug. Fresh REA pseudocode for `_attributedStringForItem:dataType:indentation:isUnit:` (`0x3f006923`, evidence `ev_ae75e1a122fede205096f842b73778f9b8f42b9967e092b9ca91482d26de5cbd`) explicitly constructs key/value/warning attributes with `smallSystemFontSize`, named titles with bold small system font, and report-root titles with `systemFontSize`. Screen and print call sites had passed the widget's already-small 11 pt font into a builder expecting the regular 13 pt base, producing approximately 9 pt rows (`11 × 11/13`). They now use `regular_report_font()`; rows/named titles are 11 pt, report-root/header text is 13 pt, and empty notes remain 11 pt. Tests assert all three roles and reject the old double scaling. Evidence export: `/tmp/si-rea-font-evidence.json`.
+- The misleading Save comments now distinguish the port's TXT/`--text` shortcut from original GUI Save. The port still writes UTF-8 TXT; original plain Save is UTF-16. The exact original BOM bytes were not established in this pass, so the encoding was not changed by guesswork. Native XML/RTF Save remains unimplemented.
+
+Verification after these edits: `meson compile -C build` passed; focused `system-information` and `system-information-window` passed; the direct offscreen interaction test completed 47 section/part selections; and the full `meson test -C build --print-errorlogs` run passed **13/13**. Tests compare every real section/part page with the report model on both text and outline paths, and cover aggregate order, collapsed-child filtering, empty-note formatting, cursor reset, the view condition, real mouse path navigation, mouse context clicks inside/outside a selection, keyboard context-menu selection preservation and the distinct 11/13 pt font roles without double scaling. They do not prove every reporter's `_items` metadata, AppKit scroll animation, locale-specific layout or Save compatibility.
 
 ## 4. AppKit's dynamic context menu
 
@@ -233,14 +316,18 @@ For this report:
 | Show Fonts / Styles… / Show Colors | enabled for the selectable rich-text view |
 | Bold / Italic / Underline / Outline | disabled because trait changes require editing |
 | Show Spelling and Grammar | enabled because the view is selectable |
+| Show Substitutions | disabled because `orderFrontSubstitutionsPanel:` requires editing |
 | Check Document Now and spelling/substitution toggles | disabled because they require editing |
 | Start Speaking | enabled for nonempty text; speaks the selection or the whole report |
 | Stop Speaking | enabled while speech is active |
 
+A later instruction-level local audit resolved the previously open Substitutions question. In AppKit SHA-256 `4d2ea9611cd3a0d54924901e0a4333cd839647781bed2d924ce34c4d026a4f37`, `validateUserInterfaceItem:` at `0x3852af` compares `orderFrontSubstitutionsPanel:` at `0x3853a9` and branches to `0x385403`, which calls `isEditable`; `showGuessPanel:` at `0x38551a` instead branches to `0x385535`, which calls `isSelectable`. Thus grey Show Substitutions is accurate for this non-editable report, while Show Spelling and Grammar follows the selectable branch. Fresh REA decompilation of cold AppKit timed out, so these are explicitly local disassembly observations, not newly minted REA evidence IDs. Objective-C selector references were resolved directly from `__objc_selrefs` and `__objc_methname`.
+
 Current port limitations:
 
 - Show Fonts, Styles… and Show Colors work through Darwinism's Qt dialogs; these are functional equivalents, not pixel-identical Aqua panels.
-- Show Spelling and Grammar remains grey because no equivalent spelling panel has been implemented. This is a known mismatch with the enabled Mavericks item, not accurate validation.
+- Show Spelling and Grammar remains grey because no equivalent spelling panel has been implemented. This is a known mismatch with the enabled Mavericks item, not accurate validation. Show Substitutions is different: its grey state now has direct `isEditable` validation evidence and should remain grey.
+- Keyboard-invoked Qt context menus preserve the current selection instead of hit-testing a synthetic mouse position; this is tested in the port. AppKit's inspected `menuForEvent:` uses `locationInWindow` and `_getGlyphIndex:characterIndex:forWindowPoint:...` (`0x70bb16`/`0x70bc44`), so a direct original keyboard-equivalent path was not established and is not claimed.
 - Speech is available only when a real Qt TextToSpeech engine initializes. An installed plugin is insufficient: its runtime library or daemon may be missing. Check `state()`, try real engines such as `flite` and `speechd`, and never substitute Qt's `mock` engine and claim that speech works.
 
 ## 5. Findings in other Darwinism apps
@@ -268,9 +355,9 @@ The original iTunes.app was absent from both inspected BaseSystem and Essentials
 
 A separate read-only source audit confirmed that the two apps deliberately need different menus. System Information's `MacReportText::contextMenuEvent` opens the AppKit-style dynamic report menu; Finder's `FinderWindow::showContextMenu`/`populateMenu` builds a file/document menu. Using System Information's text menu in Finder, or Finder's file menu in the report, would be wrong.
 
-For System Information, the root order and Font/Spelling/Substitutions/Speech submenu structures match section 4. Copy and Speech are revalidated when the menu opens, the lists have no report context menu, and the reviewed paths contained no empty-`std::function` crash. The known enabled-in-Mavericks but grey-here `Show Spelling and Grammar` remains a real mismatch. `Show Substitutions` being grey is only an inferred possible mismatch; the available evidence does not settle it, so it was not changed by analogy. Qt font/color dialogs and real-engine speech gating remain functional/platform limitations.
+For System Information, the root order and Font/Spelling/Substitutions/Speech submenu structures match section 4. Copy and Speech are revalidated when the menu opens, the lists have no report context menu, and the reviewed paths contained no empty-`std::function` crash. The known enabled-in-Mavericks but grey-here `Show Spelling and Grammar` remains a real mismatch. Follow-up AppKit disassembly proved that grey `Show Substitutions` is correct for this non-editable view, so it was not changed by analogy. Keyboard invocation now preserves the report selection and has an offscreen regression test. Qt font/color dialogs and real-engine speech gating remain functional/platform limitations.
 
-Finder contains the document entries already listed above and the known non-Mavericks additions. The latest audit also found Cut/Copy/Paste Into Folder, New Folder with Selection, Open in New Tab, Rename, Show Original, Services and trash-specific items whose 10.9 state is **unknown**: no Finder 10.9 artifact was present under the inspected `/tmp` roots. Therefore System Information is more accurate **relative to its own available reference**, but Finder cannot be fully scored from the current evidence. Keyboard-invoked report context menus and the Find field's default `QLineEdit` menu also remain untested/unverified.
+Finder contains the document entries already listed above and the known non-Mavericks additions. The latest audit also found Cut/Copy/Paste Into Folder, New Folder with Selection, Open in New Tab, Rename, Show Original, Services and trash-specific items whose 10.9 state is **unknown**: no Finder 10.9 artifact was present under the inspected `/tmp` roots. Therefore System Information is more accurate **relative to its own available reference**, but Finder cannot be fully scored from the current evidence. Keyboard-invoked report context menus now have a selection-preservation regression test; the Find field's default `QLineEdit` menu remains untested/unverified.
 
 ## 6. Window and path-control details worth reusing
 
@@ -309,9 +396,12 @@ Keep tests hardware-independent. Do not require a GeForce device, a particular G
 | Area | Feasibility and next evidence-based step |
 |---|---|
 | Divider | Normal light style 2/3 facets are now implemented and pixel-tested. Capture the remaining appearance states before calling every state 1:1 |
-| Rich print | Shared rich builder is implemented for screen and print, with header and per-object tabs. Capture AppKit pagination/paper output before calling the final renderer 1:1 |
+| Rich print | Shared rich builder is implemented for screen and print, with header, per-object tabs and the verified regular-13/small-11 font base. Capture AppKit pagination/paper output before calling the final renderer 1:1 |
 | Recursive report layout | `group_row` now preserves array-child versus final `_items` identity; independent measurements and +20/+40 paths are tested. Complete remaining reporter metadata and AppKit line-breaking comparison |
-| Plain-text Save / `--text` | Recovered formats, literal indentation, flat name sorting, empty-report filtering and header are implemented and tested. Verify locale-specific date punctuation and every reporter's value metadata |
+| Plain-text representation / `--text` | Recovered formats, literal indentation, flat name sorting, plain/rich empty-report filtering and header are implemented and tested. Verify locale-specific date punctuation and every reporter's value metadata; do not treat `--text` as GUI Save equivalence |
+| Contents multi-selection | Implemented: every selected visible row is appended in visual order and selection resets to `{0,0}`; synthetic and offscreen interaction tests pass. Final scroll offset/animation remains unverified |
+| Text versus outline and empty views | Implemented with explicit `has_items`, the recovered condition, all-item append and formatted empty notes. Empty/single-absent/single-present-empty/multiple tests pass; complete per-reporter present-empty metadata remains unknown |
+| GUI Save formats | Original maps `System Report` to XML UTF-8, `NSRTFPboardType` to RTF and `NSStringPboardType` to plain UTF-16. Port still writes UTF-8 TXT; native `.spx`, RTF, exact BOM/encoding and async progress remain separate work |
 | Open / Open Recent / `.spx` | Feasible as a larger document-controller project. Start with the declared document types and `SPDocument` read/write procedures, then add file-backed validation and recent-document menu population |
 | Help | Feasible as a separate component. Locate and inspect the real `SystemInformation.help` bundle before implementing its viewer; the app bundle's `Info.plist` alone does not supply the help content |
 | Network Utility | Requires a separate application port or an explicitly supported external equivalent. The original selector only launches `com.apple.NetworkUtility` |

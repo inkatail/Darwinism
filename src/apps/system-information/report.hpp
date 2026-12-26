@@ -55,6 +55,13 @@ struct ReportItem
     // plain +4, isUnit=false) and is also the outline's visible child tree.
     QList<ReportItem> children;
     int group_row = -1;
+    // Whether this dictionary has its own final `_items` key. This is not the
+    // same as having children: a present-but-empty array still selects the
+    // outline path in SPWindowController, while an absent key selects text.
+    // Array-of-dictionaries properties such as spdisplays_ndrvs never set it.
+    // A reporter with unrecovered metadata uses false as an absent fallback;
+    // that is a documented limitation, not proof about the original dictionary.
+    bool has_items = false;
     // A top-level report uses its data-type title and bold 13 pt face; a named
     // item uses the bold 11 pt face and isUnit-dependent blank line.
     bool report_root = false;
@@ -109,8 +116,9 @@ class Report
     // nonnegative section index limits the roots; a part index selects one
     // reporter alone, as printOperationWithSettings:error: does.
     QList<ReportItem> textReports(int detail_level = 1, int section_index = -1, int part_index = -1) const;
-    // plainTextRepresentationForDataTypes:, including reportHeader. This is
-    // Save/--text output, not the rich representation used for printing.
+    // plainTextRepresentationForDataTypes:, including reportHeader. This feeds
+    // the port's additional --text option and its current TXT shortcut; the
+    // original GUI Save maps this representation to UTF-16, not UTF-8.
     QString as_text(int detail_level = 1, int section_index = -1, int part_index = -1) const;
     QString hostName() const;
     QDateTime timestamp() const;

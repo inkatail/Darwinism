@@ -919,7 +919,7 @@ bool is_serial_ata_disk(const QString& name)
 // Bluetooth reporter keeps for it.
 ReportPart bluetooth_part(const Words& word)
 {
-    ReportPart part = mac_part(word("bluetooth", "Bluetooth"), word("bluetooth_device_tree", "Bluetooth Device Tree"), word("no_information", "No information is available about this machine here."));
+    ReportPart part = mac_part(word("bluetooth", "Bluetooth"), word("bluetooth_device_tree", "Bluetooth Device Tree"), word("no_information", "No information found."));
     for (const QString& controller : folder_names(QStringLiteral("/sys/class/bluetooth")))
     {
         const QString base = QStringLiteral("/sys/class/bluetooth/") + controller;
@@ -990,7 +990,7 @@ ReportPart card_reader_part(const Words& word)
 // suite, so the part says what a Mac says when it has nothing.
 ReportPart diagnostics_part(const Words& word)
 {
-    return mac_part(word("diagnostics", "Diagnostics"), word("diagnostic_name", "Diagnostic Name"), word("no_information", "No information is available about this machine here."));
+    return mac_part(word("diagnostics", "Diagnostics"), word("diagnostic_name", "Diagnostic Name"), word("no_information", "No information found."));
 }
 
 // Disc burning: the optical drives the kernel drives.
@@ -1362,7 +1362,7 @@ ReportPart spi_part(const Words& word)
 ReportPart firewall_part(const Words& word)
 {
     ReportPart part = mac_part(word("firewall", "Firewall"), word("firewall_settings", "Firewall Settings"),
-        word("no_information", "No information is available about this machine here."));
+        word("no_information", "No information found."));
     const QMap<QString, QString> ufw = key_value_file(QStringLiteral("/etc/ufw/ufw.conf"), QLatin1Char('='));
     const QString enabled = ufw.value(QStringLiteral("ENABLED")).toLower();
     if (ufw.contains(QStringLiteral("ENABLED")))
@@ -1471,7 +1471,7 @@ ReportPart wwan_part(const Words& word)
 ReportPart locations_part(const Words& word)
 {
     ReportPart part = mac_part(word("locations", "Locations"), word("location_name", "Location Name"),
-        word("no_information", "No information is available about this machine here."));
+        word("no_information", "No information found."));
     ReportItem place;
     place.name = word("automatic", "Automatic");
     add_row(place.rows, word("active_location", "Active Location"), word("yes", "Yes"));
@@ -1513,7 +1513,7 @@ ReportPart locations_part(const Words& word)
 ReportPart network_volumes_part(const Words& word)
 {
     ReportPart part = mac_part(word("volumes", "Volumes"), word("volume_name", "Volume Name"),
-        word("no_information", "No information is available about this machine here."));
+        word("no_information", "No information found."));
     const QStringList network_kinds = {QStringLiteral("nfs"), QStringLiteral("nfs4"), QStringLiteral("cifs"),
         QStringLiteral("smbfs"), QStringLiteral("smb3"), QStringLiteral("sshfs"), QStringLiteral("fuse.sshfs"),
         QStringLiteral("afs"), QStringLiteral("9p")};
@@ -1545,7 +1545,7 @@ ReportPart network_volumes_part(const Words& word)
 ReportPart frameworks_part(const Words& word)
 {
     ReportPart part = mac_part(word("frameworks", "Frameworks"), word("framework_name", "Framework Name"),
-        word("no_information", "No information is available about this machine here."));
+        word("no_information", "No information found."));
     QProcess ldconfig;
     ldconfig.start(QStringLiteral("ldconfig"), {QStringLiteral("-p")});
     if (!ldconfig.waitForFinished(2000))
@@ -1600,7 +1600,7 @@ ReportPart frameworks_part(const Words& word)
 ReportPart installations_part(const Words& word)
 {
     ReportPart part = mac_part(word("installations", "Installations"), word("software_name", "Software Name"),
-        word("no_information", "No information is available about this machine here."));
+        word("no_information", "No information found."));
     QMap<QString, ReportItem> newest;
     QMap<QString, int> last_event;
     int sequence = 0;
@@ -1657,7 +1657,7 @@ ReportPart installations_part(const Words& word)
 ReportPart logs_part(const Words& word)
 {
     ReportPart part = mac_part(word("logs", "Logs"), word("name", "Name"),
-        word("no_information", "No information is available about this machine here."));
+        word("no_information", "No information found."));
     struct Log
     {
         const char* path;
@@ -1696,7 +1696,7 @@ ReportPart logs_part(const Words& word)
 ReportPart fonts_part(const Words& word)
 {
     ReportPart part = mac_part(word("fonts", "Fonts"), word("font_file", "Font File"),
-        word("no_information", "No information is available about this machine here."));
+        word("no_information", "No information found."));
     part.extra_columns = {word("kind", "Kind"), word("location", "Location")};
     QStringList folders = {QStringLiteral("/usr/share/fonts"), QStringLiteral("/usr/local/share/fonts"),
         QDir::homePath() + QStringLiteral("/.local/share/fonts"), QDir::homePath() + QStringLiteral("/.fonts")};
@@ -1734,7 +1734,7 @@ ReportPart fonts_part(const Words& word)
 ReportPart disabled_software_part(const Words& word)
 {
     ReportPart part = mac_part(word("disabled_software", "Disabled Software"), word("name", "Name"),
-        word("no_information", "No information is available about this machine here."));
+        word("no_information", "No information found."));
     part.extra_columns = {word("version", "Version"), word("reason", "Reason")};
     QStringList seen;
     for (const QString& folder : desktop_folders())
@@ -1769,7 +1769,7 @@ ReportPart disabled_software_part(const Words& word)
 ReportPart printer_software_part(const Words& word)
 {
     ReportPart part = mac_part(word("printer_software", "Printer Software"), word("printer_software", "Printer Software"),
-        word("no_information", "No information is available about this machine here."));
+        word("no_information", "No information found."));
     part.extra_columns = {word("version", "Version"), word("path", "Path")};
     QStringList seen;
     for (const QString& folder : {QStringLiteral("/etc/cups/ppd"), QStringLiteral("/usr/share/cups/model")})
@@ -2002,7 +2002,7 @@ Report::Report(const Session& session)
             graphics.items.append(card);
         }
     }
-    graphics.note = word("no_information", "No information is available about this machine here.");
+    graphics.note = word("no_information", "No information found.");
     hardware.parts.append(graphics);
 
     // Memory: the slots the board describes, as udev notes them.
@@ -2105,7 +2105,7 @@ Report::Report(const Session& session)
     // Power: what the machine runs on, and its batteries.
     ReportPart power;
     power.name = word("power", "Power");
-    power.note = word("no_information", "No information is available about this machine here.");
+    power.note = word("no_information", "No information found.");
     {
         ReportItem settings_item;
         settings_item.name = word("system_power_settings", "System Power Settings");
@@ -2224,7 +2224,7 @@ Report::Report(const Session& session)
     ReportPart storage;
     storage.name = word("storage", "Storage");
     storage.column = word("volume_name", "Volume Name");
-    storage.note = word("no_information", "No information is available about this machine here.");
+    storage.note = word("no_information", "No information found.");
     for (const QString& disk : folder_names(QStringLiteral("/sys/block")))
     {
         if (disk.startsWith(QLatin1String("loop")) || disk.startsWith(QLatin1String("zram"))
@@ -2311,7 +2311,7 @@ Report::Report(const Session& session)
     ReportPart usb;
     usb.name = word("usb", "USB");
     usb.column = word("usb_tree", "USB Device Tree");
-    usb.note = word("no_information", "No information is available about this machine here.");
+    usb.note = word("no_information", "No information found.");
     {
         const auto bus_name = [&word](const QString& speed) {
             // Mavericks names a bus by what it can carry.
@@ -2415,6 +2415,11 @@ Report::Report(const Session& session)
                     QStringList deeper = trail;
                     deeper.append(child.name);
                     hang(child, device, deeper);
+                    // This nonempty collection is the device dictionary's final
+                    // `_items` array, not a property such as spdisplays_ndrvs.
+                    // A leaf USB dictionary's present-empty metadata is not
+                    // established; do not invent it from the device count.
+                    under.has_items = true;
                     under.children.append(child);
                 }
             };
@@ -2646,7 +2651,7 @@ Report::Report(const Session& session)
             [](const ReportItem& left, const ReportItem& right) { return left.name.localeAwareCompare(right.name) < 0; });
         // A Mac shows every category it has, and says in the details pane that
         // it found nothing when it found nothing.
-        applications.note = word("no_information", "No information is available about this machine here.");
+        applications.note = word("no_information", "No information found.");
         software.parts.append(applications);
 
         // Extensions: the desktop's own, as the session found them at login.
@@ -2671,7 +2676,7 @@ Report::Report(const Session& session)
             add_row(item.rows, word("enabled", "Enabled"), word("yes", "Yes"));
             extensions.items.append(item);
         }
-        extensions.note = word("no_information", "No information is available about this machine here.");
+        extensions.note = word("no_information", "No information found.");
         software.parts.append(extensions);
 
         // Startup Items: what the session starts with the desktop.
@@ -2707,7 +2712,7 @@ Report::Report(const Session& session)
                 startup.items.append(item);
             }
         }
-        startup.note = word("no_information", "No information is available about this machine here.");
+        startup.note = word("no_information", "No information found.");
         software.parts.append(startup);
     }
     // Frameworks, Installations and Logs: the three parts a Mac keeps below
@@ -2721,7 +2726,7 @@ Report::Report(const Session& session)
     // original reporter bundles; an empty pane says so instead of disappearing.
     const auto empty_software = [&word](const char* name_key, const char* name, const char* column_key, const char* column) {
         return mac_part(word(name_key, name), word(column_key, column),
-            word("no_information", "No information is available about this machine here."));
+            word("no_information", "No information found."));
     };
     software.parts.append(empty_software("accessibility", "Accessibility", "accessibility_information", "Accessibility Information"));
     ReportPart components = empty_software("components", "Components", "component_name", "Component Name");

@@ -244,6 +244,7 @@ ReportItem report_root(const QString& name, const QList<ReportItem>& items)
     ReportItem root;
     root.name = name;
     root.report_root = true;
+    root.has_items = true;
     root.children = items;
     return root;
 }

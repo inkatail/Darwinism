@@ -24,6 +24,7 @@
 #include <QPushButton>
 #include <QRadioButton>
 #include <QScrollBar>
+#include <QSignalBlocker>
 #include <QSplitter>
 #include <QStandardPaths>
 #include <QSysInfo>
@@ -114,11 +115,56 @@ static bool hasPart(const ReportSection* section, const QString& name)
     return false;
 }
 
+static bool itemTitlesInOrder(const QString& text, const QList<ReportItem>& items)
+{
+    int previous = -1;
+    for (const ReportItem& item : items)
+    {
+        if (item.name.isEmpty())
+        {
+            continue;
+        }
+        const int position = text.indexOf(item.name + QLatin1Char(':'), previous + 1);
+        if (position <= previous)
+        {
+            return false;
+        }
+        previous = position;
+    }
+    return true;
+}
+
 struct SystemInformationWindowTestAccess
 {
     static void showDetails(SystemInformationWindow& window, const ReportItem& item)
     {
         window.showDetails(item);
+    }
+
+    static bool shouldUseTextView(int column_count, const QList<ReportItem>& items)
+    {
+        return SystemInformationWindow::shouldUseTextView(column_count, items);
+    }
+
+    static void showItems(SystemInformationWindow& window, const QList<ReportItem>& items,
+        const QString& note = QString())
+    {
+        window.shown_note = note;
+        window.showItems(items, -1);
+    }
+
+    static void setContentsItems(SystemInformationWindow& window, const QList<ReportItem>& items)
+    {
+        const QSignalBlocker quiet(window.contents);
+        window.contents->clear();
+        window.contents->setColumnCount(1);
+        window.shown_items.clear();
+        window.shown_columns.clear();
+        window.fillContents(items, nullptr);
+        window.contents->expandAll();
+        window.numberRows();
+        window.list_shown = true;
+        window.contents->setVisible(true);
     }
 };
 
@@ -182,6 +228,22 @@ int main(int argc, char** argv)
         item.name = name;
         return item;
     };
+
+    // _displayResultsForDataType: distinguishes an absent `_items` key from a
+    // present-empty array. Neither case may be inferred from monitor/property
+    // arrays, and multiple dictionaries always take the outline path when a
+    // column exists.
+    const ReportItem single = named_item(QStringLiteral("Single"));
+    ReportItem present_empty = single;
+    present_empty.has_items = true;
+    CHECK(SystemInformationWindowTestAccess::shouldUseTextView(0, {single, single}));
+    CHECK(SystemInformationWindowTestAccess::shouldUseTextView(1, {}));
+    CHECK(SystemInformationWindowTestAccess::shouldUseTextView(1, {single}));
+    CHECK(!SystemInformationWindowTestAccess::shouldUseTextView(1, {present_empty}));
+    CHECK(!SystemInformationWindowTestAccess::shouldUseTextView(1, {single, single}));
+    CHECK(SystemInformationWindowTestAccess::shouldUseTextView(2, {single}));
+    CHECK(!SystemInformationWindowTestAccess::shouldUseTextView(2, {present_empty}));
+
     ReportItem plain_root = named_item(QStringLiteral("Hardware"));
     plain_root.report_root = true;
     ReportItem overview = named_item(QStringLiteral("Hardware Overview"));
@@ -291,6 +353,36 @@ int main(int argc, char** argv)
     keyboard_cursor.clearSelection();
     details->setTextCursor(keyboard_cursor);
 
+    // The text path appends every object to one cleared text storage, then
+    // explicitly resets selection to {0,0}; it does not show only item zero.
+    ReportItem aggregate_first = named_item(QStringLiteral("Aggregate first"));
+    aggregate_first.rows = {{QStringLiteral("Key"), QStringLiteral("one"), false, false, 0}};
+    ReportItem aggregate_second = named_item(QStringLiteral("Aggregate second"));
+    aggregate_second.rows = {{QStringLiteral("Key"), QStringLiteral("two"), false, false, 0}};
+    SystemInformationWindowTestAccess::showItems(window, {aggregate_first, aggregate_second});
+    application.processEvents();
+    const QString aggregate_text = details->toPlainText();
+    const int aggregate_first_pos = aggregate_text.indexOf(QStringLiteral("Aggregate first:"));
+    const int aggregate_second_pos = aggregate_text.indexOf(QStringLiteral("Aggregate second:"));
+    CHECK(aggregate_first_pos == 0);
+    CHECK(aggregate_second_pos > aggregate_first_pos);
+    CHECK(aggregate_text.contains(QStringLiteral("one")));
+    CHECK(aggregate_text.contains(QStringLiteral("two")));
+    CHECK(details->textCursor().position() == 0);
+    CHECK(!details->textCursor().hasSelection());
+
+    SystemInformationWindowTestAccess::showItems(window, {});
+    application.processEvents();
+    CHECK(details->toPlainText() == QLatin1String("No information found."));
+    CHECK(!details->toPlainText().endsWith(QLatin1Char('\n')));
+    CHECK(details->textCursor().position() == 0);
+    const QTextFragment note_fragment = details->document()->begin().begin().fragment();
+    CHECK(note_fragment.isValid());
+    CHECK(note_fragment.charFormat().fontWeight() != QFont::Bold);
+    CHECK(!note_fragment.charFormat().fontItalic());
+    CHECK(!note_fragment.charFormat().fontUnderline());
+    CHECK(note_fragment.charFormat().font().pixelSize() == details->font().pixelSize());
+
     // SPDocument places every value at widest-key + indentation + 8 and uses
     // a tab even for the longest key. Check the actual rendered X positions,
     // including the two labels that used to fall back to a literal space.
@@ -351,11 +443,12 @@ int main(int argc, char** argv)
     SystemInformationWindowTestAccess::showDetails(window, nested_item);
     application.processEvents();
 
-    const qreal font_pixels = details->font().pixelSize() > 0 ? details->font().pixelSize()
-                                                               : details->font().pointSizeF() * 4.0 / 3.0;
+    const QFont regular = QApplication::font();
+    const qreal font_pixels = regular.pixelSize() > 0 ? regular.pixelSize()
+                                                       : regular.pointSizeF() * 4.0 / 3.0;
     const qreal scale = font_pixels / 13.0;
     const qreal gap = qMax<qreal>(1.0, std::ceil(8.0 * scale));
-    QFont small = details->font();
+    QFont small = regular;
     if (small.pixelSize() > 0)
     {
         small.setPixelSize(qMax(1, qRound(font_pixels * 11.0 / 13.0)));
@@ -387,6 +480,7 @@ int main(int argc, char** argv)
         }
         ++row_count;
         CHECK(text.startsWith(QStringLiteral("  ")));
+        CHECK(block.begin().fragment().charFormat().font().pixelSize() == small.pixelSize());
         CHECK(block.blockFormat().tabPositions().size() == 1);
         QTextCursor start_cursor(details->document());
         start_cursor.setPosition(block.position());
@@ -446,20 +540,41 @@ int main(int argc, char** argv)
     const QTextFragment named_title_fragment = named_title.begin().fragment();
     CHECK(named_title_fragment.charFormat().fontWeight() == QFont::Bold);
     CHECK(named_title_fragment.charFormat().font().pixelSize() == small.pixelSize());
+    CHECK(small.pixelSize() == details->font().pixelSize()); // 11 pt, not 11*11/13
+
+    QTextDocument root_title_document;
+    ReportText::appendRichItem(root_title_document, plain_root, regular, 0.0, false);
+    const QTextFragment root_title_fragment = root_title_document.begin().begin().fragment();
+    CHECK(root_title_fragment.charFormat().fontWeight() == QFont::Bold);
+    CHECK(root_title_fragment.charFormat().font().pixelSize() == regular.pixelSize()); // 13 pt
 
     ReportItem rich_root = named_item(QStringLiteral("Root"));
     rich_root.report_root = true;
     QTextDocument rich_document;
     ReportText::appendRichRepresentation(rich_document, {rich_root},
-        QStringLiteral("test-host"), stamp, details->font());
+        QStringLiteral("test-host"), stamp, regular);
     CHECK(rich_document.toPlainText().startsWith(expected_header));
     CHECK(rich_document.begin().blockFormat().alignment() == Qt::AlignRight);
     const QTextFragment rich_header_fragment = rich_document.begin().begin().fragment();
     CHECK(rich_header_fragment.charFormat().fontWeight() == QFont::Bold);
-    CHECK(rich_header_fragment.charFormat().font().pixelSize() == details->font().pixelSize());
+    CHECK(rich_header_fragment.charFormat().font().pixelSize() == regular.pixelSize());
 
     window.selectPart(QStringLiteral("Graphics/Displays"));
     application.processEvents();
+    const ReportPart* graphics_part = nullptr;
+    for (const ReportPart& candidate : full_hardware->parts)
+    {
+        if (candidate.name == QLatin1String("Graphics/Displays"))
+        {
+            graphics_part = &candidate;
+            break;
+        }
+    }
+    CHECK(graphics_part);
+    const int graphics_columns = 1 + (graphics_part->items.isEmpty() ? 0 : graphics_part->extra_columns.size());
+    const bool graphics_text = SystemInformationWindowTestAccess::shouldUseTextView(
+        graphics_columns, graphics_part->items);
+    CHECK(contents->isVisible() == !graphics_text);
     QSplitter* vertical = nullptr;
     for (QSplitter* splitter : window.findChildren<QSplitter*>())
     {
@@ -471,8 +586,18 @@ int main(int argc, char** argv)
     CHECK(vertical);
     CHECK(vertical->handleWidth() == 10);
     CHECK(vertical->sizes().size() == 2);
-    CHECK(vertical->sizes().at(0) > vertical->sizes().at(1));
-    CHECK(std::abs(double(vertical->sizes().at(0)) / vertical->sizes().at(1) - 275.0 / 192.0) < 0.03);
+    if (graphics_text)
+    {
+        // The original removes the outline from the view hierarchy on this
+        // path; the port hides it and gives the text view the available room.
+        CHECK(vertical->sizes().at(0) == 0);
+        CHECK(!details->toPlainText().isEmpty());
+    }
+    else
+    {
+        CHECK(vertical->sizes().at(0) > vertical->sizes().at(1));
+        CHECK(std::abs(double(vertical->sizes().at(0)) / vertical->sizes().at(1) - 275.0 / 192.0) < 0.03);
+    }
 
     // SPWindow.nib uses divider style 3 here: AppKit's 10-point CoreUI
     // RodMail gradient and 4x4 dimple, not QStyle's flat, wide grip.
@@ -537,7 +662,8 @@ int main(int argc, char** argv)
     CHECK(detail->text() == QLatin1String("Show Less Information"));
 
     // Every root and reporter remains selectable after the detail-level round
-    // trip, and a nonempty Contents selection still owns the displayed text.
+    // trip. Check the real showSection/showPart wiring against the report model
+    // on both text and outline pages, not only when Contents has a current row.
     int selections = 0;
     for (int section = 0; section < sidebar->topLevelItemCount(); ++section)
     {
@@ -545,18 +671,51 @@ int main(int argc, char** argv)
         sidebar->setCurrentItem(root);
         application.processEvents();
         ++selections;
+        CHECK(section < full.size());
+        CHECK(!contents->isVisible());
+        CHECK(itemTitlesInOrder(details->toPlainText(), full.at(section).overview));
+        if (full.at(section).overview.isEmpty())
+        {
+            CHECK(details->toPlainText() == session.word("no_information", "No information found."));
+        }
+        else
+        {
+            CHECK(!details->toPlainText().isEmpty());
+        }
         for (int part = 0; part < root->childCount(); ++part)
         {
             sidebar->setCurrentItem(root->child(part));
             application.processEvents();
             ++selections;
-            if (contents->currentItem())
+            CHECK(part < full.at(section).parts.size());
+            const ReportPart& expected = full.at(section).parts.at(part);
+            // Production always supplies at least the name column here. This
+            // is the recovered rule written independently of the helper.
+            const bool expected_text = expected.items.isEmpty()
+                || (expected.items.size() == 1 && !expected.items.last().has_items);
+            CHECK(contents->isVisible() == !expected_text);
+            if (expected_text)
             {
+                CHECK(itemTitlesInOrder(details->toPlainText(), expected.items));
+                if (expected.items.isEmpty())
+                {
+                    const QString note = expected.note.isEmpty()
+                        ? session.word("no_information", "No information found.") : expected.note;
+                    CHECK(details->toPlainText() == note);
+                }
+                else
+                {
+                    CHECK(!details->toPlainText().isEmpty());
+                }
+            }
+            else
+            {
+                CHECK(contents->currentItem());
                 CHECK(details->toPlainText().startsWith(contents->currentItem()->text(0) + QLatin1Char(':')));
             }
         }
     }
-    CHECK(selections >= 47);
+    CHECK(selections == 47);
 
     contents->setFocus();
     application.processEvents();
@@ -585,6 +744,55 @@ int main(int argc, char** argv)
     application.processEvents();
     CHECK(!copy->isEnabled());
     CHECK(!find_selection->isEnabled());
+
+    // Selection order does not define report order: selectedRowIndexes is
+    // visited in visual order and every selected object is appended.
+    SystemInformationWindowTestAccess::setContentsItems(window, {aggregate_first, aggregate_second});
+    QTreeWidgetItem* aggregate_row_first = contents->topLevelItem(0);
+    QTreeWidgetItem* aggregate_row_second = contents->topLevelItem(1);
+    CHECK(aggregate_row_first && aggregate_row_second);
+    contents->setCurrentItem(aggregate_row_second);
+    application.processEvents();
+    aggregate_row_first->setSelected(true);
+    application.processEvents();
+    CHECK(contents->selectedItems().size() == 2);
+    const QString multi_text = details->toPlainText();
+    CHECK(multi_text.indexOf(QStringLiteral("Aggregate first:")) == 0);
+    CHECK(multi_text.indexOf(QStringLiteral("Aggregate second:"))
+        > multi_text.indexOf(QStringLiteral("Aggregate first:")));
+    CHECK(details->textCursor().position() == 0);
+    CHECK(!details->textCursor().hasSelection());
+    contents->clearSelection();
+    application.processEvents();
+    CHECK(details->toPlainText().isEmpty());
+
+    // A selected row under a collapsed parent is not in selectedRowIndexes.
+    // Once the parent opens, the same row participates in the next selection
+    // change and its object is appended normally.
+    ReportItem collapsible = named_item(QStringLiteral("Collapsible parent"));
+    collapsible.has_items = true;
+    ReportItem collapsed_child = named_item(QStringLiteral("Collapsed child"));
+    collapsible.children.append(collapsed_child);
+    SystemInformationWindowTestAccess::setContentsItems(window, {collapsible, aggregate_second});
+    QTreeWidgetItem* parent_row = contents->topLevelItem(0);
+    QTreeWidgetItem* second_row = contents->topLevelItem(1);
+    CHECK(parent_row && second_row && parent_row->childCount() == 1);
+    QTreeWidgetItem* child_row = parent_row->child(0);
+    parent_row->setExpanded(false);
+    contents->clearSelection();
+    child_row->setSelected(true);
+    second_row->setSelected(true);
+    application.processEvents();
+    CHECK(child_row->isSelected());
+    CHECK(!details->toPlainText().contains(QStringLiteral("Collapsed child:")));
+    CHECK(details->toPlainText().contains(QStringLiteral("Aggregate second:")));
+    parent_row->setExpanded(true);
+    child_row->setSelected(false);
+    child_row->setSelected(true);
+    application.processEvents();
+    CHECK(details->toPlainText().contains(QStringLiteral("Collapsed child:")));
+    contents->clearSelection();
+    application.processEvents();
 
     // SPWindow.nib allows multiple selection in Contents, but not in the
     // sections outline. Select All follows the first responder accordingly.
@@ -684,6 +892,9 @@ int main(int argc, char** argv)
     CHECK(font_menu->actions().at(6)->isEnabled());
     CHECK(spelling_menu && spelling_menu->actions().size() == 6);
     CHECK(substitutions_menu && substitutions_menu->actions().size() == 8);
+    // AppKit validateUserInterfaceItem: routes orderFrontSubstitutionsPanel:
+    // through isEditable, unlike showGuessPanel:'s isSelectable branch.
+    CHECK(!substitutions_menu->actions().at(0)->isEnabled());
     CHECK(speech_menu && speech_menu->actions().size() == 2);
     CHECK(speech_menu->actions().at(0)->text() == QLatin1String("Start Speaking"));
     CHECK(speech_menu->actions().at(1)->text() == QLatin1String("Stop Speaking"));
@@ -720,6 +931,54 @@ int main(int argc, char** argv)
     application.processEvents();
     CHECK(popup_seen);
     CHECK(window.isVisible());
+
+    // Keyboard invocation must not hit-test a synthetic mouse position and
+    // destroy the range that the menu's Copy/Speech actions will consume.
+    details->setFocus();
+    details->selectAll();
+    const int keyboard_anchor = details->textCursor().anchor();
+    const int keyboard_position = details->textCursor().position();
+    popup_seen = false;
+    context_timer.start();
+    QContextMenuEvent keyboard_context(QContextMenuEvent::Keyboard,
+        QPoint(5, 5), details->mapToGlobal(QPoint(5, 5)));
+    QApplication::sendEvent(details->viewport(), &keyboard_context);
+    context_timer.stop();
+    application.processEvents();
+    CHECK(popup_seen);
+    CHECK(details->textCursor().anchor() == keyboard_anchor);
+    CHECK(details->textCursor().position() == keyboard_position);
+    CHECK(details->textCursor().hasSelection());
+
+    // A mouse context click inside an existing range also preserves it.
+    popup_seen = false;
+    context_timer.start();
+    QContextMenuEvent inside_context(QContextMenuEvent::Mouse,
+        QPoint(5, 5), details->mapToGlobal(QPoint(5, 5)));
+    QApplication::sendEvent(details->viewport(), &inside_context);
+    context_timer.stop();
+    application.processEvents();
+    CHECK(popup_seen);
+    CHECK(details->textCursor().anchor() == keyboard_anchor);
+    CHECK(details->textCursor().position() == keyboard_position);
+
+    // Clicking outside a small range moves the caret and clears that range.
+    QTextCursor tiny_selection(details->document());
+    tiny_selection.setPosition(0);
+    tiny_selection.setPosition(1, QTextCursor::KeepAnchor);
+    details->setTextCursor(tiny_selection);
+    QTextCursor document_end(details->document());
+    document_end.movePosition(QTextCursor::End);
+    const QPoint outside_point = details->cursorRect(document_end).center();
+    popup_seen = false;
+    context_timer.start();
+    QContextMenuEvent outside_context(QContextMenuEvent::Mouse,
+        outside_point, details->mapToGlobal(outside_point));
+    QApplication::sendEvent(details->viewport(), &outside_context);
+    context_timer.stop();
+    application.processEvents();
+    CHECK(popup_seen);
+    CHECK(!details->textCursor().hasSelection());
 
     window.selectPart(QStringLiteral("Graphics/Displays"));
     application.processEvents();
@@ -788,14 +1047,17 @@ int main(int argc, char** argv)
     bool computer_clicked = false;
     for (QToolButton* button : window.findChildren<QToolButton*>())
     {
-        if (button->text() == computer)
+        if (button->text() == computer && button->isVisible())
         {
-            button->click();
+            // Exercise mouseReleaseEvent and the direct clicked() chain, not
+            // only QAbstractButton::click(); showPath defers sender deletion.
+            QTest::mouseClick(button, Qt::LeftButton, Qt::NoModifier, button->rect().center());
             computer_clicked = true;
             break;
         }
     }
     application.processEvents();
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
     CHECK(computer_clicked);
     CHECK(sidebar->currentItem() && sidebar->currentItem()->text(0) == QLatin1String("Hardware"));
 
@@ -805,6 +1067,7 @@ int main(int argc, char** argv)
     window.selectPart(QStringLiteral("Graphics/Displays"));
     window.resize(400, 322);
     application.processEvents();
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
     CHECK(window.width() == 400);
     const QList<QToolButton*> path_components = window.findChildren<QToolButton*>(QStringLiteral("pathComponent"));
     CHECK(path_components.size() >= 2);
