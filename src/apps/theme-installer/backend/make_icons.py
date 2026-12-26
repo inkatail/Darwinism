@@ -831,9 +831,9 @@ def main():
                 full_color_written.add(bundle_id)
 
         for icon_name, (context, source) in SIDE_BAR_ICONS.items():
-            # Never overwrite full-color device/place icons (e.g. drive-harddisk)
-            # with a 22px monochrome sidebar glyph.
-            if icon_name in full_color_written:
+            # Never overwrite full-color device icons (e.g. drive-harddisk) with
+            # a 22px monochrome sidebar glyph; keep 22px places icons for KDE.
+            if context == "devices" and icon_name in full_color_written:
                 continue
             whole_file = icns_file_for(root, source, allow_missing=arguments.allow_missing)
             if whole_file is None or not whole_file.is_file():

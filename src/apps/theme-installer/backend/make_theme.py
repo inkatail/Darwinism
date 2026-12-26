@@ -306,54 +306,56 @@ def load_json(path):
 
 
 def write_fullscreen_button_pictures(images_dir, picture_size):
-    """Writes OS X 10.7-10.9 style right-side fullscreen button pictures."""
+    """Writes OS X 10.7-10.9 style engraved right-side fullscreen button pictures."""
     from PIL import ImageDraw
 
     w, h = picture_size
     states = {
-        "normal": (78, 78, 78, 235),
-        "hover": (35, 35, 35, 255),
-        "pressed": (15, 15, 15, 255),
-        "inactive": (140, 140, 140, 160),
-        "disabled": (155, 155, 155, 120),
+        "normal": ((92, 92, 92, 240), (255, 255, 255, 165)),
+        "hover": ((52, 52, 52, 255), (255, 255, 255, 180)),
+        "pressed": ((24, 24, 24, 255), (255, 255, 255, 130)),
+        "inactive": ((150, 150, 150, 165), (255, 255, 255, 100)),
+        "disabled": ((160, 160, 160, 120), (255, 255, 255, 70)),
     }
-    for state, rgba in states.items():
-        canvas = Image.new("RGBA", (w * 4, h * 4), (0, 0, 0, 0))
-        draw = ImageDraw.Draw(canvas)
-        cw, ch = canvas.size
-        cx, cy = cw * 0.5, ch * 0.5
-        s = min(cw, ch) * 0.34
-        head = s * 0.92
-        shaft = s * 0.28
-        # Top-right and bottom-left opposing diagonal arrows (OS X 10.7-10.9 style).
-        # Draw each arrow as a single smooth polygon (head + short stem).
+
+    def draw_pair(draw, cx, cy, s, head, shaft, gap, rgba, dy=0.0):
         d = shaft * 0.5 * (2 ** 0.5)
-        tx, ty = cx + s, cy - s
-        gap = s * 0.16
-        # Top-right arrow polygon
+        tx, ty = cx + s, cy - s + dy
         draw.polygon([
             (tx, ty),
             (tx - head, ty),
             (tx - head * 0.5 - d * 0.5, ty + head * 0.5 - d * 0.5),
-            (cx + gap - d * 0.5, cy - gap - d * 0.5),
-            (cx + gap + d * 0.5, cy - gap + d * 0.5),
+            (cx + gap - d * 0.5, cy - gap + dy - d * 0.5),
+            (cx + gap + d * 0.5, cy - gap + dy + d * 0.5),
             (tx - head * 0.5 + d * 0.5, ty + head * 0.5 + d * 0.5),
             (tx, ty + head),
         ], fill=rgba)
-        # Bottom-left arrow polygon (symmetric around cx, cy)
-        bx, by = cx - s, cy + s
+        bx, by = cx - s, cy + s + dy
         draw.polygon([
             (bx, by),
             (bx + head, by),
             (bx + head * 0.5 + d * 0.5, by - head * 0.5 + d * 0.5),
-            (cx - gap + d * 0.5, cy + gap + d * 0.5),
-            (cx - gap - d * 0.5, cy + gap - d * 0.5),
+            (cx - gap + d * 0.5, cy + gap + dy + d * 0.5),
+            (cx - gap - d * 0.5, cy + gap + dy - d * 0.5),
             (bx + head * 0.5 - d * 0.5, by - head * 0.5 - d * 0.5),
             (bx, by - head),
         ], fill=rgba)
         r_cap = shaft * 0.5
-        for px_c, py_c in ((cx + gap, cy - gap), (cx - gap, cy + gap)):
+        for px_c, py_c in ((cx + gap, cy - gap + dy), (cx - gap, cy + gap + dy)):
             draw.ellipse([px_c - r_cap, py_c - r_cap, px_c + r_cap, py_c + r_cap], fill=rgba)
+
+    for state, (rgba, highlight) in states.items():
+        canvas = Image.new("RGBA", (w * 4, h * 4), (0, 0, 0, 0))
+        draw = ImageDraw.Draw(canvas)
+        cw, ch = canvas.size
+        cx, cy = cw * 0.5, ch * 0.5
+        s = min(cw, ch) * 0.26
+        head = s * 0.90
+        shaft = s * 0.26
+        gap = s * 0.14
+        # 1px engraved white highlight below the arrows, matching OS X 10.7-10.9.
+        draw_pair(draw, cx, cy, s, head, shaft, gap, highlight, dy=4.0)
+        draw_pair(draw, cx, cy, s, head, shaft, gap, rgba, dy=0.0)
         canvas.resize((w * 2, h * 2), Image.LANCZOS).save(images_dir / f"fullscreen-{state}@2x.png")
         canvas.resize((w, h), Image.LANCZOS).save(images_dir / f"fullscreen-{state}.png")
 

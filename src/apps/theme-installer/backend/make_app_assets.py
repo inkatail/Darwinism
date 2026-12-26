@@ -30,11 +30,8 @@ ICNS_PNG_TYPES: dict[bytes, int] = {
 }
 
 
-def extract_icns_image(icns_path: Path, wanted_size: int = 128) -> Image.Image | None:
-    """Reads the closest PNG element >= wanted_size from an .icns file."""
-    if not icns_path.is_file():
-        return None
-    data = icns_path.read_bytes()
+def _extract_icns_from_bytes(data: bytes, wanted_size: int = 128) -> Image.Image | None:
+    """Reads the closest PNG element >= wanted_size from raw .icns bytes."""
     best: bytes | None = None
     best_size = 0
     pos = 8
@@ -56,6 +53,28 @@ def extract_icns_image(icns_path: Path, wanted_size: int = 128) -> Image.Image |
     if best is not None:
         return Image.open(BytesIO(best)).convert("RGBA")
     return None
+
+
+def _unwrap_icns_element(data: bytes, element_type: bytes) -> bytes | None:
+    """Returns a nested .icns container (e.g. b'sbpp') as standalone .icns bytes."""
+    pos = 8
+    while pos + 8 <= len(data):
+        kind = data[pos:pos + 4]
+        length = int.from_bytes(data[pos + 4:pos + 8], "big")
+        if length < 8:
+            break
+        if kind == element_type:
+            content = data[pos + 8:pos + length]
+            return b"icns" + (8 + len(content)).to_bytes(4, "big") + content
+        pos += length
+    return None
+
+
+def extract_icns_image(icns_path: Path, wanted_size: int = 128) -> Image.Image | None:
+    """Reads the closest PNG element >= wanted_size from an .icns file."""
+    if not icns_path.is_file():
+        return None
+    return _extract_icns_from_bytes(icns_path.read_bytes(), wanted_size)
 
 CORETYPES_RESOURCES = "System/Library/CoreServices/CoreTypes.bundle/Contents/Resources"
 
@@ -186,13 +205,31 @@ def _extract_folder_icons(
     return count
 
 
+def _center_in_canvas(img: Image.Image, canvas_size: int) -> Image.Image:
+    """Centers `img` on a transparent square canvas, scaling down only if larger."""
+    out = Image.new("RGBA", (canvas_size, canvas_size), (0, 0, 0, 0))
+    work = img.copy()
+    if work.width > canvas_size or work.height > canvas_size:
+        work.thumbnail((canvas_size, canvas_size), Image.LANCZOS)
+    x = (canvas_size - work.width) // 2
+    y = (canvas_size - work.height) // 2
+    out.paste(work, (x, y), work)
+    return out
+
+
 def _extract_sidebar_icons(
     root: Path,
     app_assets: Path,
     prefix: str,
     extract_icns_fn: Callable[[Path, int], Image.Image | None],
 ) -> int:
-    """Extracts Finder sidebar template glyphs (1x 16px + @2x 32px) from CoreTypes.bundle."""
+    """Extracts Finder sidebar glyphs (1x 16px + @2x 32px) from CoreTypes.bundle.
+
+    On Mavericks/Sea Lion (`prefix == "sl"`), each Sidebar*.icns stores a black
+    template at the top level and the real blue-grey engraved Finder set inside
+    a nested `sbpp` element. Unwrapping `sbpp` and preserving its native padding
+    matches real Mavericks instead of stretching black glyphs edge-to-edge.
+    """
     count = 0
     core_dir = root / CORETYPES_RESOURCES
     if not core_dir.is_dir():
@@ -201,14 +238,31 @@ def _extract_sidebar_icons(
     dest.mkdir(parents=True, exist_ok=True)
     for name, icns_name in SIDEBAR_ICNS.items():
         icns = core_dir / icns_name
+        if not icns.is_file() and name == "applications":
+            alt = core_dir / "SidebarAppsFolder.icns"
+            if alt.is_file():
+                icns = alt
         if not icns.is_file():
             continue
-        img2 = extract_icns_fn(icns, 32)
+        img1: Image.Image | None = None
+        img2: Image.Image | None = None
+        if prefix == "sl":
+            raw = icns.read_bytes()
+            sbpp = _unwrap_icns_element(raw, b"sbpp")
+            if sbpp is not None:
+                got2 = _extract_icns_from_bytes(sbpp, 32)
+                got1 = _extract_icns_from_bytes(sbpp, 16)
+                if got2 is not None:
+                    img2 = _center_in_canvas(got2, 32)
+                    img1 = _center_in_canvas(got1, 16) if got1 is not None else img2.resize((16, 16), Image.LANCZOS)
         if img2 is None:
-            continue
-        if img2.size != (32, 32):
-            img2 = img2.resize((32, 32), Image.LANCZOS)
-        img1 = img2.resize((16, 16), Image.LANCZOS)
+            got2 = extract_icns_fn(icns, 32)
+            if got2 is None:
+                continue
+            if got2.size != (32, 32):
+                got2 = got2.resize((32, 32), Image.LANCZOS)
+            img2 = got2
+            img1 = got2.resize((16, 16), Image.LANCZOS)
         # Write both unprefixed (Sea Lion / fallback) and moj-prefixed (Mojave)
         out_name = f"{prefix}-{name}" if prefix == "moj" else name
         img1.save(dest / f"{out_name}.png", "PNG")

@@ -233,6 +233,31 @@ bool DateIcon::mojaveStyle()
     return mojaveIcon();
 }
 
+static QImage loadFallbackThemeIcon()
+{
+    const QString themesRoot = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)
+        + QStringLiteral("/darwinism/themes");
+    const QStringList order = mojaveIcon()
+        ? QStringList{QStringLiteral("mojave"), QStringLiteral("mojave-dark"),
+                      QStringLiteral("sea-lion"), QStringLiteral("sea-lion-dark")}
+        : QStringList{QStringLiteral("sea-lion"), QStringLiteral("sea-lion-dark"),
+                      QStringLiteral("mojave"), QStringLiteral("mojave-dark")};
+    for (const QString& theme : order) {
+        const QDir iconsDir(themesRoot + QLatin1Char('/') + theme + QStringLiteral("/share/icons"));
+        for (const QString& sub : iconsDir.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+            for (const QString& sz : {QStringLiteral("512x512"), QStringLiteral("256x256"), QStringLiteral("128x128")}) {
+                const QString p = iconsDir.filePath(sub + QLatin1Char('/') + sz + QStringLiteral("/apps/darwinism-ical.png"));
+                if (QFileInfo::exists(p)) {
+                    QImage img(p);
+                    if (!img.isNull())
+                        return img.scaled(512, 512, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+                }
+            }
+        }
+    }
+    return {};
+}
+
 QImage DateIcon::draw(const QDate &date, int size)
 {
     static QDate cachedDate;
@@ -241,6 +266,8 @@ QImage DateIcon::draw(const QDate &date, int size)
     const bool mojave = mojaveIcon();
     if (cachedDate != date || cachedMojave != mojave || cached.isNull()) {
         cached = mojave ? drawMojave(date) : drawLeopard(date);
+        if (cached.isNull())
+            cached = loadFallbackThemeIcon();
         cachedDate = date;
         cachedMojave = mojave;
     }
@@ -358,7 +385,7 @@ bool DateIcon::updateLauncher(QString *iconPath)
     const QString stamp = dir + QStringLiteral("/done");
     const bool hasBlank = !loadBlankIcon().isNull();
     const QString done = stem + QLatin1Char('\n') + name + QLatin1Char('\n')
-        + (hasBlank ? QStringLiteral("blank-v2") : QStringLiteral("fallback")) + QLatin1Char('\n')
+        + (hasBlank ? QStringLiteral("blank-v2") : QStringLiteral("theme-v2")) + QLatin1Char('\n')
         + themeDirs.join(QLatin1Char('\n'));
     {
         QFile f(stamp);
@@ -388,9 +415,13 @@ bool DateIcon::updateLauncher(QString *iconPath)
     }
     touch(data + QStringLiteral("/icons/hicolor"));
     for (const QString &d : std::as_const(themeDirs)) {
-        QFile::remove(d + QStringLiteral("/darwinism-ical.png"));
-        QFile::copy(png, d + QStringLiteral("/darwinism-ical.png"));
-        QFile::copy(png, d + QLatin1Char('/') + name + QStringLiteral(".png"));
+        if (hasBlank) {
+            QFile::remove(d + QStringLiteral("/darwinism-ical.png"));
+            QFile::copy(png, d + QStringLiteral("/darwinism-ical.png"));
+        }
+        const QString dated = d + QLatin1Char('/') + name + QStringLiteral(".png");
+        QFile::remove(dated);
+        QFile::copy(png, dated);
         clean(d);
         touch(QFileInfo(d).absolutePath());
     }

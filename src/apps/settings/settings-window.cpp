@@ -422,13 +422,15 @@ SettingsWindow::SettingsWindow(Choices& choices) : choices(choices)
         const QString base = dark
             ? QStringLiteral(
                 "QToolButton { background: qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #555558, stop:1 #3a3a3d);"
-                " border: 1px solid #232325; margin: 0; padding: 2px 6px; }"
+                " border: 1px solid #232325; margin: 0; padding: 0; }"
                 "QToolButton:pressed { background: qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #2d2d30, stop:1 #444447); }")
             : QStringLiteral(
                 "QToolButton { background: qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #f9f9f9, stop:1 #d7d7d7);"
-                " border: 1px solid #969696; margin: 0; padding: 2px 6px; }"
+                " border: 1px solid #969696; margin: 0; padding: 0; }"
                 "QToolButton:pressed { background: qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #b9b9b9, stop:1 #d8d8d8); }");
         const QString divider = dark ? QStringLiteral("#2a2a2d") : QStringLiteral("#a8a8a8");
+        back_button->setFixedSize(27, 22);
+        forward_button->setFixedSize(27, 22);
         back_button->setStyleSheet(base + QStringLiteral(
             "QToolButton { border-top-left-radius: 4px; border-bottom-left-radius: 4px;"
             " border-top-right-radius: 0px; border-bottom-right-radius: 0px; border-right: 1px solid %1; }").arg(divider));
@@ -437,6 +439,7 @@ SettingsWindow::SettingsWindow(Choices& choices) : choices(choices)
             " border-top-right-radius: 4px; border-bottom-right-radius: 4px; border-left: none; }"));
         nav_layout->addWidget(back_button);
         nav_layout->addWidget(forward_button);
+        nav_pair->setFixedSize(54, 22);
         tool_bar->addWidget(nav_pair);
     }
 
