@@ -12,12 +12,36 @@ The easy way. The AUR has the latest release as [`darwinism`](https://aur.archli
 yay -S darwinism      # or paru
 ```
 
-Its `PKGBUILD` lives in `packaging/arch/PKGBUILD`. You can also use it to build a release from your own copy of this repository:
+Its `PKGBUILD` lives in `packaging/arch/PKGBUILD`.
+
+To build a package from the **current local working tree**, including uncommitted and untracked source files, without cloning or downloading the source, use the local-build script:
 
 ```sh
-cd packaging/arch
-makepkg -si
+packaging/arch/build-local
 ```
+
+For faster rebuilds, install the optional compiler cache:
+
+```sh
+sudo pacman -S --needed ccache
+```
+
+`build-local` automatically uses `ccache` for both Meson and CMake when it is available; no change to the global `makepkg.conf` is needed. The first build populates the cache and subsequent builds can reuse objects even though each build uses a fresh temporary directory. Run `ccache --show-stats` to inspect hits and misses.
+
+The resulting `darwinism-local` package is written to the current directory. Set `OUT_DIR` to choose another destination, or pass another checkout as the first argument:
+
+```sh
+OUT_DIR=/tmp/darwinism-packages packaging/arch/build-local
+packaging/arch/build-local /path/to/another/Darwinism
+```
+
+The script runs the tests through `makepkg` and does not install anything by default. To let `makepkg` install missing dependencies and then install the package as well:
+
+```sh
+packaging/arch/build-local --install
+```
+
+The existing `PKGBUILD` and `PKGBUILD-git` remain the ways to build the published release or a remote Git branch. `build-local` is specifically for this checkout and uses a temporary directory for its source archive and build.
 
 ## On Fedora
 

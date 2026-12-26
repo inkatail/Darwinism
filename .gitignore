@@ -7,3 +7,6 @@ __pycache__/
 /build-darwin-apps/
 /build-finder/
 /build-messages/
+
+# Local Arch packages produced by packaging/arch/build-local.
+/darwinism-local-*.pkg.tar.*

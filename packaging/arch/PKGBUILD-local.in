@@ -1,0 +1,95 @@
+# Template used by build-local. The script substitutes the version, local
+# source archive and its checksum; no network source is involved.
+pkgname=darwinism-local
+_reponame=Darwinism
+pkgver=@PKGVER@
+pkgrel=1
+pkgdesc='A lightweight Wayland desktop session with a classic look (local build)'
+arch=('x86_64' 'aarch64')
+url='https://github.com/Davit-2100/Darwinism'
+license=('GPL-3.0-or-later' 'MIT')
+provides=('darwinism' 'darwinism-git' 'mavernix' 'mavernix-darwinism')
+conflicts=('darwinism' 'darwinism-git' 'mavernix' 'mavernix-git' 'mavernix-darwinism' 'mavernix-darwinism-git' 'darwin-apps' 'darwin-apps-git')
+replaces=('mavernix' 'mavernix-git' 'mavernix-darwinism' 'mavernix-darwinism-git')
+install=darwinism.install
+depends=(
+  'wayfire>=0.11.0' 'wayfire<0.12'
+  'quickshell'
+  'qt6-base' 'qt6-declarative' 'qt6-multimedia' 'qt6-wayland' 'qt6-svg' 'qt6-imageformats' 'qt6-websockets'
+  'librsvg' 'glib2' 'tomlplusplus' 'libxcb'
+  'python' 'python-pillow'
+  'kvantum'
+  'gsettings-desktop-schemas'
+  'gvfs'
+  'adwaita-icon-theme' 'adwaita-icon-theme-legacy' 'adwaita-cursors' 'ttf-dejavu'
+  '7zip' 'cpio' 'bzip2' 'lbzip2' 'libicns' 'ffmpeg' 'poppler' 'bubblewrap'
+  'libvterm' 'poppler-qt6' 'taglib' 'mpv' 'gsfonts'
+)
+makedepends=('meson' 'ninja' 'cmake' 'glm' 'vulkan-headers')
+optdepends=(
+  "pipewire: sound, and the panel's volume item"
+  'wireplumber: sound'
+  "networkmanager: the panel's network item"
+  "bluez: the panel's Bluetooth item"
+  "upower: the panel's battery item"
+  'grim: pictures of the screen'
+  'slurp: pictures of a part of the screen'
+  'wl-clipboard: pictures of the screen into the clipboard'
+  'brightnessctl: brightness keys'
+  'playerctl: media keys'
+  'network-manager-applet: asking for a network password NetworkManager needs again, and networks that sign in with a user name or a certificate'
+  'dex: starting the programs in ~/.config/autostart'
+  "hwdata: the graphics card's name in About This Computer"
+  'xdg-desktop-portal-gtk: file choosers for sandboxed programs'
+  'xdg-desktop-portal-wlr: screen sharing'
+  'cups: printer management in System Preferences'
+  'sddm: Darwinism Mojave and Sea Lion login themes'
+)
+source=("@SOURCE_ARCHIVE@")
+sha256sums=("@SHA256@")
+
+build() {
+  # Arch's ccache package provides compiler symlinks here. Using them covers
+  # both Meson and CMake, and matches makepkg's own optional ccache integration.
+  if command -v ccache >/dev/null 2>&1 && [[ -d /usr/lib/ccache/bin ]]; then
+    case ":$PATH:" in
+      *:/usr/lib/ccache/bin:*) ;;
+      *) export PATH="/usr/lib/ccache/bin:$PATH" ;;
+    esac
+    # build-local uses a fresh temporary directory every time. Relative paths
+    # and a stable hash let subsequent local builds reuse the cached objects.
+    export CCACHE_BASEDIR="${CCACHE_BASEDIR:-$srcdir}"
+    export CCACHE_NOHASHDIR="${CCACHE_NOHASHDIR:-true}"
+  fi
+
+  arch-meson "$_reponame" build
+  meson compile -C build
+
+  for app_dir in darwin-apps finder messages; do
+    cmake -B "build-$app_dir" -S "$_reponame/src/apps/$app_dir" \
+      -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_BUILD_TYPE=Release
+    cmake --build "build-$app_dir"
+  done
+}
+
+check() {
+  meson test -C build --print-errorlogs
+}
+
+package() {
+  meson install -C build --destdir "$pkgdir"
+
+  for app_dir in darwin-apps finder messages; do
+    DESTDIR="$pkgdir" cmake --install "build-$app_dir"
+  done
+
+  install -Dm644 "$_reponame/src/compositor/decoration/LICENSE-wayfire" \
+    "$pkgdir/usr/share/licenses/$pkgname/LICENSE-wayfire"
+
+  rm -f "$pkgdir/usr/share/applications/mimeinfo.cache" \
+        "$pkgdir/usr/share/applications/intent.cache"
+
+  # Tests can create bytecode in the source tree; do not package it with
+  # temporary build-path references.
+  find "$pkgdir" -type d -name __pycache__ -prune -exec rm -rf {} +
+}

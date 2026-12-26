@@ -1,0 +1,163 @@
+#!/usr/bin/env bash
+# Build an Arch package from a local Darwinism working tree, without cloning or
+# downloading the source. Uncommitted and untracked source files are included.
+#
+#   packaging/arch/build-local [--install] [SOURCE_DIR]
+#
+# The package is written to $OUT_DIR (default: the current directory). --install
+# also lets makepkg install missing dependencies and the resulting package.
+set -euo pipefail
+
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+default_source=$(cd "$here/../.." && pwd -P)
+
+usage() {
+    cat <<'EOF'
+Usage: packaging/arch/build-local [--install] [SOURCE_DIR]
+
+Build darwinism-local from SOURCE_DIR (default: this repository's working tree).
+The current files, including uncommitted and untracked source files, are packaged;
+no source is downloaded. The resulting package goes to $OUT_DIR (default: $PWD).
+
+Options:
+  --install  install missing dependencies and the package after building
+  -h, --help show this help
+EOF
+}
+
+install_package=0
+while (($#)); do
+    case $1 in
+        --install)
+            install_package=1
+            shift
+            ;;
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        --)
+            shift
+            break
+            ;;
+        -*)
+            echo "build-local: unknown option: $1" >&2
+            usage >&2
+            exit 2
+            ;;
+        *)
+            break
+            ;;
+    esac
+done
+if (($# > 1)); then
+    echo "build-local: expected at most one SOURCE_DIR" >&2
+    usage >&2
+    exit 2
+fi
+
+source_dir=${1:-$default_source}
+if [[ ! -f $source_dir/meson.build ]]; then
+    echo "build-local: $source_dir is not a Darwinism source tree (meson.build is missing)" >&2
+    exit 1
+fi
+source_dir=$(cd "$source_dir" && pwd -P)
+
+for command in makepkg arch-meson meson ninja cmake tar sed sha256sum; do
+    if ! command -v "$command" >/dev/null 2>&1; then
+        echo "build-local: required command is missing: $command" >&2
+        exit 1
+    fi
+done
+
+base_version=$(sed -n "s/^ *version: '\([^']*\)',$/\1/p" "$source_dir/meson.build" | head -n 1)
+if [[ -z $base_version ]]; then
+    echo "build-local: cannot read project version from $source_dir/meson.build" >&2
+    exit 1
+fi
+
+if git -C "$source_dir" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    if ! git -C "$source_dir" rev-parse --verify HEAD >/dev/null 2>&1; then
+        echo "build-local: $source_dir has no commit to use for the package version" >&2
+        exit 1
+    fi
+    commits=$(git -C "$source_dir" rev-list --count HEAD)
+    revision=$(git -C "$source_dir" rev-parse --short HEAD)
+    pkgver="$base_version.r$commits.g$revision"
+    if [[ -n $(git -C "$source_dir" status --porcelain) ]]; then
+        pkgver+=".dirty$(date -u +%Y%m%d%H%M%S)"
+        echo "build-local: including uncommitted/untracked files; version is $pkgver"
+    fi
+else
+    pkgver="$base_version.local$(date -u +%Y%m%d%H%M%S)"
+fi
+if [[ ! $pkgver =~ ^[0-9A-Za-z._+]+$ ]]; then
+    echo "build-local: unsupported characters in package version: $pkgver" >&2
+    exit 1
+fi
+
+work_dir=$(mktemp -d "${TMPDIR:-/tmp}/darwinism-local.XXXXXXXX")
+trap 'rm -rf -- "$work_dir"' EXIT
+case $work_dir/ in
+    "$source_dir"/*)
+        echo "build-local: TMPDIR must not be inside SOURCE_DIR" >&2
+        exit 1
+        ;;
+esac
+mkdir -p "$work_dir/source/Darwinism"
+
+# Keep the local package sources, but not old build trees, packages or the
+# nested historical repository that lives in packaging/arch on some checkouts.
+tar -C "$source_dir" \
+    --exclude-vcs \
+    --exclude='./build' \
+    --exclude='./build-*' \
+    --exclude='./out' \
+    --exclude='./packages' \
+    --exclude='./rpms' \
+    --exclude='./dev/out' \
+    --exclude='./packaging/arch/src' \
+    --exclude='./packaging/arch/pkg' \
+    --exclude='./packaging/arch/out' \
+    --exclude='./packaging/arch/mavernix-darwinism' \
+    --exclude='./packaging/arch/*.pkg.tar.*' \
+    --exclude='./packaging/arch/*.tar.gz' \
+    --exclude='./darwinism-local-*.pkg.tar.*' \
+    --exclude='*/__pycache__' \
+    -cf - . | tar -C "$work_dir/source/Darwinism" -xf -
+
+archive="darwinism-local-$pkgver.tar.gz"
+tar -C "$work_dir/source" -czf "$work_dir/$archive" Darwinism
+checksum=$(sha256sum "$work_dir/$archive" | sed 's/ .*//')
+sed \
+    -e "s|@PKGVER@|$pkgver|g" \
+    -e "s|@SOURCE_ARCHIVE@|$archive|g" \
+    -e "s|@SHA256@|$checksum|g" \
+    "$here/PKGBUILD-local.in" > "$work_dir/PKGBUILD"
+cp "$here/darwinism.install" "$work_dir/darwinism.install"
+bash -n "$work_dir/PKGBUILD"
+
+printf 'build-local: building %s from %s\n' "$pkgver" "$source_dir"
+makepkg_args=(-f)
+if ((install_package)); then
+    makepkg_args=(-f -s -i)
+fi
+if ! (cd "$work_dir" && makepkg "${makepkg_args[@]}"); then
+    echo "build-local: makepkg failed; no package was installed by this script" >&2
+    exit 1
+fi
+
+out_input=${OUT_DIR:-$PWD}
+mkdir -p "$out_input"
+out_dir=$(cd "$out_input" && pwd -P)
+shopt -s nullglob
+packages=("$work_dir"/*.pkg.tar.*)
+shopt -u nullglob
+if ((${#packages[@]} == 0)); then
+    echo "build-local: makepkg completed but produced no package" >&2
+    exit 1
+fi
+mv -- "${packages[@]}" "$out_dir/"
+for package in "${packages[@]}"; do
+    printf 'build-local: package: %s/%s\n' "$out_dir" "$(basename "$package")"
+done
