@@ -802,8 +802,8 @@ void paintSidebar(QPainter &p, Id id, const QRectF &box, const QColor &color, co
         const int state = color == QColor(Qt::white) ? 1 : Theme::dark() ? 2 : 0;
         const QImage img = sidebarImage(art, state);
         if (!img.isNull()) {
-            // Keep Mojave's larger 20px look; Mavericks/Sea Lion uses crisp 16px icons.
-            const qreal s = moj ? (box.width() * 20.0 / 18.0) : (box.width() * 16.0 / 18.0);
+            // Keep Mojave's larger 20px look; Mavericks/Sea Lion uses 18px icons (between 16px and 20px).
+            const qreal s = moj ? (box.width() * 20.0 / 18.0) : box.width();
             p.save();
             p.setRenderHint(QPainter::SmoothPixmapTransform, true);
             p.drawImage(QRectF(box.center().x() - s / 2, box.center().y() - s / 2, s, s), img);
@@ -812,10 +812,7 @@ void paintSidebar(QPainter &p, Id id, const QRectF &box, const QColor &color, co
         }
     }
     const qreal dpr = p.device() ? p.device()->devicePixelRatioF() : 1.0;
-    const QRectF drawBox = moj ? box : QRectF(box.center().x() - box.width() * 8.0 / 18.0,
-                                              box.center().y() - box.height() * 8.0 / 18.0,
-                                              box.width() * 16.0 / 18.0,
-                                              box.height() * 16.0 / 18.0);
+    const QRectF drawBox = box;
     const qreal scale = drawBox.width() / 16.0;
     const QSize px = (QSizeF(drawBox.width(), drawBox.height() + scale) * dpr).toSize() + QSize(1, 1);
     QImage shape(px, QImage::Format_ARGB32_Premultiplied);
