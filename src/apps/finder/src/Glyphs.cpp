@@ -375,14 +375,14 @@ void paint(QPainter &p, Id id, const QRectF &box, const QColor &c)
         break;
     }
     case SbApplications: {
-        // Classic macOS Finder Applications "A" (crossed brush, ruler, and pencil).
+        // Classic macOS Finder Applications "A" (crossed brush and ruler strokes).
         p.setBrush(Qt::NoBrush);
-        p.setPen(pen(2.1, Qt::RoundCap));
-        p.drawLine(QPointF(3.8, 13.8), QPointF(8.3, 2.2));
-        p.setPen(pen(1.9, Qt::RoundCap));
-        p.drawLine(QPointF(7.6, 2.6), QPointF(12.2, 13.8));
-        p.setPen(pen(1.8, Qt::RoundCap));
-        p.drawLine(QPointF(2.1, 10.6), QPointF(13.9, 10.6));
+        p.setPen(pen(2.0, Qt::RoundCap));
+        p.drawLine(QPointF(3.5, 13.5), QPointF(8.4, 2.5));
+        p.setPen(pen(1.85, Qt::RoundCap));
+        p.drawLine(QPointF(7.7, 2.5), QPointF(12.6, 13.5));
+        p.setPen(pen(1.65, Qt::RoundCap));
+        p.drawLine(QPointF(2.2, 10.6), QPointF(13.8, 10.6));
         break;
     }
     case SbDocuments: {
@@ -706,9 +706,49 @@ static QImage sidebarImage(const QString &name, int state)
         return QImage();
     src = src.convertToFormat(QImage::Format_ARGB32);
     src.setDevicePixelRatio(1);
+    int maxLum = 0;
+    for (int y = 0; y < src.height(); ++y) {
+        const auto *s = reinterpret_cast<const QRgb *>(src.constScanLine(y));
+        for (int x = 0; x < src.width(); ++x)
+            if (qAlpha(s[x]) > 24)
+                maxLum = qMax(maxLum, qGray(s[x]));
+    }
+    const bool isMask = (maxLum <= 40);
     QImage out(src.size(), QImage::Format_ARGB32);
     out.fill(Qt::transparent);
-    if (state == 0) {
+    if (isMask) {
+        // Mavericks/Sea Lion top-level Sidebar*.icns masks are pure black alpha shapes;
+        // tint them into the soft blue-grey engraved Finder sidebar look with 1px emboss.
+        const QColor topCol = state == 1 ? QColor(255, 255, 255)
+                            : state == 2 ? QColor(198, 203, 212)
+                                         : QColor(148, 160, 174);
+        const QColor botCol = state == 1 ? QColor(240, 244, 250)
+                            : state == 2 ? QColor(152, 158, 168)
+                                         : QColor(102, 114, 129);
+        const QColor embCol = state == 1 ? QColor(0, 0, 0, 68)
+                            : state == 2 ? QColor(0, 0, 0, 120)
+                                         : QColor(255, 255, 255, 145);
+        QImage fg(src.size(), QImage::Format_ARGB32);
+        QImage emb(src.size(), QImage::Format_ARGB32);
+        const int h = qMax(1, src.height() - 1);
+        for (int y = 0; y < src.height(); ++y) {
+            const qreal t = qreal(y) / h;
+            const int r = qRound(topCol.red() + (botCol.red() - topCol.red()) * t);
+            const int g = qRound(topCol.green() + (botCol.green() - topCol.green()) * t);
+            const int b = qRound(topCol.blue() + (botCol.blue() - topCol.blue()) * t);
+            const auto *s = reinterpret_cast<const QRgb *>(src.constScanLine(y));
+            auto *fl = reinterpret_cast<QRgb *>(fg.scanLine(y));
+            auto *el = reinterpret_cast<QRgb *>(emb.scanLine(y));
+            for (int x = 0; x < src.width(); ++x) {
+                const int a = qAlpha(s[x]);
+                fl[x] = qRgba(r, g, b, a);
+                el[x] = qRgba(embCol.red(), embCol.green(), embCol.blue(), a * embCol.alpha() / 255);
+            }
+        }
+        QPainter q(&out);
+        q.drawImage(0, 2, emb);
+        q.drawImage(0, 0, fg);
+    } else if (state == 0) {
         out = src;
     } else if (state == 1) {
         QImage white = src;
@@ -756,12 +796,14 @@ bool hasSidebarArt(Id id)
 
 void paintSidebar(QPainter &p, Id id, const QRectF &box, const QColor &color, const QColor &emboss)
 {
+    const bool moj = Theme::mojave();
     const QString art = sidebarArt(id);
     if (!art.isEmpty()) {
         const int state = color == QColor(Qt::white) ? 1 : Theme::dark() ? 2 : 0;
         const QImage img = sidebarImage(art, state);
         if (!img.isNull()) {
-            const qreal s = box.width() * 20.0 / 18.0;
+            // Keep Mojave's larger 20px look; Mavericks/Sea Lion uses crisp 16px icons.
+            const qreal s = moj ? (box.width() * 20.0 / 18.0) : (box.width() * 16.0 / 18.0);
             p.save();
             p.setRenderHint(QPainter::SmoothPixmapTransform, true);
             p.drawImage(QRectF(box.center().x() - s / 2, box.center().y() - s / 2, s, s), img);
@@ -770,8 +812,12 @@ void paintSidebar(QPainter &p, Id id, const QRectF &box, const QColor &color, co
         }
     }
     const qreal dpr = p.device() ? p.device()->devicePixelRatioF() : 1.0;
-    const qreal scale = box.width() / 16.0;
-    const QSize px = (QSizeF(box.width(), box.height() + scale) * dpr).toSize() + QSize(1, 1);
+    const QRectF drawBox = moj ? box : QRectF(box.center().x() - box.width() * 8.0 / 18.0,
+                                              box.center().y() - box.height() * 8.0 / 18.0,
+                                              box.width() * 16.0 / 18.0,
+                                              box.height() * 16.0 / 18.0);
+    const qreal scale = drawBox.width() / 16.0;
+    const QSize px = (QSizeF(drawBox.width(), drawBox.height() + scale) * dpr).toSize() + QSize(1, 1);
     QImage shape(px, QImage::Format_ARGB32_Premultiplied);
     shape.fill(Qt::transparent);
     {
@@ -790,11 +836,11 @@ void paintSidebar(QPainter &p, Id id, const QRectF &box, const QColor &color, co
         return img;
     };
     if (emboss.alpha() > 0)
-        p.drawImage(box.topLeft() + QPointF(0, qMax<qreal>(1.0, scale * 0.9)), tinted(emboss));
+        p.drawImage(drawBox.topLeft() + QPointF(0, qMax<qreal>(1.0, scale * 0.9)), tinted(emboss));
     QLinearGradient g(0, 0, 0, px.height());
     g.setColorAt(0, color.lighter(128));
     g.setColorAt(1, color.darker(112));
-    p.drawImage(box.topLeft(), tinted(g));
+    p.drawImage(drawBox.topLeft(), tinted(g));
 }
 
 static QImage darkVersion(const QImage &src)
