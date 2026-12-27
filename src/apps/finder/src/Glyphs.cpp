@@ -599,17 +599,89 @@ static QString sidebarArt(Id id)
     }
 }
 
+static QStringList sidebarThemeIconNames(const QString &name)
+{
+    if (name == QLatin1String("recents"))
+        return {QStringLiteral("document-open-recent"), QStringLiteral("view-calendar-day")};
+    if (name == QLatin1String("desktop"))
+        return {QStringLiteral("user-desktop")};
+    if (name == QLatin1String("home"))
+        return {QStringLiteral("user-home")};
+    if (name == QLatin1String("documents"))
+        return {QStringLiteral("folder-documents")};
+    if (name == QLatin1String("downloads"))
+        return {QStringLiteral("folder-downloads"), QStringLiteral("folder-download")};
+    if (name == QLatin1String("movies"))
+        return {QStringLiteral("folder-videos")};
+    if (name == QLatin1String("music"))
+        return {QStringLiteral("folder-music")};
+    if (name == QLatin1String("pictures"))
+        return {QStringLiteral("folder-pictures")};
+    if (name == QLatin1String("folder"))
+        return {QStringLiteral("folder")};
+    if (name == QLatin1String("harddisk"))
+        return {QStringLiteral("folder-root"), QStringLiteral("drive-harddisk")};
+    if (name == QLatin1String("server"))
+        return {QStringLiteral("folder-network"), QStringLiteral("network-workgroup")};
+    if (name == QLatin1String("smartfolder"))
+        return {QStringLiteral("folder-saved-search")};
+    if (name == QLatin1String("disc"))
+        return {QStringLiteral("media-optical")};
+    return {};
+}
+
+static QImage loadMojaveSidebarFallback(const QString &name)
+{
+    const QStringList xdgNames = sidebarThemeIconNames(name);
+    if (xdgNames.isEmpty())
+        return QImage();
+    const QString themeDir = Theme::themeDirectory();
+    if (themeDir.isEmpty())
+        return QImage();
+    // Prefer Mojave's 22x22@2/places monochrome masks (44x44 with 6px margin),
+    // then 32x32/{places,devices}/*-symbolic.png masks. Never pick full-color icons
+    // because tinting them by alpha turns them into solid silhouettes.
+    const QStringList iconDirs = {
+        themeDir + QStringLiteral("/share/icons/Mojave"),
+        themeDir + QStringLiteral("/share/icons/MojaveDark"),
+        themeDir + QStringLiteral("/../mojave/share/icons/Mojave"),
+    };
+    for (const QString &xdg : xdgNames) {
+        for (const QString &base : iconDirs) {
+            const QString p22 = base + QStringLiteral("/22x22@2/places/") + xdg + QStringLiteral(".png");
+            QImage img(p22);
+            if (!img.isNull()) {
+                if (img.width() == 44 && img.height() == 44)
+                    return img.copy(6, 6, 32, 32);
+                return img;
+            }
+        }
+        for (const QString &base : iconDirs) {
+            for (const QLatin1String ctx : {QLatin1String("places"), QLatin1String("devices")}) {
+                const QString psym = base + QStringLiteral("/32x32/") + ctx + QLatin1Char('/') + xdg + QStringLiteral("-symbolic.png");
+                QImage img(psym);
+                if (!img.isNull())
+                    return img;
+            }
+        }
+    }
+    return QImage();
+}
+
 static QImage sidebarImage(const QString &name, int state)
 {
     static QHash<QString, QImage> cache;
     const bool moj = Theme::mojave();
-    const QString key = name + QLatin1Char('/') + QString::number(state) + (moj ? QStringLiteral("/moj") : QString());
+    const QString themeDir = Theme::themeDirectory();
+    const QString key = themeDir + QLatin1Char('|') + name + QLatin1Char('/') + QString::number(state) + (moj ? QStringLiteral("/moj") : QString());
     auto it = cache.constFind(key);
     if (it != cache.constEnd())
         return *it;
     if (moj) {
         const QString mp = Theme::assetPath(QStringLiteral("finder/sidebar/moj-%1@2x.png").arg(name));
         QImage t = mp.isEmpty() ? QImage() : QImage(mp);
+        if (t.isNull())
+            t = loadMojaveSidebarFallback(name);
         if (!t.isNull()) {
             t = t.convertToFormat(QImage::Format_ARGB32);
             t.setDevicePixelRatio(1);

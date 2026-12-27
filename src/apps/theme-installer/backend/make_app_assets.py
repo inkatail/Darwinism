@@ -270,17 +270,24 @@ def _extract_sidebar_icons(
             continue
         img1: Image.Image | None = None
         img2: Image.Image | None = None
-        if prefix == "sl":
-            raw = icns.read_bytes()
-            sbpp = _unwrap_icns_element(raw, b"sbpp")
-            if sbpp is not None:
-                got2 = _extract_icns_from_bytes(sbpp, 32)
-                got1 = _extract_icns_from_bytes(sbpp, 16)
-                if got2 is not None:
-                    img2 = _center_in_canvas(got2, 32)
-                    img1 = _center_in_canvas(got1, 16) if got1 is not None else img2.resize((16, 16), Image.LANCZOS)
+        raw = icns.read_bytes()
+        sbpp = _unwrap_icns_element(raw, b"sbpp")
+        if prefix == "sl" and sbpp is not None:
+            got2 = _extract_icns_from_bytes(sbpp, 32)
+            got1 = _extract_icns_from_bytes(sbpp, 16)
+            if got2 is not None:
+                img2 = _center_in_canvas(got2, 32)
+                img1 = _center_in_canvas(got1, 16) if got1 is not None else img2.resize((16, 16), Image.LANCZOS)
         if img2 is None:
             got2 = extract_icns_fn(icns, 32)
+            if got2 is None and sbpp is not None:
+                # Some macOS versions store Sidebar*.icns artwork only inside nested sbpp.
+                got2 = _extract_icns_from_bytes(sbpp, 32)
+                if got2 is None and shutil.which("icns2png"):
+                    with tempfile.TemporaryDirectory() as td:
+                        tmp_icns = Path(td) / "sbpp.icns"
+                        tmp_icns.write_bytes(sbpp)
+                        got2 = extract_icns_fn(tmp_icns, 32)
             if got2 is None:
                 continue
             if got2.size != (32, 32):

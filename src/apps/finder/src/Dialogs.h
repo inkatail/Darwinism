@@ -11,6 +11,7 @@
 class QLabel;
 class QLineEdit;
 class QPlainTextEdit;
+class QTimer;
 class QVariantAnimation;
 
 class QuickLook : public QWidget {
@@ -45,7 +46,9 @@ private:
     QRect iconPreviewRect(const QRect &panel) const;
     bool isIconOnlyPreview() const;
     bool showsControls() const;
-    void updateMaskFor(const QRectF &r, bool forceChildRepaint = false);
+    void applyMaskFor(const QRectF &r);
+    void clearMaskForTransition();
+    QRect paddedRect(const QRectF &r) const;
     void updateTextGeometry();
     void startAnim(AnimMode mode, int durationMs, bool easeIn);
     void paintPanel(QPainter &p, const QRect &panel, bool drawTextSnap, const QPoint &backdropOrigin = QPoint(-1, -1));
@@ -70,20 +73,22 @@ private:
     bool m_dragArmed = false;
 
     QRect m_panelRect;
-    QRect m_lastMaskRect;
+    QRect m_lastDrawRect;
+    bool m_hasMask = false;
     QRectF m_animFrom;
     QRectF m_animTo;
     QRect m_sourceRect;
     QPixmap m_sourceIcon;
     QPixmap m_panelSnap;
     QPixmap m_textSnap;
-    QImage m_backdrop;
-    QSize m_backdropLogicalSize;
+    QPixmap m_backdrop;
     QString m_cachedIconPath;
+    QSize m_cachedIconSize;
     QPixmap m_cachedIcon;
     qreal m_animProgress = 1.0;
     AnimMode m_animMode = Idle;
     QVariantAnimation *m_anim = nullptr;
+    QTimer *m_maskTimer = nullptr;
 };
 
 class InfoDialog : public MacDialog {

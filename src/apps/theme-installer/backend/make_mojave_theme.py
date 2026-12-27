@@ -44,9 +44,15 @@ DESKTOP_PICTURES_DIR = "Library/Desktop Pictures"
 FONTS_DIR = "System/Library/Fonts"
 
 ICNS_PNG_TYPES = {
+    b"icp4": 16,
+    b"icp5": 32,
+    b"icp6": 64,
     b"ic07": 128,
     b"ic08": 256,
     b"ic09": 512,
+    b"ic10": 1024,
+    b"ic11": 32,
+    b"ic12": 64,
     b"ic13": 256,
     b"ic14": 512,
 }
@@ -2511,7 +2517,6 @@ def main():
         root, images_dir, output,
         design_prefix="moj",
         is_dark=(variant == "dark"),
-        extract_icns_fn=extract_icns_image,
     )
     print(f"wrote {app_asset_count} app-assets into {output / 'app-assets'}")
     theme_text = build_theme_text(
