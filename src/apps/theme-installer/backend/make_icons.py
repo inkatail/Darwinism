@@ -433,6 +433,7 @@ SIDE_BAR_ICONS = {
     "user-desktop": ("places", "SidebarDesktopFolder.icns"),
     "folder": ("places", "SidebarGenericFolder.icns"),
     "folder-documents": ("places", "SidebarDocumentsFolder.icns"),
+    "folder-applications": ("places", "SidebarApplicationsFolder.icns"),
     "folder-download": ("places", "SidebarDownloadsFolder.icns"),
     "folder-downloads": ("places", "SidebarDownloadsFolder.icns"),
     "folder-music": ("places", "SidebarMusicFolder.icns"),
@@ -500,6 +501,7 @@ SOURCE_FALLBACKS = {
     "Applications/DVD Player.app": ["System/Library/CoreServices/Applications/DVD Player.app"],
     "Applications/Utilities/DigitalColor Meter.app": ["Applications/Utilities/Digital Color Meter.app"],
     "System/Library/CoreServices/Archive Utility.app": ["System/Library/CoreServices/Applications/Archive Utility.app"],
+    "SidebarApplicationsFolder.icns": ["SidebarAppsFolder.icns"],
     "System/Library/CoreServices/Screen Sharing.app": ["System/Library/CoreServices/Applications/Screen Sharing.app"],
     "System/Library/CoreServices/Directory Utility.app": ["System/Library/CoreServices/Applications/Directory Utility.app"],
     "System/Library/CoreServices/Folder Actions Setup.app": ["System/Library/CoreServices/Applications/Folder Actions Setup.app"],
@@ -835,9 +837,9 @@ def main():
             # a 22px monochrome sidebar glyph; keep 22px places icons for KDE.
             if context == "devices" and icon_name in full_color_written:
                 continue
-            whole_file = icns_file_for(root, source, allow_missing=arguments.allow_missing)
+            whole_file = icns_file_for(root, source, allow_missing=(arguments.allow_missing or icon_name == "folder-applications"))
             if whole_file is None or not whole_file.is_file():
-                if arguments.allow_missing:
+                if arguments.allow_missing or icon_name == "folder-applications":
                     continue
                 fail(f"{whole_file} is missing (wanted for the side-bar icon \"{icon_name}\")")
             side_bar_file = Path(scratch) / "side-bar" / source

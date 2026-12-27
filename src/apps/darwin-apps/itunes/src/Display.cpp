@@ -6,6 +6,7 @@
 #include "AquaTheme.h"
 
 #include <QFileInfo>
+#include <QHash>
 #include <QMouseEvent>
 #include <QFontDatabase>
 #include <QImage>
@@ -99,11 +100,22 @@ static void roundButton(QPainter &p, const QRectF &r, bool pressed, bool active)
 
 QImage itunesTemplate(const QString &name, const QColor &color)
 {
-    const QString ip = Theme::assetPath(QStringLiteral("itunes/moj-%1.png").arg(name));
-    QImage img = ip.isEmpty() ? QImage() : QImage(ip);
-    if (img.isNull())
-        return img;
-    img = img.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    static QString cachedDir;
+    static QHash<QString, QImage> rawCache;
+    const QString dir = Theme::themeDirectory();
+    if (dir != cachedDir) {
+        cachedDir = dir;
+        rawCache.clear();
+    }
+    auto it = rawCache.constFind(name);
+    if (it == rawCache.constEnd()) {
+        const QString ip = Theme::assetPath(QStringLiteral("itunes/moj-%1.png").arg(name));
+        QImage raw = ip.isEmpty() ? QImage() : QImage(ip);
+        it = rawCache.insert(name, raw);
+    }
+    if (it->isNull())
+        return QImage();
+    QImage img = it->convertToFormat(QImage::Format_ARGB32_Premultiplied);
     QPainter p(&img);
     p.setCompositionMode(QPainter::CompositionMode_SourceIn);
     p.fillRect(img.rect(), color);
@@ -180,7 +192,26 @@ void Transport::paintEvent(QPaintEvent *)
                 col = dk ? QColor(255, 255, 255) : QColor(40, 40, 40);
             const QString name = i == 0 ? QStringLiteral("prev") : i == 2 ? QStringLiteral("next") : m_playing ? QStringLiteral("pause") : QStringLiteral("play");
             const QImage img = itunesTemplate(name, col);
-            p.drawImage(QPointF(qRound(c.x() - 15.0), qRound(c.y() - 15.0)), img);
+            if (!img.isNull()) {
+                p.drawImage(QPointF(qRound(c.x() - 15.0), qRound(c.y() - 15.0)), img);
+                continue;
+            }
+            // Crisp iTunes 12 / Mojave vector transport fallback when app-assets/itunes/ is absent.
+            QPainterPath g;
+            if (i == 1) {
+                if (m_playing) {
+                    g.addRoundedRect(QRectF(c.x() - 6.0, c.y() - 8.5, 4.2, 17.0), 1.0, 1.0);
+                    g.addRoundedRect(QRectF(c.x() + 1.8, c.y() - 8.5, 4.2, 17.0), 1.0, 1.0);
+                } else {
+                    tri(g, c.x() - 6.0, c.y(), 15.0, 18.0, true);
+                }
+            } else {
+                const bool right = i == 2;
+                tri(g, c.x() - 9.5, c.y(), 9.5, 11.0, right);
+                tri(g, c.x(), c.y(), 9.5, 11.0, right);
+            }
+            p.setBrush(col);
+            p.drawPath(g);
         }
         return;
     }
@@ -555,10 +586,21 @@ void Lcd::setMessage(const QString &text)
 static void drawAppleArt(QPainter &p, const QString &name, const QPointF &c, qreal height, bool firstHalf = false,
                          qreal glassEdge = -1, const QColor &tint = QColor())
 {
-    const QString ip = Theme::assetPath(QStringLiteral("itunes/%1.png").arg(name));
-    QImage img = ip.isEmpty() ? QImage() : QImage(ip);
-    if (img.isNull())
+    static QString cachedDir;
+    static QHash<QString, QImage> rawCache;
+    const QString dir = Theme::themeDirectory();
+    if (dir != cachedDir) {
+        cachedDir = dir;
+        rawCache.clear();
+    }
+    auto it = rawCache.constFind(name);
+    if (it == rawCache.constEnd()) {
+        const QString ip = Theme::assetPath(QStringLiteral("itunes/%1.png").arg(name));
+        it = rawCache.insert(name, ip.isEmpty() ? QImage() : QImage(ip));
+    }
+    if (it->isNull())
         return;
+    QImage img = *it;
     if (tint.isValid()) {
         img = img.convertToFormat(QImage::Format_ARGB32_Premultiplied);
         QPainter tp(&img);

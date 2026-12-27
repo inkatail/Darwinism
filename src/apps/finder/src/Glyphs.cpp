@@ -375,12 +375,14 @@ void paint(QPainter &p, Id id, const QRectF &box, const QColor &c)
         break;
     }
     case SbApplications: {
+        // Classic macOS Finder Applications "A" (crossed brush, ruler, and pencil).
         p.setBrush(Qt::NoBrush);
+        p.setPen(pen(2.1, Qt::RoundCap));
+        p.drawLine(QPointF(3.8, 13.8), QPointF(8.3, 2.2));
+        p.setPen(pen(1.9, Qt::RoundCap));
+        p.drawLine(QPointF(7.6, 2.6), QPointF(12.2, 13.8));
         p.setPen(pen(1.8, Qt::RoundCap));
-        p.drawLine(QPointF(3.6, 14), QPointF(8, 2.4));
-        p.drawLine(QPointF(8, 2.4), QPointF(12.4, 14));
-        p.setPen(pen(1.4, Qt::RoundCap));
-        p.drawLine(QPointF(1.8, 10.6), QPointF(14.2, 10.6));
+        p.drawLine(QPointF(2.1, 10.6), QPointF(13.9, 10.6));
         break;
     }
     case SbDocuments: {
@@ -607,6 +609,8 @@ static QStringList sidebarThemeIconNames(const QString &name)
         return {QStringLiteral("user-desktop")};
     if (name == QLatin1String("home"))
         return {QStringLiteral("user-home")};
+    if (name == QLatin1String("applications"))
+        return {QStringLiteral("folder-applications")};
     if (name == QLatin1String("documents"))
         return {QStringLiteral("folder-documents")};
     if (name == QLatin1String("downloads"))

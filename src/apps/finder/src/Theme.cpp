@@ -2,9 +2,11 @@
 
 #include <QApplication>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QFileSystemWatcher>
+#include <QHash>
 #include <QImage>
 #include <QPainter>
 #include <QTimer>
@@ -1098,13 +1100,37 @@ static QString finderShellSettingsPath()
 
 static QJsonObject finderShellSettings()
 {
+    static QString cachedPath;
+    static QJsonObject cachedObj;
+    static qint64 cachedMtime = -1;
+    static qint64 cachedSize = -1;
+    static QElapsedTimer lastStat;
     const QString cfgPath = finderShellSettingsPath();
     if (cfgPath.isEmpty())
         return {};
+    if (cfgPath == cachedPath && lastStat.isValid() && lastStat.elapsed() < 500)
+        return cachedObj;
+    lastStat.restart();
+    const QFileInfo fi(cfgPath);
+    if (!fi.exists()) {
+        cachedPath = cfgPath;
+        cachedMtime = -1;
+        cachedSize = -1;
+        cachedObj = {};
+        return cachedObj;
+    }
+    const qint64 mtime = fi.lastModified().toMSecsSinceEpoch();
+    const qint64 sz = fi.size();
+    if (cfgPath == cachedPath && mtime == cachedMtime && sz == cachedSize)
+        return cachedObj;
     QFile f(cfgPath);
     if (!f.open(QIODevice::ReadOnly))
-        return {};
-    return QJsonDocument::fromJson(f.readAll()).object();
+        return cachedObj;
+    cachedPath = cfgPath;
+    cachedMtime = mtime;
+    cachedSize = sz;
+    cachedObj = QJsonDocument::fromJson(f.readAll()).object();
+    return cachedObj;
 }
 
 QString Theme::themeDirectory()
@@ -1129,8 +1155,11 @@ bool Theme::plain()
     const QString name = root.value(QStringLiteral("config")).toObject().value(QStringLiteral("theme")).toString();
     if (name == QLatin1String("plain"))
         return true;
-    const QString dir = themeDirectory();
-    return dir.isEmpty() || dir.endsWith(QLatin1String("/plain"));
+    const QString dir = root.value(QStringLiteral("theme_directory")).toString();
+    if (!dir.isEmpty())
+        return dir.endsWith(QLatin1String("/plain"));
+    const QString fallback = themeDirectory();
+    return fallback.isEmpty() || fallback.endsWith(QLatin1String("/plain"));
 }
 
 QString Theme::assetPath(const QString &relative)
@@ -1140,8 +1169,19 @@ QString Theme::assetPath(const QString &relative)
     const QString dir = themeDirectory();
     if (dir.isEmpty())
         return QString();
+    static QString cachedDir;
+    static QHash<QString, QString> cache;
+    if (dir != cachedDir) {
+        cachedDir = dir;
+        cache.clear();
+    }
+    auto it = cache.constFind(relative);
+    if (it != cache.constEnd())
+        return *it;
     const QString p = dir + QStringLiteral("/app-assets/") + relative;
-    return QFile::exists(p) ? p : QString();
+    const QString found = QFile::exists(p) ? p : QString();
+    cache.insert(relative, found);
+    return found;
 }
 
 QString Theme::appDisplayName(const QString &appId, const QString &plainFallback)
