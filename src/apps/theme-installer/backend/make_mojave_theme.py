@@ -525,7 +525,7 @@ def make_circle_pair(size, fill_hex, rim_hex, glyph=None, glyph_hex=None):
 # A source is (catalog, name): the picture of that name in a decoded .car
 # ("assets" is the system's, the others are APP_CATALOGS), or a file of the
 # installed system (a .pdf, or an .icns whose largest picture is the 2x one).
-APP_CATALOGS = {"app-notes": "Notes", "app-preview": "Preview", "app-font-book": "Font Book", "app-mail": "Mail", "app-store": "App Store"}
+APP_CATALOGS = {"app-notes": "Notes", "app-preview": "Preview", "app-font-book": "Font Book", "app-mail": "Mail", "app-itunes": "iTunes", "app-store": "App Store"}
 APP_ACTIVITY_MONITOR = "Applications/Utilities/Activity Monitor.app/Contents/Resources"
 APP_MAIL = "Applications/Mail.app/Contents/Resources"
 MAIL_SIDEBAR = {
@@ -583,6 +583,24 @@ APP_PICTURES = {
         "moj-tb-junk": ("app-mail", "TB_Junk"),
         "moj-tb-move": ("app-mail", "TB_MoveTemplate"),
         **{name: f"{APP_MAIL}/{source}.icns" for name, source in MAIL_SIDEBAR.items()},
+    },
+    "itunes": {
+        "moj-prev": ("app-itunes", "TransportPrevTemplate"),
+        "moj-next": ("app-itunes", "TransportNextTemplate"),
+        "moj-play": ("app-itunes", "TransportPlayTemplate"),
+        "moj-pause": ("app-itunes", "TransportPauseTemplate"),
+        "moj-airplay": ("app-itunes", "AirPlayAudioIconTemplate"),
+        "moj-upnext": ("app-itunes", "UpNextIconTemplate"),
+        "moj-lcd-apple": ("app-itunes", "LCDAppleLogo"),
+        "moj-lcd-apple-dark": ("app-itunes", "LCDAppleLogo_dark"),
+        "moj-side-albums": ("app-itunes", "SidebarAlbums"),
+        "moj-side-artists": ("app-itunes", "SidebarArtists"),
+        "moj-side-genius": ("app-itunes", "SidebarGenius"),
+        "moj-side-genres": ("app-itunes", "SidebarGenres"),
+        "moj-side-playlist": ("app-itunes", "SidebarPlaylist"),
+        "moj-side-recent": ("app-itunes", "SidebarRecentlyAdded"),
+        "moj-side-smart": ("app-itunes", "SidebarSmartPlaylist"),
+        "moj-side-songs": ("app-itunes", "SidebarSongs"),
     },
 }
 

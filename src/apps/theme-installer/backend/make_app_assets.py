@@ -134,7 +134,7 @@ SIDEBAR_ICNS: dict[str, str] = {
     "movies": "SidebarMoviesFolder.icns",
     "music": "SidebarMusicFolder.icns",
     "network": "SidebarNetwork.icns",
-    "phone": "SidebarIPhone.icns",
+    "phone": "SidebariPhone.icns",
     "pictures": "SidebarPicturesFolder.icns",
     "recents": "SidebarRecents.icns",
     "server": "SidebarNetwork.icns",
@@ -331,6 +331,13 @@ def _mirror_generated_app_art(images_dir: Path, app_assets: Path) -> int:
             for src in sorted(subdir.glob("*.png")):
                 shutil.copy2(src, dest / src.name)
                 count += 1
+            # iTunes Display.cpp loads "itunes/moj-<name>.png" and sets DPR=2,
+            # so promote "@2x.png" files to the unsuffixed filename.
+            if subdir.name == "itunes":
+                for src in sorted(subdir.glob("moj-*@2x.png")):
+                    base = src.name.replace("@2x.png", ".png")
+                    shutil.copy2(src, dest / base)
+                    count += 1
             continue
 
         # activity-monitor, font-book, preview, notes, textedit -> aqua/art/
