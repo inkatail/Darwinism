@@ -35,8 +35,8 @@ QSize Transport::sizeHint() const
 QRectF Transport::button(int i) const
 {
     if (Theme::mojave()) {
-        const qreal cx[3] = {13.75, 53.75, 90.25};
-        return QRectF(cx[i] - 14, height() / 2.0 - 14, 28, 28);
+        const qreal cx[3] = {15.0, 52.0, 89.0};
+        return QRectF(cx[i] - 15, height() / 2.0 - 15, 30, 30);
     }
     if (Theme::mavericks() && !Theme::mojave()) {
         const qreal cx[3] = {13, 57, 98.5};
@@ -200,15 +200,15 @@ void Transport::paintEvent(QPaintEvent *)
             QPainterPath g;
             if (i == 1) {
                 if (m_playing) {
-                    g.addRoundedRect(QRectF(c.x() - 6.0, c.y() - 8.5, 4.2, 17.0), 1.0, 1.0);
-                    g.addRoundedRect(QRectF(c.x() + 1.8, c.y() - 8.5, 4.2, 17.0), 1.0, 1.0);
+                    g.addRoundedRect(QRectF(c.x() - 7.0, c.y() - 9.5, 4.8, 19.0), 1.0, 1.0);
+                    g.addRoundedRect(QRectF(c.x() + 2.2, c.y() - 9.5, 4.8, 19.0), 1.0, 1.0);
                 } else {
-                    tri(g, c.x() - 6.0, c.y(), 15.0, 18.0, true);
+                    tri(g, c.x() - 7.5, c.y(), 18.0, 21.0, true);
                 }
             } else {
                 const bool right = i == 2;
-                tri(g, c.x() - 9.5, c.y(), 9.5, 11.0, right);
-                tri(g, c.x(), c.y(), 9.5, 11.0, right);
+                tri(g, c.x() - 11.5, c.y(), 11.5, 13.5, right);
+                tri(g, c.x(), c.y(), 11.5, 13.5, right);
             }
             p.setBrush(col);
             p.drawPath(g);

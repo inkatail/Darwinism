@@ -234,12 +234,12 @@ static QIcon glyph(const std::function<void(QPainter &, const QColor &)> &draw)
 {
     QIcon ic;
     for (int mode = 0; mode < 2; ++mode) {
-        QPixmap pm(32, 32);
+        QPixmap pm(36, 36);
         pm.fill(Qt::transparent);
         QPainter p(&pm);
         p.setRenderHint(QPainter::Antialiasing);
-        p.scale(2, 2);
-        draw(p, mode == 0 ? (Theme::dark() ? QColor(175, 178, 184) : QColor(98, 104, 114)) : Qt::white);
+        p.scale(2.25, 2.25);
+        draw(p, mode == 0 ? (Theme::dark() ? QColor(185, 188, 194) : QColor(98, 104, 114)) : Qt::white);
         p.end();
         pm.setDevicePixelRatio(2);
         ic.addPixmap(pm, mode == 0 ? QIcon::Normal : QIcon::Selected);
@@ -285,44 +285,46 @@ static QIcon mojIcon(const QString &name)
     if (name == QLatin1String("songs"))
         return musicIcon();
     return glyph([name](QPainter &p, const QColor &c) {
-        p.setPen(QPen(c, 1.2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.setPen(QPen(c, 1.15, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
         p.setBrush(Qt::NoBrush);
         if (name == QLatin1String("recent")) {
-            p.drawEllipse(QRectF(2.2, 2.2, 11.6, 11.6));
-            p.drawLine(QPointF(8, 4.8), QPointF(8, 8.2));
-            p.drawLine(QPointF(8, 8.2), QPointF(10.6, 9.6));
+            p.drawEllipse(QRectF(2.0, 2.0, 12.0, 12.0));
+            p.drawLine(QPointF(8.0, 4.4), QPointF(8.0, 8.2));
+            p.drawLine(QPointF(8.0, 8.2), QPointF(10.8, 9.8));
         } else if (name == QLatin1String("artists")) {
-            p.drawRoundedRect(QRectF(5.7, 2.0, 4.6, 7.6), 2.3, 2.3);
-            p.drawArc(QRectF(3.6, 5.2, 8.8, 6.2), 180 * 16, 180 * 16);
-            p.drawLine(QPointF(8, 11.4), QPointF(8, 13.8));
-            p.drawLine(QPointF(5.8, 13.8), QPointF(10.2, 13.8));
+            p.drawRoundedRect(QRectF(5.6, 1.8, 4.8, 7.6), 2.4, 2.4);
+            p.drawArc(QRectF(3.4, 4.8, 9.2, 6.4), 180 * 16, 180 * 16);
+            p.drawLine(QPointF(8.0, 11.2), QPointF(8.0, 14.0));
+            p.drawLine(QPointF(5.5, 14.0), QPointF(10.5, 14.0));
         } else if (name == QLatin1String("albums")) {
-            p.drawRoundedRect(QRectF(2.2, 4.2, 11.6, 9.6), 1.4, 1.4);
-            p.drawLine(QPointF(3.8, 2.5), QPointF(12.2, 2.5));
+            // Layered album sleeves matching iTunes 12's stacked Albums icon.
+            p.drawLine(QPointF(4.6, 2.2), QPointF(11.4, 2.2));
+            p.drawLine(QPointF(3.3, 3.9), QPointF(12.7, 3.9));
+            p.drawRoundedRect(QRectF(2.1, 5.6, 11.8, 8.4), 1.3, 1.3);
         } else if (name == QLatin1String("genres")) {
             QPainterPath tag;
-            tag.moveTo(2.4, 8.2);
-            tag.lineTo(8.2, 2.4);
-            tag.lineTo(13.2, 2.4);
-            tag.lineTo(13.2, 7.4);
-            tag.lineTo(7.4, 13.2);
+            tag.moveTo(2.2, 8.2);
+            tag.lineTo(8.2, 2.2);
+            tag.lineTo(13.4, 2.2);
+            tag.lineTo(13.4, 7.4);
+            tag.lineTo(7.4, 13.4);
             tag.closeSubpath();
             p.drawPath(tag);
-            p.drawEllipse(QPointF(10.6, 5.0), 0.9, 0.9);
+            p.drawEllipse(QPointF(10.7, 4.9), 0.9, 0.9);
         } else if (name == QLatin1String("genius")) {
-            p.drawEllipse(QPointF(8, 8), 2.2, 5.8);
+            p.drawEllipse(QRectF(5.9, 2.0, 4.2, 12.0));
             p.save();
             p.translate(8, 8);
             p.rotate(60);
-            p.drawEllipse(QPointF(0, 0), 2.2, 5.8);
+            p.drawEllipse(QRectF(-2.1, -6.0, 4.2, 12.0));
             p.rotate(60);
-            p.drawEllipse(QPointF(0, 0), 2.2, 5.8);
+            p.drawEllipse(QRectF(-2.1, -6.0, 4.2, 12.0));
             p.restore();
             p.setPen(Qt::NoPen);
             p.setBrush(c);
             p.drawEllipse(QPointF(8, 8), 1.2, 1.2);
         } else {
-            noteGlyph(p, c, 2.2, 1.6, 1.0);
+            noteGlyph(p, c, 2.4, 1.8, 0.96);
         }
     });
 }
@@ -330,24 +332,24 @@ static QIcon mojIcon(const QString &name)
 static QIcon playlistIcon()
 {
     return glyph([](QPainter &p, const QColor &c) {
-        p.setPen(QPen(c, 1.1));
+        p.setPen(QPen(c, 1.05));
         p.setBrush(Qt::NoBrush);
-        p.drawRoundedRect(QRectF(2.5, 1.5, 11, 13), 1.2, 1.2);
-        noteGlyph(p, c, 4.4, 3.6, 0.62);
+        p.drawRoundedRect(QRectF(2.1, 1.7, 11.8, 12.6), 1.8, 1.8);
+        noteGlyph(p, c, 4.5, 3.8, 0.60);
     });
 }
 
 static QIcon smartIcon()
 {
     return glyph([](QPainter &p, const QColor &c) {
-        p.setPen(QPen(c, 1.1));
+        p.setPen(QPen(c, 1.05));
         p.setBrush(Qt::NoBrush);
-        p.drawRoundedRect(QRectF(2.5, 1.5, 11, 13), 1.2, 1.2);
+        p.drawRoundedRect(QRectF(2.1, 1.7, 11.8, 12.6), 1.8, 1.8);
         const QPointF ctr(8, 8);
         QPainterPath gear;
         for (int i = 0; i < 16; ++i) {
             const qreal a = i * M_PI / 8;
-            const qreal r = i % 2 ? 2.4 : 3.5;
+            const qreal r = i % 2 ? 2.5 : 3.7;
             const QPointF pt = ctr + QPointF(std::cos(a) * r, std::sin(a) * r);
             if (i == 0)
                 gear.moveTo(pt);
@@ -355,7 +357,7 @@ static QIcon smartIcon()
                 gear.lineTo(pt);
         }
         gear.closeSubpath();
-        gear.addEllipse(ctr, 1, 1);
+        gear.addEllipse(ctr, 1.15, 1.15);
         p.setPen(Qt::NoPen);
         p.setBrush(c);
         p.drawPath(gear);
@@ -1447,20 +1449,20 @@ void ITunesWindow::buildToolbar()
                 p.save();
                 p.setRenderHint(QPainter::Antialiasing);
                 const QPointF ctr = r.center();
-                p.setPen(QPen(c, 1.25, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+                p.setPen(QPen(c, 1.4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
                 p.setBrush(Qt::NoBrush);
                 QPainterPath screen;
-                screen.moveTo(ctr.x() - 3.6, ctr.y() + 3.0);
-                screen.lineTo(ctr.x() - 6.0, ctr.y() + 3.0);
-                screen.lineTo(ctr.x() - 6.0, ctr.y() - 4.8);
-                screen.lineTo(ctr.x() + 6.0, ctr.y() - 4.8);
-                screen.lineTo(ctr.x() + 6.0, ctr.y() + 3.0);
-                screen.lineTo(ctr.x() + 3.6, ctr.y() + 3.0);
+                screen.moveTo(ctr.x() - 4.4, ctr.y() + 3.6);
+                screen.lineTo(ctr.x() - 7.4, ctr.y() + 3.6);
+                screen.lineTo(ctr.x() - 7.4, ctr.y() - 5.6);
+                screen.lineTo(ctr.x() + 7.4, ctr.y() - 5.6);
+                screen.lineTo(ctr.x() + 7.4, ctr.y() + 3.6);
+                screen.lineTo(ctr.x() + 4.4, ctr.y() + 3.6);
                 p.drawPath(screen);
                 QPainterPath tri;
-                tri.moveTo(ctr.x(), ctr.y() + 0.8);
-                tri.lineTo(ctr.x() - 3.2, ctr.y() + 5.2);
-                tri.lineTo(ctr.x() + 3.2, ctr.y() + 5.2);
+                tri.moveTo(ctr.x(), ctr.y() + 1.0);
+                tri.lineTo(ctr.x() - 3.9, ctr.y() + 6.2);
+                tri.lineTo(ctr.x() + 3.9, ctr.y() + 6.2);
                 tri.closeSubpath();
                 p.setPen(Qt::NoPen);
                 p.setBrush(c);
@@ -1486,10 +1488,13 @@ void ITunesWindow::buildToolbar()
                 p.save();
                 p.setRenderHint(QPainter::Antialiasing);
                 const QPointF ctr = r.center();
-                p.setPen(QPen(c, 1.3, Qt::SolidLine, Qt::RoundCap));
                 for (int i = -1; i <= 1; ++i) {
-                    const qreal y = ctr.y() + i * 3.6;
-                    p.drawLine(QPointF(ctr.x() - 5.2, y), QPointF(ctr.x() + 5.6, y));
+                    const qreal y = ctr.y() + i * 4.2;
+                    p.setPen(Qt::NoPen);
+                    p.setBrush(c);
+                    p.drawEllipse(QPointF(ctr.x() - 6.6, y), 1.0, 1.0);
+                    p.setPen(QPen(c, 1.4, Qt::SolidLine, Qt::RoundCap));
+                    p.drawLine(QPointF(ctr.x() - 3.6, y), QPointF(ctr.x() + 7.2, y));
                 }
                 p.restore();
             },
