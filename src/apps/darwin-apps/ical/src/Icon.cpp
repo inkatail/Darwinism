@@ -104,11 +104,11 @@ static QImage loadBlankIcon()
 {
     const QString themesRoot = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)
         + QStringLiteral("/darwinism/themes");
+    // Never cross-mix Mojave and Sea Lion blank calendar artwork: their text
+    // angles, red header heights, and mini-month layouts are incompatible.
     const QStringList order = mojaveIcon()
-        ? QStringList{QStringLiteral("mojave"), QStringLiteral("mojave-dark"),
-                      QStringLiteral("sea-lion"), QStringLiteral("sea-lion-dark")}
-        : QStringList{QStringLiteral("sea-lion"), QStringLiteral("sea-lion-dark"),
-                      QStringLiteral("mojave"), QStringLiteral("mojave-dark")};
+        ? QStringList{QStringLiteral("mojave"), QStringLiteral("mojave-dark")}
+        : QStringList{QStringLiteral("sea-lion"), QStringLiteral("sea-lion-dark")};
     for (const QString& theme : order) {
         const QDir iconsDir(themesRoot + QLatin1Char('/') + theme + QStringLiteral("/share/icons"));
         for (const QString& sub : iconsDir.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
@@ -121,13 +121,6 @@ static QImage loadBlankIcon()
                 }
             }
         }
-    }
-    const QIcon icon = QIcon::fromTheme(QStringLiteral("darwinism-ical-blank"));
-    if (!icon.isNull()) {
-        QImage img = icon.pixmap(512, 512).toImage();
-        img.setDevicePixelRatio(1.0);
-        if (!img.isNull())
-            return img.scaled(512, 512, Qt::KeepAspectRatio, Qt::SmoothTransformation);
     }
     return {};
 }
@@ -238,10 +231,8 @@ static QImage loadFallbackThemeIcon()
     const QString themesRoot = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)
         + QStringLiteral("/darwinism/themes");
     const QStringList order = mojaveIcon()
-        ? QStringList{QStringLiteral("mojave"), QStringLiteral("mojave-dark"),
-                      QStringLiteral("sea-lion"), QStringLiteral("sea-lion-dark")}
-        : QStringList{QStringLiteral("sea-lion"), QStringLiteral("sea-lion-dark"),
-                      QStringLiteral("mojave"), QStringLiteral("mojave-dark")};
+        ? QStringList{QStringLiteral("mojave"), QStringLiteral("mojave-dark")}
+        : QStringList{QStringLiteral("sea-lion"), QStringLiteral("sea-lion-dark")};
     for (const QString& theme : order) {
         const QDir iconsDir(themesRoot + QLatin1Char('/') + theme + QStringLiteral("/share/icons"));
         for (const QString& sub : iconsDir.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
@@ -385,7 +376,7 @@ bool DateIcon::updateLauncher(QString *iconPath)
     const QString stamp = dir + QStringLiteral("/done");
     const bool hasBlank = !loadBlankIcon().isNull();
     const QString done = stem + QLatin1Char('\n') + name + QLatin1Char('\n')
-        + (hasBlank ? QStringLiteral("blank-v2") : QStringLiteral("theme-v2")) + QLatin1Char('\n')
+        + (hasBlank ? QStringLiteral("blank-v3") : QStringLiteral("theme-v3")) + QLatin1Char('\n')
         + themeDirs.join(QLatin1Char('\n'));
     {
         QFile f(stamp);
