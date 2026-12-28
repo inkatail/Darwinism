@@ -72,31 +72,35 @@ static void paintSoftShadow(QPainter &p, const QRectF &r, qreal radius = 6.0)
     p.restore();
 }
 
-static QImage blurQuickLookBackdrop(const QImage &src)
+static QPixmap blurQuickLookBackdrop(const QPixmap &src, const QSize &logicalSize)
 {
-    if (src.isNull() || src.width() < 4 || src.height() < 4)
-        return QImage();
-    // Fast smooth frosted vibrancy approximation via multi-stage downscale/upscale.
-    QImage img = src.convertToFormat(QImage::Format_RGB32);
-    const QSize targetSize = img.size();
-    img = img.scaled(qMax(1, targetSize.width() / 6), qMax(1, targetSize.height() / 6),
-                     Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
-    img = img.scaled(qMax(1, img.width() / 3), qMax(1, img.height() / 3),
-                     Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
-    img = img.scaled(qMax(1, img.width() * 2), qMax(1, img.height() * 2),
-                     Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
-    img = img.scaled(targetSize, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
-    return img;
+    if (src.isNull() || src.width() < 4 || src.height() < 4 || !logicalSize.isValid())
+        return QPixmap();
+    // Blur cheaply at ~1/10 size, then upscale ONCE to logical size so every
+    // subsequent paintPanel/drag/resize is a pure 1:1 blit with zero CPU scaling.
+    const QImage small = src.toImage()
+                             .scaled(qMax(1, logicalSize.width() / 10), qMax(1, logicalSize.height() / 10),
+                                     Qt::IgnoreAspectRatio, Qt::SmoothTransformation)
+                             .convertToFormat(QImage::Format_RGB32);
+    const QImage mid = small.scaled(qMax(1, logicalSize.width() / 3), qMax(1, logicalSize.height() / 3),
+                                    Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+    return QPixmap::fromImage(mid.scaled(logicalSize, Qt::IgnoreAspectRatio, Qt::SmoothTransformation));
 }
 
 QuickLook::QuickLook(QWidget *parent)
     : QWidget(parent)
     , m_text(new QPlainTextEdit(this))
     , m_anim(new QVariantAnimation(this))
+    , m_maskTimer(new QTimer(this))
 {
     m_text->setReadOnly(true);
     m_text->setFrameShape(QFrame::NoFrame);
     m_text->hide();
+    m_maskTimer->setSingleShot(true);
+    connect(m_maskTimer, &QTimer::timeout, this, [this]() {
+        if (isVisible() && m_animMode == Idle && !m_dragArmed && !m_panelRect.isEmpty())
+            applyMaskFor(m_panelRect);
+    });
     setFocusPolicy(Qt::StrongFocus);
     setAutoFillBackground(false);
     setMouseTracking(true);
@@ -106,26 +110,30 @@ QuickLook::QuickLook(QWidget *parent)
 
     connect(m_anim, &QVariantAnimation::valueChanged, this, [this](const QVariant &v) {
         m_animProgress = v.toReal();
+        const QRect prev = m_lastDrawRect;
+        QRect next;
         if (m_animMode == Resizing) {
             m_panelRect = lerpRect(m_animFrom, m_animTo, m_animProgress).toAlignedRect();
             updateTextGeometry();
-            updateMaskFor(m_panelRect);
+            next = paddedRect(m_panelRect);
         } else {
             const QRectF cur = lerpRect(m_animFrom, m_animTo, m_animProgress);
-            updateMaskFor(isIconOnlyPreview() ? cur.united(m_sourceRect) : cur);
+            next = paddedRect(isIconOnlyPreview() ? cur.united(m_sourceRect) : cur);
         }
-        update();
+        m_lastDrawRect = next;
+        update(prev.united(next));
     });
     connect(m_anim, &QVariantAnimation::finished, this, [this]() {
         const AnimMode finishedMode = m_animMode;
         m_animMode = Idle;
         m_animProgress = 1.0;
         if (finishedMode == Closing) {
-            const QRect dirty = m_lastMaskRect;
-            m_lastMaskRect = QRect();
+            const QRect dirty = m_lastDrawRect;
+            m_lastDrawRect = QRect();
             m_panelSnap = QPixmap();
             m_textSnap = QPixmap();
-            m_backdrop = QImage();
+            m_backdrop = QPixmap();
+            clearMaskForTransition();
             hide();
             if (parentWidget()) {
                 parentWidget()->update(dirty);
@@ -138,7 +146,8 @@ QuickLook::QuickLook(QWidget *parent)
         if (m_hasText)
             m_text->show();
         updateTextGeometry();
-        updateMaskFor(m_panelRect);
+        m_lastDrawRect = paddedRect(m_panelRect);
+        applyMaskFor(m_panelRect);
         update();
     });
 }
@@ -151,17 +160,19 @@ void QuickLook::syncToParent()
     if (!isVisible())
         return;
     if (!m_panelRect.isEmpty()) {
-        const QRect bounds = availableBounds();
         const QRect fitted = fitPanelRect(m_panelRect.size(), m_panelRect.center(), true);
         if (fitted != m_panelRect) {
+            const QRect prev = m_lastDrawRect;
             m_panelRect = fitted;
             if (m_animMode == Resizing)
                 m_animTo = fitted;
             updateTextGeometry();
-            updateMaskFor(m_panelRect);
-            update();
+            clearMaskForTransition();
+            m_lastDrawRect = paddedRect(m_panelRect);
+            update(prev.united(m_lastDrawRect));
+            if (m_animMode == Idle && !m_dragArmed)
+                m_maskTimer->start(120);
         }
-        Q_UNUSED(bounds);
     }
 }
 
@@ -201,7 +212,7 @@ QRect QuickLook::fitPanelRect(const QSize &want, const QPoint &preferredCenter, 
 
 void QuickLook::captureBackdrop()
 {
-    m_backdrop = QImage();
+    m_backdrop = QPixmap();
     if (!Theme::mojave() || !parentWidget())
         return;
     const bool wasVis = isVisible();
@@ -211,37 +222,34 @@ void QuickLook::captureBackdrop()
     if (wasVis)
         show();
     if (!shot.isNull())
-        m_backdrop = blurQuickLookBackdrop(shot.toImage());
+        m_backdrop = blurQuickLookBackdrop(shot, parentWidget()->size());
 }
 
-void QuickLook::updateMaskFor(const QRectF &r)
+QRect QuickLook::paddedRect(const QRectF &r) const
 {
-    const QRect prev = m_lastMaskRect;
-    if (r.isEmpty()) {
-        m_lastMaskRect = QRect();
+    if (r.isEmpty())
+        return QRect();
+    return r.toAlignedRect().adjusted(-kShadowPad, -kShadowPad, kShadowPad, kShadowPad).intersected(rect());
+}
+
+void QuickLook::clearMaskForTransition()
+{
+    if (m_hasMask) {
+        m_hasMask = false;
         clearMask();
-    } else {
-        const QRect padded = r.toAlignedRect().adjusted(-kShadowPad, -kShadowPad, kShadowPad, kShadowPad).intersected(rect());
-        m_lastMaskRect = padded;
-        setMask(QRegion(padded));
     }
-    // Always repaint the area that just became uncovered in the underlying Finder view.
-    if (parentWidget() && !prev.isEmpty()) {
-        const QRegion exposed = QRegion(prev).subtracted(QRegion(m_lastMaskRect));
-        if (!exposed.isEmpty()) {
-            for (const QRect &er : exposed)
-                parentWidget()->update(er);
-            // Also force child viewports (icon/list/column) to repaint cleanly.
-            const QRect eb = exposed.boundingRect();
-            for (QWidget *child : parentWidget()->findChildren<QWidget *>()) {
-                if (child == this || isAncestorOf(child) || !child->isVisible())
-                    continue;
-                const QRect childLocal = QRect(child->mapFrom(parentWidget(), eb.topLeft()), eb.size());
-                if (child->rect().intersects(childLocal))
-                    child->update(child->rect().intersected(childLocal));
-            }
-        }
+}
+
+void QuickLook::applyMaskFor(const QRectF &r)
+{
+    const QRect padded = paddedRect(r);
+    if (padded.isEmpty()) {
+        clearMaskForTransition();
+        return;
     }
+    m_lastDrawRect = padded;
+    m_hasMask = true;
+    setMask(QRegion(padded));
 }
 
 void QuickLook::updateTextGeometry()
@@ -288,6 +296,8 @@ bool QuickLook::showsControls() const
 void QuickLook::startAnim(AnimMode mode, int durationMs, bool easeIn)
 {
     m_anim->stop();
+    m_maskTimer->stop();
+    clearMaskForTransition();
     m_animMode = mode;
     m_animProgress = 0.0;
     m_anim->setDuration(durationMs);
@@ -300,12 +310,14 @@ void QuickLook::startAnim(AnimMode mode, int durationMs, bool easeIn)
 void QuickLook::hideEvent(QHideEvent *e)
 {
     m_anim->stop();
+    m_maskTimer->stop();
     m_animMode = Idle;
     m_panelSnap = QPixmap();
     m_textSnap = QPixmap();
-    if (parentWidget() && !m_lastMaskRect.isEmpty()) {
-        const QRect dirty = m_lastMaskRect;
-        m_lastMaskRect = QRect();
+    clearMaskForTransition();
+    if (parentWidget() && !m_lastDrawRect.isEmpty()) {
+        const QRect dirty = m_lastDrawRect;
+        m_lastDrawRect = QRect();
         parentWidget()->update(dirty);
         for (QWidget *child : parentWidget()->findChildren<QWidget *>()) {
             if (child == this || isAncestorOf(child) || !child->isVisible())
@@ -359,11 +371,15 @@ QRect QuickLook::openRect(const QRect &panel) const
 QPixmap QuickLook::renderPanelSnapshot(const QRect &panel)
 {
     const qreal dpr = devicePixelRatioF();
-    QPixmap pm(panel.size() * dpr);
+    const QSize full(panel.width() + kShadowPad * 2, panel.height() + kShadowPad * 2);
+    QPixmap pm(full * dpr);
     pm.setDevicePixelRatio(dpr);
     pm.fill(Qt::transparent);
     QPainter p(&pm);
-    paintPanel(p, QRect(QPoint(0, 0), panel.size()), true, panel.topLeft());
+    const QRect localPanel(kShadowPad, kShadowPad, panel.width(), panel.height());
+    const qreal radius = (isIconOnlyPreview() && Theme::mojave()) ? 8.0 : (isIconOnlyPreview() ? 5.0 : 6.0);
+    paintSoftShadow(p, localPanel, radius);
+    paintPanel(p, localPanel, true, panel.topLeft());
     return pm;
 }
 
@@ -491,8 +507,9 @@ void QuickLook::showPath(const QString &path, const QRect &sourceIconRect, const
         m_animTo = targetRect;
         show();
         raise();
-        updateMaskFor(isIconOnlyPreview() ? startRect.united(m_sourceRect) : startRect);
+        m_lastDrawRect = paddedRect(isIconOnlyPreview() ? startRect.united(m_sourceRect) : startRect);
         startAnim(Opening, 230, false);
+        update(m_lastDrawRect);
     } else if (targetRect != m_panelRect) {
         m_animFrom = m_panelRect;
         m_animTo = targetRect;
@@ -506,7 +523,7 @@ void QuickLook::showPath(const QString &path, const QRect &sourceIconRect, const
         if (m_hasText)
             m_text->show();
         updateTextGeometry();
-        updateMaskFor(m_panelRect);
+        applyMaskFor(m_panelRect);
         raise();
         update();
     }
@@ -534,10 +551,10 @@ void QuickLook::paintPanel(QPainter &p, const QRect &panel, bool drawTextSnap, c
         p.setClipPath(clip);
 
         if (Theme::mojave() && !m_backdrop.isNull()) {
-            const qreal dpr = m_backdrop.devicePixelRatio();
             const QPoint bgOrigin = backdropOrigin.x() >= 0 ? backdropOrigin : panel.topLeft();
-            const QRectF src(bgOrigin.x() * dpr, bgOrigin.y() * dpr, panel.width() * dpr, panel.height() * dpr);
-            p.drawImage(panel, m_backdrop, src.intersected(m_backdrop.rect()));
+            const QRect src = QRect(bgOrigin, panel.size()).intersected(m_backdrop.rect());
+            if (!src.isEmpty())
+                p.drawPixmap(QRect(panel.topLeft() + (src.topLeft() - bgOrigin), src.size()), m_backdrop, src);
             p.fillRect(panel, c.dark ? QColor(42, 42, 46, 192) : QColor(232, 232, 238, 178));
         } else {
             p.fillRect(panel, c.dark ? QColor(44, 44, 48) : QColor(232, 232, 234));
@@ -552,15 +569,24 @@ void QuickLook::paintPanel(QPainter &p, const QRect &panel, bool drawTextSnap, c
         // Close button in top-left corner (matching Apple's compact Quick Look card).
         Glyph::trafficLight(p, QRectF(panel.left() + 10, panel.top() + 10, 12, 12), Glyph::CloseLight, true, m_closePressed, m_closePressed);
 
-        // Large icon on the left (draw full pixmap so Qt doesn't cap @2x 256px icons to 128 logical px).
+        // Large icon on the left (cached pre-scaled at DPR so idle/drag paints are 1:1 blits).
         const QRect ir = iconPreviewRect(panel);
-        const QIcon ic = FileUtil::icon(fi);
-        const QPixmap pm = ic.pixmap(QSize(512, 512));
-        if (!pm.isNull()) {
-            p.save();
-            p.setRenderHint(QPainter::SmoothPixmapTransform, true);
-            p.drawPixmap(ir, pm, pm.rect());
-            p.restore();
+        const qreal dpr = devicePixelRatioF();
+        const QSize targetPx = ir.size() * dpr;
+        if (m_cachedIconPath != m_path || m_cachedIconSize != targetPx || m_cachedIcon.isNull()) {
+            m_cachedIconPath = m_path;
+            m_cachedIconSize = targetPx;
+            const QPixmap full = FileUtil::icon(fi).pixmap(QSize(512, 512));
+            if (!full.isNull()) {
+                m_cachedIcon = full.scaled(targetPx, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+                m_cachedIcon.setDevicePixelRatio(dpr);
+            } else {
+                m_cachedIcon = QPixmap();
+            }
+        }
+        if (!m_cachedIcon.isNull()) {
+            const QSize logical = m_cachedIcon.size() / dpr;
+            p.drawPixmap(ir.center().x() - logical.width() / 2, ir.center().y() - logical.height() / 2, m_cachedIcon);
         }
 
         // File metadata on the right.
@@ -675,11 +701,11 @@ void QuickLook::paintEvent(QPaintEvent *)
     if ((m_animMode == Opening || m_animMode == Closing) && !m_panelSnap.isNull()) {
         const qreal t = m_animMode == Opening ? m_animProgress : (1.0 - m_animProgress);
         const QRectF drawRect = lerpRect(m_animFrom, m_animTo, m_animProgress);
+        const QRectF snapDst = drawRect.adjusted(-kShadowPad, -kShadowPad, kShadowPad, kShadowPad);
         p.setRenderHint(QPainter::SmoothPixmapTransform, true);
         p.save();
         p.setOpacity(qBound(0.0, t, 1.0));
-        paintSoftShadow(p, drawRect, radius);
-        p.drawPixmap(drawRect, m_panelSnap, m_panelSnap.rect());
+        p.drawPixmap(snapDst, m_panelSnap, m_panelSnap.rect());
         p.restore();
         if (isIconOnlyPreview() && !m_sourceRect.isEmpty()) {
             const QRect targetIcon = iconPreviewRect(m_panelRect);
@@ -774,6 +800,8 @@ void QuickLook::mousePressEvent(QMouseEvent *e)
         m_pressPos = e->pos();
         m_dragPanelOrigin = m_panelRect.topLeft();
         m_dragArmed = true;
+        m_maskTimer->stop();
+        clearMaskForTransition();
     }
 }
 
@@ -799,18 +827,22 @@ void QuickLook::mouseMoveEvent(QMouseEvent *e)
         const QRect bounds = availableBounds();
         int x = qBound(bounds.left(), m_dragPanelOrigin.x() + delta.x(), bounds.right() - m_panelRect.width() + 1);
         int y = qBound(bounds.top(), m_dragPanelOrigin.y() + delta.y(), bounds.bottom() - m_panelRect.height() + 1);
+        const QRect prev = m_lastDrawRect;
         m_panelRect.moveTopLeft(QPoint(x, y));
+        m_lastDrawRect = paddedRect(m_panelRect);
         updateTextGeometry();
-        updateMaskFor(m_panelRect);
-        update();
+        update(prev.united(m_lastDrawRect));
     }
 }
 
 void QuickLook::mouseReleaseEvent(QMouseEvent *e)
 {
+    const bool wasDragging = m_dragArmed;
     m_dragArmed = false;
     m_scrubbing = false;
     m_volumeDragging = false;
+    if (wasDragging && isVisible() && m_animMode == Idle && !m_panelRect.isEmpty())
+        applyMaskFor(m_panelRect);
     if (m_closePressed) {
         m_closePressed = false;
         update();

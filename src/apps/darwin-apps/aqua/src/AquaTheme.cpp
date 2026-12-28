@@ -3,9 +3,11 @@
 
 #include <QApplication>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QFileSystemWatcher>
+#include <QHash>
 #include <QTimer>
 #include <QFontDatabase>
 #include <QIcon>
@@ -951,7 +953,10 @@ void Theme::watchDesign()
         const Design m = appsDesign();
         const bool wantDark = (m_mode == Mode::Dark) || (m_mode == Mode::Auto && systemPrefersDark());
         const QString look = shellLook().key;
-        if (m == m_design && wantDark == m_colors.dark && look == m_look)
+        const QString prevTheme = QIcon::themeName();
+        readGSettings();
+        const bool iconsChanged = (QIcon::themeName() != prevTheme);
+        if (m == m_design && wantDark == m_colors.dark && look == m_look && !iconsChanged)
             return;
         m_look = look;
         const bool designChangedNow = (m != m_design);
@@ -1093,10 +1098,32 @@ static QString unquote(QString v)
     return v;
 }
 
+static QString shellSettingsIconTheme()
+{
+    const QString cfgPath = aquaShellSettingsPath();
+    if (cfgPath.isEmpty())
+        return {};
+    QFile cfg(cfgPath);
+    if (!cfg.open(QIODevice::ReadOnly))
+        return {};
+    const QJsonObject root = QJsonDocument::fromJson(cfg.readAll()).object();
+    return root.value(QStringLiteral("theme")).toObject()
+        .value(QStringLiteral("icons")).toObject()
+        .value(QStringLiteral("theme")).toString().trimmed();
+}
+
 static void adoptIconTheme(const QString &name)
 {
-    QStringList paths = QIcon::themeSearchPaths();
+    QStringList paths;
+    for (const QString &existing : QIcon::themeSearchPaths()) {
+        if (existing.contains(QLatin1String("/darwinism/themes/")) && existing.endsWith(QLatin1String("/share/icons")))
+            continue;
+        paths.append(existing);
+    }
     QStringList extra = {QDir::homePath() + QStringLiteral("/.icons")};
+    const QString themeDir = Theme::themeDirectory();
+    if (!themeDir.isEmpty())
+        extra.prepend(themeDir + QStringLiteral("/share/icons"));
     for (const QString &d : QStandardPaths::standardLocations(QStandardPaths::GenericDataLocation))
         extra << d + QStringLiteral("/icons");
     for (int i = extra.size() - 1; i >= 0; --i)
@@ -1128,9 +1155,10 @@ static QString gtkSettingsIconTheme()
 
 void Theme::readGSettings()
 {
+    const QString shellIcons = shellSettingsIconTheme();
     const QString gs = QStandardPaths::findExecutable(QStringLiteral("gsettings"));
     if (gs.isEmpty()) {
-        adoptIconTheme(gtkSettingsIconTheme());
+        adoptIconTheme(!shellIcons.isEmpty() ? shellIcons : gtkSettingsIconTheme());
         return;
     }
     auto get = [&](const QString &key) {
@@ -1142,7 +1170,9 @@ void Theme::readGSettings()
     };
     m_colorScheme = get(QStringLiteral("color-scheme"));
     m_gtkTheme = get(QStringLiteral("gtk-theme"));
-    QString icons = get(QStringLiteral("icon-theme"));
+    QString icons = shellIcons;
+    if (icons.isEmpty())
+        icons = get(QStringLiteral("icon-theme"));
     if (icons.isEmpty())
         icons = gtkSettingsIconTheme();
     adoptIconTheme(icons);
@@ -1212,13 +1242,38 @@ bool Theme::startSystemMove(QWidget *w)
 
 static QJsonObject shellSettingsObject()
 {
+    static QString cachedPath;
+    static QJsonObject cachedObj;
+    static qint64 cachedMtime = -1;
+    static qint64 cachedSize = -1;
+    static QElapsedTimer lastStat;
     const QString cfgPath = aquaShellSettingsPath();
     if (cfgPath.isEmpty())
         return {};
+    // Shorter than the 150 ms watchDesign() waits, so that it sees what changed.
+    if (cfgPath == cachedPath && lastStat.isValid() && lastStat.elapsed() < 100)
+        return cachedObj;
+    lastStat.restart();
+    const QFileInfo fi(cfgPath);
+    if (!fi.exists()) {
+        cachedPath = cfgPath;
+        cachedMtime = -1;
+        cachedSize = -1;
+        cachedObj = {};
+        return cachedObj;
+    }
+    const qint64 mtime = fi.lastModified().toMSecsSinceEpoch();
+    const qint64 sz = fi.size();
+    if (cfgPath == cachedPath && mtime == cachedMtime && sz == cachedSize)
+        return cachedObj;
     QFile f(cfgPath);
     if (!f.open(QIODevice::ReadOnly))
-        return {};
-    return QJsonDocument::fromJson(f.readAll()).object();
+        return cachedObj;
+    cachedPath = cfgPath;
+    cachedMtime = mtime;
+    cachedSize = sz;
+    cachedObj = QJsonDocument::fromJson(f.readAll()).object();
+    return cachedObj;
 }
 
 QString Theme::themeDirectory()
@@ -1227,7 +1282,15 @@ QString Theme::themeDirectory()
     const QString dir = root.value(QStringLiteral("theme_directory")).toString();
     if (!dir.isEmpty())
         return dir;
-    return QString();
+    QFile f(desktopFile());
+    if (!f.open(QIODevice::ReadOnly))
+        return QString();
+    const QString desk = QString::fromUtf8(f.readLine()).trimmed();
+    if (desk.isEmpty() || desk == QLatin1String("plain"))
+        return QString();
+    const QString candidate = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)
+        + QStringLiteral("/darwinism/themes/") + desk;
+    return QFileInfo(candidate).isDir() ? candidate : QString();
 }
 
 bool Theme::plain()
@@ -1237,7 +1300,10 @@ bool Theme::plain()
     if (name == QLatin1String("plain"))
         return true;
     const QString dir = root.value(QStringLiteral("theme_directory")).toString();
-    return dir.isEmpty() || dir.endsWith(QLatin1String("/plain"));
+    if (!dir.isEmpty())
+        return dir.endsWith(QLatin1String("/plain"));
+    const QString fallback = themeDirectory();
+    return fallback.isEmpty() || fallback.endsWith(QLatin1String("/plain"));
 }
 
 QString Theme::assetPath(const QString &relative)
@@ -1247,8 +1313,19 @@ QString Theme::assetPath(const QString &relative)
     const QString dir = themeDirectory();
     if (dir.isEmpty())
         return QString();
+    static QString cachedDir;
+    static QHash<QString, QString> cache;
+    if (dir != cachedDir) {
+        cachedDir = dir;
+        cache.clear();
+    }
+    auto it = cache.constFind(relative);
+    if (it != cache.constEnd())
+        return *it;
     const QString p = dir + QStringLiteral("/app-assets/") + relative;
-    return QFile::exists(p) ? p : QString();
+    const QString found = QFile::exists(p) ? p : QString();
+    cache.insert(relative, found);
+    return found;
 }
 
 QString Theme::appDisplayName(const QString &appId, const QString &plainFallback)

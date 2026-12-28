@@ -42,9 +42,15 @@ DESKTOP_PICTURES_DIR = "Library/Desktop Pictures"
 FONTS_DIR = "System/Library/Fonts"
 
 ICNS_PNG_TYPES = {
+    b"icp4": 16,
+    b"icp5": 32,
+    b"icp6": 64,
     b"ic07": 128,
     b"ic08": 256,
     b"ic09": 512,
+    b"ic10": 1024,
+    b"ic11": 32,
+    b"ic12": 64,
     b"ic13": 256,
     b"ic14": 512,
 }
@@ -390,7 +396,8 @@ def tint_mask(image, hex_color):
 
 
 def extract_icns_image(icns_path, wanted_size=128):
-    """Reads the closest PNG element >= wanted_size from an .icns file."""
+    """Reads the closest PNG element >= wanted_size from an .icns file, falling
+    back to `icns2png -x` for non-PNG icon encodings (e.g. Mojave Sidebar*.icns)."""
     if not icns_path.is_file():
         return None
     data = icns_path.read_bytes()
@@ -415,7 +422,22 @@ def extract_icns_image(icns_path, wanted_size=128):
     if best is not None:
         from io import BytesIO
         return Image.open(BytesIO(best)).convert("RGBA")
-    return None
+    if shutil.which("icns2png") is None:
+        return None
+    import re
+    with tempfile.TemporaryDirectory() as td:
+        subprocess.run(["icns2png", "-x", "-o", td, str(icns_path)], capture_output=True, text=True)
+        candidates = []
+        for pic in Path(td).glob("*.png"):
+            m = re.search(r"_(\d+)x(\d+)x32\.png$", pic.name)
+            if m and m.group(1) == m.group(2):
+                candidates.append((int(m.group(1)), pic))
+        if not candidates:
+            return None
+        ge = [c for c in candidates if c[0] >= wanted_size]
+        chosen = min(ge, key=lambda c: c[0]) if ge else max(candidates, key=lambda c: c[0])
+        with Image.open(chosen[1]) as im:
+            return im.convert("RGBA")
 
 
 def find_icon_asset(root, names, size_1x):
@@ -501,7 +523,7 @@ def make_circle_pair(size, fill_hex, rim_hex, glyph=None, glyph_hex=None):
 # A source is (catalog, name): the picture of that name in a decoded .car
 # ("assets" is the system's, the others are APP_CATALOGS), or a file of the
 # installed system (a .pdf, or an .icns whose largest picture is the 2x one).
-APP_CATALOGS = {"app-notes": "Notes", "app-preview": "Preview", "app-font-book": "Font Book", "app-mail": "Mail", "app-store": "App Store"}
+APP_CATALOGS = {"app-notes": "Notes", "app-preview": "Preview", "app-font-book": "Font Book", "app-mail": "Mail", "app-itunes": "iTunes", "app-store": "App Store"}
 APP_ACTIVITY_MONITOR = "Applications/Utilities/Activity Monitor.app/Contents/Resources"
 APP_MAIL = "Applications/Mail.app/Contents/Resources"
 MAIL_SIDEBAR = {
@@ -559,6 +581,24 @@ APP_PICTURES = {
         "moj-tb-junk": ("app-mail", "TB_Junk"),
         "moj-tb-move": ("app-mail", "TB_MoveTemplate"),
         **{name: f"{APP_MAIL}/{source}.icns" for name, source in MAIL_SIDEBAR.items()},
+    },
+    "itunes": {
+        "moj-prev": ("app-itunes", "TransportPrevTemplate"),
+        "moj-next": ("app-itunes", "TransportNextTemplate"),
+        "moj-play": ("app-itunes", "TransportPlayTemplate"),
+        "moj-pause": ("app-itunes", "TransportPauseTemplate"),
+        "moj-airplay": ("app-itunes", "AirPlayAudioIconTemplate"),
+        "moj-upnext": ("app-itunes", "UpNextIconTemplate"),
+        "moj-lcd-apple": ("app-itunes", "LCDAppleLogo"),
+        "moj-lcd-apple-dark": ("app-itunes", "LCDAppleLogo_dark"),
+        "moj-side-albums": ("app-itunes", "SidebarAlbums"),
+        "moj-side-artists": ("app-itunes", "SidebarArtists"),
+        "moj-side-genius": ("app-itunes", "SidebarGenius"),
+        "moj-side-genres": ("app-itunes", "SidebarGenres"),
+        "moj-side-playlist": ("app-itunes", "SidebarPlaylist"),
+        "moj-side-recent": ("app-itunes", "SidebarRecentlyAdded"),
+        "moj-side-smart": ("app-itunes", "SidebarSmartPlaylist"),
+        "moj-side-songs": ("app-itunes", "SidebarSongs"),
     },
 }
 
@@ -2493,7 +2533,6 @@ def main():
         root, images_dir, output,
         design_prefix="moj",
         is_dark=(variant == "dark"),
-        extract_icns_fn=extract_icns_image,
     )
     print(f"wrote {app_asset_count} app-assets into {output / 'app-assets'}")
     theme_text = build_theme_text(

@@ -2,6 +2,7 @@
 
 #include <QApplication>
 #include <QFile>
+#include <QFileInfo>
 #include <QFontDatabase>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -347,7 +348,19 @@ static QJsonObject messagesShellSettings()
 
 QString Style::themeDirectory()
 {
-    return messagesShellSettings().value(QStringLiteral("theme_directory")).toString();
+    const QString dir = messagesShellSettings().value(QStringLiteral("theme_directory")).toString();
+    if (!dir.isEmpty())
+        return dir;
+    QFile f(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation)
+            + QStringLiteral("/darwinism/desktop"));
+    if (!f.open(QIODevice::ReadOnly))
+        return {};
+    const QString desk = QString::fromUtf8(f.readLine()).trimmed();
+    if (desk.isEmpty() || desk == QLatin1String("plain"))
+        return {};
+    const QString candidate = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)
+        + QStringLiteral("/darwinism/themes/") + desk;
+    return QFileInfo(candidate).isDir() ? candidate : QString();
 }
 
 bool Style::plain()
@@ -356,7 +369,7 @@ bool Style::plain()
     const QString name = root.value(QStringLiteral("config")).toObject().value(QStringLiteral("theme")).toString();
     if (name == QLatin1String("plain"))
         return true;
-    const QString dir = root.value(QStringLiteral("theme_directory")).toString();
+    const QString dir = themeDirectory();
     return dir.isEmpty() || dir.endsWith(QLatin1String("/plain"));
 }
 

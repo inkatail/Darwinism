@@ -183,9 +183,9 @@ QString hardDiskIcon()
     const QString own = QSettings().value(QStringLiteral("General/HardDiskIcon")).toString();
     if (iconUsable(own))
         return own;
-    if (iconUsable(QStringLiteral("drive-harddisk")))
-        return QStringLiteral("drive-harddisk");
-    return iconUsable(QStringLiteral("darwinism-macintosh-hd")) ? QStringLiteral("darwinism-macintosh-hd") : QStringLiteral("drive-harddisk");
+    if (iconUsable(QStringLiteral("darwinism-macintosh-hd")))
+        return QStringLiteral("darwinism-macintosh-hd");
+    return QStringLiteral("drive-harddisk");
 }
 
 QSet<QString> hiddenNames(const QString &dir)
@@ -433,6 +433,12 @@ static QString specialFolderIcon(const QString &path)
     return map.value(path);
 }
 
+static QHash<QString, QIcon> &artFolderCache()
+{
+    static QHash<QString, QIcon> cache;
+    return cache;
+}
+
 static QIcon artFolderIcon(const QString &path)
 {
     static QHash<QString, QString> names;
@@ -457,7 +463,7 @@ static QIcon artFolderIcon(const QString &path)
     static const char *const designs[] = {"sl", "mav", "moj"};
     const QString design = QString::fromLatin1(designs[qBound(0, Theme::design(), 2)]);
     const QString name = names.value(path, QStringLiteral("generic"));
-    static QHash<QString, QIcon> cache;
+    QHash<QString, QIcon> &cache = artFolderCache();
     const bool dull = Theme::mojave() && Theme::dark();
     const QString key = design + QLatin1Char('-') + name + (dull ? QStringLiteral("-dark") : QString());
     auto it = cache.find(key);
@@ -1115,6 +1121,7 @@ QString uniqueName(const QString &dir, const QString &fileName, bool asCopy)
 void clearCaches()
 {
     iconCache().clear();
+    artFolderCache().clear();
     Thumbnails::instance().clear();
 }
 }

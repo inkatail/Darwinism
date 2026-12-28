@@ -376,12 +376,14 @@ void paint(QPainter &p, Id id, const QRectF &box, const QColor &c)
         break;
     }
     case SbApplications: {
+        // Classic macOS Finder Applications "A" (crossed brush and ruler strokes).
         p.setBrush(Qt::NoBrush);
-        p.setPen(pen(1.8, Qt::RoundCap));
-        p.drawLine(QPointF(3.6, 14), QPointF(8, 2.4));
-        p.drawLine(QPointF(8, 2.4), QPointF(12.4, 14));
-        p.setPen(pen(1.4, Qt::RoundCap));
-        p.drawLine(QPointF(1.8, 10.6), QPointF(14.2, 10.6));
+        p.setPen(pen(2.0, Qt::RoundCap));
+        p.drawLine(QPointF(3.5, 13.5), QPointF(8.4, 2.5));
+        p.setPen(pen(1.85, Qt::RoundCap));
+        p.drawLine(QPointF(7.7, 2.5), QPointF(12.6, 13.5));
+        p.setPen(pen(1.65, Qt::RoundCap));
+        p.drawLine(QPointF(2.2, 10.6), QPointF(13.8, 10.6));
         break;
     }
     case SbDocuments: {
@@ -714,6 +716,77 @@ static QString sidebarArt(Id id)
     }
 }
 
+static QStringList sidebarThemeIconNames(const QString &name)
+{
+    if (name == QLatin1String("recents"))
+        return {QStringLiteral("document-open-recent"), QStringLiteral("view-calendar-day")};
+    if (name == QLatin1String("desktop"))
+        return {QStringLiteral("user-desktop")};
+    if (name == QLatin1String("home"))
+        return {QStringLiteral("user-home")};
+    if (name == QLatin1String("applications"))
+        return {QStringLiteral("folder-applications")};
+    if (name == QLatin1String("documents"))
+        return {QStringLiteral("folder-documents")};
+    if (name == QLatin1String("downloads"))
+        return {QStringLiteral("folder-downloads"), QStringLiteral("folder-download")};
+    if (name == QLatin1String("movies"))
+        return {QStringLiteral("folder-videos")};
+    if (name == QLatin1String("music"))
+        return {QStringLiteral("folder-music")};
+    if (name == QLatin1String("pictures"))
+        return {QStringLiteral("folder-pictures")};
+    if (name == QLatin1String("folder"))
+        return {QStringLiteral("folder")};
+    if (name == QLatin1String("harddisk"))
+        return {QStringLiteral("folder-root"), QStringLiteral("drive-harddisk")};
+    if (name == QLatin1String("server"))
+        return {QStringLiteral("folder-network"), QStringLiteral("network-workgroup")};
+    if (name == QLatin1String("smartfolder"))
+        return {QStringLiteral("folder-saved-search")};
+    if (name == QLatin1String("disc"))
+        return {QStringLiteral("media-optical")};
+    return {};
+}
+
+static QImage loadMojaveSidebarFallback(const QString &name)
+{
+    const QStringList xdgNames = sidebarThemeIconNames(name);
+    if (xdgNames.isEmpty())
+        return QImage();
+    const QString themeDir = Theme::themeDirectory();
+    if (themeDir.isEmpty())
+        return QImage();
+    // Prefer Mojave's 22x22@2/places monochrome masks (44x44 with 6px margin),
+    // then 32x32/{places,devices}/*-symbolic.png masks. Never pick full-color icons
+    // because tinting them by alpha turns them into solid silhouettes.
+    const QStringList iconDirs = {
+        themeDir + QStringLiteral("/share/icons/Mojave"),
+        themeDir + QStringLiteral("/share/icons/MojaveDark"),
+        themeDir + QStringLiteral("/../mojave/share/icons/Mojave"),
+    };
+    for (const QString &xdg : xdgNames) {
+        for (const QString &base : iconDirs) {
+            const QString p22 = base + QStringLiteral("/22x22@2/places/") + xdg + QStringLiteral(".png");
+            QImage img(p22);
+            if (!img.isNull()) {
+                if (img.width() == 44 && img.height() == 44)
+                    return img.copy(6, 6, 32, 32);
+                return img;
+            }
+        }
+        for (const QString &base : iconDirs) {
+            for (const QLatin1String ctx : {QLatin1String("places"), QLatin1String("devices")}) {
+                const QString psym = base + QStringLiteral("/32x32/") + ctx + QLatin1Char('/') + xdg + QStringLiteral("-symbolic.png");
+                QImage img(psym);
+                if (!img.isNull())
+                    return img;
+            }
+        }
+    }
+    return QImage();
+}
+
 static QImage sidebarImage(const QString &name, int state, int size)
 {
     static QHash<QString, QImage> cache;
@@ -731,6 +804,8 @@ static QImage sidebarImage(const QString &name, int state, int size)
     };
     if (moj) {
         QImage t = load(QStringLiteral("finder/sidebar/moj-%1@2x.png").arg(name));
+        if (t.isNull())
+            t = loadMojaveSidebarFallback(name);
         if (!t.isNull()) {
             t = t.convertToFormat(QImage::Format_ARGB32);
             t.setDevicePixelRatio(1);
@@ -778,9 +853,50 @@ static QImage sidebarImage(const QString &name, int state, int size)
         return src;
     }
     src.setDevicePixelRatio(1);
+    int maxLum = 0;
+    for (int y = 0; y < src.height(); ++y) {
+        const auto *s = reinterpret_cast<const QRgb *>(src.constScanLine(y));
+        for (int x = 0; x < src.width(); ++x)
+            if (qAlpha(s[x]) > 24)
+                maxLum = qMax(maxLum, qGray(s[x]));
+    }
+    // The size-specific templates are black on purpose; their states follow below.
+    const bool isMask = !sized && maxLum <= 40;
     QImage out(src.size(), QImage::Format_ARGB32);
     out.fill(Qt::transparent);
-    if (state == 0) {
+    if (isMask) {
+        // Mavericks/Sea Lion top-level Sidebar*.icns masks are pure black alpha shapes;
+        // tint them into the soft blue-grey engraved Finder sidebar look with 1px emboss.
+        const QColor topCol = state == 1 ? QColor(255, 255, 255)
+                            : state == 2 ? QColor(198, 203, 212)
+                                         : QColor(148, 160, 174);
+        const QColor botCol = state == 1 ? QColor(240, 244, 250)
+                            : state == 2 ? QColor(152, 158, 168)
+                                         : QColor(102, 114, 129);
+        const QColor embCol = state == 1 ? QColor(0, 0, 0, 68)
+                            : state == 2 ? QColor(0, 0, 0, 120)
+                                         : QColor(255, 255, 255, 145);
+        QImage fg(src.size(), QImage::Format_ARGB32);
+        QImage emb(src.size(), QImage::Format_ARGB32);
+        const int h = qMax(1, src.height() - 1);
+        for (int y = 0; y < src.height(); ++y) {
+            const qreal t = qreal(y) / h;
+            const int r = qRound(topCol.red() + (botCol.red() - topCol.red()) * t);
+            const int g = qRound(topCol.green() + (botCol.green() - topCol.green()) * t);
+            const int b = qRound(topCol.blue() + (botCol.blue() - topCol.blue()) * t);
+            const auto *s = reinterpret_cast<const QRgb *>(src.constScanLine(y));
+            auto *fl = reinterpret_cast<QRgb *>(fg.scanLine(y));
+            auto *el = reinterpret_cast<QRgb *>(emb.scanLine(y));
+            for (int x = 0; x < src.width(); ++x) {
+                const int a = qAlpha(s[x]);
+                fl[x] = qRgba(r, g, b, a);
+                el[x] = qRgba(embCol.red(), embCol.green(), embCol.blue(), a * embCol.alpha() / 255);
+            }
+        }
+        QPainter q(&out);
+        q.drawImage(0, 2, emb);
+        q.drawImage(0, 0, fg);
+    } else if (state == 0) {
         out = src;
     } else if (state == 1) {
         QImage white = src;
@@ -833,6 +949,7 @@ void paintSidebar(QPainter &p, Id id, const QRectF &box, const QColor &color, co
         const int state = color == QColor(Qt::white) ? 1 : Theme::dark() ? 2 : 0;
         const QImage img = sidebarImage(art, state, qRound(box.width()));
         if (!img.isNull()) {
+            // Only Mojave and the older looks draw them larger than their box.
             QRectF target = box;
             if (!usesMavericksSidebarArt()) {
                 const qreal s = box.width() * 20.0 / 18.0;
@@ -846,8 +963,9 @@ void paintSidebar(QPainter &p, Id id, const QRectF &box, const QColor &color, co
         }
     }
     const qreal dpr = p.device() ? p.device()->devicePixelRatioF() : 1.0;
-    const qreal scale = box.width() / 16.0;
-    const QSize px = (QSizeF(box.width(), box.height() + scale) * dpr).toSize() + QSize(1, 1);
+    const QRectF drawBox = box;
+    const qreal scale = drawBox.width() / 16.0;
+    const QSize px = (QSizeF(drawBox.width(), drawBox.height() + scale) * dpr).toSize() + QSize(1, 1);
     QImage shape(px, QImage::Format_ARGB32_Premultiplied);
     shape.fill(Qt::transparent);
     {
@@ -866,11 +984,11 @@ void paintSidebar(QPainter &p, Id id, const QRectF &box, const QColor &color, co
         return img;
     };
     if (emboss.alpha() > 0)
-        p.drawImage(box.topLeft() + QPointF(0, qMax<qreal>(1.0, scale * 0.9)), tinted(emboss));
+        p.drawImage(drawBox.topLeft() + QPointF(0, qMax<qreal>(1.0, scale * 0.9)), tinted(emboss));
     QLinearGradient g(0, 0, 0, px.height());
     g.setColorAt(0, color.lighter(128));
     g.setColorAt(1, color.darker(112));
-    p.drawImage(box.topLeft(), tinted(g));
+    p.drawImage(drawBox.topLeft(), tinted(g));
 }
 
 static QImage darkVersion(const QImage &src)
