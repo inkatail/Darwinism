@@ -300,10 +300,20 @@ static Colors mavericksLight()
     c.barTopInactive = g(246);
     c.barBottomInactive = g(221);
     c.barLineInactive = g(158);
-    c.titleText = g(48);
-    c.titleTextInactive = g(165);
-    c.titleShadow = QColor(255, 255, 255, 150);
-    c.toolLabel = g(52);
+    // 10.9.5 draws the title regular weight in black with a light emboss at
+    // alpha 0.4 (docs/re/RE_SPEC_Mavericks_Chrome.md §§3,5 — [VERIFIED] chain:
+    // _currentTitleColor @0x16e959 → windowFrameTextColor → blackDeviceColor
+    // → initWithWhite:0.0 alpha:1.0, in BOTH the active and inactive state;
+    // emboss = _engravedOffsetTextColor, white 1.0 at DAT_00a3f098 = 0.4).
+    // The inactive look comes from the lighter titlebar pattern and greyed
+    // traffic lights, not from dimmed text.
+    c.titleText = g(0);
+    c.titleTextInactive = g(0);
+    c.titleShadow = QColor(255, 255, 255, 102);
+    // Toolbar item labels follow the title ([INFERRED] — the label colour
+    // chain through NSToolbarItemViewer was not re-traced this session).
+    c.toolLabel = g(0);
+    c.toolLabelShadow = QColor(255, 255, 255, 102);
 
     c.bottomLine = g(130);
     c.bottomHighlight = g(226);
@@ -326,14 +336,22 @@ static Colors mavericksLight()
     c.ctrlPressedBottom = g(214);
 
     c.blueBorder = QColor(86, 110, 150);
-    c.blueTop = QColor(207, 232, 254);
-    c.blueMidTop = QColor(186, 217, 245);
-    c.blueMidBottom = QColor(134, 196, 246);
-    c.blueBottom = QColor(206, 240, 250);
-    c.bluePressedTop = QColor(150, 190, 236);
-    c.bluePressedMidTop = QColor(120, 170, 228);
-    c.bluePressedMidBottom = QColor(80, 146, 226);
-    c.bluePressedBottom = QColor(150, 206, 244);
+    // ArtFile's pushbutton-blue-regular and its pressed one.
+    c.blueTop = QColor(213, 236, 255);
+    c.blueMidTop = QColor(164, 210, 250);
+    c.blueMidBottom = QColor(136, 198, 250);
+    c.blueBottom = QColor(212, 249, 255);
+    c.bluePressedTop = QColor(163, 193, 239);
+    c.bluePressedMidTop = QColor(103, 161, 233);
+    c.bluePressedMidBottom = QColor(70, 147, 233);
+    c.bluePressedBottom = QColor(171, 212, 239);
+
+    // CoreUI's focus colour 61, Generic RGB #4b89d0.
+    c.focusRing = QColor(89, 155, 215, c.focusRing.alpha());
+    c.menuSelLineTop = QColor(88, 127, 238);
+    c.menuSelTop = QColor(99, 137, 248);
+    c.menuSelBottom = QColor(33, 96, 246);
+    c.menuSelLineBottom = QColor(13, 82, 235);
 
     c.texBorder = g(118);
     c.texTop = g(247);
@@ -352,23 +370,28 @@ static Colors mavericksLight()
     c.headerBottom = g(236);
     c.headerLine = g(212);
     c.headerSep = g(222);
-    c.headerSortTop = QColor(189, 217, 242);
-    c.headerSortBottom = QColor(143, 194, 240);
+    // ArtFile's listheader-blue-regular.
+    c.headerSortTop = QColor(187, 217, 243);
+    c.headerSortMiddle = QColor(134, 192, 244);
+    c.headerSortBottom = QColor(187, 230, 247);
+    c.headerSortLine = QColor(131, 178, 214);
 
     c.sideBg = QColor(232, 236, 241);
     c.sideBgInactive = g(240);
     c.sideHeader = QColor(113, 125, 140);
     c.sideHeaderShadow = QColor(255, 255, 255, 150);
     c.sideBorder = g(183);
-    c.sideSelLine = QColor(93, 165, 224);
-    c.sideSelTop = QColor(110, 184, 236);
-    c.sideSelBottom = QColor(57, 137, 212);
-    c.sideSelLineU = g(180);
-    c.sideSelTopU = g(192);
-    c.sideSelBottomU = g(160);
-    c.sideSelLineI = g(180);
-    c.sideSelTopI = g(192);
-    c.sideSelBottomI = g(160);
+    // CoreUI's source list gradients (docs/re/RE_SPEC_GeneralPane.md, section 7).
+    c.sideSelLine = QColor(92, 164, 223);
+    c.sideSelHigh = QColor(113, 185, 234);
+    c.sideSelTop = QColor(106, 177, 229);
+    c.sideSelBottom = QColor(53, 134, 210);
+    c.sideSelEnd = QColor(50, 122, 194);
+    c.sideSelLineU = c.sideSelLineI = QColor(187, 197, 215);
+    c.sideSelHighU = QColor(195, 204, 224);
+    c.sideSelTopU = c.sideSelTopI = QColor(189, 199, 221);
+    c.sideSelBottomU = c.sideSelBottomI = QColor(155, 169, 197);
+    c.sideSelEndU = QColor(147, 160, 186);
 
     c.trackTop = g(250);
     c.trackBottom = g(250);
@@ -598,13 +621,106 @@ static Colors mojaveLightColors()
     return c;
 }
 
-static Colors colorsFor(bool dark, Design d)
+static QJsonObject shellSettingsObject();
+
+// The desktop's [appearance] as the session has it: the colouring, and the
+// highlight colour's two values (text and selected rows), if the theme knows
+// them (src/session/themes.py).
+struct ShellLook
+{
+    bool graphite = false;
+    QColor text, selection;
+    QString key;
+};
+
+static ShellLook shellLook()
+{
+    ShellLook look;
+    const QJsonObject root = shellSettingsObject();
+    const QJsonObject chosen = root.value(QStringLiteral("config")).toObject().value(QStringLiteral("appearance")).toObject();
+    const QJsonObject controls = root.value(QStringLiteral("theme")).toObject().value(QStringLiteral("controls")).toObject();
+    look.graphite = chosen.value(QStringLiteral("color")).toString() == QLatin1String("graphite");
+    QString highlight = chosen.value(QStringLiteral("highlight")).toString();
+    if (highlight.isEmpty())
+        highlight = QStringLiteral("blue");
+    if (highlight.startsWith(QLatin1Char('#'))) {
+        look.text = QColor(controls.value(QStringLiteral("text_highlight_color")).toString());
+        look.selection = QColor(controls.value(QStringLiteral("highlight_color")).toString());
+    } else {
+        const QJsonObject choice =
+            controls.value(QStringLiteral("highlight_choices")).toObject().value(highlight).toObject();
+        look.text = QColor(choice.value(QStringLiteral("text")).toString());
+        look.selection = QColor(choice.value(QStringLiteral("selection")).toString());
+    }
+    // The theme's own look keeps the program's own colours in the dark.
+    if (highlight == QLatin1String("blue") && controls.value(QStringLiteral("dark")).toBool())
+        look.text = look.selection = QColor();
+    look.key = QStringLiteral("%1 %2 %3").arg(look.graphite).arg(look.text.name(), look.selection.name());
+    return look;
+}
+
+static Colors designColors(bool dark, Design d)
 {
     if (d == Design::Mojave)
         return dark ? mojaveColors() : mojaveLightColors();
     if (d == Design::Mavericks || !Theme::s_snowLeopard)
         return dark ? mavericksDark() : mavericksLight();
     return dark ? darkColors() : lightColors();
+}
+
+// [VERIFIED] The controls' and the sorted header's colours are ArtFile's
+// Graphite pictures', the ring CoreUI's focus colour 62, the row
+// stripe _graphiteAlternatingRowColor, the menu and source list CoreUI's
+// gradients (docs/re/RE_SPEC_GeneralPane.md, section 7).
+static void makeGraphite(Colors &c)
+{
+    c.graphite = true;
+    c.focusRing = QColor(112, 126, 139, c.focusRing.alpha());
+    c.sideSelLine = QColor(123, 139, 158);
+    c.sideSelTop = QColor(147, 164, 181);
+    c.sideSelBottom = QColor(82, 106, 131);
+    c.sideSelHigh = c.sideSelEnd = QColor();
+    c.menuSelLineTop = QColor(114, 123, 131);
+    c.menuSelTop = QColor(126, 134, 142);
+    c.menuSelBottom = QColor(104, 113, 124);
+    c.menuSelLineBottom = QColor(84, 97, 108);
+    if (c.dark)
+        return;
+    // In a window that isn't the key one CoreUI keeps the Blue ones.
+    c.sideSelLineU = QColor(165, 178, 189);
+    c.sideSelTopU = QColor(185, 197, 207);
+    c.sideSelBottomU = QColor(143, 158, 174);
+    c.blueBorder = QColor(100, 106, 122);
+    c.blueTop = QColor(224, 229, 233);
+    c.blueMidTop = QColor(186, 196, 206);
+    c.blueMidBottom = QColor(168, 181, 195);
+    c.blueBottom = QColor(232, 240, 241);
+    c.bluePressedTop = QColor(174, 181, 193);
+    c.bluePressedMidTop = QColor(133, 145, 165);
+    c.bluePressedMidBottom = QColor(117, 131, 156);
+    c.bluePressedBottom = QColor(191, 200, 207);
+    c.listAlt = QColor(246, 247, 249);
+    c.headerSortTop = QColor(201, 207, 214);
+    c.headerSortMiddle = QColor(163, 175, 189);
+    c.headerSortBottom = QColor(209, 219, 223);
+    c.headerSortLine = QColor(154, 164, 174);
+}
+
+static Colors colorsFor(bool dark, Design d)
+{
+    Colors c = designColors(dark, d);
+    const ShellLook look = shellLook();
+    if (look.graphite && c.mavericks)
+        makeGraphite(c);
+    c.textSel = c.dark ? QColor(63, 99, 139) : c.mojave ? QColor(179, 215, 255) : QColor(181, 213, 255);
+    c.textSelText = c.text;
+    if (look.selection.isValid())
+        c.listSel = look.selection;
+    if (look.text.isValid()) {
+        c.textSel = look.text;
+        c.textSelText = Qt::black;
+    }
+    return c;
 }
 
 QString Theme::designFile()
@@ -818,8 +934,13 @@ void Theme::watchDesign()
     watcher->addPath(deskDir);
     if (QFileInfo::exists(desk))
         watcher->addPath(desk);
-    auto recheck = [watcher, file, desk, settle] {
-        for (const QString &f : {file, desk})
+    // The session rewrites its settings when the desktop's look changes.
+    const QString shell = aquaShellSettingsPath();
+    if (QFileInfo::exists(shell))
+        watcher->addPath(shell);
+    m_look = shellLook().key;
+    auto recheck = [watcher, file, desk, shell, settle] {
+        for (const QString &f : {file, desk, shell})
             if (QFileInfo::exists(f) && !watcher->files().contains(f))
                 watcher->addPath(f);
         settle->start();
@@ -829,8 +950,10 @@ void Theme::watchDesign()
     connect(settle, &QTimer::timeout, this, [this] {
         const Design m = appsDesign();
         const bool wantDark = (m_mode == Mode::Dark) || (m_mode == Mode::Auto && systemPrefersDark());
-        if (m == m_design && wantDark == m_colors.dark)
+        const QString look = shellLook().key;
+        if (m == m_design && wantDark == m_colors.dark && look == m_look)
             return;
+        m_look = look;
         const bool designChangedNow = (m != m_design);
         m_design = m;
         apply(wantDark, true);
@@ -842,6 +965,29 @@ void Theme::watchDesign()
 QFont Theme::font(qreal px, bool bold)
 {
     QFont f(family());
+    f.setPixelSize(qRound(px));
+    f.setBold(bold);
+    f.setHintingPreference(QFont::PreferNoHinting);
+    return f;
+}
+
+QString Theme::titleFamily()
+{
+    // [VERIFIED] AppKit 10.9.5 meta-font chain (docs/re/RE_SPEC_Mavericks_
+    // Chrome.md §4): titleBarFontOfSize:/paletteFontOfSize: resolve through
+    // the unnamed meta fonts 3/7 to entry 4's name ".LucidaGrandeUI", kept by
+    // +[NSFont initialize] for modern apps. Fontconfig resolves the family
+    // ".Lucida Grande UI" to that face in LucidaGrande.ttc.
+    static const QString f = firstInstalled({QStringLiteral(".Lucida Grande UI"),
+                                             QStringLiteral("Lucida Grande"), QStringLiteral("LucidaGrande"),
+                                             QStringLiteral("Lucida Sans Unicode"), QStringLiteral("Lucida Sans")},
+                                            family());
+    return f;
+}
+
+QFont Theme::titleFont(qreal px, bool bold)
+{
+    QFont f(titleFamily());
     f.setPixelSize(qRound(px));
     f.setBold(bold);
     f.setHintingPreference(QFont::PreferNoHinting);

@@ -85,6 +85,63 @@ class SystemInformationReportTest(unittest.TestCase):
             self.assertIsNotNone(match)
             self.assertEqual(int(match.group(1)), len(pairs))
 
+    def test_mavericks_wording_regressions(self):
+        """Row labels keep the words the 10.9.5 reporters' own strings fix.
+
+        Verified against the installer's reporter bundles: SPHardwareRAIDReporter
+        names a RAID set's total groupTotalCapacity = "Capacity" (the "Size" a
+        memory module keeps is SPMemoryReporter's dimm_size, a different row),
+        and SPUSBReporter names the root hub simulations "USB Bus" (OHCI/UHCI),
+        "USB Hi-Speed Bus" (EHCI) and "SuperSpeed USB Bus" (XHCI).
+        """
+        source_dir = Path(os.environ["SYSTEM_INFORMATION_SOURCE_DIR"])
+        report = (source_dir / "report.cpp").read_text()
+        session = (source_dir / "session.cpp").read_text()
+        main = (source_dir / "main.cpp").read_text()
+        plain = (Path(os.environ["CONFIG_SOURCE_DIR"]) / "plain.toml").read_text()
+
+        # The RAID set's capacity row uses the capacity word, not the memory
+        # module's "Size" word, and — groupTotalCapacityInBytes being flagged
+        # _isByteSize — formats it with the verified NSLocalizedFileSizeDescription
+        # (size, 0, 0) algorithm rather than the generic size text.
+        self.assertIn('word("capacity", "Capacity"), file_size_description(capacity_bytes, word)', report)
+        self.assertNotIn('word("size", "Size"), block_size(array)', report)
+        self.assertIn("QString file_size_description(qint64 bytes, const Words& word)", report)
+        # SPLogsReporter's byteSize is _isByteSize too: the Logs size row goes
+        # through the same verified formatter.
+        self.assertIn("file_size_description(qMax<qint64>(about.size(), 0), word)", report)
+
+        # The USB bus names are SPUSBReporter's own root hub names.
+        self.assertIn('word("usb_bus", "USB Bus")', report)
+        self.assertIn('word("usb_bus_high", "USB Hi-Speed Bus")', report)
+        self.assertIn('word("usb_bus_superspeed", "SuperSpeed USB Bus")', report)
+        self.assertNotIn("USB Full-Speed Bus", report)
+        self.assertNotIn("USB Low-Speed Bus", report)
+        self.assertIn('usb_bus = "USB Bus"', plain)
+        self.assertIn('usb_bus_superspeed = "SuperSpeed USB Bus"', plain)
+        self.assertIn('usb_bus_high = "USB Hi-Speed Bus"', plain)
+        self.assertNotIn("usb_bus_full", plain)
+        self.assertNotIn("usb_bus_low", plain)
+
+        # The application font keeps the no-hinting preference the desktop's
+        # other Aqua programs set for Lucida Grande's metrics.
+        self.assertIn("setHintingPreference(QFont::PreferNoHinting)", session)
+        self.assertIn("session.applyApplicationFont(application)", main)
+
+        # The cache rows follow SPPlatformReporter's verified selection: the
+        # label depends on how many logical processors share the cache, and
+        # all four of the reporter's own label strings exist as words.
+        self.assertIn("add_cache_row(overview.rows, session, 2)", report)
+        self.assertIn("add_cache_row(overview.rows, session, 3)", report)
+        self.assertIn('key = "l2_cache_share"', report)
+        self.assertIn('key = "l2_cache_core"', report)
+        self.assertIn('key = "l3_cache_processor"', report)
+        self.assertIn("shared_cpu_list", report)
+        self.assertIn('l2_cache = "L2 Cache"', plain)
+        self.assertIn('l2_cache_core = "L2 Cache (per Core)"', plain)
+        self.assertIn('l2_cache_share = "L2 Cache (per Processor)"', plain)
+        self.assertIn('l3_cache_processor = "L3 Cache (per Processor)"', plain)
+
 
 if __name__ == "__main__":
     unittest.main()

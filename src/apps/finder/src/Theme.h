@@ -31,10 +31,13 @@ struct FinderColors {
 
     QColor sidebarTop, sidebarBottom, sidebarHeader, sidebarText, sidebarIcon, sidebarEmboss, sidebarBorder;
     QColor selTop, selBottom, selLineTop, selLineBottom;
+    // The row under the top line, where the design has one.
+    QColor selHigh, selInactiveHigh;
     QColor selInactiveTop, selInactiveBottom, selInactiveLineTop, selInactiveLineBottom;
     QColor sidebarSelText;
 
     QColor listBase, listAlt, listText, listSecondary, listSel, listSelInactive, listSelText, listSelTextInactive;
+    QColor textSel, textSelText;
     QColor headerBg, headerText, headerSep, headerLine;
     QColor headerBgBottom;
     QColor disclosure, columnLine;
@@ -61,6 +64,10 @@ public:
     static bool snowLeopard() { return instance().m_colors.snowLeopard; }
     static bool mountainLion();
     static bool mojave() { return instance().m_colors.mojave; }
+    // Design 1 is shared by Mavericks and Mountain Lion; mountainLion()
+    // supplies the distinction. Unknown future designs must not silently get
+    // the strict Mavericks menu.
+    static bool mavericks() { return design() == 1 && !mountainLion() && !snowLeopard() && !mojave(); }
     static bool plain();
     static QString themeDirectory();
     static QString assetPath(const QString &relative);
@@ -71,6 +78,7 @@ public:
     static QString menuStyleSheet();
     static QString menuBarStyleSheet(bool roundedTop);
     static void setTranslucentMenus(bool on);
+    static int sidebarIconSize() { return instance().m_sidebarIconSize; }
     static int listTextPx();
     static void setListTextPx(int px);
     static int rowHeight() { return qMax(18, listTextPx() + 6); }
@@ -96,6 +104,8 @@ private:
     bool refreshFont();
     void watchDesign();
     int m_design = 1;
+    int m_sidebarIconSize = 18;
+    QString m_look;
     QString m_sfFamily;
 
     Mode m_mode = Auto;

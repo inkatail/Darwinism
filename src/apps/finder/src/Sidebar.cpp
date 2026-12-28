@@ -23,6 +23,7 @@
 #include <QStandardItemModel>
 #include <QStandardPaths>
 #include <QStyledItemDelegate>
+#include <QSysInfo>
 #include <QUrl>
 
 #include <unistd.h>
@@ -35,6 +36,23 @@ QString key(const QModelIndex &i)
            (path.isEmpty() ? i.data(Sidebar::DeviceRole).toString() : path);
 }
 
+bool usesMavericksSidebar()
+{
+    return !Theme::snowLeopard() && !Theme::mojave() && !Theme::mountainLion();
+}
+
+Glyph::Id volumeGlyph(const Volume &v)
+{
+    const bool mavericks = usesMavericksSidebar();
+    if (v.phone)
+        return Glyph::SbPhone;
+    if ((mavericks && v.optical) || !v.image.isEmpty())
+        return Glyph::SbDiskImage;
+    if (v.removable || (!mavericks && v.optical))
+        return Glyph::SbRemovable;
+    return Glyph::SbDrive;
+}
+
 class SidebarDelegate : public QStyledItemDelegate {
 public:
     using QStyledItemDelegate::QStyledItemDelegate;
@@ -43,7 +61,10 @@ public:
     {
         if (index.data(Sidebar::KindRole).toInt() == Sidebar::Header)
             return QSize(100, index.data(Sidebar::FirstRole).toBool() ? 20 : 28);
-        return QSize(100, Theme::snowLeopard() && Sidebar::iconSize() <= 18 ? 20 : Sidebar::iconSize() + (Theme::mojave() ? 8 : 6));
+        if (usesMavericksSidebar())
+            return QSize(100, Sidebar::rowHeight());
+        return QSize(100, Theme::snowLeopard() && Sidebar::iconSize() <= 18 ? 20
+                     : Sidebar::iconSize() + (Theme::mojave() ? 8 : 6));
     }
 
     void paint(QPainter *p, const QStyleOptionViewItem &opt, const QModelIndex &index) const override
@@ -82,6 +103,9 @@ public:
             p->fillRect(r, g);
             p->fillRect(QRect(r.x(), r.top(), r.width(), 1), active ? c.selLineTop : c.selInactiveLineTop);
             p->fillRect(QRect(r.x(), r.bottom(), r.width(), 1), active ? c.selLineBottom : c.selInactiveLineBottom);
+            const QColor high = active ? c.selHigh : c.selInactiveHigh;
+            if (high.isValid())
+                p->fillRect(QRect(r.x(), r.top() + 1, r.width(), 1), high);
         } else if (opt.widget && opt.widget->property("finderDropTarget").toString() == key(index)) {
             p->setRenderHint(QPainter::Antialiasing, true);
             p->setPen(QPen(c.listSel, 2));
@@ -93,7 +117,15 @@ public:
         const int gs = c.snowLeopard ? qMin(is, 16) : is;
         const QRectF glyphBox(c.snowLeopard ? 21 : 18, r.y() + (r.height() - gs) / 2.0, gs, gs);
         if (kind == Sidebar::Tag) {
-            Glyph::tagDot(*p, glyphBox.center() + QPointF(0, 0.5), 5.5 * is / 16.0, FileUtil::tagColor(index.data(Sidebar::PathRole).toString()));
+            const QString tag = index.data(Sidebar::PathRole).toString();
+            const QPointF centre = glyphBox.center() + QPointF(0, 0.5);
+            const qreal radius = 5.5 * is / 16.0;
+            if (tag == QLatin1String(Sidebar::AllTagsToken)) {
+                Glyph::tagDot(*p, centre + QPointF(radius * 0.35, 0), radius, QColor(0, 0, 0, 0));
+                Glyph::tagDot(*p, centre - QPointF(radius * 0.35, 0), radius, QColor(0xd6, 0xd6, 0xd6));
+            } else {
+                Glyph::tagDot(*p, centre, radius, FileUtil::tagColor(tag));
+            }
         } else if (c.snowLeopard) {
             Sidebar::colourIcon(index).paint(p, glyphBox.toRect(), Qt::AlignCenter, QIcon::Normal);
         } else {
@@ -106,9 +138,11 @@ public:
 
         const bool eject = index.data(Sidebar::EjectRole).toBool();
         const int tx = c.snowLeopard ? 21 + gs + 5 : 18 + is + 6;
-        const QRect tr(tx, r.y(), r.width() - tx - (eject ? 28 : 6), r.height());
-        const int px = c.snowLeopard ? (is <= 18 ? 12 : qRound(13 + (is - 18) / 3.0))
-                                     : qRound(is <= 16 ? 11 + (is - 16) * 0.5 : 13 + (is - 18) / 3.0);
+        const int ejectReserve = usesMavericksSidebar() ? 30 : 28;
+        const QRect tr(tx, r.y(), r.width() - tx - (eject ? ejectReserve : 6), r.height());
+        const int px = usesMavericksSidebar() ? (is <= 16 ? 11 : 13)
+                     : c.snowLeopard ? (is <= 18 ? 12 : qRound(13 + (is - 18) / 3.0))
+                     : qRound(is <= 16 ? 11 + (is - 16) * 0.5 : 13 + (is - 18) / 3.0);
         p->setFont(Theme::font(px, sel));
         const QString text = p->fontMetrics().elidedText(index.data().toString(), Qt::ElideMiddle, tr.width());
         if (sel) {
@@ -117,9 +151,13 @@ public:
         }
         p->setPen(sel ? c.sidebarSelText : c.sidebarText);
         p->drawText(tr, Qt::AlignLeft | Qt::AlignVCenter, text);
-        if (eject)
-            Glyph::paintSidebar(*p, Glyph::Eject, QRectF(r.right() - 25, r.y() + (r.height() - 16) / 2.0, 16, 16), sel ? Qt::white : c.sidebarIcon,
-                                c.sidebarEmboss);
+        if (eject) {
+            const bool mavericksEject = usesMavericksSidebar();
+            const qreal size = mavericksEject ? 18 : 16;
+            const qreal x = mavericksEject ? r.right() - 28 : r.right() - 25;
+            Glyph::paintSidebar(*p, Glyph::Eject, QRectF(x, r.y() + (r.height() - size) / 2.0, size, size),
+                                sel ? Qt::white : c.sidebarIcon, c.sidebarEmboss);
+        }
         p->restore();
     }
 };
@@ -156,7 +194,7 @@ QString gvfsDir()
     return QStringLiteral("/run/user/%1/gvfs").arg(getuid());
 }
 
-QStringList serverMounts()
+QStringList listServerMounts()
 {
     QStringList out;
     for (const QFileInfo &fi : QDir(gvfsDir()).entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot)) {
@@ -168,7 +206,7 @@ QStringList serverMounts()
     return out;
 }
 
-QString serverName(const QString &mount)
+QString nameOfServer(const QString &mount)
 {
     const QString n = QFileInfo(mount).fileName();
     QString server, share;
@@ -192,7 +230,23 @@ static QList<Sidebar *> &instances()
 
 int Sidebar::iconSize()
 {
-    return qBound(12, QSettings().value(QStringLiteral("Sidebar/IconSize"), 18).toInt(), 32);
+    if (!usesMavericksSidebar())
+        return qBound(12, QSettings().value(QStringLiteral("Sidebar/IconSize"), 18).toInt(), 32);
+    return Theme::sidebarIconSize();
+}
+
+int Sidebar::rowHeight()
+{
+    // NSTableView _updateForSizeModeChange, styles 1/2/3
+    // (docs/re/RE_SPEC_FinderSidebar.md).
+    switch (iconSize()) {
+    case 16:
+        return 20;
+    case 32:
+        return 34;
+    default:
+        return 24;
+    }
 }
 
 void Sidebar::refreshAll()
@@ -265,7 +319,7 @@ void Sidebar::springAt(const QModelIndex &index)
         return;
     m_springIndex = springs ? QPersistentModelIndex(index) : QPersistentModelIndex();
     if (springs)
-        m_spring.start(FileUtil::prefs().springDelay);
+        ViewKit::startSpring(&m_spring);
     else
         m_spring.stop();
 }
@@ -275,14 +329,19 @@ void Sidebar::applyTheme()
     ViewKit::styleScrollBars(this);
     const bool overlay = Theme::styleSheet().contains(QStringLiteral("background:transparent;"));
     setVerticalScrollBarPolicy(overlay ? Qt::ScrollBarAlwaysOff : Qt::ScrollBarAsNeeded);
-    if (m_builtDesign != Theme::design())
+    const bool mavericks = usesMavericksSidebar();
+    if (m_builtDesign != Theme::design() || m_builtMavericksSidebar != mavericks) {
         rebuild();
+    } else if (mavericks && m_builtIconSize != iconSize()) {
+        m_builtIconSize = iconSize();
+        doItemsLayout();
+    }
     viewport()->update();
 }
 
-QStringList Sidebar::favorites() const
+static QStringList usualFavorites()
 {
-    QStringList def = {QString::fromLatin1(RecentsToken)};
+    QStringList def = {QString::fromLatin1(Sidebar::RecentsToken)};
     auto add = [&](const QString &p) {
         if (!p.isEmpty() && QFileInfo(p).isDir() && !def.contains(p))
             def << p;
@@ -295,7 +354,39 @@ QStringList Sidebar::favorites() const
     add(QStandardPaths::writableLocation(QStandardPaths::MusicLocation));
     add(QStandardPaths::writableLocation(QStandardPaths::PicturesLocation));
     add(QDir::homePath());
-    return QSettings().value(QStringLiteral("Sidebar/Favorites"), def).toStringList();
+    return def;
+}
+
+QStringList Sidebar::serverMounts()
+{
+    return listServerMounts();
+}
+
+QString Sidebar::serverName(const QString &mount)
+{
+    return nameOfServer(mount);
+}
+
+void Sidebar::setFavorite(const QString &path, bool shown)
+{
+    QStringList f = favorites();
+    f.removeAll(path);
+    if (shown) {
+        // Back where it belongs in the usual order, before the first later item.
+        const QStringList usual = usualFavorites();
+        int at = f.size();
+        for (int i = usual.indexOf(path) + 1; i > 0 && i < usual.size() && at == f.size(); ++i)
+            if (f.contains(usual[i]))
+                at = f.indexOf(usual[i]);
+        f.insert(at, path);
+    }
+    QSettings().setValue(QStringLiteral("Sidebar/Favorites"), f);
+    refreshAll();
+}
+
+QStringList Sidebar::favorites()
+{
+    return QSettings().value(QStringLiteral("Sidebar/Favorites"), usualFavorites()).toStringList();
 }
 
 void Sidebar::saveFavorites(const QStringList &f)
@@ -403,11 +494,7 @@ void Sidebar::rebuildSnowLeopard()
     if (showRoot)
         place(QStringLiteral("/"), Device, Glyph::SbDrive, FileUtil::rootDiskName());
     for (const Volume &v : volumes) {
-        QStandardItem *it = place(v.mountPoint, Device,
-                                  v.phone ? Glyph::SbPhone : !v.image.isEmpty() ? Glyph::SbDiskImage
-                                                           : v.removable || v.optical ? Glyph::SbRemovable
-                                                                                      : Glyph::SbDrive,
-                                  v.name);
+        QStandardItem *it = place(v.mountPoint, Device, volumeGlyph(v), v.name);
         it->setData(v.device, DeviceRole);
         it->setData(!v.mountPoint.isEmpty() || v.removable || v.optical, EjectRole);
     }
@@ -442,6 +529,8 @@ void Sidebar::rebuild()
 {
     m_model->clear();
     m_builtDesign = Theme::design();
+    m_builtMavericksSidebar = usesMavericksSidebar();
+    m_builtIconSize = iconSize();
     if (Theme::snowLeopard()) {
         rebuildSnowLeopard();
         restoreSelection();
@@ -468,11 +557,29 @@ void Sidebar::rebuild()
     const bool showRoot = s.value(QStringLiteral("Sidebar/ShowRootDisk"), true).toBool();
     const bool showExternal = s.value(QStringLiteral("Sidebar/ShowExternal"), true).toBool();
     const bool showServers = s.value(QStringLiteral("Sidebar/ShowServers"), true).toBool();
-    const bool showTags = !Theme::mountainLion() && s.value(QStringLiteral("Sidebar/ShowTags"), true).toBool();
     m_deviceSignature.clear();
-    const QList<Volume> volumes = showExternal ? Volumes::instance().list() : QList<Volume>();
-    if (showRoot || !volumes.isEmpty())
+    // Mavericks' Preferences tell internal disks, external disks and discs or
+    // devices apart; other looks have one switch for all but the startup disk.
+    const bool mavericks = Theme::mavericks() && !Theme::plain();
+    const bool showComputer = mavericks && s.value(QStringLiteral("Sidebar/ShowComputer"), false).toBool();
+    const bool showMedia = s.value(QStringLiteral("Sidebar/ShowRemovableMedia"), showExternal).toBool();
+    QList<Volume> volumes;
+    if (mavericks || showExternal)
+        volumes = Volumes::instance().list();
+    if (mavericks)
+        for (int i = volumes.size() - 1; i >= 0; --i)
+            if (!(volumes[i].isRemovableMedia() ? showMedia : volumes[i].isExternalDisk() ? showExternal : showRoot))
+                volumes.removeAt(i);
+    if (showComputer || showRoot || !volumes.isEmpty())
         m_model->appendRow(header(tr("Devices"), false));
+    if (showComputer) {
+        auto *computer = new QStandardItem(QSysInfo::machineHostName());
+        computer->setData(Device, KindRole);
+        computer->setData(QString::fromLatin1(ComputerToken), PathRole);
+        computer->setData(int(Glyph::SbComputer), GlyphRole);
+        computer->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable);
+        m_model->appendRow(computer);
+    }
     if (showRoot) {
         auto *root = new QStandardItem(FileUtil::rootDiskName());
         root->setData(Device, KindRole);
@@ -486,11 +593,7 @@ void Sidebar::rebuild()
         it->setData(Device, KindRole);
         it->setData(v.mountPoint, PathRole);
         it->setData(v.device, DeviceRole);
-        it->setData(int(v.phone ? Glyph::SbPhone
-                        : !v.image.isEmpty() ? Glyph::SbDiskImage
-                        : v.removable || v.optical ? Glyph::SbRemovable
-                                                   : Glyph::SbDrive),
-                    GlyphRole);
+        it->setData(int(volumeGlyph(v)), GlyphRole);
         if (!v.image.isEmpty())
             it->setToolTip(v.image);
         it->setData(!v.mountPoint.isEmpty() || v.removable || v.optical, EjectRole);
@@ -512,14 +615,33 @@ void Sidebar::rebuild()
         m_deviceSignature << mount;
     }
 
-    if (showTags)
+    QVector<FileUtil::TagDef> tags;
+    bool more = false;
+    if (mavericks) {
+        for (const FileUtil::TagDef &t : FileUtil::tagDefs())
+            if (FileUtil::tagInSidebar(t.name) != FileUtil::TagInSidebar::Hidden)
+                tags << t;
+        more = !tags.isEmpty() && tags.size() < FileUtil::tagDefs().size() && !m_allTags;
+        if (!tags.isEmpty() && m_allTags)
+            tags = FileUtil::tagDefs();
+    } else if (!Theme::mountainLion() && s.value(QStringLiteral("Sidebar/ShowTags"), true).toBool()) {
+        tags = FileUtil::tagDefs();
+    }
+    if (!tags.isEmpty())
         m_model->appendRow(header(tr("Tags"), false));
-    for (const FileUtil::TagDef &t : showTags ? FileUtil::tagDefs() : QVector<FileUtil::TagDef>()) {
+    for (const FileUtil::TagDef &t : tags) {
         auto *it = new QStandardItem(QApplication::translate("Finder", t.name.toUtf8().constData()));
         it->setData(Tag, KindRole);
         it->setData(t.name, PathRole);
         it->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable);
         m_model->appendRow(it);
+    }
+    if (more) {
+        auto *all = new QStandardItem(tr("All Tags…"));
+        all->setData(Tag, KindRole);
+        all->setData(QString::fromLatin1(AllTagsToken), PathRole);
+        all->setFlags(Qt::ItemIsEnabled);
+        m_model->appendRow(all);
     }
 
     restoreSelection();
@@ -628,6 +750,8 @@ void Sidebar::changeEvent(QEvent *e)
 
 QRect Sidebar::ejectRect(const QRect &row) const
 {
+    if (usesMavericksSidebar())
+        return QRect(row.right() - 28, row.y(), 21, row.height());
     return QRect(row.right() - 27, row.y(), 22, row.height());
 }
 
@@ -646,6 +770,10 @@ void Sidebar::withFolder(const QModelIndex &index, std::function<void(const QStr
 {
     const QString path = index.data(PathRole).toString();
     const QString device = index.data(DeviceRole).toString();
+    if (path == QLatin1String(ComputerToken)) {
+        then(QStringLiteral("/"));
+        return;
+    }
     if (!path.isEmpty() || device.isEmpty()) {
         then(path);
         return;
@@ -665,7 +793,10 @@ void Sidebar::activate(const QModelIndex &index)
 {
     const int k = index.data(KindRole).toInt();
     const QString path = index.data(PathRole).toString();
-    if (k == Tag)
+    if (k == Tag && path == QLatin1String(AllTagsToken)) {
+        m_allTags = true;
+        QTimer::singleShot(0, this, &Sidebar::rebuild);
+    } else if (k == Tag)
         emit tagActivated(path);
     else if (k == Place)
         emit placeActivated(path);

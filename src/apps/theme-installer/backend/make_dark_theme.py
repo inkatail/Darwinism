@@ -22,6 +22,7 @@ import json
 import re
 import shutil
 import sys
+import tomllib
 from pathlib import Path
 
 from PIL import Image, ImageChops, ImageDraw, ImageStat
@@ -61,7 +62,7 @@ DESKTOP_PICTURE = "wallpapers/Galaxy.jpg"
 # Turned dark by dark_counterpart(). Overlays that are already dark are left
 # out: the rule would turn their white text dark.
 RULE_TABLES = [
-    "dialog", "about", "about_classic", "settings.overview", "search", "search.clear_button", "search.box",
+    "dialog", "about", "about_classic", "settings.overview", "settings.search_results", "search", "search.clear_button", "search.box",
     "theme_installer",
     "lock.box", "lock.field", "app_store", "settings.toolbar", "music",
 ]
@@ -585,6 +586,13 @@ class ThemeText:
         lines, number = self.key_index(table, key)
         lines[number] = f"{key} = {value}"
 
+    def put(self, table, key, value, note):
+        """Gives `key` a value, whether the light theme has the key or not."""
+        if self.has_key(table, key):
+            self.set(table, key, value, note)
+        else:
+            self.lines_of(table).insert(1, f"{key} = {value}")
+
     def substitute(self, table, key, pattern, replacement, note):
         """Replaces the part of a key's line that `pattern` matches."""
         lines, number = self.key_index(table, key)
@@ -632,8 +640,9 @@ def change_window(theme, prokit):
     theme.substitute(table, "background", r"gradient = \[[^\]]*\], positions = \[[^\]]*\]",
                      f"gradient = {gradient}",
                      "PROKIT, TitleBar_WindowBackgroundGradient, state 0 (a window in front).")
-    gradient = "[" + ", ".join(f'"{c}"' for c in TITLE_BAR_GRADIENT_INACTIVE) + "]"
-    theme.substitute(table, "background_inactive", r"gradient = \[[^\]]*\]", f"gradient = {gradient}",
+    gradient = "[" + ", ".join(f'"{c}"' for c in TITLE_BAR_GRADIENT_INACTIVE) + "], positions = [0, 1]"
+    theme.substitute(table, "background_inactive", r"gradient = \[[^\]]*\], positions = \[[^\]]*\]",
+                     f"gradient = {gradient}",
                      "PROKIT, the same gradient's state 4 (a window behind).")
     theme.substitute(table, "background_joined", r"gradient = \[[^\]]*\], positions = \[[^\]]*\]",
                      "gradient = [" + ", ".join(f'"{c}"' for c in TITLE_BAR_GRADIENT) + "], positions = [0, 1]",
@@ -652,6 +661,15 @@ def change_window(theme, prokit):
               "PROKIT, windowFrameTextColor.")
     theme.set(table, "title_color_inactive", f'"{prokit.colour("windowFrameInactiveTextColor")}"',
               "PROKIT, windowFrameInactiveTextColor.")
+    # The joined title's keys (RE_SPEC U7.3) exist only in Sea Lion texts
+    # made since; guard so an older text still transforms.
+    if theme.has_key(table, "title_color_joined"):
+        theme.set(table, "title_color_joined", f'"{prokit.colour("windowFrameTextColor")}"',
+                  "PROKIT, windowFrameTextColor, as the plain title.")
+        theme.set(table, "title_bold_joined", "true",
+                  "CHOSEN: the dark look keeps its bold titles everywhere.")
+        theme.set(table, "title_emboss_color_joined", '"#00000059"',
+                  "CHOSEN: a dark emboss under the light title, about half strength.")
 
 
 def change_panel(theme, prokit):
@@ -724,9 +742,9 @@ def change_controls(theme, prokit):
               f'["{prokit.colour("navPanelSidebarHighlightColorActiveKeyStart")}", '
               f'"{prokit.colour("navPanelSidebarHighlightColorActiveKeyEnd")}"]',
               "PROKIT, the side bar's selection, navPanelSidebarHighlightColorActiveKey Start to End.")
-    theme.set("controls.selected_item", "top_line", f'"{prokit.colour("navPanelSidebarHighlightColorActiveKeyBacking")}"',
+    theme.put("controls.selected_item", "top_line", f'"{prokit.colour("navPanelSidebarHighlightColorActiveKeyBacking")}"',
               "PROKIT, navPanelSidebarHighlightColorActiveKeyBacking.")
-    theme.set("controls.selected_item", "bottom_line", f'"{prokit.colour("selectedMenuItemGradientEndColor")}"',
+    theme.put("controls.selected_item", "bottom_line", f'"{prokit.colour("selectedMenuItemGradientEndColor")}"',
               "PROKIT, selectedMenuItemGradientEndColor (no side bar colour for this line).")
 
     theme.set("controls.button", "slice", str(BUTTON_BOX_SLICE),
@@ -782,6 +800,14 @@ def change_dialog_and_about(theme):
     theme.set("about", "large_button_text_baseline_row", str(DIALOG_BUTTON_TEXT_ROW), note)
     theme.set("about", "mini_button_height", str(SMALL_BUTTON_HEIGHT), note)
     theme.set("about", "mini_button_text_baseline_row", str(SMALL_BUTTON_TEXT_ROW), note)
+    # The tab-label keys (RE_SPEC U7.3) exist only in Sea Lion texts made
+    # since; the dark look drops them, so its tab labels take [about]'s own
+    # text colour (which the rule below turns light) and draw no emboss.
+    if "about" in available:
+        for key in ("tab_label_color", "tab_label_emboss_color"):
+            if theme.has_key("about", key):
+                theme.remove("about", key,
+                             "CHOSEN: the dark look's tab labels take the table's text colour, no emboss.")
 
 
 def change_desktop(theme):
@@ -819,6 +845,15 @@ def change_app_store(theme, prokit):
         theme.set("app_store", key, f'"{prokit.colour("paneSeparatorColor")}"', "PROKIT, paneSeparatorColor.")
     for key, value in APP_STORE_CONTROLS.items():
         theme.set("app_store", key, value, "CHOSEN, the light theme's picture is AppKit's light artwork.")
+    for key in ("button_update", "button_update_pressed"):
+        if theme.has_key("app_store", key):
+            theme.remove("app_store", key, "CHOSEN: every button of the dark App Store looks the same.")
+
+
+def change_search(theme):
+    """The field, whose picture is AppKit's light artwork too."""
+    theme.set("search", "field", '{ color = "#282828", radius = 11, border = { width = 1, color = "#3d539f" } }',
+              "CHOSEN, with the colour the light field's edge has on this bar.")
 
 
 # The Settings window's toolbar controls, which the light theme takes from the
@@ -832,6 +867,11 @@ SETTINGS_TOOLBAR_CONTROLS = {
     "separator_width": APP_STORE_CONTROLS["back_forward_separator_width"],
     "separator_inset": APP_STORE_CONTROLS["back_forward_separator_inset"],
     "search_field": APP_STORE_CONTROLS["search_field"],
+    # Drawn, not the light theme's pictures, which have a line of light below.
+    "back_forward_size": "[53, 22]",
+    "show_all_size": "[80, 22]",
+    "search_field_size": "[165, 22]",
+    "light_below": "0",
 }
 
 
@@ -841,6 +881,56 @@ def change_settings_toolbar(theme):
     for key, value in SETTINGS_TOOLBAR_CONTROLS.items():
         theme.set("settings.toolbar", key, value,
                   "CHOSEN, the light theme's picture is AppKit's light artwork.")
+
+
+# The General pane's controls whose pictures are AppKit's light artwork. Without
+# them the pane draws its pop-up menus as [controls.popup_button] has them and
+# the help button in the palette's colours.
+GENERAL_PANE_LIGHT_CONTROLS = ["pop_up", "pop_up_pressed", "pop_up_disabled",
+                               "help_button", "help_button_pressed", "help_button_inactive"]
+
+
+def change_general_pane(theme):
+    for key in GENERAL_PANE_LIGHT_CONTROLS:
+        theme.remove("settings.general", key, "the light theme's picture is AppKit's light artwork.")
+
+
+def change_text_highlight(theme):
+    for table, key in (("controls", "text_highlight_color"), ("controls", "text_highlight_text_color"),
+                       ("controls", "text_highlight_inactive_color"), ("controls", "accent_color"),
+                       ("controls.selected_item", "fill_inactive"), ("controls.selected_item", "text_color_inactive"),
+                       ("settings.toolbar", "focus_color")):
+        theme.remove(table, key, "ProKit marks text and rows alike, with highlight_color.")
+
+
+def make_graphite_appearance(light_dir, output_dir):
+    """The light theme's Graphite appearance, as far as it replaces what the
+    dark theme took over from the light one. ProKit's own controls have no
+    Graphite."""
+    source, target = light_dir / make_theme.GRAPHITE, output_dir / make_theme.GRAPHITE
+    for picture in sorted((source / "images").rglob("*.png")):
+        name = picture.relative_to(source / "images")
+        if (output_dir / "images" / name).read_bytes() == (light_dir / "images" / name).read_bytes():
+            (target / "images" / name).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(picture, target / "images" / name)
+    (target / "app-assets").symlink_to(
+        Path("../../..") / light_dir.name / make_theme.GRAPHITE / "app-assets")
+
+    light, dark = (tomllib.loads((folder / "theme.toml").read_text()) for folder in (light_dir, output_dir))
+    lines = ["# The Graphite appearance: what differs from the theme around this folder."]
+    table = None
+    for line in make_theme.GRAPHITE_THEME_TEXT.splitlines():
+        if line.startswith("["):
+            table = line
+            light_table, dark_table = light, dark
+            for name in line.strip("[]").split("."):
+                light_table, dark_table = light_table.get(name, {}), dark_table.get(name, {})
+        elif " = " in line:
+            key = line.split(" = ", 1)[0]
+            if key in dark_table and dark_table[key] == light_table.get(key):
+                lines += ["", table, line] if table is not None else [line]
+                table = None
+    (target / "theme.toml").write_text("\n".join(lines) + "\n")
 
 
 def paint_app_store_glyphs(work_dir, images_dir):
@@ -859,6 +949,16 @@ def paint_app_store_glyphs(work_dir, images_dir):
                 target / f"{name}{theme_suffix}.png")
             make_theme.paint_glyph(shape, APP_STORE_GLYPH_DISABLED, APP_STORE_GLYPH_DISABLED).save(
                 target / f"{name}-disabled{theme_suffix}.png")
+    # System Preferences' arrows, smaller ones (make_theme.make_settings_arrows).
+    settings_target = target.parent / "settings"
+    settings_target.mkdir(parents=True, exist_ok=True)
+    for suffix, theme_suffix in (("1x", ""), ("2x", "@2x")):
+        for name, entry in make_theme.SETTINGS_ARROW_ENTRIES.items():
+            shape = Image.open(artwork_dir / "sartfile" / f"{entry:03d}-{suffix}.png")
+            make_theme.paint_glyph(shape, APP_STORE_GLYPH_TOP, APP_STORE_GLYPH_BOTTOM).save(
+                settings_target / f"{name}{theme_suffix}.png")
+            make_theme.paint_glyph(shape, APP_STORE_GLYPH_DISABLED, APP_STORE_GLYPH_DISABLED).save(
+                settings_target / f"{name}-disabled{theme_suffix}.png")
     for theme_suffix, density in (("", 1), ("@2x", 2)):
         for tab, shape in make_theme.tab_glyph_shapes(work_dir / "root", density).items():
             make_theme.paint_glyph(shape, APP_STORE_GLYPH_TOP, APP_STORE_GLYPH_BOTTOM).save(
@@ -1087,7 +1187,10 @@ def build(work_dir, light_dir, output_dir):
     change_desktop(theme)
     change_programs(theme)
     change_app_store(theme, prokit)
+    change_search(theme)
     change_settings_toolbar(theme)
+    change_general_pane(theme)
+    change_text_highlight(theme)
     paint_app_store_glyphs(work_dir, images_dir)
     change_music(theme, prokit)
     make_music_pictures(prokit, images_dir / "music")
@@ -1095,6 +1198,7 @@ def build(work_dir, light_dir, output_dir):
     change_icons(theme)
     change_lock(theme, prokit)
     (output_dir / "theme.toml").write_text(theme.text())
+    make_graphite_appearance(light_dir, output_dir)
 
 
 def main():

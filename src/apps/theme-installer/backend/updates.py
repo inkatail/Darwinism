@@ -129,7 +129,13 @@ class ThemeFile:
         new_line = f"{key} = {value_text(value)}\n"
         header = self.header_index(dotted_name)
         if header is None:
-            if self.table(dotted_name) is not None:
+            table = self.table(dotted_name)
+            # A table that only holds others under headers of their own may
+            # still get its header, after theirs.
+            only_holds_tables = table and all(
+                isinstance(held, dict) and self.header_index(f"{dotted_name}.{name}") is not None
+                for name, held in table.items())
+            if table is not None and not only_holds_tables:
                 raise UpdatesProblem(f"{self.path}: [{dotted_name}] is not written under a header of "
                                      "its own, so it is left as it is")
             self.lines += ["\n", f"[{dotted_name}]\n", new_line]
@@ -175,7 +181,8 @@ def refresh_theme(theme_file, updates):
 
     Settings are added where the theme lacks them, corrections made where the
     theme still holds the value they replace. An update with a `themes` list
-    gives them only to the themes it names (the folder's name). Afterwards
+    gives them only to the themes it names (the folder's name), one with an
+    `appearance` to that colouring of the theme instead, if it has it. Afterwards
     [theme] updated_to records the newest update, so none is applied twice.
     """
     name = Path(theme_file).parent.name
@@ -185,9 +192,16 @@ def refresh_theme(theme_file, updates):
     pending = [update for update in updates if update["revision"] > applied_to]
     if not pending:
         return False
+    whole_theme = theme
     for update in pending:
         if name not in update.get("themes", [name]):
             continue
+        theme = whole_theme
+        if "appearance" in update:
+            appearance_file = Path(theme_file).parent / "appearances" / update["appearance"] / THEME_FILE
+            if not appearance_file.is_file():
+                continue
+            theme = ThemeFile(appearance_file)
         for correction in update.get("corrections", []):
             table = theme.table(correction["table"])
             if table is not None and table.get(correction["key"]) == correction["was"]:
@@ -197,6 +211,9 @@ def refresh_theme(theme_file, updates):
             for key, value in values.items():
                 if key not in table:
                     theme.set(table_name, key, value)
+        if theme is not whole_theme:
+            theme.save()
+    theme = whole_theme
     theme.set("theme", "updated_to", newest_revision(updates))
     theme.save()
     return True

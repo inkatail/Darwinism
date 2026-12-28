@@ -62,19 +62,9 @@ void applyPalette()
     QPalette pal = s->standardPalette();
     QApplication::setPalette(pal);
     const Colors &c = Theme::c();
-    QColor sel, selInactive;
-    if (c.dark) {
-        sel = QColor(63, 99, 139);
-        selInactive = QColor(70, 70, 72);
-    } else if (c.mojave) {
-        sel = QColor(179, 215, 255);
-        selInactive = QColor(220, 220, 220);
-    } else {
-        sel = QColor(181, 213, 255);
-        selInactive = QColor(212, 212, 212);
-    }
-    pal.setColor(QPalette::Active, QPalette::Highlight, sel);
-    pal.setColor(QPalette::Active, QPalette::HighlightedText, c.text);
+    const QColor selInactive = c.dark ? QColor(70, 70, 72) : c.mojave ? QColor(220, 220, 220) : QColor(212, 212, 212);
+    pal.setColor(QPalette::Active, QPalette::Highlight, c.textSel);
+    pal.setColor(QPalette::Active, QPalette::HighlightedText, c.textSelText);
     pal.setColor(QPalette::Inactive, QPalette::Highlight, selInactive);
     pal.setColor(QPalette::Inactive, QPalette::HighlightedText, c.text);
     for (const char *cls : {"QLineEdit", "QTextEdit", "QPlainTextEdit", "QAbstractSpinBox"})
@@ -1161,8 +1151,13 @@ void Style::drawControl(ControlElement ce, const QStyleOption *opt, QPainter *p,
         }
         const bool enabled = mi->state & State_Enabled;
         const bool sel = (mi->state & State_Selected) && enabled;
-        if (sel)
+        if (sel) {
             vgradient(*p, r, c.menuSelTop, c.menuSelBottom);
+            if (c.menuSelLineTop.isValid()) {
+                p->fillRect(QRect(r.left(), r.top(), r.width(), 1), c.menuSelLineTop);
+                p->fillRect(QRect(r.left(), r.bottom(), r.width(), 1), c.menuSelLineBottom);
+            }
+        }
         const QColor fg = sel ? Qt::white : enabled ? c.menuText : c.menuDisabled;
         p->save();
         p->setFont(mi->font.pixelSize() > 0 && mi->font.family() != QApplication::font().family() ? mi->font : Theme::font(14));
@@ -1236,13 +1231,21 @@ void Style::drawControl(ControlElement ce, const QStyleOption *opt, QPainter *p,
                 p->fillRect(QRectF(r.right() + 0.5, f.top() + 3, 0.5, f.height() - 6), c.headerSep);
             return;
         }
-        if (sorted && (opt->state & State_Active))
+        const bool marked = sorted && (opt->state & State_Active);
+        if (marked && c.headerSortMiddle.isValid()) {
+            QLinearGradient g(r.topLeft(), r.bottomLeft());
+            g.setColorAt(0, c.headerSortTop);
+            g.setColorAt(0.55, c.headerSortMiddle);
+            g.setColorAt(1, c.headerSortBottom);
+            p->fillRect(r, g);
+        } else if (marked)
             vgradient(*p, r, c.headerSortTop, c.headerSortBottom);
         else
             vgradient(*p, r, c.headerTop, c.headerBottom);
         if (opt->state & State_Sunken)
             p->fillRect(r, QColor(0, 0, 0, 30));
-        p->fillRect(QRect(r.left(), r.bottom(), r.width(), 1), c.headerLine);
+        p->fillRect(QRect(r.left(), r.bottom(), r.width(), 1),
+                    marked && c.headerSortLine.isValid() ? c.headerSortLine : c.headerLine);
         if (!h || h->position != QStyleOptionHeader::OnlyOneSection)
             p->fillRect(QRect(r.right(), r.top() + 2, 1, r.height() - 4), c.headerSep);
         return;

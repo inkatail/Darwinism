@@ -99,6 +99,13 @@ struct button_theme_t
     const fill_t& look_for(button_state_t state) const;
 };
 
+/**
+ * The state a title-bar button is drawn in, from its window's and the
+ * pointer's state. Kept free of Wayfire so tests can check it;
+ * wf::decor::button_t::current_state() is this and nothing else.
+ */
+button_state_t button_state_for(bool enabled, bool pressed, bool hovered, bool window_active);
+
 enum class title_align_t
 {
     LEFT,
@@ -122,6 +129,9 @@ struct window_theme_t
     int titlebar_height = 0;
     fill_t titlebar_background;
     fill_t titlebar_background_inactive;
+    /** Utility windows (NSUtilityWindowMask); default to the plain ones. */
+    fill_t titlebar_background_utility;
+    fill_t titlebar_background_utility_inactive;
     /**
      * One-pixel lines between the bar and the content, lowest first. They
      * add to the frame's height; the bar's fill continues behind them.
@@ -140,11 +150,24 @@ struct window_theme_t
     /* Title text */
     rgba_t title_color;
     rgba_t title_color_inactive;
+    /** Light emboss one pixel under the glyphs, drawn behind the text. */
+    std::optional<rgba_t> title_emboss_color;
+    std::optional<rgba_t> title_emboss_color_inactive;
+    /** For a window whose tool bar joins the title bar; unset = the plain value. */
+    std::optional<rgba_t> title_color_joined;
+    std::optional<bool> title_bold_joined;
+    std::optional<rgba_t> title_emboss_color_joined;
     title_align_t title_align = title_align_t::CENTER;
     int title_padding = 0;
     std::string title_font_family;
     double title_font_size = 0.0;
     bool title_font_bold = false;
+    /** Utility-window (NSUtilityWindowMask) title font; empty/0 = the plain one. */
+    std::string title_font_family_utility;
+    double title_font_size_utility = 0.0;
+
+    /* Utility windows (NSPanel with NSUtilityWindowMask): compact title bar. */
+    int titlebar_height_utility = 0;
 
     /* Buttons */
     int button_width  = 0;
@@ -157,6 +180,15 @@ struct window_theme_t
     button_theme_t maximize;
     std::optional<button_theme_t> fullscreen;
 
+    /* Utility-window buttons: smaller artwork (14x14 vs 16x16). */
+    int button_width_utility = 0;
+    int button_height_utility = 0;
+    int button_spacing_utility = 0;
+    int button_edge_inset_utility = 0;
+    button_theme_t close_utility;
+    button_theme_t minimize_utility;
+    button_theme_t maximize_utility;
+
     /* Frame around the window's content */
     int border_width = 0;
     /** An undrawn strip outside the edge that still resizes; needed when border_width is 0. */
@@ -168,8 +200,14 @@ struct window_theme_t
     rgba_t border_color;
     rgba_t border_color_inactive;
     double corner_radius = 0.0;
+    /** Utility windows (NSUtilityWindowMask) draw square corners on 10.9.5
+     *  ([VERIFIED] all four corners 0px in the reference screenshot);
+     *  unset = use corner_radius. 0 is a real value (square), hence optional. */
+    std::optional<double> corner_radius_utility;
     /** The bottom corners belong to the program's picture and are cut round (corner-clip.hpp). */
     double bottom_corner_radius = 0.0;
+    /** Utility-window bottom corners; unset = use bottom_corner_radius. */
+    std::optional<double> bottom_corner_radius_utility;
 
     /** A soft copy of the frame's rectangle, moved by the offset. */
     bool has_shadow = false;

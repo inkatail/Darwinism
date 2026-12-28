@@ -6,6 +6,7 @@
 #include <functional>
 
 class FinderWindow;
+class QAction;
 class QMenu;
 
 class DesktopMenu : public QObject {
@@ -17,9 +18,12 @@ public:
     QList<QMenu *> menus() const { return m_menus; }
 
     static void syncHardDiskIcon();
+    // Puts the disks, discs and servers chosen in Preferences on the desktop.
+    static void syncVolumeIcons();
 
 private:
     void refreshDynamic();
+    void applyDesignGate();
     QMenu *menu(const QString &title);
 
     WindowOpener m_open;
@@ -27,6 +31,11 @@ private:
     QMenu *m_recent = nullptr;
     QMenu *m_windows = nullptr;
     QMenu *m_newDocument = nullptr;
+    QAction *m_undo = nullptr;
+    QAction *m_redo = nullptr;
+    QAction *m_hideOthers = nullptr;
+    QAction *m_showAll = nullptr;
+    QList<QAction *> m_extensionActions;
     QTimer m_poll;
     QString m_recentKey, m_windowsKey, m_templatesKey;
 };

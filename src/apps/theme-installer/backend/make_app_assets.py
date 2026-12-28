@@ -13,7 +13,7 @@ from io import BytesIO
 from pathlib import Path
 from typing import Callable
 
-from PIL import Image
+from PIL import IcnsImagePlugin, Image
 
 ICNS_PNG_TYPES: dict[bytes, int] = {
     b"icp4": 16,
@@ -58,6 +58,72 @@ def extract_icns_image(icns_path: Path, wanted_size: int = 128) -> Image.Image |
     return None
 
 CORETYPES_RESOURCES = "System/Library/CoreServices/CoreTypes.bundle/Contents/Resources"
+FINDER_RESOURCES = "System/Library/CoreServices/Finder.app/Contents/Resources"
+
+# Steady-state Finder tab artwork verified against the 10.9.5 Home and Cover
+# Flow captures. Interactive close/pulled/overflow artwork is intentionally not
+# included until its composition and controller states are recovered.
+FINDER_TAB_ARTWORK: dict[str, str] = {
+    "AW ActiveTabFill": "aw-active-tab-fill",
+    "AW ActiveTabLeftCap": "aw-active-tab-left-cap",
+    "AW ActiveTabRightCap": "aw-active-tab-right-cap",
+    "AW InactiveTabFill": "aw-inactive-tab-fill",
+    "AW InactiveTabLeftCap": "aw-inactive-tab-left-cap",
+    "AW InactiveTabRightCap": "aw-inactive-tab-right-cap",
+    "IW ActiveTabFill": "iw-active-tab-fill",
+    "IW ActiveTabLeftCap": "iw-active-tab-left-cap",
+    "IW ActiveTabRightCap": "iw-active-tab-right-cap",
+    "IW InactiveTabFill": "iw-inactive-tab-fill",
+    "IW InactiveTabLeftCap": "iw-inactive-tab-left-cap",
+    "IW InactiveTabRightCap": "iw-inactive-tab-right-cap",
+}
+FINDER_TAB_ADD_PDF = "AddTab.pdf"
+
+# Finder toolbar alpha masks verified against the 10.9.5 Home and Cover Flow
+# captures (docs/re/RE_SPEC_Finder.md, section 11). These are masks, not final
+# tinted artwork. Quick Look, Path and New Item stay procedural until their
+# visible placement and state coverage are established.
+FINDER_TOOLBAR_SARTFILE_ARTWORK: dict[str, int] = {
+    "back": 134,
+    "forward": 165,
+    "view-icons": 353,
+    "view-list": 354,
+    "view-columns": 351,
+    "view-cover-flow": 148,
+    "arrange": 331,
+    "action": 169,
+    "share": 298,
+    "dropdown": 336,
+}
+FINDER_TOOLBAR_TAGS_PDF = "TagToolbarIconTemplate.pdf"
+
+# Finder Preferences (docs/re/RE_SPEC_FinderPreferences.md). CoreUI resolves the
+# General, Sidebar and Advanced toolbar images to the icon codes gnrl, sdbp and
+# tbav, which are these CoreTypes files. Finder brings its own Tags picture.
+FINDER_PREFERENCES_ICNS: dict[str, str] = {
+    "general": "General.icns",
+    "sidebar": "SidebarPrefs.icns",
+    "advanced": "ToolbarAdvanced.icns",
+}
+FINDER_PREFERENCES_TAGS = "PrefToolbarTagsIcon_32"
+
+# Controls the window needs beyond images/controls: the slider with tick marks
+# below it, whose thumb points down, and small check boxes.
+FINDER_PREFERENCES_ARTFILE_ARTWORK: dict[str, str] = {
+    "slider-thumb": "sliders-active-clear-regular-south-thumb",
+    "slider-thumb-pressed": "sliders-clear-pressed-regular-south-thumb",
+    "slider-thumb-disabled": "sliders-clear-disabled-regular-south-thumb",
+    "slider-tick": "sliders-horizontal-regular-ticks",
+    # An unchecked box is clear, whatever the appearance.
+    "checkbox-small-off": "checkbox-active-clear-off-small",
+    "checkbox-small-off-pressed": "checkbox-clear-off-pressed-small",
+    "checkbox-small-off-disabled": "checkbox-clear-disabled-off-small",
+    "checkbox-small-on": "checkbox-active-blue-onchecked-small",
+    "checkbox-small-on-pressed": "checkbox-blue-onchecked-pressed-small",
+    "checkbox-small-on-disabled": "checkbox-clear-disabled-onchecked-small",
+    "checkbox-small-mixed": "checkbox-active-blue-mixed-small",
+    "checkbox-small-mixed-pressed": "checkbox-blue-mixed-pressed-small",
+}
 
 FOLDER_ICNS: dict[str, str] = {
     "applications": "ApplicationsFolderIcon.icns",
@@ -100,6 +166,22 @@ SIDEBAR_ICNS: dict[str, str] = {
     "externaldisk": "SidebarExternalDisk.icns",
 }
 
+# Mavericks has no SidebarTrash.icns and uses TrashIcon.icns for the canonical
+# empty-trash artwork. Its size-specific sidebar Eject is NSNavEjectButton
+# artwork in SArtFile.bin; EjectMediaIcon.icns remains only the legacy pair for
+# older designs and pre-revision-41 imports. Mojave keeps the mapping above.
+MAVERICKS_SIDEBAR_ICNS: dict[str, str] = {
+    **SIDEBAR_ICNS,
+    "allmyfiles": "SidebarAllMyFiles.icns",
+    "phone": "SidebariPhone.icns",
+    "removabledisk": "SidebarRemovableDisk.icns",
+    "trash": "TrashIcon.icns",
+}
+
+MAVERICKS_EJECT_SARTFILE_ENTRIES = {"normal": 257, "selected": 258}
+
+SIDEBAR_CHUNK_SIZES: tuple[tuple[int, bytes], ...] = ((16, b"ic11"), (18, b"icsB"), (32, b"ic12"))
+
 
 def _tint_dark_glyph(src: Path, dst: Path) -> None:
     """Writes a light-tinted copy of a monochrome dark glyph for dark titlebars."""
@@ -118,7 +200,7 @@ def _tint_dark_glyph(src: Path, dst: Path) -> None:
     img.save(dst, "PNG")
 
 
-def _copy_caption_buttons(images_dir: Path, app_assets: Path, is_dark: bool) -> int:
+def copy_caption_buttons(images_dir: Path, app_assets: Path, is_dark: bool) -> int:
     """Copies generated traffic-light and fullscreen PNGs into app-assets/{aqua,finder,messages}/caption/."""
     count = 0
     patterns = ("close-*.png", "minimize-*.png", "maximize-*.png", "fullscreen-*.png")
@@ -215,6 +297,263 @@ def _extract_sidebar_icons(
     return count
 
 
+def _icns_chunks(data: bytes) -> dict[bytes, bytes]:
+    """Returns the top-level chunks of an ICNS payload or a nested chunk set."""
+    chunks: dict[bytes, bytes] = {}
+    pos = 0
+    while pos + 8 <= len(data):
+        kind = data[pos:pos + 4]
+        length = int.from_bytes(data[pos + 4:pos + 8], "big")
+        if length < 8 or pos + length > len(data):
+            break
+        chunks[kind] = data[pos + 8:pos + length]
+        pos += length
+    return chunks
+
+
+def _png_chunk(chunks: dict[bytes, bytes], kind: bytes) -> Image.Image | None:
+    payload = chunks.get(kind, b"")
+    if not payload.startswith(b"\x89PNG\r\n\x1a\n"):
+        return None
+    return Image.open(BytesIO(payload)).convert("RGBA")
+
+
+def _sidebar_chunk_sets(icns: Path) -> tuple[dict[bytes, bytes], dict[bytes, bytes]]:
+    """Returns (normal sbpp artwork, outer black templates) for a sidebar ICNS."""
+    data = icns.read_bytes()
+    if not data.startswith(b"icns"):
+        return {}, {}
+    outer = _icns_chunks(data[8:])
+    normal = outer
+    sbpp = outer.get(b"sbpp")
+    if sbpp:
+        nested = _icns_chunks(sbpp)
+        if any(_png_chunk(nested, kind) is not None for _, kind in SIDEBAR_CHUNK_SIZES):
+            normal = nested
+    return normal, outer
+
+
+def _save_sidebar_pair(image: Image.Image, size: int, dest: Path, base: str) -> int:
+    image2 = image if image.size == (size * 2, size * 2) else image.resize((size * 2, size * 2), Image.LANCZOS)
+    image1 = image2.resize((size, size), Image.LANCZOS)
+    image1.save(dest / f"{base}.png", "PNG")
+    image2.save(dest / f"{base}@2x.png", "PNG")
+    return 2
+
+
+def _extract_mavericks_sidebar_icons(
+    root: Path,
+    app_assets: Path,
+    extract_icns_fn: Callable[[Path, int], Image.Image | None],
+) -> int:
+    """Extracts Mavericks' native 16/18/32 pt sbpp artwork and black templates.
+
+    RE_SPEC_FinderSidebar.md verifies that sbpp contains the normal gradient and
+    emboss, while the outer ic11/icsB/ic12 images are the selected/dark masks.
+    The legacy 16 px pair remains as a fallback for themes imported before these
+    size-specific files existed.
+    """
+    count = 0
+    core_dir = root / CORETYPES_RESOURCES
+    if not core_dir.is_dir():
+        return 0
+    dest = app_assets / "finder" / "sidebar"
+    dest.mkdir(parents=True, exist_ok=True)
+    for name, icns_name in MAVERICKS_SIDEBAR_ICNS.items():
+        icns = core_dir / icns_name
+        if not icns.is_file():
+            continue
+        normal, outer = _sidebar_chunk_sets(icns)
+        if name == "eject":
+            # Only the old designs and pre-revision-41 fallback use this ICNS.
+            # SArtFile supplies every size-specific Mavericks Eject image.
+            template = _png_chunk(outer, b"ic11") or extract_icns_fn(icns, 32)
+            if template is not None:
+                count += _save_sidebar_pair(template, 16, dest, name)
+            continue
+        legacy_saved = False
+        for size, kind in SIDEBAR_CHUNK_SIZES:
+            template = _png_chunk(outer, kind)
+            artwork = _png_chunk(normal, kind)
+            if template is None and artwork is None:
+                template = extract_icns_fn(icns, size * 2)
+                artwork = template
+            if artwork is None:
+                artwork = template
+            if template is None:
+                template = artwork
+            if artwork is None or template is None:
+                continue
+            count += _save_sidebar_pair(artwork, size, dest, f"{name}-{size}")
+            count += _save_sidebar_pair(template, size, dest, f"{name}-{size}-template")
+            if size == 16 and not legacy_saved:
+                count += _save_sidebar_pair(template, size, dest, name)
+                legacy_saved = True
+    return count
+
+
+def _extract_mavericks_eject(artwork_dir: Path | None, app_assets: Path) -> int:
+    """Copies the verified NSNavEjectButton normal/selected SArtFile images.
+
+    CoreUI maps NSNavEjectButton.normal/normalSelected to entries 257/258;
+    entry 257 also remains the black template used by the dark-state fallback.
+    Both native densities are copied unchanged. See RE_SPEC_FinderSidebar.md.
+    """
+    if artwork_dir is None:
+        return 0
+    source_dir = artwork_dir / "sartfile"
+    dest = app_assets / "finder" / "sidebar"
+    normal = MAVERICKS_EJECT_SARTFILE_ENTRIES["normal"]
+    selected = MAVERICKS_EJECT_SARTFILE_ENTRIES["selected"]
+    pairs = (
+        (normal, "eject-18"),
+        (normal, "eject-18-template"),
+        (selected, "eject-18-selected"),
+    )
+    count = 0
+    for entry, base in pairs:
+        sources = tuple((source_dir / f"{entry:03d}-{density}.png", suffix) for density, suffix in (("1x", ""), ("2x", "@2x")))
+        if not all(source.is_file() for source, _ in sources):
+            continue
+        dest.mkdir(parents=True, exist_ok=True)
+        for source, suffix in sources:
+            shutil.copy2(source, dest / f"{base}{suffix}.png")
+            count += 1
+    return count
+
+
+def _extract_finder_tabs(
+    root: Path,
+    app_assets: Path,
+    convert_pdf_fn: Callable[[Path, Path, int], None] | None = None,
+) -> int:
+    """Copies verified steady-state Finder tab art and rasterizes AddTab.pdf.
+
+    Both densities are required for each PNG pair, so a partial import never
+    leaves a mixed-resolution tab. Missing sources simply produce no files;
+    the Finder keeps its procedural fallback until a complete import exists.
+    """
+    source_dir = root / FINDER_RESOURCES
+    dest = app_assets / "finder" / "tabs"
+    count = 0
+    for source_stem, output_stem in FINDER_TAB_ARTWORK.items():
+        sources = tuple(
+            (source_dir / f"{source_stem}{suffix}.png", suffix)
+            for suffix in ("", "@2x")
+        )
+        if not all(source.is_file() for source, _ in sources):
+            continue
+        dest.mkdir(parents=True, exist_ok=True)
+        for source, suffix in sources:
+            shutil.copy2(source, dest / f"{output_stem}{suffix}.png")
+            count += 1
+    pdf = source_dir / FINDER_TAB_ADD_PDF
+    if convert_pdf_fn is not None and pdf.is_file():
+        dest.mkdir(parents=True, exist_ok=True)
+        for density, suffix in ((1, ""), (2, "@2x")):
+            convert_pdf_fn(pdf, dest / f"add-tab{suffix}.png", density)
+            count += 1
+    return count
+
+
+def _extract_finder_toolbar(
+    root: Path,
+    artwork_dir: Path | None,
+    app_assets: Path,
+    convert_pdf_fn: Callable[[Path, Path, int], None] | None = None,
+) -> int:
+    """Copies verified Finder toolbar masks and rasterizes the Tags mask.
+
+    Every SArtFile glyph requires both densities. A missing source writes no
+    partial pair, and the corresponding production glyph keeps its procedural
+    fallback. See RE_SPEC_Finder.md section 11 for the evidence and open states.
+    """
+    count = 0
+    dest = app_assets / "finder" / "toolbar"
+    if artwork_dir is not None:
+        source_dir = artwork_dir / "sartfile"
+        for output_stem, entry in FINDER_TOOLBAR_SARTFILE_ARTWORK.items():
+            sources = tuple(
+                (source_dir / f"{entry:03d}-{density}.png", suffix)
+                for density, suffix in (("1x", ""), ("2x", "@2x"))
+            )
+            if not all(source.is_file() for source, _ in sources):
+                continue
+            dest.mkdir(parents=True, exist_ok=True)
+            for source, suffix in sources:
+                shutil.copy2(source, dest / f"{output_stem}{suffix}.png")
+                count += 1
+    pdf = root / FINDER_RESOURCES / FINDER_TOOLBAR_TAGS_PDF
+    if convert_pdf_fn is not None and pdf.is_file():
+        dest.mkdir(parents=True, exist_ok=True)
+        for density, suffix in ((1, ""), (2, "@2x")):
+            convert_pdf_fn(pdf, dest / f"tags{suffix}.png", density)
+            count += 1
+    return count
+
+
+def _icns_32pt_pair(icns: Path, extract_icns_fn: Callable[[Path, int], Image.Image | None]) -> tuple[Image.Image, Image.Image] | None:
+    """Returns an ICNS picture at 32 pt: its own 1x drawing if it has one, and 2x."""
+    double = extract_icns_fn(icns, 64)
+    if double is None:
+        return None
+    if double.size != (64, 64):
+        double = double.resize((64, 64), Image.LANCZOS)
+    try:
+        with IcnsImagePlugin.IcnsFile(icns.open("rb")).getimage((32, 32, 1)) as single:
+            return single.convert("RGBA"), double
+    except (KeyError, OSError, SyntaxError, ValueError):
+        return double.resize((32, 32), Image.LANCZOS), double
+
+
+def _extract_finder_preferences(
+    root: Path,
+    artwork_dir: Path | None,
+    app_assets: Path,
+    extract_icns_fn: Callable[[Path, int], Image.Image | None],
+) -> int:
+    """Writes the toolbar icons and extra controls of Finder's Preferences window.
+
+    Each picture needs both densities; a missing source leaves that picture out
+    and the window draws its neutral fallback.
+    """
+    dest = app_assets / "finder" / "preferences"
+    pairs: dict[str, tuple[Image.Image, Image.Image]] = {}
+    for name, icns_name in FINDER_PREFERENCES_ICNS.items():
+        icns = root / CORETYPES_RESOURCES / icns_name
+        if icns.is_file():
+            pair = _icns_32pt_pair(icns, extract_icns_fn)
+            if pair is not None:
+                pairs[name] = pair
+    copies: dict[str, tuple[Path, Path]] = {
+        "tags": (root / FINDER_RESOURCES / f"{FINDER_PREFERENCES_TAGS}.png",
+                 root / FINDER_RESOURCES / f"{FINDER_PREFERENCES_TAGS}@2x.png"),
+    }
+    if artwork_dir is not None:
+        for name, tags in FINDER_PREFERENCES_ARTFILE_ARTWORK.items():
+            found = []
+            for folder in ("artfile-1x", "artfile-2x"):
+                # Decoded pictures are "NUMBER-tags.png"; the tags must match whole.
+                found += [path for path in (artwork_dir / folder).glob(f"*-{tags}.png")
+                          if path.name.split("-", 1)[1] == f"{tags}.png"]
+            if len(found) == 2:
+                copies[name] = (found[0], found[1])
+    count = 0
+    dest.mkdir(parents=True, exist_ok=True)
+    for name, (single, double) in pairs.items():
+        single.save(dest / f"{name}.png", "PNG")
+        double.save(dest / f"{name}@2x.png", "PNG")
+        count += 2
+    for name, (single_path, double_path) in copies.items():
+        if single_path.is_file() and double_path.is_file():
+            shutil.copy2(single_path, dest / f"{name}.png")
+            shutil.copy2(double_path, dest / f"{name}@2x.png")
+            count += 2
+    if count == 0:
+        dest.rmdir()
+    return count
+
+
 def _mirror_generated_app_art(images_dir: Path, app_assets: Path) -> int:
     """Copies any toolbar/app PNGs already extracted under images/apps/ into app-assets/."""
     apps_dir = images_dir / "apps"
@@ -237,6 +576,8 @@ def populate_app_assets(
     design_prefix: str,
     is_dark: bool,
     extract_icns_fn: Callable[[Path, int], Image.Image | None] | None = None,
+    artwork_dir: Path | None = None,
+    convert_pdf_fn: Callable[[Path, Path, int], None] | None = None,
 ) -> int:
     """Populates <output_dir>/app-assets/ directly from the unpacked installer root
     and already-generated theme images/. Returns the total number of files written.
@@ -246,8 +587,15 @@ def populate_app_assets(
     app_assets = output_dir / "app-assets"
     app_assets.mkdir(parents=True, exist_ok=True)
     total = 0
-    total += _copy_caption_buttons(images_dir, app_assets, is_dark)
+    total += copy_caption_buttons(images_dir, app_assets, is_dark)
     total += _extract_folder_icons(root, app_assets, design_prefix, extract_icns_fn)
-    total += _extract_sidebar_icons(root, app_assets, design_prefix, extract_icns_fn)
+    if design_prefix == "moj":
+        total += _extract_sidebar_icons(root, app_assets, design_prefix, extract_icns_fn)
+    else:
+        total += _extract_mavericks_sidebar_icons(root, app_assets, extract_icns_fn)
+        total += _extract_mavericks_eject(artwork_dir, app_assets)
+        total += _extract_finder_tabs(root, app_assets, convert_pdf_fn)
+        total += _extract_finder_toolbar(root, artwork_dir, app_assets, convert_pdf_fn)
+        total += _extract_finder_preferences(root, artwork_dir, app_assets, extract_icns_fn)
     total += _mirror_generated_app_art(images_dir, app_assets)
     return total

@@ -13,6 +13,8 @@
 #include <QFileInfo>
 #include <QLineEdit>
 #include <QMimeData>
+#include <QRandomGenerator>
+#include <QMimeDatabase>
 #include <QPointer>
 #include <QPushButton>
 #include <QSettings>
@@ -24,6 +26,9 @@
 #include <QUrl>
 
 #include <sys/stat.h>
+#include <cerrno>
+#include <unistd.h>
+#include <fcntl.h>
 
 FileJob::FileJob(bool move, const QVector<Item> &items, QObject *parent)
     : QThread(parent)
@@ -521,6 +526,44 @@ RemoveJob::RemoveJob(Mode mode, const QStringList &paths, QObject *parent)
                                       : QApplication::translate("Finder", "Deleting %1 items").arg(paths.size())));
 }
 
+bool RemoveJob::overwrite(const QString &path)
+{
+    // Not through links, and not a file that has another name elsewhere: its
+    // contents are still in use there.
+    const QByteArray name = QFile::encodeName(path);
+    struct stat st;
+    if (::lstat(name.constData(), &st) != 0)
+        return false;
+    if (!S_ISREG(st.st_mode) || st.st_nlink > 1)
+        return true;
+    if (!(st.st_mode & S_IWUSR))
+        ::chmod(name.constData(), (st.st_mode & 07777) | S_IWUSR);
+    const int fd = ::open(name.constData(), O_WRONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0)
+        return false;
+    if (::fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_nlink > 1) {
+        ::close(fd);
+        return true;
+    }
+    QVector<quint32> noise(64 * 1024);
+    bool ok = true;
+    for (qint64 left = st.st_size; ok && left > 0;) {
+        if (cancelled()) {
+            ok = false;
+            break;
+        }
+        QRandomGenerator::global()->fillRange(noise.data(), noise.size());
+        const ssize_t n = ::write(fd, noise.constData(), size_t(qMin<qint64>(left, noise.size() * qint64(sizeof(quint32)))));
+        if (n < 0 && errno == EINTR)
+            continue;
+        ok = n > 0;
+        left -= n;
+    }
+    ok = ::fsync(fd) == 0 && ok;
+    ::close(fd);
+    return ok;
+}
+
 bool RemoveJob::removeTree(const QString &path)
 {
     if (cancelled())
@@ -537,6 +580,8 @@ bool RemoveJob::removeTree(const QString &path)
         return QDir().rmdir(path) && ok;
     }
     setCurrent(path);
+    if (m_secure && !overwrite(path))
+        return false;
     const bool ok = QFile::remove(path);
     m_filesDone.fetchAndAddRelaxed(1);
     return ok;
@@ -553,7 +598,7 @@ void RemoveJob::run()
                 break;
             setCurrent(i.src);
             QString inTrash;
-            if (FileUtil::isInTrash(i.src) || !QFile::moveToTrash(i.src, &inTrash))
+            if (FileUtil::isInTrash(i.src) || !QFile::moveToTrash(i.src, &inTrash) || inTrash.isEmpty())
                 m_failed << i.src;
             else
                 m_trashed.append({i.src, inTrash});
@@ -939,9 +984,18 @@ void putBack(QWidget *parent, const QStringList &paths)
                                  .arg(failed.join(QLatin1Char('\n'))));
 }
 
-void emptyTrash(QWidget *parent)
+static void emptyTrashNow(QWidget *parent, bool secure, bool ask)
 {
-    if (QSettings().value(QStringLiteral("Advanced/WarnEmptyTrash"), true).toBool() &&
+    if (ask && secure &&
+        !Alerts::confirm(parent,
+                         QApplication::translate("Finder", "Secure Empty Trash permanently erases the items in the Trash. "
+                                                           "Are you sure you want to permanently erase them?"),
+                         QApplication::translate("Finder", "If you choose Secure Empty Trash, you can’t recover the items "
+                                                           "unless you’ve backed them up."),
+                         QApplication::translate("Finder", "Secure Empty Trash"), false,
+                         FileUtil::themeIcon(QStringLiteral("user-trash-full"), QStringLiteral("user-trash"))))
+        return;
+    if (ask && !secure &&
         !Alerts::confirm(parent, QApplication::translate("Finder", "Are you sure you want to permanently erase the items in the Trash?"),
                          QApplication::translate("Finder", "You can’t undo this action."),
                          QApplication::translate("Finder", "Empty Trash"), false,
@@ -953,8 +1007,77 @@ void emptyTrash(QWidget *parent)
         while (it.hasNext())
             all << it.next();
     }
-    if (!all.isEmpty())
-        deleteNow(parent, all, false);
+    if (all.isEmpty())
+        return;
+    auto *job = new RemoveJob(RemoveJob::Delete, all);
+    job->setSecure(secure);
+    startJob(parent, job, QApplication::translate("Finder", "Deleting"));
+}
+
+void emptyTrash(QWidget *parent)
+{
+    const QSettings s;
+    emptyTrashNow(parent, s.value(QStringLiteral("Advanced/EmptyTrashSecurely"), false).toBool(),
+                  s.value(QStringLiteral("Advanced/WarnEmptyTrash"), true).toBool());
+}
+
+void secureEmptyTrash(QWidget *parent)
+{
+    emptyTrashNow(parent, true, true);
+}
+
+static QString extensionOf(const QString &name)
+{
+    // "notes 1.2" has no extension; "archive.tar.gz" has two parts.
+    const QString known = QMimeDatabase().suffixForFileName(name);
+    return known.isEmpty() || known.size() + 1 >= name.size() ? QString() : QLatin1Char('.') + name.right(known.size());
+}
+
+static QString newExtension(const QString &before, const QString &newName)
+{
+    const QString known = extensionOf(newName);
+    if (!known.isEmpty() || before.isEmpty())
+        return known;
+    const QString suffix = QFileInfo(newName).suffix();
+    return suffix.isEmpty() || suffix.contains(QLatin1Char(' ')) ? QString() : QLatin1Char('.') + suffix;
+}
+
+bool renameChangesExtension(const QFileInfo &file, const QString &newName)
+{
+    if (!QSettings().value(QStringLiteral("Advanced/WarnExtensionChange"), true).toBool() || file.isDir())
+        return false;
+    const QString before = extensionOf(file.fileName());
+    return before.compare(newExtension(before, newName), Qt::CaseInsensitive) != 0;
+}
+
+QString askAboutExtension(QWidget *parent, const QFileInfo &file, const QString &newName)
+{
+    const QString before = extensionOf(file.fileName());
+    const QString after = newExtension(before, newName);
+    QString question, keep, change;
+    if (before.isEmpty()) {
+        question = QApplication::translate("Finder", "Are you sure you want to add the extension “%1” to the end of the name?").arg(after);
+        keep = QApplication::translate("Finder", "Don’t Add");
+        change = QApplication::translate("Finder", "Add");
+    } else if (after.isEmpty()) {
+        question = QApplication::translate("Finder", "Are you sure you want to remove the extension “%1”?").arg(before);
+        keep = QApplication::translate("Finder", "Keep %1").arg(before);
+        change = QApplication::translate("Finder", "Remove");
+    } else {
+        question = QApplication::translate("Finder", "Are you sure you want to change the extension from “%1” to “%2”?").arg(before, after);
+        keep = QApplication::translate("Finder", "Keep %1").arg(before);
+        change = QApplication::translate("Finder", "Use %1").arg(after);
+    }
+    FinderAlert alert(parent);
+    alert.setStandard(true);
+    alert.setCaution(true);
+    alert.setMessage(question);
+    alert.setInformativeText(QApplication::translate("Finder", "If you make this change, your document may open in a different application."));
+    alert.setCancelButton(alert.addButton(keep));
+    const int go = alert.addButton(change);
+    if (alert.run() == go)
+        return newName;
+    return newName.chopped(after.size()) + before;
 }
 
 QString newFolder(QWidget *parent, const QString &dir)
@@ -1020,34 +1143,123 @@ static QVector<UndoStep> &undoStack()
     return stack;
 }
 
+static QVector<UndoStep> &redoStack()
+{
+    static QVector<UndoStep> stack;
+    return stack;
+}
+
+// File-model notifications can report a rename caused by undo/redo itself.
+// Keep the expected paths until the corresponding notification arrives: the
+// notification may be queued after the synchronous file operation has returned.
+static bool g_historyOperation = false;
+using RenamePaths = QPair<QString, QString>;
+static QVector<RenamePaths> g_expectedHistoryRenames;
+
+static QString historyPath(const QString &path)
+{
+    return path.isEmpty() ? QString() : QDir::cleanPath(QFileInfo(path).absoluteFilePath());
+}
+
+static RenamePaths historyRenamePaths(const QString &from, const QString &to)
+{
+    return {historyPath(from), historyPath(to)};
+}
+
+static void expectHistoryRename(const QString &from, const QString &to)
+{
+    const RenamePaths paths = historyRenamePaths(from, to);
+    if (!g_expectedHistoryRenames.contains(paths))
+        g_expectedHistoryRenames.append(paths);
+}
+
+static bool consumeHistoryRename(const QString &from, const QString &to)
+{
+    if (g_historyOperation)
+        return true;
+    const RenamePaths paths = historyRenamePaths(from, to);
+    const int index = g_expectedHistoryRenames.indexOf(paths);
+    if (index < 0)
+        return false;
+    g_expectedHistoryRenames.remove(index);
+    return true;
+}
+
+static void capHistory(QVector<UndoStep> &stack)
+{
+    if (stack.size() > 30)
+        stack.removeFirst();
+}
+
 void recordUndo(const UndoStep &step)
 {
-    if (step.pairs.isEmpty())
+    if (step.pairs.isEmpty() || g_historyOperation)
         return;
+    // A new user operation is a barrier for older, undelivered notifications.
+    g_expectedHistoryRenames.clear();
     undoStack().append(step);
-    if (undoStack().size() > 30)
-        undoStack().removeFirst();
+    capHistory(undoStack());
+    redoStack().clear();
+}
+
+static void recordRenameInternal(const QString &from, const QString &to)
+{
+    if (from.isEmpty() || to.isEmpty() || historyPath(from) == historyPath(to) || g_historyOperation)
+        return;
+    const UndoStep step{UndoStep::Renamed, {{from, to}}};
+    // InfoDialog records explicitly while inline editing notifies through the
+    // model. Depending on the Qt backend either one can arrive first.
+    if (!undoStack().isEmpty()) {
+        const UndoStep &last = undoStack().last();
+        if (redoStack().isEmpty() && last.kind == UndoStep::Renamed && last.pairs.size() == 1 &&
+            historyRenamePaths(last.pairs.first().first, last.pairs.first().second) == historyRenamePaths(from, to))
+            return;
+    }
+    recordUndo(step);
 }
 
 void recordRename(const QString &from, const QString &to)
 {
-    recordUndo({UndoStep::Renamed, {{from, to}}});
+    recordRenameInternal(from, to);
+}
+
+void recordModelRename(const QString &from, const QString &to)
+{
+    if (consumeHistoryRename(from, to))
+        return;
+    recordRenameInternal(from, to);
+}
+
+static QString historyTitle(const UndoStep &s, bool redo)
+{
+    if (s.pairs.isEmpty())
+        return QString();
+    const QString name = s.pairs.size() == 1 ? QStringLiteral("“%1”").arg(QFileInfo(s.pairs.first().first).fileName())
+                                             : QApplication::translate("Finder", "%1 Items").arg(s.pairs.size());
+    const QString prefix = redo ? QStringLiteral("Redo") : QStringLiteral("Undo");
+    switch (s.kind) {
+    case UndoStep::Trashed: return QApplication::translate("Finder", "%1 Move of %2 to Trash").arg(prefix, name);
+    case UndoStep::Moved: return QApplication::translate("Finder", "%1 Move of %2").arg(prefix, name);
+    case UndoStep::Renamed: return QApplication::translate("Finder", "%1 Rename").arg(prefix);
+    case UndoStep::Created: return QApplication::translate("Finder", "%1 Creation of %2").arg(prefix, name);
+    }
+    return QString();
 }
 
 QString undoTitle()
 {
-    if (undoStack().isEmpty())
-        return QString();
-    const UndoStep &s = undoStack().last();
-    const QString name = s.pairs.size() == 1 ? QStringLiteral("“%1”").arg(QFileInfo(s.pairs.first().first).fileName())
-                                             : QApplication::translate("Finder", "%1 Items").arg(s.pairs.size());
-    switch (s.kind) {
-    case UndoStep::Trashed: return QApplication::translate("Finder", "Undo Move of %1 to Trash").arg(name);
-    case UndoStep::Moved: return QApplication::translate("Finder", "Undo Move of %1").arg(name);
-    case UndoStep::Renamed: return QApplication::translate("Finder", "Undo Rename");
-    case UndoStep::Created: return QApplication::translate("Finder", "Undo Creation of %1").arg(name);
-    }
-    return QString();
+    return undoStack().isEmpty() ? QString() : historyTitle(undoStack().last(), false);
+}
+
+QString redoTitle()
+{
+    return redoStack().isEmpty() ? QString() : historyTitle(redoStack().last(), true);
+}
+
+static void removeTrashInfo(const QString &path)
+{
+    const QFileInfo t(path);
+    QFile::remove(t.absolutePath() + QStringLiteral("/../info/") + t.fileName() + QStringLiteral(".trashinfo"));
 }
 
 void undo(QWidget *parent)
@@ -1055,16 +1267,21 @@ void undo(QWidget *parent)
     if (undoStack().isEmpty())
         return;
     const UndoStep s = undoStack().takeLast();
+    UndoStep redoStep{s.kind, {}};
+    UndoStep remainingUndo{s.kind, {}};
     QStringList restored, failed;
+    g_historyOperation = true;
     for (const auto &pr : s.pairs) {
         bool ok = false;
+        bool track = true;
+        QPair<QString, QString> redoPair = pr;
         switch (s.kind) {
         case UndoStep::Trashed: {
             QDir().mkpath(QFileInfo(pr.first).absolutePath());
             ok = !QFileInfo::exists(pr.first) && QDir().rename(pr.second, pr.first);
             if (ok) {
-                const QFileInfo t(pr.second);
-                QFile::remove(t.absolutePath() + QStringLiteral("/../info/") + t.fileName() + QStringLiteral(".trashinfo"));
+                expectHistoryRename(pr.second, pr.first);
+                removeTrashInfo(pr.second);
                 restored << pr.first;
             }
             break;
@@ -1073,23 +1290,117 @@ void undo(QWidget *parent)
         case UndoStep::Renamed:
             ok = !QFileInfo::exists(pr.first) && QDir().rename(pr.second, pr.first);
             if (!ok && s.kind == UndoStep::Moved && !QFileInfo::exists(pr.first)) {
+                // Preserve the existing cross-device fallback. Its asynchronous
+                // completion is a new operation, so it is not claimed as a
+                // synchronous redo entry here.
                 startJob(parent, new FileJob(true, {{pr.second, pr.first}}), QApplication::translate("Finder", "Moving"));
                 ok = true;
+                track = false;
             } else if (ok) {
+                expectHistoryRename(pr.second, pr.first);
                 restored << pr.first;
             }
             break;
-        case UndoStep::Created:
-            ok = QFile::moveToTrash(pr.first);
+        case UndoStep::Created: {
+            QString inTrash;
+            ok = QFile::moveToTrash(pr.first, &inTrash);
+            // Without a returned trash path there is no recoverable redo
+            // pair. Treat that result as a failed step and retain the entry.
+            if (ok && inTrash.isEmpty())
+                ok = false;
+            if (ok) {
+                redoPair.second = inTrash;
+                expectHistoryRename(pr.first, inTrash);
+                restored << pr.first;
+            }
             break;
         }
-        if (!ok)
+        }
+        if (ok && track)
+            redoStep.pairs.append(redoPair);
+        if (!ok) {
             failed << QFileInfo(pr.first).fileName();
+            remainingUndo.pairs.append(pr);
+        }
+    }
+    g_historyOperation = false;
+    if (!remainingUndo.pairs.isEmpty()) {
+        undoStack().append(remainingUndo);
+        capHistory(undoStack());
+    }
+    if (!redoStep.pairs.isEmpty()) {
+        redoStack().append(redoStep);
+        capHistory(redoStack());
     }
     if (!failed.isEmpty())
         Alerts::warning(parent, QApplication::translate("Finder", "Some items couldn’t be put back:\n%1").arg(failed.join(QLatin1Char('\n'))));
     if (!restored.isEmpty())
         emit Notifier::instance().finished(restored);
+}
+
+void redo(QWidget *parent)
+{
+    if (redoStack().isEmpty())
+        return;
+    const UndoStep s = redoStack().takeLast();
+    UndoStep undoStep{s.kind, {}};
+    UndoStep remainingRedo{s.kind, {}};
+    QStringList changed, failed;
+    g_historyOperation = true;
+    for (const auto &pr : s.pairs) {
+        bool ok = false;
+        QPair<QString, QString> undoPair = pr;
+        switch (s.kind) {
+        case UndoStep::Trashed: {
+            QString inTrash;
+            ok = QFile::moveToTrash(pr.first, &inTrash);
+            if (ok && inTrash.isEmpty())
+                ok = false;
+            if (ok) {
+                undoPair.second = inTrash;
+                expectHistoryRename(pr.first, inTrash);
+                changed << pr.first;
+            }
+            break;
+        }
+        case UndoStep::Moved:
+        case UndoStep::Renamed:
+            ok = QFileInfo::exists(pr.first) && !QFileInfo::exists(pr.second) && QDir().rename(pr.first, pr.second);
+            if (ok) {
+                expectHistoryRename(pr.first, pr.second);
+                changed << pr.second;
+            }
+            break;
+        case UndoStep::Created:
+            QDir().mkpath(QFileInfo(pr.first).absolutePath());
+            ok = !pr.second.isEmpty() && !QFileInfo::exists(pr.first) && QDir().rename(pr.second, pr.first);
+            if (ok) {
+                expectHistoryRename(pr.second, pr.first);
+                removeTrashInfo(pr.second);
+                changed << pr.first;
+            }
+            break;
+        }
+        if (ok)
+            undoStep.pairs.append(undoPair);
+        else {
+            failed << QFileInfo(pr.first).fileName();
+            remainingRedo.pairs.append(pr);
+        }
+    }
+    g_historyOperation = false;
+    if (!remainingRedo.pairs.isEmpty()) {
+        redoStack().append(remainingRedo);
+        capHistory(redoStack());
+    }
+    if (!undoStep.pairs.isEmpty()) {
+        undoStack().append(undoStep);
+        capHistory(undoStack());
+    }
+    if (!failed.isEmpty())
+        Alerts::warning(parent, QApplication::translate("Finder", "Some items couldn’t be redone:\n%1").arg(failed.join(QLatin1Char('\n'))));
+    if (!changed.isEmpty())
+        emit Notifier::instance().finished(changed);
 }
 
 static QString tool(const char *name)

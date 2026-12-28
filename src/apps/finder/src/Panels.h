@@ -24,6 +24,10 @@ class PreferencesDialog : public MacDialog {
 public:
     explicit PreferencesDialog(QWidget *parent);
     static void showFor(QWidget *parent);
+
+private:
+    // Mavericks' own four panes (Preferences.cpp); other looks get the plain ones.
+    void buildMavericks();
 };
 
 class ViewOptions : public MacDialog {

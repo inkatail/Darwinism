@@ -1,6 +1,6 @@
 // Draws a theme "fill" behind whatever it is placed in: a plain colour, a
-// top-to-bottom gradient, or a picture that stretches (docs/themes/,
-// "Fills").
+// top-to-bottom gradient, or a picture that stretches, covers or contains
+// (docs/themes/, "Fills").
 //
 // Usage:  Fill { anchors.fill: parent; fill: theme.panel.background; themeDirectory: ... }
 
@@ -67,6 +67,10 @@ Item {
 
     // fit = "cover": scaled to fill both directions, the overhang cut off.
     readonly property bool coversArea: isImage && fill.fit === "cover"
+    // fit = "contain": scaled uniformly to fit inside the area, centred,
+    // aspect kept — AppKit's NSImageScaleProportionallyUpOrDown with
+    // NSImageAlignCenter, as OS X 10.9's About This Mac draws its picture.
+    readonly property bool containsArea: isImage && fill.fit === "contain"
 
     // Relative to the theme, unless the fill gives a full path.
     readonly property string imageAddress: {
@@ -77,9 +81,12 @@ Item {
         return "file://" + (inTheme ? themeDirectory + "/" : "") + fill.image
     }
 
-    readonly property bool failed: coverPicture.status === Image.Error
-    // Drawn as it will be: false only while a covering picture is still read.
-    readonly property bool ready: !coversArea || coverPicture.status === Image.Ready || failed
+    readonly property bool failed: (coversArea && coverPicture.status === Image.Error)
+        || (containsArea && containPicture.status === Image.Error)
+    // Drawn as it will be: false only while a fitted picture is still read.
+    readonly property bool ready: failed
+        || (!coversArea || coverPicture.status === Image.Ready)
+        && (!containsArea || containPicture.status === Image.Ready)
 
     Image {
         id: coverPicture
@@ -96,11 +103,23 @@ Item {
         asynchronous: true
     }
 
+    // fit = "contain": aspect kept, scaled up or down to fit, centred.
+    Image {
+        id: containPicture
+        anchors.fill: parent
+        visible: root.containsArea
+        source: root.containsArea && width > 0 && height > 0 ? root.imageAddress : ""
+        fillMode: Image.PreserveAspectFit
+        sourceSize.width: width
+        sourceSize.height: height
+        asynchronous: true
+    }
+
     // A stretched picture: `slice` edges keep their size. Qt picks an
     // "@2x" file by itself on double-density displays.
     BorderImage {
         anchors.fill: parent
-        visible: root.isImage && !root.coversArea
+        visible: root.isImage && !root.coversArea && !root.containsArea
         source: visible ? root.imageAddress : ""
 
         // `slice` in a theme is top, right, bottom, left.

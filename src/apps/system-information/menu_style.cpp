@@ -1,6 +1,7 @@
 #include "menu_style.hpp"
 
 #include <QApplication>
+#include <QDebug>
 #include <QFontMetrics>
 #include <QHash>
 #include <QImage>
@@ -11,6 +12,9 @@
 
 namespace
 {
+QString background_file;
+QImage background_image;
+bool background_loaded = false;
 
 constexpr int item_height = 22;
 constexpr int separator_height = 12;
@@ -36,8 +40,20 @@ QFont menuFont(const QWidget* widget)
 
 const QImage& menuBackground()
 {
-    static const QImage image(QStringLiteral(":/system-information/menu-allround.png"));
-    return image;
+    if (!background_loaded)
+    {
+        background_loaded = true;
+        if (!background_file.isEmpty())
+        {
+            background_image = QImage(background_file);
+            if (background_image.isNull())
+            {
+                qWarning() << "system-information: cannot load the menu background picture"
+                           << background_file << "- using the plain fallback";
+            }
+        }
+    }
+    return background_image;
 }
 
 void drawNinePatch(QPainter* painter, const QRect& target, const QImage& image,
@@ -267,7 +283,22 @@ void MavericksReportMenuStyle::drawPrimitive(PrimitiveElement element, const QSt
     {
         // CoreUI image 943: 20x20, slicing columns 4/12/4 and rows 5/11/4.
         // Its interior is #F7F7F7 with alpha 251/255, not an opaque fill.
-        drawNinePatch(painter, option->rect, menuBackground(), 4, 5, 4, 4);
+        const QImage& background = menuBackground();
+        if (!background.isNull())
+        {
+            drawNinePatch(painter, option->rect, background, 4, 5, 4, 4);
+            return;
+        }
+        // No theme picture (the Theme Installer has not run, or the theme
+        // carries none): paint the recovered interior colour at its recovered
+        // alpha with the artifact's rounded corners, procedurally, so no
+        // Apple file is needed in this repository.
+        painter->save();
+        painter->setRenderHint(QPainter::Antialiasing, true);
+        painter->setPen(Qt::NoPen);
+        painter->setBrush(QColor(247, 247, 247, 251));
+        painter->drawRoundedRect(QRectF(option->rect), 5.0, 5.0);
+        painter->restore();
         return;
     }
     QProxyStyle::drawPrimitive(element, option, painter, widget);
@@ -357,6 +388,13 @@ void MavericksReportMenuStyle::drawControl(ControlElement element, const QStyleO
         drawSubmenuArrow(painter, submenuArrowRect(bounds), foreground);
     }
     painter->restore();
+}
+
+void setMavericksReportMenuBackground(const QString& file)
+{
+    background_file = file;
+    background_image = QImage();
+    background_loaded = false;
 }
 
 void configureMavericksReportContextMenu(QMenu* menu)

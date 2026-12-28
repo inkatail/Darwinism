@@ -39,6 +39,13 @@ text_color = "#202020"
 base_color = "#ffffff"         # optional: the background of lists and text areas
 highlight_color = "#3a6ea5"    # optional: what marks a selected item...
 highlight_text_color = "#ffffff"   # ...and the text on it
+text_highlight_color = "#b8d4f0"   # optional: selected text, if it isn't marked like a selected item...
+text_highlight_text_color = "#000000"   # ...and its letters. Qt takes these two only with [controls.selected_item]
+text_highlight_inactive_color = "#d0d0d0"   # optional: selected text in a window in the background
+accent_color = "#5090d0"           # optional: what tints switches and the like (GTK 4 only); highlight_color if left out
+
+[controls.highlight_choices]   # any names; optional: the highlight colours General offers besides the theme's own
+purple = { text = "#e4c8f0", selection = "#8050b0" }   # selected text, and selected items
 
 [controls.tool_bar]            # optional: the bar of buttons under a window's title, drawn from colours
 fill = ["#e8e8e8", "#d8d8d8"]  # one colour, or two running from top to bottom
@@ -52,6 +59,8 @@ fill = ["#4a80b8", "#3a6ea5"]  # one colour, or two running from top to bottom
 top_line = "#5a8cc0"           # optional: one-pixel lines along its top...
 bottom_line = "#2f5c8c"        # ...and bottom
 text_color = "#ffffff"
+fill_inactive = ["#d0d0d0"]    # optional: the same in a window in the background...
+text_color_inactive = "#000000"   # ...and its text
 hover_fill = ["#00000014"]     # optional: the item under the pointer; no mark without it
 
 [controls.button]              # optional: push buttons, as pictures

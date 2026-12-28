@@ -182,7 +182,9 @@ void SegButton::paintEvent(QPaintEvent *)
                 emb.setAlphaF(emb.alphaF() * 0.5);
             }
             const qreal cx = bx + m_segWidth / 2.0 + 0.5;
-            Glyph::paintEmbossed(p, m_glyphs[i], QRectF(cx - 8, H / 2.0 - 8, 16, 16), col, emb);
+            const QRectF glyphRect(cx - 8, H / 2.0 - 8, 16, 16);
+            if (!Glyph::paintToolbar(p, m_glyphs[i], glyphRect, col, emb))
+                Glyph::paintEmbossed(p, m_glyphs[i], glyphRect, col, emb);
         }
         return;
     }
@@ -238,9 +240,14 @@ void SegButton::paintEvent(QPaintEvent *)
             emb.setAlphaF(emb.alphaF() * 0.5);
         }
         const qreal cx = pulldown ? 15 : i * m_segWidth + m_segWidth / 2.0 + 0.5;
-        Glyph::paintEmbossed(p, m_glyphs[i], QRectF(cx - 8, H / 2.0 - 8, 16, 16), col, emb);
-        if (pulldown)
-            Glyph::paintEmbossed(p, Glyph::Dropdown, QRectF(W - 18, H / 2.0 - 7.5, 16, 16), col, emb);
+        const QRectF glyphRect(cx - 8, H / 2.0 - 8, 16, 16);
+        if (!Glyph::paintToolbar(p, m_glyphs[i], glyphRect, col, emb))
+            Glyph::paintEmbossed(p, m_glyphs[i], glyphRect, col, emb);
+        if (pulldown) {
+            const QRectF arrowRect(W - 18, H / 2.0 - 7.5, 16, 16);
+            if (!Glyph::paintToolbar(p, Glyph::Dropdown, arrowRect, col, emb))
+                Glyph::paintEmbossed(p, Glyph::Dropdown, arrowRect, col, emb);
+        }
     }
 }
 
@@ -288,7 +295,7 @@ SearchField::SearchField(QWidget *parent)
         const FinderColors &c = Theme::c();
         m_edit->setStyleSheet(QStringLiteral("QLineEdit{background:transparent;border:none;padding:0;color:%1;"
                                              "selection-background-color:%2;selection-color:%3;}")
-                                  .arg(c.fieldText.name(), c.listSel.name(), c.listSelText.name()));
+                                  .arg(c.fieldText.name(), c.textSel.name(), c.textSelText.name()));
     };
     styleEdit();
     connect(&Theme::instance(), &Theme::changed, this, styleEdit);
@@ -751,23 +758,85 @@ TabBar::TabBar(QWidget *parent)
 {
     setFixedHeight(23);
     setMouseTracking(true);
+    connect(&Theme::instance(), &Theme::changed, this, [this] { reloadNativeArt(); });
+    reloadNativeArt();
 }
 
 void TabBar::setTabs(const QStringList &titles, int current)
 {
     m_titles = titles;
     m_current = current;
+    updateNativeGeometry();
     update();
+}
+
+void TabBar::updateNativeGeometry()
+{
+    setFixedHeight(hasNativeArt() ? 24 : 23);
+}
+
+QImage TabBar::nativeArt(const QString &base, int density) const
+{
+    const QString suffix = density == 2 ? QStringLiteral("@2x") : QString();
+    return m_art.value(base + suffix);
+}
+
+void TabBar::reloadNativeArt()
+{
+    m_art.clear();
+    m_artThemeDirectory = Theme::themeDirectory();
+    m_nativeArt = false;
+    bool complete = Theme::mavericks() && !Theme::dark();
+    QStringList bases;
+    if (complete) {
+        for (const QString &window : {QStringLiteral("aw"), QStringLiteral("iw")})
+            for (const QString &state : {QStringLiteral("active"), QStringLiteral("inactive")})
+                for (const QString &part : {QStringLiteral("fill"), QStringLiteral("left-cap"), QStringLiteral("right-cap")})
+                    bases << QStringLiteral("%1-%2-tab-%3").arg(window, state, part);
+        bases << QStringLiteral("add-tab");
+        for (const QString &base : bases) {
+            for (int density = 1; density <= 2; ++density) {
+                const QString suffix = density == 2 ? QStringLiteral("@2x") : QString();
+                const QString path = Theme::assetPath(QStringLiteral("finder/tabs/%1%2.png").arg(base, suffix));
+                QImage image = path.isEmpty() ? QImage() : QImage(path);
+                if (image.isNull()) {
+                    complete = false;
+                    break;
+                }
+                image.setDevicePixelRatio(density);
+                m_art.insert(base + suffix, image);
+            }
+            if (!complete)
+                break;
+        }
+    }
+    m_nativeArt = complete;
+    if (!m_nativeArt)
+        m_art.clear();
+    updateNativeGeometry();
+    update();
+}
+
+QVector<int> TabBar::tabBoundaries() const
+{
+    const bool native = hasNativeArt();
+    const int left = native ? 5 : 9;
+    const int reserve = native ? 32 : 25;
+    const int n = qMax(1, m_titles.size());
+    const int avail = native ? qMax(0, width() - left - reserve) : width() - left - reserve;
+    QVector<int> boundaries;
+    boundaries.reserve(n + 1);
+    for (int i = 0; i <= n; ++i)
+        boundaries.append(native ? left + qRound(avail * qreal(i) / n) : left + avail * i / n);
+    return boundaries;
 }
 
 QRect TabBar::tabRect(int i) const
 {
-    const int left = 9, plus = 25;
-    const int n = qMax(1, m_titles.size());
-    const int avail = width() - left - plus;
-    const int x0 = left + avail * i / n;
-    const int x1 = left + avail * (i + 1) / n;
-    return QRect(x0, 0, x1 - x0, 22);
+    const QVector<int> boundaries = tabBoundaries();
+    if (i < 0 || i + 1 >= boundaries.size())
+        return QRect();
+    return QRect(boundaries[i], 0, boundaries[i + 1] - boundaries[i], hasNativeArt() ? 24 : 22);
 }
 
 QRect TabBar::closeRect(int i) const
@@ -784,57 +853,132 @@ int TabBar::tabAt(const QPoint &p) const
     return -1;
 }
 
+void TabBar::paintNativeArt(QPainter &p)
+{
+    const bool active = windowActive(this);
+    const QString window = active ? QStringLiteral("aw") : QStringLiteral("iw");
+    const qreal dpr = p.device() ? p.device()->devicePixelRatioF() : 1.0;
+    const int density = dpr > 1.0 ? 2 : 1;
+    p.save();
+    p.setRenderHint(QPainter::Antialiasing, false);
+    p.setRenderHint(QPainter::SmoothPixmapTransform, dpr != density);
+    auto draw = [&](const QString &base, const QRectF &target) {
+        const QImage image = nativeArt(base, density);
+        if (!image.isNull())
+            p.drawImage(target, image);
+    };
+    auto tile = [&](const QString &base, qreal left, qreal right) {
+        const QImage image = nativeArt(base, density);
+        if (image.isNull() || right <= left)
+            return;
+        p.save();
+        p.setClipRect(QRectF(left, 0, right - left, 24));
+        for (qreal x = left; x < right; x += 64)
+            p.drawImage(QRectF(x, 0, 64, 24), image);
+        p.restore();
+    };
+
+    tile(window + QStringLiteral("-inactive-tab-fill"), 0, width());
+    const QVector<int> boundaries = tabBoundaries();
+    for (int i = 0; i < m_titles.size() && i + 1 < boundaries.size(); ++i) {
+        const QString state = i == m_current ? QStringLiteral("active") : QStringLiteral("inactive");
+        const QString base = QStringLiteral("%1-%2-tab-").arg(window, state);
+        const qreal left = boundaries[i] - (i == 0 ? 6 : 0);
+        const qreal right = boundaries[i + 1];
+        tile(base + QStringLiteral("fill"), left + 11, right);
+        draw(base + QStringLiteral("left-cap"), QRectF(left, 0, 11, 24));
+        if (i == m_titles.size() - 1)
+            draw(base + QStringLiteral("right-cap"), QRectF(right, 0, 11, 24));
+    }
+    p.restore();
+}
+
+void TabBar::paintNativeAdd(QPainter &p)
+{
+    const qreal dpr = p.device() ? p.device()->devicePixelRatioF() : 1.0;
+    const int density = dpr > 1.0 ? 2 : 1;
+    QImage image = nativeArt(QStringLiteral("add-tab"), density).convertToFormat(QImage::Format_ARGB32);
+    const QVector<int> boundaries = tabBoundaries();
+    if (image.isNull() || boundaries.isEmpty())
+        return;
+    // The mask and its origin are verified. AppKit's final gradient/emboss is
+    // not recovered yet, so the existing theme text colour remains a visible,
+    // documented residual rather than a claim of exact plus compositing.
+    const QColor colour = Theme::c().tabText;
+    for (int y = 0; y < image.height(); ++y) {
+        auto *line = reinterpret_cast<QRgb *>(image.scanLine(y));
+        for (int x = 0; x < image.width(); ++x)
+            line[x] = qRgba(colour.red(), colour.green(), colour.blue(), qAlpha(line[x]));
+    }
+    image.setDevicePixelRatio(density);
+    p.save();
+    p.setRenderHint(QPainter::Antialiasing, false);
+    p.setRenderHint(QPainter::SmoothPixmapTransform, dpr != density);
+    p.drawImage(QRectF(boundaries.constLast() + 14, 8, 8, 8), image);
+    p.restore();
+}
+
 void TabBar::paintEvent(QPaintEvent *)
 {
+    if (m_artThemeDirectory != Theme::themeDirectory())
+        reloadNativeArt();
     QPainter p(this);
     const FinderColors &c = Theme::c();
     const bool active = windowActive(this);
     const int w = width();
 
-    QLinearGradient bg(0, 1, 0, 22);
-    bg.setColorAt(0, c.tabTop);
-    bg.setColorAt(0.3, c.tabBottom);
-    bg.setColorAt(1, c.tabBottom);
-    p.fillRect(QRect(0, 0, w, 22), bg);
-    p.fillRect(QRect(0, 0, w, 1), c.tabLine);
-    p.fillRect(QRect(0, 1, w, 1), c.tabShade);
-    p.fillRect(QRect(0, 22, w, 1), active ? c.toolbarLine : c.toolbarLineInactive);
+    if (hasNativeArt()) {
+        paintNativeArt(p);
+    } else {
+        QLinearGradient bg(0, 1, 0, 22);
+        bg.setColorAt(0, c.tabTop);
+        bg.setColorAt(0.3, c.tabBottom);
+        bg.setColorAt(1, c.tabBottom);
+        p.fillRect(QRect(0, 0, w, 22), bg);
+        p.fillRect(QRect(0, 0, w, 1), c.tabLine);
+        p.fillRect(QRect(0, 1, w, 1), c.tabShade);
+        p.fillRect(QRect(0, 22, w, 1), active ? c.toolbarLine : c.toolbarLineInactive);
 
-    for (int i = 1; i < m_titles.size(); ++i)
-        if (i != m_current && i - 1 != m_current)
-            p.fillRect(QRect(tabRect(i).x(), 0, 1, 22), c.tabLine);
-    p.fillRect(QRect(w - 25, 0, 1, 22), c.tabLine);
+        for (int i = 1; i < m_titles.size(); ++i)
+            if (i != m_current && i - 1 != m_current)
+                p.fillRect(QRect(tabRect(i).x(), 0, 1, 22), c.tabLine);
+        p.fillRect(QRect(w - 25, 0, 1, 22), c.tabLine);
 
-    if (m_current >= 0 && m_current < m_titles.size()) {
-        const QRect r = tabRect(m_current);
-        QLinearGradient g(0, 0, 0, 22);
-        g.setColorAt(0, active ? c.toolbarBottom : c.toolbarBottomInactive);
-        g.setColorAt(1, active ? c.tabActiveBottom : c.toolbarBottomInactive);
-        p.fillRect(QRect(r.x(), 0, r.width(), 22), g);
-        p.setRenderHint(QPainter::Antialiasing, true);
-        p.setPen(QPen(c.tabLine, 1));
-        p.setBrush(Qt::NoBrush);
-        QPainterPath edges;
-        const qreal l = r.x() + 0.5, rr = r.right() + 0.5;
-        edges.moveTo(l - 4, 0.5);
-        edges.quadTo(l, 0.5, l, 4.5);
-        edges.lineTo(l, 22);
-        edges.moveTo(rr + 4, 0.5);
-        edges.quadTo(rr, 0.5, rr, 4.5);
-        edges.lineTo(rr, 22);
-        p.drawPath(edges);
-        p.setRenderHint(QPainter::Antialiasing, false);
+        if (m_current >= 0 && m_current < m_titles.size()) {
+            const QRect r = tabRect(m_current);
+            QLinearGradient g(0, 0, 0, 22);
+            g.setColorAt(0, active ? c.toolbarBottom : c.toolbarBottomInactive);
+            g.setColorAt(1, active ? c.tabActiveBottom : c.toolbarBottomInactive);
+            p.fillRect(QRect(r.x(), 0, r.width(), 22), g);
+            p.setRenderHint(QPainter::Antialiasing, true);
+            p.setPen(QPen(c.tabLine, 1));
+            p.setBrush(Qt::NoBrush);
+            QPainterPath edges;
+            const qreal l = r.x() + 0.5, rr = r.right() + 0.5;
+            edges.moveTo(l - 4, 0.5);
+            edges.quadTo(l, 0.5, l, 4.5);
+            edges.lineTo(l, 22);
+            edges.moveTo(rr + 4, 0.5);
+            edges.quadTo(rr, 0.5, rr, 4.5);
+            edges.lineTo(rr, 22);
+            p.drawPath(edges);
+            p.setRenderHint(QPainter::Antialiasing, false);
+        }
     }
 
     p.setFont(Theme::font(11, true));
     for (int i = 0; i < m_titles.size(); ++i) {
-        const QRect r = tabRect(i).adjusted(22, 0, -22, 0);
+        const QRect r = hasNativeArt() ? tabRect(i).adjusted(22, 2, -11, 0)
+                                       : tabRect(i).adjusted(22, 0, -22, 0);
         p.setPen(i == m_current ? c.tabTextActive : c.tabText);
         p.drawText(r, Qt::AlignCenter, p.fontMetrics().elidedText(m_titles[i], Qt::ElideMiddle, r.width()));
         if (i == m_hover)
             Glyph::paint(p, Glyph::Close, closeRect(i), c.tabText);
     }
-    Glyph::paint(p, Glyph::Plus, QRectF(w - 21, 3, 16, 16), c.tabText);
+    if (hasNativeArt())
+        paintNativeAdd(p);
+    else
+        Glyph::paint(p, Glyph::Plus, QRectF(w - 21, 3, 16, 16), c.tabText);
 }
 
 void TabBar::mousePressEvent(QMouseEvent *e)
@@ -846,7 +990,7 @@ void TabBar::mousePressEvent(QMouseEvent *e)
     }
     if (e->button() != Qt::LeftButton)
         return;
-    if (e->pos().x() >= width() - 25) {
+    if (e->pos().x() >= width() - (hasNativeArt() ? 32 : 25)) {
         emit newTabClicked();
         return;
     }

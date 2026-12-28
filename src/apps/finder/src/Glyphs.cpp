@@ -4,6 +4,7 @@
 #include <QImage>
 #include <QIcon>
 #include <QHash>
+#include <QFileInfo>
 #include <cmath>
 
 #include "Theme.h"
@@ -527,6 +528,20 @@ void paint(QPainter &p, Id id, const QRectF &box, const QColor &c)
         p.drawEllipse(QPointF(8, 13.2), 0.7, 0.7);
         break;
     }
+    case SbComputer: {
+        QPainterPath screen;
+        screen.addRoundedRect(QRectF(1.5, 2.5, 13, 9), 1, 1);
+        outline(screen, true);
+        px(6, 12, 4, 2);
+        break;
+    }
+    case SbAirDrop: {
+        p.setBrush(Qt::NoBrush);
+        p.setPen(pen(1.0));
+        for (const qreal r : {2.0, 4.2, 6.4})
+            p.drawArc(QRectF(8 - r, 8 - r, 2 * r, 2 * r), -40 * 16, 260 * 16);
+        break;
+    }
     case SbSmartFolder: {
         QPainterPath f;
         f.moveTo(1.5, 3.5);
@@ -574,10 +589,108 @@ void paintEmbossed(QPainter &p, Id id, const QRectF &box, const QColor &color, c
     paint(p, id, box, color);
 }
 
+static QString toolbarArt(Id id)
+{
+    switch (id) {
+    case Back: return QStringLiteral("back");
+    case Forward: return QStringLiteral("forward");
+    case ViewIcons: return QStringLiteral("view-icons");
+    case ViewList: return QStringLiteral("view-list");
+    case ViewColumns: return QStringLiteral("view-columns");
+    case ViewCoverFlow: return QStringLiteral("view-cover-flow");
+    case Arrange: return QStringLiteral("arrange");
+    case Action: return QStringLiteral("action");
+    case Share: return QStringLiteral("share");
+    case Dropdown: return QStringLiteral("dropdown");
+    case Tags: return QStringLiteral("tags");
+    default: return QString();
+    }
+}
+
+static QImage toolbarMask(const QString &name)
+{
+    static QHash<QString, QImage> cache;
+    const QString base = QStringLiteral("finder/toolbar/") + name;
+    const QString onePath = Theme::assetPath(base + QStringLiteral(".png"));
+    const QString twoPath = Theme::assetPath(base + QStringLiteral("@2x.png"));
+    const QString key = Theme::themeDirectory() + QLatin1Char('/') + name
+        + QStringLiteral("/%1/%2").arg(QFileInfo(onePath).lastModified().toMSecsSinceEpoch())
+            .arg(QFileInfo(twoPath).lastModified().toMSecsSinceEpoch());
+    auto it = cache.constFind(key);
+    if (it != cache.constEnd())
+        return *it;
+    QImage one = onePath.isEmpty() ? QImage() : QImage(onePath);
+    QImage two = twoPath.isEmpty() ? QImage() : QImage(twoPath);
+    QImage result;
+    if (!one.isNull() && !two.isNull()) {
+        result = two.convertToFormat(QImage::Format_ARGB32);
+        result.setDevicePixelRatio(2);
+    }
+    cache.insert(key, result);
+    return result;
+}
+
+bool paintToolbar(QPainter &p, Id id, const QRectF &box, const QColor &color, const QColor &emboss)
+{
+    if (!Theme::mavericks() || Theme::dark())
+        return false;
+    const QString name = toolbarArt(id);
+    if (name.isEmpty())
+        return false;
+    const QImage mask = toolbarMask(name);
+    if (mask.isNull())
+        return false;
+    auto tinted = [&](const QColor &tint) {
+        QImage image = mask.convertToFormat(QImage::Format_ARGB32);
+        image.setDevicePixelRatio(1);
+        QPainter q(&image);
+        q.setCompositionMode(QPainter::CompositionMode_SourceIn);
+        q.fillRect(image.rect(), tint);
+        q.end();
+        image.setDevicePixelRatio(2);
+        return image;
+    };
+    const qreal w = mask.width() / mask.devicePixelRatio();
+    const qreal h = mask.height() / mask.devicePixelRatio();
+    qreal offsetX = 0;
+    switch (id) {
+    case ViewIcons:
+    case ViewList:
+        offsetX = 1;
+        break;
+    case ViewCoverFlow:
+    case Action:
+        offsetX = -1;
+        break;
+    case Dropdown:
+        offsetX = 0.5;
+        break;
+    default:
+        break;
+    }
+    // Offsets measured from production grabs against both sRGB references;
+    // they are identical after normalizing Cover Flow's separate group layout.
+    const QRectF target(box.center().x() - w / 2 + offsetX, box.center().y() - h / 2, w, h);
+    p.save();
+    p.setRenderHint(QPainter::SmoothPixmapTransform, true);
+    // One native pixel at the referenced 2x scale is 0.5 logical pt. This is
+    // an inferred fit, not a recovered AppKit constant; other states remain open.
+    if (emboss.alpha() > 0)
+        p.drawImage(target.translated(0, 0.5), tinted(emboss));
+    p.drawImage(target, tinted(color));
+    p.restore();
+    return true;
+}
+
+static bool usesMavericksSidebarArt()
+{
+    return !Theme::mojave() && !Theme::snowLeopard() && !Theme::mountainLion();
+}
+
 static QString sidebarArt(Id id)
 {
     switch (id) {
-    case SbRecents: return QStringLiteral("recents");
+    case SbRecents: return usesMavericksSidebarArt() ? QStringLiteral("allmyfiles") : QStringLiteral("recents");
     case SbDesktop: return QStringLiteral("desktop");
     case SbHome: return QStringLiteral("home");
     case SbApplications: return QStringLiteral("applications");
@@ -587,29 +700,37 @@ static QString sidebarArt(Id id)
     case SbMusic: return QStringLiteral("music");
     case SbPictures: return QStringLiteral("pictures");
     case SbFolder: return QStringLiteral("folder");
-    case SbDrive:
-    case SbRemovable: return QStringLiteral("harddisk");
-    case SbNetwork: return QStringLiteral("server");
+    case SbDrive: return usesMavericksSidebarArt() ? QStringLiteral("disk") : QStringLiteral("harddisk");
+    case SbRemovable: return usesMavericksSidebarArt() ? QStringLiteral("removabledisk") : QStringLiteral("harddisk");
+    case SbNetwork: return usesMavericksSidebarArt() ? QStringLiteral("network") : QStringLiteral("server");
     case SbTrash: return QStringLiteral("trash");
     case SbDiskImage: return QStringLiteral("disc");
     case SbSmartFolder: return QStringLiteral("smartfolder");
     case SbPhone: return QStringLiteral("phone");
+    case SbComputer: return QStringLiteral("computer");
+    case SbAirDrop: return QStringLiteral("airdrop");
     case Eject: return QStringLiteral("eject");
     default: return QString();
     }
 }
 
-static QImage sidebarImage(const QString &name, int state)
+static QImage sidebarImage(const QString &name, int state, int size)
 {
     static QHash<QString, QImage> cache;
     const bool moj = Theme::mojave();
-    const QString key = name + QLatin1Char('/') + QString::number(state) + (moj ? QStringLiteral("/moj") : QString());
+    const bool mavericks = usesMavericksSidebarArt();
+    const QString key = name + QLatin1Char('/') + QString::number(state) + QLatin1Char('/') + QString::number(size) +
+                        QLatin1Char('/') + Theme::themeDirectory() +
+                        (moj ? QStringLiteral("/moj") : mavericks ? QStringLiteral("/mavericks") : QStringLiteral("/legacy"));
     auto it = cache.constFind(key);
     if (it != cache.constEnd())
         return *it;
+    auto load = [](const QString &relative) {
+        const QString path = Theme::assetPath(relative);
+        return path.isEmpty() ? QImage() : QImage(path);
+    };
     if (moj) {
-        const QString mp = Theme::assetPath(QStringLiteral("finder/sidebar/moj-%1@2x.png").arg(name));
-        QImage t = mp.isEmpty() ? QImage() : QImage(mp);
+        QImage t = load(QStringLiteral("finder/sidebar/moj-%1@2x.png").arg(name));
         if (!t.isNull()) {
             t = t.convertToFormat(QImage::Format_ARGB32);
             t.setDevicePixelRatio(1);
@@ -624,11 +745,38 @@ static QImage sidebarImage(const QString &name, int state)
             return t;
         }
     }
-    const QString sp = Theme::assetPath(QStringLiteral("finder/sidebar/%1@2x.png").arg(name));
-    QImage src = sp.isEmpty() ? QImage() : QImage(sp);
+
+    if (mavericks && name == QLatin1String("eject") && state == 1) {
+        QImage selected = load(QStringLiteral("finder/sidebar/eject-%1-selected@2x.png").arg(size));
+        if (!selected.isNull()) {
+            selected = selected.convertToFormat(QImage::Format_ARGB32);
+            selected.setDevicePixelRatio(2);
+            cache.insert(key, selected);
+            return selected;
+        }
+    }
+
+    QString relative;
+    if (mavericks && state == 0)
+        relative = QStringLiteral("finder/sidebar/%1-%2@2x.png").arg(name).arg(size);
+    else if (mavericks)
+        relative = QStringLiteral("finder/sidebar/%1-%2-template@2x.png").arg(name).arg(size);
+    else
+        relative = QStringLiteral("finder/sidebar/%1@2x.png").arg(name);
+    QImage src = load(relative);
+    const bool sized = mavericks && !src.isNull();
+    if (src.isNull() && mavericks)
+        src = load(QStringLiteral("finder/sidebar/%1@2x.png").arg(name));
     if (src.isNull())
         return QImage();
     src = src.convertToFormat(QImage::Format_ARGB32);
+    if (sized && state == 0) {
+        // Only the size-specific sbpp/NSNavEjectButton files are final artwork.
+        // A legacy fallback follows the old transform path below.
+        src.setDevicePixelRatio(2);
+        cache.insert(key, src);
+        return src;
+    }
     src.setDevicePixelRatio(1);
     QImage out(src.size(), QImage::Format_ARGB32);
     out.fill(Qt::transparent);
@@ -683,12 +831,16 @@ void paintSidebar(QPainter &p, Id id, const QRectF &box, const QColor &color, co
     const QString art = sidebarArt(id);
     if (!art.isEmpty()) {
         const int state = color == QColor(Qt::white) ? 1 : Theme::dark() ? 2 : 0;
-        const QImage img = sidebarImage(art, state);
+        const QImage img = sidebarImage(art, state, qRound(box.width()));
         if (!img.isNull()) {
-            const qreal s = box.width() * 20.0 / 18.0;
+            QRectF target = box;
+            if (!usesMavericksSidebarArt()) {
+                const qreal s = box.width() * 20.0 / 18.0;
+                target = QRectF(box.center().x() - s / 2, box.center().y() - s / 2, s, s);
+            }
             p.save();
             p.setRenderHint(QPainter::SmoothPixmapTransform, true);
-            p.drawImage(QRectF(box.center().x() - s / 2, box.center().y() - s / 2, s, s), img);
+            p.drawImage(target, img);
             p.restore();
             return;
         }
@@ -871,7 +1023,10 @@ void tagDot(QPainter &p, const QPointF &centre, qreal radius, const QColor &fill
     p.save();
     p.setRenderHint(QPainter::Antialiasing, true);
     p.setBrush(fill);
-    p.setPen(outline ? QPen(fill.darker(135), 1.0) : Qt::NoPen);
+    if (fill.alpha() == 0) // A tag without a colour is an empty ring.
+        p.setPen(QPen(Theme::dark() ? QColor(150, 150, 150) : QColor(0xae, 0xae, 0xae), 1.0));
+    else
+        p.setPen(outline ? QPen(fill.darker(135), 1.0) : Qt::NoPen);
     p.drawEllipse(centre, radius, radius);
     p.restore();
 }

@@ -49,6 +49,16 @@
 			<_long>Windows matching these criteria have a tool bar of their own directly under the title bar; the title bar then takes the theme's joined look, so that the two look like one piece.</_long>
 			<default>none</default>
 		</option>
+		<option name="no_fullscreen_views" type="string">
+			<_short>Windows without a fullscreen button</_short>
+			<_long>Windows matching these criteria cannot go full screen; the decoration draws no fullscreen button for them, though they stay resizable.</_long>
+			<default>none</default>
+		</option>
+		<option name="utility_views" type="string">
+			<_short>Utility panel windows</_short>
+			<_long>Windows matching these criteria are utility panels (NSUtilityWindowMask, e.g. the classic About This Mac panel); the decoration draws a compact title bar with smaller traffic-light buttons when the theme provides utility metrics.</_long>
+			<default>none</default>
+		</option>
 		<option name="forced_views" type="string">
 			<_short>Force decorations for specified window types</_short>
 			<_long>Forces window decoration for windows matching the specified criteria, overriding client decoration preference.</_long>

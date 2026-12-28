@@ -2,6 +2,8 @@
 
 These notes collect the methods and the concrete Mavericks findings from the System Information repair. Use them for other ports, but treat the app-specific conclusions as evidence about those artifacts, not as rules that every application follows.
 
+The separate tabbed About This Mac / classic About panel audit, including exact window metrics, Storage Zoom, separators, menu routing, artwork, live Wayland tests, and unresolved rendering differences, is in [about-this-mac-mavericks.md](about-this-mac-mavericks.md).
+
 ## 1. Start with shipped evidence
 
 1. Identify the exact OS X build and application bundle. Two applications with the same name can behave differently across 10.9 updates.
@@ -458,7 +460,7 @@ There is no shared context-menu factory across Finder, iTunes/Music, TextEdit an
 
 ### Finder
 
-The original Finder `Localizable.strings`, parsed with `plistlib`, confirms entries including Open, Open With, Move to Trash, Duplicate, Make Alias, Get Info, Share, Quick Look, Clean Up Selection, Show View Options and Tags. The current Darwinism Finder adds non-Mavericks entries such as Run/Run in Terminal, Extract, Convert, Hide, New Terminal, New Document and Show Hidden Files. These are known differences; no Finder changes were made during the System Information audit.
+The original Finder `Localizable.strings`, parsed with `plistlib`, confirms entries including Open, Open With, Move to Trash, Duplicate, Make Alias, Get Info, Share, Quick Look, Clean Up Selection, Show View Options and Tags. The extracted `English.lproj/MenuBar.nib` now also provides the archived global-menu structure and key equivalents. The current Darwinism Finder adds non-Mavericks entries such as Run/Run in Terminal, Extract, Convert, Hide, New Terminal, New Document and Show Hidden Files; these are known differences and are being triaged in `docs/re/RE_SPEC_Finder.md`, not treated as evidence of Mavericks behavior. The first menu/action-integrity slice is implemented and tested there (§8); it does not constitute full Finder parity.
 
 ### TextEdit
 
@@ -479,7 +481,7 @@ A separate read-only source audit confirmed that the two apps deliberately need 
 
 For System Information, the root order and Font/Spelling/Substitutions/Speech submenu structures match section 4. Copy and Speech are revalidated when the menu opens, the lists have no report context menu, and the reviewed paths contained no empty-`std::function` crash. The known enabled-in-Mavericks but grey-here `Show Spelling and Grammar` remains a real mismatch. Follow-up AppKit disassembly proved that grey `Show Substitutions` is correct for this non-editable view, so it was not changed by analogy. Keyboard invocation now preserves the report selection and has an offscreen regression test. Qt font/color dialogs and real-engine speech gating remain functional/platform limitations.
 
-Finder contains the document entries already listed above and the known non-Mavericks additions. The latest audit also found Cut/Copy/Paste Into Folder, New Folder with Selection, Open in New Tab, Rename, Show Original, Services and trash-specific items whose 10.9 state is **unknown**: no Finder 10.9 artifact was present under the inspected `/tmp` roots. Therefore System Information is more accurate **relative to its own available reference**, but Finder cannot be fully scored from the current evidence. Keyboard-invoked report context menus now have a selection-preservation regression test; the Find field's default `QLineEdit` menu remains untested/unverified.
+Finder contains the document entries already listed above and the known non-Mavericks additions. The earlier statement that Cut/Copy/Paste Into Folder, New Folder with Selection, Open in New Tab, Rename, Show Original, Services and trash-specific items had no Finder 10.9 artifact is **corrected**: the extracted `English.lproj/Localizable.strings` and `MenuBar.nib` are now available. Their presence and the archived global-menu structure are recorded in `docs/re/RE_SPEC_Finder.md`; exact dynamic context-menu order, enablement and alternate-item behavior remain **unknown** where the resources do not establish them. Therefore System Information is more accurate **relative to its own available reference**, but Finder cannot be fully scored from the current evidence. Keyboard-invoked report context menus now have a selection-preservation regression test; the Find field's default `QLineEdit` menu remains untested/unverified.
 
 ## 6. Window and path-control details worth reusing
 

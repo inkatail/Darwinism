@@ -3,6 +3,7 @@
 #include "Chrome.h"
 #include "FileUtil.h"
 #include "Theme.h"
+#include "Volumes.h"
 #include "DesktopMenu.h"
 #include "FilePanel.h"
 #ifdef HAVE_DBUS
@@ -141,8 +142,7 @@ int main(int argc, char *argv[])
     }
     const bool background = cli.isSet(service);
     if (locations.isEmpty() && !background) {
-        const QString start = QSettings().value(QStringLiteral("General/NewWindowPath"), QDir::homePath()).toString();
-        locations << (QFileInfo(start).isDir() ? start : QDir::homePath());
+        locations << FileUtil::newWindowLocation();
     }
 
 #ifdef HAVE_DBUS
@@ -216,6 +216,13 @@ int main(int argc, char *argv[])
 #endif
     if (!cli.isSet(shot))
         DesktopMenu::syncHardDiskIcon();
+    if (!cli.isSet(shot) && qEnvironmentVariableIsEmpty("DARWINISM_SCREENSHOT")) {
+        // Later, so that disks still mounted are known before old icons go.
+        QTimer::singleShot(5000, &app, &DesktopMenu::syncVolumeIcons);
+        QObject::connect(&Theme::instance(), &Theme::changed, &app, &DesktopMenu::syncVolumeIcons);
+        if (Theme::mavericks() && !Theme::plain())
+            Volumes::instance();
+    }
     if (background)
         app.setQuitOnLastWindowClosed(false);
 

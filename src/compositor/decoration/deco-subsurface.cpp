@@ -995,7 +995,24 @@ class simple_decoration_node_t : public wf::scene::node_t, public wf::pointer_in
             switch (action.action)
             {
               case wf::decor::DECORATION_ACTION_MOVE:
+              {
+                // OS X 10.9.5 drags a zoomed window at its current size: the
+                // Window Server moves it relative to the mouse
+                // (_CGSDragWindowRelativeToMouse) and nothing in the drag path
+                // consults the zoom state or restores a saved frame (verified
+                // in AppKit 10.9.5, docs/re/RE_SPEC_Mavericks_Chrome.md).
+                // Wayfire's grid owns a tiled view's geometry and would snap
+                // it back on the drop, so float the view at its current
+                // geometry first: the drag then proceeds as a plain floating
+                // move that stays where it is dropped, size unchanged.
+                if (view->pending_tiled_edges() && !view->toplevel()->pending().fullscreen)
+                {
+                  const wf::geometry_t geometry = view->get_pending_geometry();
+                  wf::get_core().default_wm->update_last_windowed_geometry(view, geometry);
+                  wf::get_core().default_wm->tile_request(view, 0);
+                }
                 return wf::get_core().default_wm->move_request(view);
+              }
 
               case wf::decor::DECORATION_ACTION_RESIZE:
                 return wf::get_core().default_wm->resize_request(view, action.edges);
@@ -1174,12 +1191,14 @@ class inner_rim_node_t : public wf::scene::node_t
 };
 
 wf::simple_decorator_t::simple_decorator_t(wayfire_toplevel_view view, bool tool_bar_joined,
-    std::function<void(bool)> hover_callback)
+    bool fullscreen_suppressed, bool utility_window, std::function<void(bool)> hover_callback)
 {
     this->view = view;
     view_while_alive = view->weak_from_this();
     deco = std::make_shared<simple_decoration_node_t>(view, std::move(hover_callback));
     deco->theme.set_tool_bar_joined(tool_bar_joined);
+    deco->theme.set_fullscreen_button_suppressed(fullscreen_suppressed);
+    deco->theme.set_utility_window(utility_window);
     deco->resize(wf::dimensions(view->get_pending_geometry()));
     if (view->toplevel()->current().fullscreen)
     {

@@ -1,7 +1,12 @@
 #include "settings-window.hpp"
 
+#include <QAbstractSpinBox>
+#include <QActionGroup>
+#include <QApplication>
+#include <QComboBox>
 #include <QHBoxLayout>
 #include <QIcon>
+#include <QKeyEvent>
 #include <QLineEdit>
 #include <QDir>
 #include <QEvent>
@@ -14,6 +19,7 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QPixmap>
+#include <QPlainTextEdit>
 #include <QStackedWidget>
 #include <QStyle>
 #include <QPropertyAnimation>
@@ -23,6 +29,7 @@
 #include <QScreen>
 #include <QTimer>
 #include <QTabWidget>
+#include <QTextEdit>
 #include <QToolBar>
 #include <QToolButton>
 #include <QVBoxLayout>
@@ -44,6 +51,7 @@
 #include "input-sources-pane.hpp"
 #include "keyboard-pane.hpp"
 #include "locale-pane.hpp"
+#include "search-results.hpp"
 #include "security-pane.hpp"
 #include "settings-toolbar.hpp"
 #include "sharing-pane.hpp"
@@ -54,9 +62,11 @@
 #include "display-pane.hpp"
 #include "energy-pane.hpp"
 #include "overview.hpp"
+#include "page-motion.hpp"
 #include "pane-parts.hpp"
 #include "pane-resets.hpp"
 #include "extensions-pane.hpp"
+#include "general-pane.hpp"
 #include "theme-pane.hpp"
 #include "icons-pane.hpp"
 #include "mouse-pane.hpp"
@@ -67,6 +77,11 @@
 #include "update-pane.hpp"
 #include "users-pane.hpp"
 #include "windows-pane.hpp"
+
+#include "../about/panel.hpp"
+#ifdef HAVE_WAYLAND_TOPLEVELS
+#include "../darwin-apps/aqua/src/WaylandToplevels.h"
+#endif
 
 // A small magnifying glass in one colour, for the search field: icon themes'
 // own are often large and coloured.
@@ -324,6 +339,8 @@ static const KnownPane known_panes[] = {
     {"dock", "preferences-dock", "Dock & Menu Bar",
         "taskbar launcher magnification hide autohide size menu bar clock time 24 hour status icons"},
     {"icons", "applications-other", "App Icons & Names", "application program icon picture change name rename"},
+    {"general", "preferences-desktop-theme", "General",
+        "appearance blue graphite highlight color sidebar scroll bars recent items font smoothing"},
     {"theme", "preferences-desktop-theme", "Theme",
         "look appearance dark light colours colors style night day schedule"},
     {"desktop", "preferences-desktop-wallpaper", "Desktop", "wallpaper background picture image name icons files"},
@@ -362,11 +379,12 @@ SettingsWindow::SettingsWindow(Choices& choices) : choices(choices)
 {
     const QVariantMap wishes = choices.configTable(QStringLiteral("settings"));
     words = wishes.value(QStringLiteral("words")).toMap();
+    const QVariantMap search_terms = wishes.value(QStringLiteral("search_terms")).toMap();
     program_name = wishes.value(QStringLiteral("name"), QStringLiteral("Settings")).toString();
 
     page_motion = choices.themeTable(QStringLiteral("animation")).value(QStringLiteral("settings_page")).toMap();
     resizing = new QVariantAnimation(this);
-    resizing->setEasingCurve(QEasingCurve::InOutQuad);
+    resizing->setEasingCurve(page_curve(page_motion));
     connect(resizing, &QVariantAnimation::valueChanged, this,
         [this](const QVariant& height) { setFixedHeight(height.toInt()); });
 
@@ -550,7 +568,7 @@ SettingsWindow::SettingsWindow(Choices& choices) : choices(choices)
         auto* show_all = new settings_toolbar::ShowAllButton(toolbar_looks);
         show_all->setText(showAllLabel);
         show_all->setToolTip(showAllLabel);
-        connect(show_all, &QAbstractButton::clicked, this, &SettingsWindow::showOverview);
+        connect(show_all, &QAbstractButton::clicked, this, &SettingsWindow::showAllOrDone);
         show_all_button = show_all;
         place(show_all);
     }
@@ -571,7 +589,7 @@ SettingsWindow::SettingsWindow(Choices& choices) : choices(choices)
         }
         show_all->setAutoRaise(false);
         show_all->setFocusPolicy(Qt::TabFocus);
-        connect(show_all, &QToolButton::clicked, this, &SettingsWindow::showOverview);
+        connect(show_all, &QToolButton::clicked, this, &SettingsWindow::showAllOrDone);
         show_all_button = show_all;
         place(show_all);
     }
@@ -688,7 +706,7 @@ SettingsWindow::SettingsWindow(Choices& choices) : choices(choices)
             {
                 std::fprintf(stderr,
                     "darwinism-settings: the config asks for a pane \"%s\", "
-                    "which this program does not have; known: theme, desktop, dock, icons, sound, trackpad, mouse, "
+                    "which this program does not have; known: general, theme, desktop, dock, icons, sound, trackpad, mouse, "
                     "energy, "
                     "display, desktops, windows, toolkits, extensions, network, bluetooth, printers, keyboard, defaults\n",
                     qPrintable(name));
@@ -711,7 +729,8 @@ SettingsWindow::SettingsWindow(Choices& choices) : choices(choices)
 
             auto* page = new QWidget;
             auto* page_rows = new QVBoxLayout(page);
-            const int page_margin = 20;
+            // General's layout is the whole page's, its margins included.
+            const int page_margin = name == QLatin1String("general") ? 0 : 20;
             page_rows->setContentsMargins(page_margin, page_margin, page_margin, page_margin);
             page_rows->addWidget(pane, 0, Qt::AlignHCenter | Qt::AlignTop);
             page_rows->addStretch();
@@ -728,29 +747,47 @@ SettingsWindow::SettingsWindow(Choices& choices) : choices(choices)
             pane_titles.insert(name, QString(title).replace(QLatin1Char('\n'), QLatin1Char(' ')));
             const QString keywords =
                 words.value(name + QStringLiteral("_keywords"), QLatin1String(known->keywords)).toString();
-            group.append({name, title, QLatin1String(known->icon), keywords});
+            // What is in the pane, by a title or the words it is labelled with there.
+            QList<Overview::Term> terms;
+            for (const QVariant& listed : search_terms.value(name).toList())
+            {
+                const QVariantMap term = listed.toMap();
+                const QVariant labelled = words.value(term.value(QStringLiteral("word")).toString());
+                QString label = term.value(QStringLiteral("title"), labelled).toString().trimmed();
+                label.replace(QLatin1Char('\n'), QLatin1Char(' '));
+                while (label.endsWith(QLatin1Char(':')) || label.endsWith(QStringLiteral("…")))
+                {
+                    label.chop(1);
+                }
+                if (!label.isEmpty())
+                {
+                    terms.append({label, term.value(QStringLiteral("index")).toString()});
+                }
+            }
+            group.append({name, title, QLatin1String(known->icon), keywords, terms});
         }
         groups.append(group);
     }
 
     overview =
-        new Overview(groups, choices.themeTable(QStringLiteral("settings")).value(QStringLiteral("overview")).toMap());
+        new Overview(groups, choices.themeTable(QStringLiteral("settings")).value(QStringLiteral("overview")).toMap(),
+            choices.themeDirectory());
     connect(overview, &Overview::chosen, this, &SettingsWindow::showPane);
-    connect(search, &QLineEdit::textChanged, this, [this](const QString& text) {
-        if (!text.isEmpty() && pages->currentIndex() != 0)
-        {
-            showOverview();
-        }
-        overview->mark(text);
-    });
+    connect(overview, &Overview::keptChanged, this, &SettingsWindow::keepPane);
+    results = new SearchResults(
+        choices.themeTable(QStringLiteral("settings")).value(QStringLiteral("search_results")).toMap(),
+        choices.themeTable(QStringLiteral("menu")).value(QStringLiteral("shadow")).toMap(), this);
+    connect(results, &SearchResults::selectionMoved, this,
+        [this](const QString& name) { overview->mark(search->text().trimmed(), name); });
+    connect(results, &SearchResults::picked, this, &SettingsWindow::openResult);
+    connect(search, &QLineEdit::textChanged, this, &SettingsWindow::runSearch);
     connect(search, &QLineEdit::returnPressed, this, [this]() {
-        const QString found = search->text().isEmpty() ? QString() : overview->firstWith(search->text());
-        if (!found.isEmpty())
+        if (results->isVisible() && !results->selected().isEmpty())
         {
-            search->clear();
-            showPane(found);
+            openResult(results->selected());
         }
     });
+    search->installEventFilter(this);
     // The overview takes the focus itself, so no pane button stands marked
     // before a key is touched; Tab still reaches the buttons.
     overview->setFocusPolicy(Qt::ClickFocus);
@@ -761,11 +798,121 @@ SettingsWindow::SettingsWindow(Choices& choices) : choices(choices)
     // last stripe running to the window's edge.
     pages->insertWidget(0, overview);
 
+    typed_timeout = new QTimer(this);
+    typed_timeout->setSingleShot(true);
+    typed_timeout->setInterval(500);
+    connect(typed_timeout, &QTimer::timeout, this, [this]() { typed.clear(); });
+
     makeMenus(words);
+    arrangeOverview();
 
     // Not resizable by hand: it takes each page's own height.
     setFixedWidth(overview->sizeHint().width());
     showOverview();
+}
+
+SettingsWindow::~SettingsWindow()
+{
+    // The focus moves once more while the fields are taken down, when there
+    // is no window left to look after the Edit menu.
+    disconnect(qApp, nullptr, this, nullptr);
+}
+
+void SettingsWindow::runSearch()
+{
+    const QString text = search->text().trimmed();
+    if (text.isEmpty() || customizing)
+    {
+        results->hide();
+        overview->mark(QString());
+        return;
+    }
+    if (pages->currentIndex() != 0)
+    {
+        showOverview();
+    }
+    const QList<Overview::Entry> found = overview->found(text);
+    QList<SearchResults::Row> rows;
+    for (const Overview::Entry& entry : found)
+    {
+        rows.append({entry.name, entry.title});
+    }
+    results->setRows(rows);
+    if (rows.isEmpty())
+    {
+        results->hide();
+        overview->mark(text);
+        return;
+    }
+    if (isVisible())
+    {
+        results->showUnder(search);
+    }
+    // Sure of it when it is named in full, or when there is no other.
+    if (rows.size() == 1 || rows.first().title.compare(text, Qt::CaseInsensitive) == 0)
+    {
+        results->select(0);
+    }
+    overview->mark(text, results->selected());
+}
+
+void SettingsWindow::openResult(const QString& name)
+{
+    results->hide();
+    if (pages->currentIndex() != 0)
+    {
+        showPane(name);
+        return;
+    }
+    overview->mark(search->text().trimmed(), name);
+    overview->blinkChosen([this, name]() { showPane(name); });
+}
+
+void SettingsWindow::hideProgram()
+{
+    for (QWidget* window : QApplication::topLevelWidgets())
+    {
+        // Wayland has no other hidden state that the Dock could end.
+        if (window->isVisible() && window->windowType() != Qt::ToolTip)
+        {
+            window->showMinimized();
+        }
+    }
+}
+
+// The menu bar folds the first menu under the program's name when it bears
+// that name, and adds Quit to it itself (PanelItems.qml), so Quit isn't here.
+void SettingsWindow::makeApplicationMenu()
+{
+    QMenu* menu = menuBar()->addMenu(program_name);
+    menu->addAction(word("menu_about", "About %1").arg(program_name), this, [this]() {
+        showAboutPanel(this, program_name, word("about_version", "Version %1").arg(QStringLiteral(DARWINISM_VERSION)),
+            QIcon::fromTheme(QStringLiteral("preferences-system")), word("about_body", "The desktop's settings."));
+    });
+    menu->addSeparator();
+    // Nothing on this desktop offers a service.
+    QMenu* services = menu->addMenu(word("menu_services", "Services"));
+    services->addAction(word("menu_no_services", "No Services Apply"))->setEnabled(false);
+    menu->addSeparator();
+    menu->addAction(word("menu_hide", "Hide %1").arg(program_name), QKeySequence(Qt::CTRL | Qt::Key_H), this,
+        &SettingsWindow::hideProgram);
+    hide_others_action =
+        menu->addAction(word("menu_hide_others", "Hide Others"), QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_H));
+    QAction* show_programs = menu->addAction(word("menu_show_all_programs", "Show All"));
+#ifdef HAVE_WAYLAND_TOPLEVELS
+    connect(hide_others_action, &QAction::triggered, this, []() { WaylandToplevels::hideOthers(); });
+    const auto update = [this, show_programs]() {
+        const bool possible = WaylandToplevels::available();
+        hide_others_action->setEnabled(possible);
+        show_programs->setEnabled(possible);
+    };
+    connect(show_programs, &QAction::triggered, this, []() { WaylandToplevels::showAll(); });
+    connect(menu, &QMenu::aboutToShow, this, update);
+    update();
+#else
+    hide_others_action->setEnabled(false);
+    show_programs->setEnabled(false);
+#endif
 }
 
 QString SettingsWindow::word(const char* key, const char* fallback) const
@@ -834,14 +981,40 @@ void SettingsWindow::remakePane(const QString& name)
     QTimer::singleShot(0, this, &SettingsWindow::fitHeight);
 }
 
-// In the desktop's menu bar, as a Mac's System Preferences has them: View
-// moves about (back and forward, the overview, the search field, and every
-// pane by name), Window minimises and closes.
+// In the desktop's menu bar, in the order of System Preferences' own
+// (MainMenu.nib): Edit works on the text field in use, View moves about (back
+// and forward, the overview and how it is laid out, the search field, and
+// every pane by name), Window closes and minimises. Command is Ctrl, as in all
+// of the desktop's programs.
 void SettingsWindow::makeMenus(const QVariantMap& words)
 {
     const auto word = [&words](const char* key, const char* fallback) {
         return words.value(QLatin1String(key), QString::fromUtf8(fallback)).toString();
     };
+
+    makeApplicationMenu();
+
+    QMenu* edit = menuBar()->addMenu(word("menu_edit", "Edit"));
+    const auto add_edit = [this, edit](const QString& title, const QKeySequence& keys, const char* slot) {
+        QAction* action = edit->addAction(title, keys, this, [this, slot]() {
+            if (QWidget* field = editedField())
+            {
+                QMetaObject::invokeMethod(field, slot);
+            }
+        });
+        edit_actions.append({action, slot});
+    };
+    add_edit(word("menu_undo", "Undo"), QKeySequence::Undo, "undo");
+    add_edit(word("menu_redo", "Redo"), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Z), "redo");
+    edit->addSeparator();
+    add_edit(word("menu_cut", "Cut"), QKeySequence::Cut, "cut");
+    add_edit(word("menu_copy", "Copy"), QKeySequence::Copy, "copy");
+    add_edit(word("menu_paste", "Paste"), QKeySequence::Paste, "paste");
+    add_edit(word("menu_clear", "Clear"), QKeySequence(), "clear");
+    add_edit(word("menu_select_all", "Select All"), QKeySequence::SelectAll, "selectAll");
+    connect(edit, &QMenu::aboutToShow, this, &SettingsWindow::updateEditMenu);
+    connect(qApp, &QApplication::focusChanged, this, &SettingsWindow::updateEditMenu);
+    updateEditMenu();
 
     QMenu* view = menuBar()->addMenu(word("menu_view", "View"));
     back_action = view->addAction(
@@ -849,8 +1022,22 @@ void SettingsWindow::makeMenus(const QVariantMap& words)
     forward_action = view->addAction(word("menu_forward", "Forward"), QKeySequence(Qt::CTRL | Qt::Key_BracketRight),
         this, [this]() { stepInHistory(1); });
     show_all_action = view->addAction(
-        word("menu_show_all", "Show All"), QKeySequence(Qt::CTRL | Qt::Key_L), this, &SettingsWindow::showOverview);
-    view->addAction(word("menu_search", "Search"), QKeySequence::Find, this, [this]() {
+        word("menu_show_all", "Show All"), QKeySequence(Qt::CTRL | Qt::Key_L), this, &SettingsWindow::showAll);
+    customize_action = view->addAction(word("menu_customize", "Customize…"));
+    customize_action->setCheckable(true);
+    connect(customize_action, &QAction::triggered, this, &SettingsWindow::setCustomizing);
+    view->addSeparator();
+    auto* orders = new QActionGroup(this);
+    const auto add_order = [this, view, orders](const QString& title, bool by_name) {
+        QAction* action = view->addAction(title, this, [this, by_name]() { organize(by_name); });
+        action->setCheckable(true);
+        action->setChecked(by_name == alphabetical());
+        orders->addAction(action);
+        return action;
+    };
+    categories_action = add_order(word("menu_organize_categories", "Organize by Categories"), false);
+    alphabetical_action = add_order(word("menu_organize_alphabetically", "Organize Alphabetically"), true);
+    search_action = view->addAction(word("menu_search", "Search"), QKeySequence::Find, this, [this]() {
         search->setFocus();
         search->selectAll();
     });
@@ -867,9 +1054,47 @@ void SettingsWindow::makeMenus(const QVariantMap& words)
     }
 
     QMenu* window = menuBar()->addMenu(word("menu_window", "Window"));
+    window->addAction(word("menu_close", "Close"), QKeySequence::Close, this, &QWidget::close);
     window->addAction(
         word("menu_minimize", "Minimize"), QKeySequence(Qt::CTRL | Qt::Key_M), this, &QWidget::showMinimized);
-    window->addAction(word("menu_close", "Close"), QKeySequence::Close, this, &QWidget::close);
+
+    // Greyed, as in the desktop's other programs: there is no help to open.
+    QMenu* help = menuBar()->addMenu(word("menu_help", "Help"));
+    QAction* help_page = help->addAction(word("menu_help_page", "%1 Help").arg(program_name));
+    help_page->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Question));
+    help_page->setEnabled(false);
+}
+
+QWidget* SettingsWindow::editedField() const
+{
+    // The window's own, so it is still known while the menu bar is in use.
+    QWidget* focused = focusWidget();
+    if (focused == nullptr || !focused->isEnabled())
+    {
+        return nullptr;
+    }
+    if (auto* menu = qobject_cast<QComboBox*>(focused))
+    {
+        return menu->lineEdit();
+    }
+    if (qobject_cast<QAbstractSpinBox*>(focused))
+    {
+        return focused->findChild<QLineEdit*>();
+    }
+    const bool is_text = qobject_cast<QLineEdit*>(focused) || qobject_cast<QTextEdit*>(focused) ||
+                         qobject_cast<QPlainTextEdit*>(focused);
+    return is_text ? focused : nullptr;
+}
+
+void SettingsWindow::updateEditMenu()
+{
+    QWidget* field = editedField();
+    const bool read_only = field && field->property("readOnly").toBool();
+    for (const auto& [action, slot] : edit_actions)
+    {
+        const bool only_reads = qstrcmp(slot, "copy") == 0 || qstrcmp(slot, "selectAll") == 0;
+        action->setEnabled(field && (only_reads || !read_only));
+    }
 }
 
 QWidget* SettingsWindow::makePane(const QString& name)
@@ -881,6 +1106,10 @@ QWidget* SettingsWindow::makePane(const QString& name)
     if (name == QLatin1String("icons"))
     {
         return new IconsPane(choices);
+    }
+    if (name == QLatin1String("general"))
+    {
+        return new GeneralPane(choices);
     }
     if (name == QLatin1String("theme"))
     {
@@ -1010,12 +1239,124 @@ void SettingsWindow::showPane(const QString& name)
     {
         return;
     }
+    setCustomizing(false);
     visit(name);
 }
 
 void SettingsWindow::showOverview()
 {
     visit(QString());
+}
+
+void SettingsWindow::showAllOrDone()
+{
+    if (customizing)
+    {
+        setCustomizing(false);
+        return;
+    }
+    showAll();
+}
+
+void SettingsWindow::showAll()
+{
+    search->clear();
+    showOverview();
+}
+
+bool SettingsWindow::alphabetical() const
+{
+    return choices.value(QStringLiteral("settings"), QStringLiteral("order")).toString() ==
+           QLatin1String("alphabetical");
+}
+
+void SettingsWindow::arrangeOverview()
+{
+    Overview::Arrangement wanted;
+    wanted.alphabetical = alphabetical();
+    wanted.hidden = choices.value(QStringLiteral("settings"), QStringLiteral("hidden_panes")).toStringList();
+    wanted.customizing = customizing;
+
+    const bool animated = isVisible() && pages->currentIndex() == 0 &&
+                          page_motion.value(QStringLiteral("kind")).toString() == QLatin1String("resize");
+    endTransition();
+    const QPixmap before = animated ? pages->grab() : QPixmap();
+    const int before_height = height();
+    overview->arrange(wanted);
+    if (pages->currentIndex() != 0)
+    {
+        return;
+    }
+    fitHeight();
+    if (animated)
+    {
+        changePage(before, before_height);
+    }
+}
+
+void SettingsWindow::organize(bool by_name)
+{
+    if (by_name != alphabetical())
+    {
+        const QString problem = choices.set(QStringLiteral("settings"), QStringLiteral("order"),
+            by_name ? QStringLiteral("alphabetical") : QStringLiteral("categories"));
+        if (!problem.isEmpty())
+        {
+            QMessageBox::warning(this, windowTitle(), problem);
+        }
+        arrangeOverview();
+    }
+    showAll();
+}
+
+void SettingsWindow::setCustomizing(bool on)
+{
+    if (on == customizing)
+    {
+        return;
+    }
+    customizing = on;
+    customize_action->setChecked(on);
+    search->clear();
+    search->setEnabled(!on);
+    const QString label = on ? word("done", "Done") : word("show_all", "Show All");
+    show_all_button->setToolTip(label);
+    show_all_button->setAccessibleName(label);
+    if (auto* tool_button = qobject_cast<QToolButton*>(show_all_button); tool_button && !tool_button->icon().isNull())
+    {
+        // Show All is a picture in this look, which has none for Done.
+        tool_button->setText(on ? label : QString());
+        tool_button->setToolButtonStyle(on ? Qt::ToolButtonTextOnly : Qt::ToolButtonIconOnly);
+        const int picture_width_px = 34;
+        tool_button->setFixedWidth(on ? std::max(picture_width_px, tool_button->sizeHint().width()) : picture_width_px);
+    }
+    else
+    {
+        show_all_button->setText(label);
+    }
+    arrangeOverview();
+    if (on)
+    {
+        showOverview();
+    }
+    updateNavigation();
+}
+
+void SettingsWindow::keepPane(const QString& name, bool kept)
+{
+    const QString table = QStringLiteral("settings");
+    const QString key = QStringLiteral("hidden_panes");
+    QStringList hidden = choices.value(table, key).toStringList();
+    hidden.removeAll(name);
+    if (!kept)
+    {
+        hidden.append(name);
+    }
+    const QString problem = choices.set(table, key, hidden);
+    if (!problem.isEmpty())
+    {
+        QMessageBox::warning(this, windowTitle(), problem);
+    }
 }
 
 void SettingsWindow::visit(const QString& name)
@@ -1057,6 +1398,10 @@ void SettingsWindow::showPlace()
     const QPixmap left_page = animated ? pages->grab() : QPixmap();
     const int left_height = height();
 
+    if (!is_overview)
+    {
+        results->hide();
+    }
     pages->setCurrentIndex(index);
     setWindowTitle(is_overview ? program_name : pane_titles.value(name));
     // Not while searching: the field keeps the keyboard.
@@ -1064,8 +1409,27 @@ void SettingsWindow::showPlace()
     {
         overview->setFocus();
     }
-    const bool can_go_back = history_place > 0;
-    const bool can_go_forward = history_place + 1 < history.size();
+    updateNavigation();
+
+    // The window takes the page's height: every page but the one shown
+    // gives up its claim to room, else the highest page would decide.
+    for (int index = 0; index < pages->count(); index++)
+    {
+        const bool shown = index == pages->currentIndex();
+        pages->widget(index)->setSizePolicy(
+            QSizePolicy::Preferred, shown ? QSizePolicy::Preferred : QSizePolicy::Ignored);
+    }
+    fitHeight();
+    if (animated)
+    {
+        changePage(left_page, left_height);
+    }
+}
+
+void SettingsWindow::updateNavigation()
+{
+    const bool can_go_back = !customizing && history_place > 0;
+    const bool can_go_forward = !customizing && history_place + 1 < history.size();
     if (history_pair)
     {
         history_pair->setCanGoBack(can_go_back);
@@ -1081,20 +1445,11 @@ void SettingsWindow::showPlace()
     }
     back_action->setEnabled(can_go_back);
     forward_action->setEnabled(can_go_forward);
-
-    // The window takes the page's height: every page but the one shown
-    // gives up its claim to room, else the highest page would decide.
-    for (int index = 0; index < pages->count(); index++)
-    {
-        const bool shown = index == pages->currentIndex();
-        pages->widget(index)->setSizePolicy(
-            QSizePolicy::Preferred, shown ? QSizePolicy::Preferred : QSizePolicy::Ignored);
-    }
-    fitHeight();
-    if (animated)
-    {
-        changePage(left_page, left_height);
-    }
+    // The boxes are done with before anything else.
+    show_all_action->setEnabled(!customizing);
+    categories_action->setEnabled(!customizing);
+    alphabetical_action->setEnabled(!customizing);
+    search_action->setEnabled(!customizing);
 }
 
 // Screen height kept clear of the window: menu bar, title bar and dock.
@@ -1151,22 +1506,18 @@ void SettingsWindow::changePage(const QPixmap& leftPage, int leftHeight)
     auto* fading = new QPropertyAnimation(opacity, "opacity", transition);
     fading->setStartValue(1.0);
     fading->setEndValue(0.0);
+    fading->setEasingCurve(page_curve(page_motion));
     transition->show();
 
-    // Timed as AppKit times a window's resizing: duration_ms for a change of
-    // 150 points, a larger one taking longer in proportion; the fade along
-    // with it, but never quicker than half the time for 150 points.
-    const int points_per_duration = 150;
-    const int duration_ms = page_motion.value(QStringLiteral("duration_ms"), 200).toInt();
-    const int resize_ms = std::abs(new_height - leftHeight) * duration_ms / points_per_duration;
-    fading->setDuration(std::max(duration_ms / 2, resize_ms));
+    const PageTiming timing = page_timing(page_motion, new_height - leftHeight);
+    fading->setDuration(timing.fade_ms);
     connect(fading, &QAbstractAnimation::finished, this, &SettingsWindow::endTransition);
     fading->start();
 
-    if (resize_ms > 0)
+    if (timing.resize_ms > 0)
     {
         setFixedHeight(leftHeight);
-        resizing->setDuration(resize_ms);
+        resizing->setDuration(timing.resize_ms);
         resizing->setStartValue(leftHeight);
         resizing->setEndValue(new_height);
         resizing->start();
@@ -1217,6 +1568,27 @@ bool SettingsWindow::eventFilter(QObject* watched, QEvent* event)
             }
         }
     }
+    if (watched == search && event->type() == QEvent::KeyPress && results->isVisible())
+    {
+        // The list is moved about in from the field.
+        const int key = static_cast<QKeyEvent*>(event)->key();
+        if (key == Qt::Key_Down || key == Qt::Key_Up)
+        {
+            key == Qt::Key_Down ? results->selectNext() : results->selectPrevious();
+            return true;
+        }
+    }
+    if (watched == search && event->type() == QEvent::FocusIn && !results->isVisible())
+    {
+        // Back in a field with words in it, the search is taken up again.
+        const int wait_ms = 200;
+        QTimer::singleShot(wait_ms, this, [this]() {
+            if (search->hasFocus() && !search->text().trimmed().isEmpty() && !results->isVisible())
+            {
+                runSearch();
+            }
+        });
+    }
     if (event->type() == QEvent::LayoutRequest && watched == pages->currentWidget())
     {
         // After the page has laid itself out anew.
@@ -1241,6 +1613,23 @@ void SettingsWindow::showEvent(QShowEvent* event)
     {
         search->setFocus(Qt::OtherFocusReason);
     }
+}
+
+void SettingsWindow::keyPressEvent(QKeyEvent* event)
+{
+    const Qt::KeyboardModifiers others = event->modifiers() & ~Qt::ShiftModifier;
+    const QString text = event->text();
+    if (pages->currentIndex() == 0 && others == Qt::NoModifier && !text.isEmpty() && text[0].isPrint())
+    {
+        typed += text;
+        if (overview->focusPane(typed))
+        {
+            typed_timeout->start();
+            return;
+        }
+    }
+    typed.clear();
+    QMainWindow::keyPressEvent(event);
 }
 
 void SettingsWindow::paintEvent(QPaintEvent* event)

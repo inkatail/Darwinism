@@ -13,6 +13,8 @@ struct Colors {
     bool dark = false;
     bool mavericks = false;
     bool mojave = false;
+    // The Graphite appearance, in a design that has one.
+    bool graphite = false;
 
     QColor window;
     QColor hairline;
@@ -41,17 +43,22 @@ struct Colors {
     QColor focusRing;
 
     QColor listBase, listAlt, listText, listSel, listSelInactive, listSelText, listSelTextInactive, grid;
+    QColor textSel, textSelText;
     QColor headerTop, headerBottom, headerLine, headerSep, headerText;
     QColor headerSortTop, headerSortBottom;
+    QColor headerSortMiddle, headerSortLine;
 
     QColor sideBg, sideBgInactive, sideHeader, sideHeaderShadow, sideText, sideBorder;
     QColor sideSelLine, sideSelTop, sideSelBottom;
     QColor sideSelLineU, sideSelTopU, sideSelBottomU;
     QColor sideSelLineI, sideSelTopI, sideSelBottomI;
+    // The rows under the top line and at the end, where the design has them:
+    // the list being typed in, and any other.
+    QColor sideSelHigh, sideSelEnd, sideSelHighU, sideSelEndU;
 
     QColor trackTop, trackBottom, trackEdge, arrowGlyph;
 
-    QColor menuBg, menuBorder, menuText, menuDisabled, menuSep, menuSelTop, menuSelBottom;
+    QColor menuBg, menuBorder, menuText, menuDisabled, menuSep, menuSelTop, menuSelBottom, menuSelLineTop, menuSelLineBottom;
 
     QColor groupFill, groupBorder, groupTopShade;
 };
@@ -89,6 +96,10 @@ public:
     static QString designName(Design d);
     static QString family() { return mojave() ? instance().m_sfFamily : instance().m_family; }
     static QFont font(qreal px, bool bold = false);
+    /** The window-title face: 10.9.5 draws titles in the hidden .LucidaGrandeUI
+     *  face (AppKit meta-font chain, docs/re/RE_SPEC_Mavericks_Chrome.md §4). */
+    static QString titleFamily();
+    static QFont titleFont(qreal px, bool bold = false);
     static QString monoFamily();
     static QString helveticaFamily();
     static QFont helvetica(qreal px, bool bold = false);
@@ -120,6 +131,7 @@ private:
     QString m_colorScheme, m_gtkTheme;
     QProcess *m_monitor = nullptr;
     Design m_design = Design::SnowLeopard;
+    QString m_look;
     bool m_applying = false;
 };
 

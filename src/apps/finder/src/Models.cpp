@@ -1,5 +1,6 @@
 #include "Models.h"
 
+#include "FileOps.h"
 #include "FileUtil.h"
 
 #include <QApplication>
@@ -321,6 +322,22 @@ QVariant FinderModel::data(const QModelIndex &index, int role) const
     default:
         return QSortFilterProxyModel::data(index, role);
     }
+}
+
+bool FinderModel::setData(const QModelIndex &index, const QVariant &value, int role)
+{
+    const QFileInfo fi = info(index);
+    if (role != Qt::EditRole || !index.isValid() || value.toString().trimmed().isEmpty() ||
+        !FileOps::renameChangesExtension(fi, value.toString()))
+        return QSortFilterProxyModel::setData(index, value, role);
+    // The name field is still closing: ask once it is gone.
+    const QPersistentModelIndex at(index);
+    QTimer::singleShot(0, this, [this, at, fi, name = value.toString()] {
+        const QString chosen = FileOps::askAboutExtension(QApplication::activeWindow(), fi, name);
+        if (at.isValid() && chosen != fi.fileName())
+            QSortFilterProxyModel::setData(at, chosen, Qt::EditRole);
+    });
+    return false;
 }
 
 QVariant FinderModel::headerData(int section, Qt::Orientation o, int role) const

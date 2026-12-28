@@ -138,6 +138,16 @@ static QColor todayAccent()
     return lion() ? QColor(38, 120, 228) : todayRed();
 }
 
+// [VERIFIED] Calendar's drop mark (CalUIDropIndicatorOverlayView) is a black
+// frame 3 points wide, whatever the highlight colour. [INFERRED] That it goes
+// round the day: Calendar's goes round the whole view.
+static void drawDropMark(QPainter &p, const QRectF &r)
+{
+    p.setPen(QPen(Theme::dark() ? QColor(Qt::white) : QColor(Qt::black), 3, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
+    p.setBrush(Qt::NoBrush);
+    p.drawRect(r.adjusted(1.5, 1.5, -1.5, -1.5));
+}
+
 static bool weekend(const QDate &d)
 {
     return d.dayOfWeek() >= 6;
@@ -994,7 +1004,7 @@ void MonthView::paintEvent(QPaintEvent *)
                 if (day.month() != m_month.month() || weekend(day))
                     p.fillRect(r, gridShade());
                 if (m_dragging && i == m_dropCell)
-                    p.fillRect(r, QColor(56, 117, 215, 50));
+                    drawDropMark(p, r);
                 p.setFont(Theme::font(13));
                 const QString label = QString::number(day.day());
                 const QRectF nr(r.right() - 30, r.top() + 3, 24, 20);
@@ -1021,7 +1031,7 @@ void MonthView::paintEvent(QPaintEvent *)
             else if (day.month() != m_month.month())
                 p.fillRect(r, gridShade());
             if (m_dragging && i == m_dropCell)
-                p.fillRect(r, QColor(56, 117, 215, 50));
+                drawDropMark(p, r);
             p.setFont(Theme::font(12, true));
             QColor num = day.month() == m_month.month() ? (Theme::dark() ? QColor(220, 220, 220) : QColor(60, 60, 60)) : Theme::c().disabledText;
             if (day == today)

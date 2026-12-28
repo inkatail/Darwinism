@@ -8,9 +8,14 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLocale>
+#include <QtEndian>
 
+#include <algorithm>
 #include <csignal>
+#include <cstring>
 #include <unistd.h>
+#include <sys/socket.h>
+#include <sys/un.h>
 
 // The back end, as installed (meson defines BACKEND_DIRECTORY).
 static const QString back_end = QStringLiteral(BACKEND_DIRECTORY "/import_theme.py");
@@ -37,6 +42,95 @@ static void end_group(QProcess* process)
         // The back end cleans up on SIGTERM.
         ::kill(-pid_t(process->processId()), SIGTERM);
     }
+}
+
+// Asks the running compositor to read the themes again. An import replaces
+// theme.toml on disk, and the window frames in memory keep the old artwork
+// until they are made anew; without this the new theme would show only after
+// the next login. Does nothing outside a session (no WAYFIRE_SOCKET), and a
+// compositor that does not answer costs the import nothing.
+static void reload_compositor_themes()
+{
+    const char* path = getenv("WAYFIRE_SOCKET");
+    if ((path == nullptr) || (*path == '\0') || (strlen(path) >= sizeof(sockaddr_un::sun_path)))
+    {
+        return;
+    }
+
+    const int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (fd < 0)
+    {
+        return;
+    }
+    sockaddr_un address{};
+    address.sun_family = AF_UNIX;
+    std::strcpy(address.sun_path, path);
+    if (connect(fd, reinterpret_cast<sockaddr*>(&address), sizeof(address)) != 0)
+    {
+        close(fd);
+        return;
+    }
+
+    // Wayfire's ipc protocol: a 4-byte little-endian length, then JSON.
+    const QByteArray body = QJsonDocument(QJsonObject{
+        {QStringLiteral("method"), QStringLiteral("themed-decoration/reload-theme")},
+        {QStringLiteral("data"), QJsonObject()},
+    }).toJson(QJsonDocument::Compact);
+    const uint32_t length = qToLittleEndian(uint32_t(body.size()));
+    const char* out = reinterpret_cast<const char*>(&length);
+    size_t written = 0;
+    while (written < sizeof(length))
+    {
+        const ssize_t part = write(fd, out + written, sizeof(length) - written);
+        if (part <= 0)
+        {
+            close(fd);
+            return;
+        }
+        written += size_t(part);
+    }
+    written = 0;
+    while (written < size_t(body.size()))
+    {
+        const ssize_t part = write(fd, body.constData() + written, size_t(body.size()) - written);
+        if (part <= 0)
+        {
+            close(fd);
+            return;
+        }
+        written += size_t(part);
+    }
+
+    // Read the one framed answer, so the compositor never writes to a closed
+    // socket; the timeout keeps a dead compositor from hanging the window.
+    timeval timeout{};
+    timeout.tv_sec = 2;
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+    uint32_t answer_length = 0;
+    char* answer = reinterpret_cast<char*>(&answer_length);
+    size_t read_so_far = 0;
+    while (read_so_far < sizeof(answer_length))
+    {
+        const ssize_t part = read(fd, answer + read_so_far, sizeof(answer_length) - read_so_far);
+        if (part <= 0)
+        {
+            close(fd);
+            return;
+        }
+        read_so_far += size_t(part);
+    }
+    char buffer[4096];
+    uint32_t left = qFromLittleEndian(answer_length);
+    while (left > 0)
+    {
+        const ssize_t part = read(fd, buffer, std::min<size_t>(left, sizeof(buffer)));
+        if (part <= 0)
+        {
+            break;
+        }
+        left -= uint32_t(part);
+    }
+    close(fd);
 }
 
 ImportJob::ImportJob(QObject* parent) : QObject(parent)
@@ -474,6 +568,8 @@ void ImportJob::finished(int exit_code, QProcess::ExitStatus status)
         log(QStringLiteral("window: the import finished in %1 s").arg(running_time.elapsed() / 1000));
         // The looks' "installed" marks change with the import.
         check();
+        // The compositor reads the new theme now, not at the next login.
+        reload_compositor_themes();
         setState(QStringLiteral("done"));
         return;
     }

@@ -10,13 +10,15 @@
 #include <QPainterPath>
 #include <QPixmap>
 #include <QToolTip>
+
+#include <cmath>
 #include <QWindow>
 
 namespace settings_toolbar
 {
 static const qreal double_density = 1.25;
 
-static QColor read_color(const QVariant& value, const QColor& otherwise = QColor())
+QColor read_color(const QVariant& value, const QColor& otherwise)
 {
     if (!value.isValid())
     {
@@ -167,6 +169,14 @@ Looks looks_from(const QVariantMap& table, const QString& directory)
     looks.show_all_text_color = read_color(table.value(QStringLiteral("show_all_text_color")), QColor(Qt::black));
     looks.search_text_color = read_color(table.value(QStringLiteral("search_text_color")), QColor(Qt::black));
     looks.focus_color = read_color(table.value(QStringLiteral("focus_color")));
+    looks.focus_ring_outside = table.value(QStringLiteral("focus_ring_outside"), 0).toDouble();
+    for (const QVariant& strength :
+        table.value(QStringLiteral("focus_ring"), QVariantList{0.86, 0.86, 0.55, 0.55, 0.33, 0.33, 0.18, 0.18})
+            .toList())
+    {
+        looks.focus_ring.append(strength.toDouble());
+    }
+    looks.light_below = integer("light_below", 0);
     return looks;
 }
 
@@ -462,8 +472,10 @@ void HistoryPair::paintEvent(QPaintEvent*)
         const bool usable_here = usable(half);
         const QString path = (!active || !usable_here) && !greyed.isEmpty() ? greyed : normal;
         const QPixmap glyph = picture(!path.isEmpty() ? looks.directory + QLatin1Char('/') + path : QString(), ratio);
+        // Each in the middle of its half, as far from the line as the other.
+        const qreal half_width = width() / 2;
         const QRectF half_box(
-            half == 0 ? 0 : width() / 2, 0, half == 0 ? width() / 2 : width() - width() / 2, height());
+            half == 0 ? width() / 2.0 - half_width : width() / 2.0, 0, half_width, height() - looks.light_below);
         if (!glyph.isNull())
         {
             const QSizeF size = glyph.deviceIndependentSize();
@@ -589,17 +601,107 @@ void ShowAllButton::paintEvent(QPaintEvent*)
         colour.setAlphaF(0.45);
     }
     painter.setPen(colour);
-    painter.drawText(rect(), Qt::AlignCenter, text());
+    // Centred to the screen's own pixels; the toolkit would round to points.
+    const qreal ratio = devicePixelRatioF();
+    const QFontMetricsF metrics(face, this);
+    const qreal left = std::floor((width() - metrics.horizontalAdvance(text())) / 2 * ratio) / ratio;
+    const QRect line = rect().adjusted(0, 0, 0, -looks.light_below);
+    const int top = line.top() + (line.height() - fontMetrics().height()) / 2;
+    painter.drawText(QPointF(left, top + QFontMetrics(face).ascent()), text());
 }
 
 // --- The search field -----------------------------------------------------------
+
+namespace
+{
+// NSSearchField's light while it has the keyboard, strongest on the field's
+// rim and fading both ways: lines of half a point, one inside the other.
+class FocusRing : public QWidget
+{
+  public:
+    FocusRing(const Looks& looks, const QWidget* field, QWidget* parent)
+        : QWidget(parent), looks(looks), field(field), room(int(std::ceil(looks.focus_ring_outside)))
+    {
+        setAttribute(Qt::WA_TransparentForMouseEvents);
+        setFocusPolicy(Qt::NoFocus);
+    }
+
+    void follow()
+    {
+        const QSize size = field->size() - QSize(0, looks.light_below);
+        setGeometry(
+            QRect(field->mapTo(parentWidget(), QPoint(0, 0)), size).marginsAdded(QMargins(room, room, room, room)));
+        setVisible(field->isVisible() && field->hasFocus() && window()->isActiveWindow());
+        raise();
+    }
+
+  protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setBrush(Qt::NoBrush);
+        QColor color = looks.focus_color.isValid() ? looks.focus_color : palette().color(QPalette::Highlight);
+        const qreal line = 0.5;
+        qreal inset = room - looks.focus_ring_outside + line / 2;
+        for (const qreal strength : looks.focus_ring)
+        {
+            color.setAlphaF(float(strength));
+            const QRectF box = QRectF(rect()).adjusted(inset, inset, -inset, -inset);
+            painter.setPen(QPen(color, line));
+            painter.drawRoundedRect(box, box.height() / 2, box.height() / 2);
+            inset += line;
+        }
+    }
+
+  private:
+    const Looks looks;
+    const QWidget* field;
+    int room;
+};
+
+// Where the words start, after the magnifier.
+constexpr int words_left = 23;
+} // namespace
+
+void SearchField::place_ring()
+{
+    if (ring)
+    {
+        static_cast<FocusRing*>(ring.data())->follow();
+    }
+}
+
+void SearchField::moveEvent(QMoveEvent* event)
+{
+    QLineEdit::moveEvent(event);
+    place_ring();
+}
+
+void SearchField::resizeEvent(QResizeEvent* event)
+{
+    QLineEdit::resizeEvent(event);
+    place_ring();
+}
+
+void SearchField::focusInEvent(QFocusEvent* event)
+{
+    QLineEdit::focusInEvent(event);
+    place_ring();
+}
+
+void SearchField::focusOutEvent(QFocusEvent* event)
+{
+    QLineEdit::focusOutEvent(event);
+    place_ring();
+}
 
 SearchField::SearchField(Looks looks, QWidget* parent) : QLineEdit(parent), looks(std::move(looks))
 {
     setFrame(false);
     setClearButtonEnabled(true);
     // Room for the magnifier at the left and the clear button at the right.
-    setTextMargins(magnifier_center + magnifier_width / 2 + 4, 0, 18, 0);
+    setTextMargins(words_left, 0, 18, this->looks.light_below);
     QFont face = font();
     face.setPixelSize(this->looks.text_size);
     setFont(face);
@@ -636,8 +738,11 @@ void SearchField::showEvent(QShowEvent* event)
         if (watched_window)
         {
             watched_window->installEventFilter(this);
+            delete ring;
+            ring = new FocusRing(looks, this, watched_window);
         }
     }
+    place_ring();
 }
 
 bool SearchField::eventFilter(QObject* watched, QEvent* event)
@@ -647,6 +752,7 @@ bool SearchField::eventFilter(QObject* watched, QEvent* event)
             event->type() == QEvent::WindowDeactivate))
     {
         update();
+        place_ring();
     }
     return QLineEdit::eventFilter(watched, event);
 }
@@ -656,7 +762,7 @@ int SearchField::word_width() const
     return fontMetrics().horizontalAdvance(word);
 }
 
-void SearchField::paint_magnifier(QPainter& painter, const QPoint& center)
+void SearchField::paint_magnifier(QPainter& painter, const QPointF& center)
 {
     const qreal ratio = painter.device()->devicePixelRatioF();
     const QPixmap icon = picture(
@@ -684,29 +790,6 @@ void SearchField::paintEvent(QPaintEvent* event)
     QPainter painter(this);
     painter.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
     paint_fill(painter, QRectF(rect()), looks.search_field, looks.directory);
-    // NSSearchField lights its rim while it has the keyboard: a soft glow, the
-    // blue line itself, and a paler edge inside it.
-    if (hasFocus() && window_active())
-    {
-        const QColor ring = looks.focus_color.isValid() ? looks.focus_color : palette().color(QPalette::Highlight);
-        const qreal radius = looks.search_field.radius > 0 ? looks.search_field.radius : height() / 2.0;
-        painter.setBrush(Qt::NoBrush);
-        const auto stroke = [&painter, this, &ring, radius](qreal inset, qreal width, int alpha) {
-            QColor colour = ring;
-            colour.setAlpha(alpha);
-            const QRectF box = QRectF(rect()).adjusted(inset, inset, -inset, -inset);
-            const qreal corner = qMax<qreal>(0.0, radius - inset - width / 2);
-            painter.setPen(QPen(colour, width, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-            painter.drawRoundedRect(box, corner, corner);
-        };
-        // OS X 10.9 lights the rim with a hairline of blue and a paler edge
-        // inside it that fades into the field's white, so the rim reads as a
-        // thin line in a soft glow rather than as a band of blue.
-        stroke(0.5, 1.0, 220);
-        stroke(1.5, 1.0, 140);
-        stroke(2.5, 1.0, 85);
-        stroke(3.5, 1.0, 45);
-    }
     painter.end();
 
     QLineEdit::paintEvent(event);
@@ -715,13 +798,13 @@ void SearchField::paintEvent(QPaintEvent* event)
     words.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
     // NSSearchField keeps its magnifier at the field's left end, waiting or
     // not; the word it names itself with follows it while the field is empty.
-    paint_magnifier(words, QPoint(magnifier_center, height() / 2));
+    paint_magnifier(words, QPointF(magnifier_center, height() / 2.0));
     if (text().isEmpty())
     {
         QColor colour(0x7d, 0x7d, 0x82);
         colour.setAlphaF(0.85);
         words.setPen(colour);
-        words.drawText(QRect(magnifier_center + magnifier_width / 2 + 4, 0, word_width() + 2, height()),
+        words.drawText(QRect(words_left, 0, word_width() + 2, height() - looks.light_below),
             Qt::AlignLeft | Qt::AlignVCenter, word);
     }
 }

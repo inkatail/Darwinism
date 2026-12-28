@@ -402,6 +402,29 @@ const fill_t& button_theme_t::look_for(button_state_t state) const
     return looks.at(button_state_t::NORMAL);
 }
 
+button_state_t button_state_for(bool enabled, bool pressed, bool hovered, bool window_active)
+{
+    // A disabled button in a background window looks like the others there.
+    if (!enabled)
+    {
+        return window_active ? button_state_t::DISABLED : button_state_t::INACTIVE;
+    }
+
+    // Pressing and hovering win over "window inactive": a button in a
+    // background window still responds when the pointer is on it.
+    if (pressed)
+    {
+        return button_state_t::PRESSED;
+    }
+
+    if (hovered)
+    {
+        return button_state_t::HOVER;
+    }
+
+    return window_active ? button_state_t::NORMAL : button_state_t::INACTIVE;
+}
+
 window_theme_t load_window_theme(const std::string& theme_directory)
 {
     const std::string file_path = theme_directory + "/theme.toml";
@@ -435,6 +458,24 @@ window_theme_t load_window_theme(const std::string& theme_directory)
         }
         theme.title_font_bold = *bold;
     }
+    // Utility windows (NSUtilityWindowMask) draw their title in the smaller
+    // palette font on 10.9.5; a theme may give it its own family/size, and
+    // falls back to the plain window_title font when it does not.
+    if (fonts.contains("window_title_utility"))
+    {
+        const toml::table& utility_font = require_table(fonts, "window_title_utility", "fonts");
+        reject_unknown_keys(utility_font, "fonts.window_title_utility", {"family", "size"});
+        if (utility_font.contains("family"))
+        {
+            theme.title_font_family_utility =
+                require_string(utility_font, "family", "fonts.window_title_utility");
+        }
+        if (utility_font.contains("size"))
+        {
+            theme.title_font_size_utility =
+                require_number(utility_font, "size", "fonts.window_title_utility");
+        }
+    }
 
     const toml::table& window = require_table(document, "window", "");
     // "snap_preview" is not the frame's: the session reads it for the
@@ -444,16 +485,32 @@ window_theme_t load_window_theme(const std::string& theme_directory)
     /* [window.titlebar] */
     const toml::table& titlebar = require_table(window, "titlebar", "window");
     reject_unknown_keys(titlebar, "window.titlebar",
-        {"height", "background", "background_inactive", "separator",
+        {"height", "height_utility", "background", "background_inactive",
+            "background_utility", "background_utility_inactive", "separator",
             "separator_inactive", "highlight", "highlight_inactive",
             "background_joined", "background_joined_inactive", "separator_joined",
             "separator_joined_inactive", "title_color",
-            "title_color_inactive", "title_align", "title_padding"});
+            "title_color_inactive", "title_emboss_color", "title_emboss_color_inactive",
+            "title_color_joined", "title_bold_joined",
+            "title_emboss_color_joined", "title_align", "title_padding"});
     theme.titlebar_height = require_number(titlebar, "height", "window.titlebar");
+    if (titlebar.contains("height_utility"))
+    {
+        theme.titlebar_height_utility = require_number(titlebar, "height_utility", "window.titlebar");
+    }
     theme.titlebar_background =
         read_fill(titlebar, "background", "window.titlebar", theme_directory);
     theme.titlebar_background_inactive =
         read_fill(titlebar, "background_inactive", "window.titlebar", theme_directory);
+    // Optional: utility windows (NSUtilityWindowMask) draw their own compact
+    // bar on 10.9.5. What a theme does not give is the same as for any
+    // other window.
+    theme.titlebar_background_utility = titlebar.contains("background_utility") ?
+        read_fill(titlebar, "background_utility", "window.titlebar", theme_directory) :
+        theme.titlebar_background;
+    theme.titlebar_background_utility_inactive = titlebar.contains("background_utility_inactive") ?
+        read_fill(titlebar, "background_utility_inactive", "window.titlebar", theme_directory) :
+        theme.titlebar_background_inactive;
     theme.titlebar_separator = read_color_list(titlebar, "separator", "window.titlebar");
     theme.titlebar_separator_inactive =
         read_color_list(titlebar, "separator_inactive", "window.titlebar");
@@ -477,6 +534,40 @@ window_theme_t load_window_theme(const std::string& theme_directory)
     theme.title_color = require_color(titlebar, "title_color", "window.titlebar");
     theme.title_color_inactive =
         require_color(titlebar, "title_color_inactive", "window.titlebar");
+    // Optional: a light emboss one pixel under the glyphs, drawn behind the
+    // text. 10.9.5 draws this on all windows (RE_SPEC_Mavericks_Chrome.md).
+    if (titlebar.contains("title_emboss_color"))
+    {
+        theme.title_emboss_color =
+            require_color(titlebar, "title_emboss_color", "window.titlebar");
+    }
+    if (titlebar.contains("title_emboss_color_inactive"))
+    {
+        theme.title_emboss_color_inactive =
+            require_color(titlebar, "title_emboss_color_inactive", "window.titlebar");
+    }
+    // Optional: how a window whose tool bar joins the title bar draws its
+    // title (10.9.5's unified windows). What a theme does not give is the
+    // same as for any other window.
+    if (titlebar.contains("title_color_joined"))
+    {
+        theme.title_color_joined =
+            require_color(titlebar, "title_color_joined", "window.titlebar");
+    }
+    if (titlebar.contains("title_bold_joined"))
+    {
+        const auto bold = titlebar["title_bold_joined"].value<bool>();
+        if (!bold)
+        {
+            throw problem("window.titlebar.title_bold_joined", "must be true or false");
+        }
+        theme.title_bold_joined = *bold;
+    }
+    if (titlebar.contains("title_emboss_color_joined"))
+    {
+        theme.title_emboss_color_joined =
+            require_color(titlebar, "title_emboss_color_joined", "window.titlebar");
+    }
     theme.title_align =
         parse_align(require_string(titlebar, "title_align", "window.titlebar"));
     theme.title_padding = require_number(titlebar, "title_padding", "window.titlebar");
@@ -484,7 +575,9 @@ window_theme_t load_window_theme(const std::string& theme_directory)
     /* [window.buttons] */
     const toml::table& buttons = require_table(window, "buttons", "window");
     reject_unknown_keys(buttons, "window.buttons",
-        {"size", "spacing", "edge_inset", "hover_together", "close", "minimize", "maximize", "fullscreen"});
+        {"size", "spacing", "edge_inset", "hover_together", "close", "minimize", "maximize", "fullscreen",
+            "size_utility", "spacing_utility", "edge_inset_utility",
+            "close_utility", "minimize_utility", "maximize_utility"});
     const toml::array *button_size = buttons["size"].as_array();
     if ((button_size == nullptr) || (button_size->size() != 2))
     {
@@ -514,11 +607,44 @@ window_theme_t load_window_theme(const std::string& theme_directory)
         theme.fullscreen = read_button(buttons, "fullscreen", theme_directory);
     }
 
+    // Optional utility-window (NSUtilityWindowMask) button metrics and
+    // artwork. What a theme does not give falls back to the regular values.
+    if (const toml::array *util_size = buttons["size_utility"].as_array())
+    {
+        if (util_size->size() != 2)
+        {
+            throw problem("window.buttons.size_utility", "must be two numbers: width and height");
+        }
+        theme.button_width_utility  = (*util_size)[0].value_or(0);
+        theme.button_height_utility = (*util_size)[1].value_or(0);
+    }
+    if (buttons.contains("spacing_utility"))
+    {
+        theme.button_spacing_utility = require_number(buttons, "spacing_utility", "window.buttons");
+    }
+    if (buttons.contains("edge_inset_utility"))
+    {
+        theme.button_edge_inset_utility = require_number(buttons, "edge_inset_utility", "window.buttons");
+    }
+    if (buttons.contains("close_utility"))
+    {
+        theme.close_utility = read_button(buttons, "close_utility", theme_directory);
+    }
+    if (buttons.contains("minimize_utility"))
+    {
+        theme.minimize_utility = read_button(buttons, "minimize_utility", theme_directory);
+    }
+    if (buttons.contains("maximize_utility"))
+    {
+        theme.maximize_utility = read_button(buttons, "maximize_utility", theme_directory);
+    }
+
     /* [window.frame] */
     const toml::table& frame = require_table(window, "frame", "window");
     reject_unknown_keys(frame, "window.frame",
         {"border_width", "border_color", "border_color_inactive", "corner_radius",
-            "bottom_corner_radius", "rim", "rim_inactive", "inner_rim", "inner_rim_inactive",
+            "corner_radius_utility", "bottom_corner_radius", "bottom_corner_radius_utility",
+            "rim", "rim_inactive", "inner_rim", "inner_rim_inactive",
             "resize_grip", "resize_grip_in_title_bar", "resize_corner"});
     theme.border_width = require_number(frame, "border_width", "window.frame");
     // Optional: a theme that does not say gets the usual few pixels.
@@ -538,10 +664,23 @@ window_theme_t load_window_theme(const std::string& theme_directory)
     theme.border_color = require_color(frame, "border_color", "window.frame");
     theme.border_color_inactive = require_color(frame, "border_color_inactive", "window.frame");
     theme.corner_radius = require_number(frame, "corner_radius", "window.frame");
+    // Optional: utility windows (NSUtilityWindowMask) draw square corners on
+    // 10.9.5 ([VERIFIED] all four corners 0px in the reference screenshot).
+    // std::optional, because 0 (square) is a real value, not "unset".
+    if (frame.contains("corner_radius_utility"))
+    {
+        theme.corner_radius_utility =
+            require_number(frame, "corner_radius_utility", "window.frame");
+    }
     // Optional: a theme that does not say keeps square bottom corners.
     if (frame.contains("bottom_corner_radius"))
     {
         theme.bottom_corner_radius = require_number(frame, "bottom_corner_radius", "window.frame");
+    }
+    if (frame.contains("bottom_corner_radius_utility"))
+    {
+        theme.bottom_corner_radius_utility =
+            require_number(frame, "bottom_corner_radius_utility", "window.frame");
     }
     theme.rim = read_color_list(frame, "rim", "window.frame");
     theme.rim_inactive = read_color_list(frame, "rim_inactive", "window.frame");
@@ -613,6 +752,8 @@ window_theme_t fallback_window_theme()
     theme.titlebar_height = 24;
     theme.titlebar_background = solid(bar_grey);
     theme.titlebar_background_inactive = solid(faded_grey);
+    theme.titlebar_background_utility = theme.titlebar_background;
+    theme.titlebar_background_utility_inactive = theme.titlebar_background_inactive;
     theme.titlebar_background_joined = theme.titlebar_background;
     theme.titlebar_background_joined_inactive = theme.titlebar_background_inactive;
     theme.title_color = dark_text;

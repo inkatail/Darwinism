@@ -85,15 +85,23 @@ wf::geometry_t decoration_layout_t::create_buttons(int width, int)
     const themed::window_theme_t& looks = theme.values();
     const int count = buttons.size();
 
-    const int row_width = count * looks.button_width +
-        std::max(0, count - 1) * looks.button_spacing;
-    const int strip_width = (count > 0) ? row_width + looks.button_edge_inset : 0;
+    // Utility windows (NSUtilityWindowMask) use smaller buttons and metrics
+    // when the theme provides them.
+    const bool utility = theme.utility_window;
+    const int btn_width  = (utility && looks.button_width_utility > 0) ? looks.button_width_utility : looks.button_width;
+    const int btn_height = (utility && looks.button_height_utility > 0) ? looks.button_height_utility : looks.button_height;
+    const int btn_spacing = (utility && looks.button_spacing_utility > 0) ? looks.button_spacing_utility : looks.button_spacing;
+    const int btn_inset   = (utility && looks.button_edge_inset_utility > 0) ? looks.button_edge_inset_utility : looks.button_edge_inset;
+
+    const int row_width = count * btn_width +
+        std::max(0, count - 1) * btn_spacing;
+    const int strip_width = (count > 0) ? row_width + btn_inset : 0;
 
     const bool on_left = ((std::string)button_side == "left");
     const int strip_x  = on_left ? 0 : width - strip_width;
 
-    const int button_y = (titlebar_size - looks.button_height) / 2;
-    int button_x = on_left ? looks.button_edge_inset : strip_x;
+    const int button_y = (titlebar_size - btn_height) / 2;
+    int button_x = on_left ? btn_inset : strip_x;
 
     int button_bounding_x_start = button_x;
     int button_bounding_x_end = button_x;
@@ -102,26 +110,31 @@ wf::geometry_t decoration_layout_t::create_buttons(int width, int)
     {
         wf::geometry_t button_geometry = {
             (double)button_x, (double)button_y,
-            (double)looks.button_width, (double)looks.button_height,
+            (double)btn_width, (double)btn_height,
         };
 
         this->layout_areas.push_back(std::make_unique<decoration_area_t>(
             button_geometry, damage_callback, theme));
         this->layout_areas.back()->as_button().set_button_type(type);
+        // A utility panel (NSUtilityWindowMask, e.g. the classic About This
+        // Mac panel with styleMask Titled|Closable|Utility|NonactivatingPanel)
+        // has no Miniaturizable bit: its minimize button shows disabled, as
+        // on 10.9.5. The close button stays enabled and lights red when the
+        // window is active; only minimize and zoom are greyed out.
         const bool disabled = (fixed_size && (type == BUTTON_TOGGLE_MAXIMIZE)) ||
             (fullscreen_mode && (type == BUTTON_MINIMIZE)) ||
-            ((type == BUTTON_MINIMIZE) && !(theme.button_flags & BUTTON_MINIMIZE));
+            ((type == BUTTON_MINIMIZE) && (!(theme.button_flags & BUTTON_MINIMIZE) || utility));
         this->layout_areas.back()->as_button().set_enabled(!disabled);
 
-        button_x += looks.button_width + looks.button_spacing;
+        button_x += btn_width + btn_spacing;
         button_bounding_x_end = button_x;
     }
 
-    button_bounding_x_end -= looks.button_spacing;
+    button_bounding_x_end -= btn_spacing;
 
     wf::geometry_t button_bounding_geometry = {
         (double)button_bounding_x_start, (double)button_y,
-        (double)(button_bounding_x_end - button_bounding_x_start), (double)looks.button_height,
+        (double)(button_bounding_x_end - button_bounding_x_start), (double)btn_height,
     };
 
     this->layout_areas.push_back(std::make_unique<decoration_area_t>(
@@ -129,14 +142,17 @@ wf::geometry_t decoration_layout_t::create_buttons(int width, int)
 
     // A fixed-size window has no fullscreen action. Do not leave a disabled
     // arrow beside its title, as Mavericks' About panels have no such button.
-    if ((theme.button_flags & BUTTON_FULLSCREEN) && theme.has_fullscreen_button() && !fixed_size)
+    // A window the config lists as unable to go full screen gets none either,
+    // though it stays resizable.
+    if ((theme.button_flags & BUTTON_FULLSCREEN) && theme.has_fullscreen_button() && !fixed_size
+        && !theme.fullscreen_button_suppressed)
     {
         const int fs_x = on_left
-            ? (width - looks.button_edge_inset - looks.button_width)
-            : looks.button_edge_inset;
+            ? (width - btn_inset - btn_width)
+            : btn_inset;
         wf::geometry_t fs_geometry = {
             (double)fs_x, (double)button_y,
-            (double)looks.button_width, (double)looks.button_height,
+            (double)btn_width, (double)btn_height,
         };
         this->layout_areas.push_back(std::make_unique<decoration_area_t>(
             fs_geometry, damage_callback, theme));
@@ -180,6 +196,12 @@ void decoration_layout_t::create_resize_areas(int width, int height)
 
 void decoration_layout_t::resize(int width, int height)
 {
+    /* The theme's window flags (utility window, joined tool bar) are set
+     * after this layout is constructed, so re-read the metrics here instead
+     * of relying on the constructor-time cache. */
+    this->titlebar_size = theme.get_title_height();
+    this->border_size   = theme.get_border_size();
+
     this->layout_areas.clear();
     this->frame_width  = width;
     this->frame_height = height;
@@ -202,9 +224,14 @@ void decoration_layout_t::resize(int width, int height)
         /* The rest of the title bar shows the title, and allows move. */
         const bool buttons_on_left = (button_strip.x == 0);
         const bool has_fs_opposite =
-            (theme.button_flags & BUTTON_FULLSCREEN) && theme.has_fullscreen_button() && !fixed_size;
+            (theme.button_flags & BUTTON_FULLSCREEN) && theme.has_fullscreen_button() && !fixed_size
+            && !theme.fullscreen_button_suppressed;
+        const themed::window_theme_t& looks = theme.values();
+        const bool utility = theme.utility_window;
+        const int fs_btn_width = (utility && looks.button_width_utility > 0) ? looks.button_width_utility : looks.button_width;
+        const int fs_btn_inset = (utility && looks.button_edge_inset_utility > 0) ? looks.button_edge_inset_utility : looks.button_edge_inset;
         const double opposite_strip = has_fs_opposite
-            ? (theme.values().button_width + theme.values().button_edge_inset)
+            ? (fs_btn_width + fs_btn_inset)
             : 0.0;
         if (has_fs_opposite)
         {

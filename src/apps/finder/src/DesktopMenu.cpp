@@ -5,7 +5,9 @@
 #include "FileUtil.h"
 #include "FinderWindow.h"
 #include "Panels.h"
+#include "Sidebar.h"
 #include "Theme.h"
+#include "Volumes.h"
 
 #include <QAction>
 #include <QActionGroup>
@@ -13,6 +15,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QMap>
 #include <QMenu>
 #include <QPointer>
 #include <QSettings>
@@ -25,12 +28,6 @@
 static QString desktopDir()
 {
     return QStandardPaths::writableLocation(QStandardPaths::DesktopLocation);
-}
-
-static QString newWindowPath()
-{
-    const QString p = QSettings().value(QStringLiteral("General/NewWindowPath"), QDir::homePath()).toString();
-    return QFileInfo(p).isDir() ? p : QDir::homePath();
 }
 
 DesktopMenu::DesktopMenu(WindowOpener openWindow, QObject *parent)
@@ -52,24 +49,32 @@ DesktopMenu::DesktopMenu(WindowOpener openWindow, QObject *parent)
 
     QMenu *finder = menu(tr("Finder"));
     add(finder, tr("About Finder"), K(), [] { Panels::showAbout(nullptr); });
+    add(finder, tr("Return to Simple Finder"), K(), {})->setEnabled(false);
     finder->addSeparator();
     add(finder, tr("Preferences…"), key("Ctrl+,"), [] { PreferencesDialog::showFor(nullptr); });
     finder->addSeparator();
-    add(finder, tr("Empty Trash…"), key("Ctrl+Shift+Backspace"), [] { FileOps::emptyTrash(nullptr); });
+    add(finder, tr("Empty Trash"), key("Ctrl+Shift+Backspace"), [] { FileOps::emptyTrash(nullptr); });
+    add(finder, tr("Secure Empty Trash…"), K(), [] { FileOps::secureEmptyTrash(nullptr); });
     finder->addSeparator();
-    add(finder, tr("Hide Finder"), K(), [] {
-        for (FinderWindow *w : FinderWindow::windows())
-            w->showMinimized();
-    });
+    finder->addMenu(tr("Services"));
+    finder->addSeparator();
+    add(finder, tr("Hide Finder"), key("Ctrl+H"), [] { FinderWindow::hideApplication(); });
+    m_hideOthers = add(finder, tr("Hide Others"), key("Ctrl+Alt+H"), [] { FinderWindow::hideOtherApplications(); });
+    m_hideOthers->setEnabled(FinderWindow::canHideOtherApplications());
+    m_showAll = add(finder, tr("Show All"), K(), [] { FinderWindow::showAllApplications(); });
+    m_showAll->setEnabled(FinderWindow::canShowAllApplications());
+    finder->addSeparator();
+    add(finder, tr("Quit Finder"), key("Ctrl+Q"), [] { QApplication::quit(); });
 
     QMenu *file = menu(tr("File"));
-    add(file, tr("New Finder Window"), key("Ctrl+N"), [this] { m_open(newWindowPath()); });
+    add(file, tr("New Finder Window"), key("Ctrl+N"), [this] { m_open(FileUtil::newWindowLocation()); });
     add(file, tr("New Folder"), key("Ctrl+Shift+N"), [] { FileOps::newFolder(nullptr, desktopDir()); });
     add(file, tr("New Smart Folder"), key("Ctrl+Alt+N"), [this] {
         if (FinderWindow *w = m_open(QDir::homePath()))
             w->newSmartFolder();
     });
     m_newDocument = file->addMenu(tr("New Document"));
+    m_extensionActions.append(m_newDocument->menuAction());
     file->addSeparator();
     add(file, tr("Find"), key("Ctrl+F"), [this] {
         if (FinderWindow *w = m_open(QDir::homePath()))
@@ -77,7 +82,14 @@ DesktopMenu::DesktopMenu(WindowOpener openWindow, QObject *parent)
     });
 
     QMenu *edit = menu(tr("Edit"));
-    add(edit, tr("Undo"), key("Ctrl+Z"), [] { FileOps::undo(nullptr); });
+    m_undo = add(edit, tr("Undo"), key("Ctrl+Z"), [this] {
+        FileOps::undo(nullptr);
+        refreshDynamic();
+    });
+    m_redo = add(edit, tr("Redo"), key("Ctrl+Shift+Z"), [this] {
+        FileOps::redo(nullptr);
+        refreshDynamic();
+    });
     edit->addSeparator();
     add(edit, tr("Paste Item"), key("Ctrl+V"), [] { FileOps::paste(nullptr, desktopDir()); });
 
@@ -94,6 +106,7 @@ DesktopMenu::DesktopMenu(WindowOpener openWindow, QObject *parent)
         group->addAction(a);
         connect(&Theme::instance(), &Theme::changed, a, [a, mode] { a->setChecked(Theme::instance().mode() == mode); });
     }
+    m_extensionActions.append(look->menuAction());
 
     QMenu *go = menu(tr("Go"));
     add(go, (Theme::mojave() ? tr("Recents") : tr("All My Files")), key("Ctrl+Shift+F"), [this] {
@@ -105,12 +118,15 @@ DesktopMenu::DesktopMenu(WindowOpener openWindow, QObject *parent)
     add(go, tr("Downloads"), key("Ctrl+Alt+L"), openLocation(QStandardPaths::DownloadLocation));
     add(go, tr("Home"), key("Ctrl+Shift+H"), open(QDir::homePath()));
     add(go, tr("Computer"), key("Ctrl+Shift+C"), open(QStringLiteral("/")));
+    add(go, tr("AirDrop"), key("Ctrl+Shift+R"), {})->setEnabled(false);
     add(go, tr("Network"), key("Ctrl+Shift+K"), open(QStringLiteral("/run/user/%1/gvfs").arg(getuid())));
     add(go, tr("Applications"), key("Ctrl+Shift+A"), [this] { m_open(FileUtil::applicationsPath()); });
-    add(go, tr("Trash"), K(), [this] {
+    add(go, tr("Utilities"), key("Ctrl+Shift+U"), {})->setEnabled(false);
+    QAction *trash = add(go, tr("Trash"), K(), [this] {
         QDir().mkpath(FileUtil::trashFilesPath());
         m_open(FileUtil::trashFilesPath());
     });
+    m_extensionActions.append(trash);
     go->addSeparator();
     m_recent = go->addMenu(tr("Recent Folders"));
     go->addSeparator();
@@ -128,7 +144,7 @@ DesktopMenu::DesktopMenu(WindowOpener openWindow, QObject *parent)
         else
             Alerts::warning(nullptr, tr("The folder can’t be found."));
     });
-    add(go, tr("Connect to Server…"), key("Ctrl+K"), [this] {
+    add(go, tr("Connect to Server…"), key("Ctrl+Alt+K"), [this] {
         auto *dlg = new ConnectDialog(nullptr);
         connect(dlg, &ConnectDialog::connected, this, [this](const QString &mount) { m_open(mount); });
         dlg->show();
@@ -145,8 +161,13 @@ DesktopMenu::DesktopMenu(WindowOpener openWindow, QObject *parent)
     m_windows = window;
 
     QMenu *help = menu(tr("Help"));
-    add(help, tr("Finder Help"), key("F1"), [] { Panels::showHelp(nullptr); });
+    QAction *helpAction = add(help, tr("Help Center"), key("Ctrl+?"), [] { Panels::showHelp(nullptr); });
+    helpAction->setShortcuts({key("Ctrl+?"), key("F1")});
+    help->addSeparator();
+    add(help, tr("What’s New in OS X Mavericks"), K(), {})->setEnabled(false);
 
+    applyDesignGate();
+    connect(&Theme::instance(), &Theme::changed, this, &DesktopMenu::applyDesignGate);
     refreshDynamic();
     m_poll.setInterval(1500);
     connect(&m_poll, &QTimer::timeout, this, [this] {
@@ -161,6 +182,14 @@ DesktopMenu::~DesktopMenu()
     qDeleteAll(m_menus);
 }
 
+void DesktopMenu::applyDesignGate()
+{
+    const bool visible = !Theme::mavericks();
+    for (QAction *action : m_extensionActions)
+        if (action)
+            action->setVisible(visible);
+}
+
 QMenu *DesktopMenu::menu(const QString &title)
 {
     auto *m = new QMenu(title);
@@ -170,6 +199,21 @@ QMenu *DesktopMenu::menu(const QString &title)
 
 void DesktopMenu::refreshDynamic()
 {
+    const QString undo = FileOps::undoTitle();
+    if (m_undo) {
+        m_undo->setEnabled(!undo.isEmpty());
+        m_undo->setText(undo.isEmpty() ? tr("Undo") : undo);
+    }
+    const QString redo = FileOps::redoTitle();
+    if (m_redo) {
+        m_redo->setEnabled(!redo.isEmpty());
+        m_redo->setText(redo.isEmpty() ? tr("Redo") : redo);
+    }
+    if (m_hideOthers)
+        m_hideOthers->setEnabled(FinderWindow::canHideOtherApplications());
+    if (m_showAll)
+        m_showAll->setEnabled(FinderWindow::canShowAllApplications());
+
     const QStringList recent = QSettings().value(QStringLiteral("Go/RecentFolders")).toStringList();
     const QString recentKey = recent.join(QLatin1Char('\n'));
     if (recentKey != m_recentKey) {
@@ -223,7 +267,7 @@ void DesktopMenu::refreshDynamic()
     for (const auto &t : templates)
         names << t.title;
     const QString templatesKey = names.join(QLatin1Char('\n'));
-    if (templatesKey != m_templatesKey) {
+    if (m_newDocument && templatesKey != m_templatesKey) {
         m_templatesKey = templatesKey;
         m_newDocument->clear();
         for (int i = 0; i < templates.size(); ++i) {
@@ -278,4 +322,108 @@ void DesktopMenu::syncHardDiskIcon()
     f.close();
     QFile::setPermissions(path, QFile::permissions(path) | QFile::ExeOwner | QFile::ExeUser);
     s.setValue(QStringLiteral("General/HardDiskIconPlaced"), true);
+}
+
+static const char kVolumeKey[] = "X-Darwinism-Volume=";
+
+static QString entryValue(QString v)
+{
+    return v.replace(QLatin1Char('\\'), QLatin1String("\\\\")).replace(QLatin1Char('\n'), QLatin1Char(' '));
+}
+
+static QString execArgument(const QString &path)
+{
+    QString quoted;
+    for (const QChar c : path) {
+        if (QStringLiteral("\"`$\\").contains(c))
+            quoted += QLatin1Char('\\');
+        quoted += c;
+        if (c == QLatin1Char('%'))
+            quoted += c;
+    }
+    return QLatin1Char('"') + quoted + QLatin1Char('"');
+}
+
+void DesktopMenu::syncVolumeIcons()
+{
+    const QString dir = desktopDir();
+    if (dir.isEmpty() || dir == QDir::homePath() || !QFileInfo(dir).isDir())
+        return;
+    const QSettings s;
+    const bool mavericks = Theme::mavericks() && !Theme::plain();
+    auto on = [&](const char *key, bool byDefault) {
+        return mavericks && s.value(QLatin1String("General/") + QLatin1String(key), byDefault).toBool();
+    };
+    const bool hard = on("ShowHardDisksOnDesktop", true), external = on("ShowExternalDisksOnDesktop", false),
+               media = on("ShowRemovableMediaOnDesktop", false), servers = on("ShowServersOnDesktop", false);
+
+    static bool watching = false;
+    if ((hard || external || media) && !watching) {
+        watching = true;
+        connect(&Volumes::instance(), &Volumes::changed, qApp, &DesktopMenu::syncVolumeIcons);
+    }
+    static auto *serverPoll = new QTimer(qApp);
+    if (serverPoll->interval() == 0) {
+        serverPoll->setInterval(3000);
+        connect(serverPoll, &QTimer::timeout, qApp, &DesktopMenu::syncVolumeIcons);
+    }
+    if (servers != serverPoll->isActive())
+        servers ? serverPoll->start() : serverPoll->stop();
+
+    struct Entry {
+        QString name, icon;
+    };
+    QMap<QString, Entry> wanted;
+    if (hard || external || media)
+        for (const Volume &v : Volumes::instance().list()) {
+            if (v.mountPoint.isEmpty())
+                continue;
+            if (v.isRemovableMedia() ? media : v.isExternalDisk() ? external : hard)
+                wanted.insert(v.mountPoint, {v.name, v.phone ? QStringLiteral("phone")
+                                                     : v.isRemovableMedia() || !v.image.isEmpty() ? QStringLiteral("media-optical")
+                                                     : v.isExternalDisk() ? QStringLiteral("drive-removable-media")
+                                                                          : FileUtil::hardDiskIcon()});
+        }
+    if (servers)
+        for (const QString &mount : Sidebar::serverMounts())
+            wanted.insert(mount, {Sidebar::serverName(mount), QStringLiteral("network-server")});
+
+    auto text = [](const QString &mount, const Entry &e) {
+        return QStringLiteral("[Desktop Entry]\nType=Application\nName=%1\nIcon=%2\nExec=darwinism-finder %3\n"
+                              "Terminal=false\nNoDisplay=true\n%4%5\n")
+            .arg(entryValue(e.name), entryValue(e.icon), entryValue(execArgument(mount)), QLatin1String(kVolumeKey), entryValue(mount));
+    };
+    // Only entries carrying the key above are ever changed or removed.
+    const QDir desktop(dir);
+    for (const QString &file : desktop.entryList({QStringLiteral("*.desktop")}, QDir::Files | QDir::NoSymLinks)) {
+        QFile f(desktop.filePath(file));
+        if (!f.open(QIODevice::ReadOnly))
+            continue;
+        const QString old = QString::fromUtf8(f.read(16384));
+        f.close();
+        const int at = old.indexOf(QLatin1Char('\n') + QLatin1String(kVolumeKey));
+        if (at < 0)
+            continue;
+        bool kept = false;
+        for (auto it = wanted.begin(); it != wanted.end(); ++it)
+            if (old == text(it.key(), it.value())) {
+                wanted.erase(it);
+                kept = true;
+                break;
+            }
+        if (!kept)
+            f.remove();
+    }
+    for (auto it = wanted.cbegin(); it != wanted.cend(); ++it) {
+        const QString base = QString(it->name).replace(QLatin1Char('/'), QLatin1Char('_'));
+        QString path = desktop.filePath(base + QStringLiteral(".desktop"));
+        for (int n = 2; QFileInfo::exists(path) || QFileInfo(path).isSymLink(); ++n)
+            path = desktop.filePath(QStringLiteral("%1 %2.desktop").arg(base).arg(n));
+        QFile f(path);
+        if (!f.open(QIODevice::WriteOnly | QIODevice::NewOnly))
+            continue;
+        f.write(text(it.key(), it.value()).toUtf8());
+        f.close();
+        QFile::setPermissions(path, QFile::permissions(path) | QFile::ExeOwner | QFile::ExeUser);
+    }
 }

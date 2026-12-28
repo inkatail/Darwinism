@@ -134,8 +134,20 @@ protected:
         p.setFont(Theme::font(13, true));
         p.drawText(QRect(12, kArrow, width() - 80, kHeader), Qt::AlignVCenter | Qt::AlignLeft, tr("Up Next"));
         p.setFont(Theme::font(12));
-        p.setPen(m_ids.isEmpty() ? grey : (dark ? QColor(110, 166, 255) : QColor(20, 100, 220)));
-        p.drawText(clearRect(), Qt::AlignVCenter | Qt::AlignRight, tr("Clear"));
+        if (Theme::mavericks() && !Theme::mojave() && !dark) {
+            // [VERIFIED] iTunes' picture 8316: a faint outlined box under the
+            // pointer and nothing otherwise; the words are black.
+            if (m_overClear && !m_ids.isEmpty()) {
+                p.setPen(QPen(QColor(0, 0, 0, 42), 1));
+                p.setBrush(QColor(0, 0, 0, 12));
+                p.drawRoundedRect(QRectF(clearRect()).adjusted(0.5, 0.5, -0.5, -0.5), 4, 4);
+            }
+            p.setPen(m_ids.isEmpty() ? grey : QColor(Qt::black));
+            p.drawText(clearRect(), Qt::AlignCenter, tr("Clear"));
+        } else {
+            p.setPen(m_ids.isEmpty() ? grey : (dark ? QColor(110, 166, 255) : QColor(20, 100, 220)));
+            p.drawText(clearRect(), Qt::AlignVCenter | Qt::AlignRight, tr("Clear"));
+        }
         p.setPen(QPen(dark ? QColor(70, 70, 72) : QColor(222, 222, 222), 1));
         p.drawLine(QPointF(0, kArrow + kHeader - 0.5), QPointF(width(), kArrow + kHeader - 0.5));
 
@@ -182,14 +194,17 @@ protected:
     void mouseMoveEvent(QMouseEvent *e) override
     {
         const int h = rowAt(e->position().toPoint());
-        if (h != m_hover) {
+        const bool overClear = clearRect().contains(e->position().toPoint());
+        if (h != m_hover || overClear != m_overClear) {
             m_hover = h;
+            m_overClear = overClear;
             update();
         }
     }
     void leaveEvent(QEvent *) override
     {
         m_hover = -1;
+        m_overClear = false;
         update();
     }
     void wheelEvent(QWheelEvent *e) override
@@ -222,6 +237,7 @@ protected:
 private:
     QVector<int> m_ids;
     int m_top = 0, m_hover = -1;
+    bool m_overClear = false;
 };
 
 static void showUpNext(QWidget *parent, const QPoint &globalBelow)

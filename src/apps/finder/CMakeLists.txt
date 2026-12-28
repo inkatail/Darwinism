@@ -25,6 +25,7 @@ add_executable(darwinism-finder
     src/Dialogs.cpp
     src/FinderWindow.cpp
     src/Panels.cpp
+    src/Preferences.cpp
     src/FilePanel.cpp
     src/CopyProgress.cpp
     src/DesktopMenu.cpp
@@ -49,7 +50,7 @@ endif()
 if(QT_VERSION_MAJOR EQUAL 6)
     find_package(Qt6 QUIET COMPONENTS Multimedia)
 endif()
-if(TARGET Qt6::Multimedia)
+if(QT_VERSION_MAJOR EQUAL 6 AND TARGET Qt6::Multimedia)
     target_sources(darwinism-finder PRIVATE src/MediaPreview.cpp)
     target_compile_definitions(darwinism-finder PRIVATE HAVE_MULTIMEDIA)
     target_link_libraries(darwinism-finder PRIVATE Qt6::Multimedia)
@@ -69,9 +70,18 @@ if(TARGET Qt${QT_VERSION_MAJOR}::DBus AND TARGET Qt${QT_VERSION_MAJOR}::GuiPriva
     set(APPMENU_C ${CMAKE_CURRENT_BINARY_DIR}/wayland-appmenu-protocol.c)
     add_custom_command(OUTPUT ${APPMENU_H} COMMAND ${WAYLAND_SCANNER} client-header ${APPMENU_XML} ${APPMENU_H} DEPENDS ${APPMENU_XML})
     add_custom_command(OUTPUT ${APPMENU_C} COMMAND ${WAYLAND_SCANNER} private-code ${APPMENU_XML} ${APPMENU_C} DEPENDS ${APPMENU_XML})
+    set(TOPLEVEL_XML ${CMAKE_CURRENT_SOURCE_DIR}/../darwin-apps/aqua/protocols/wlr-foreign-toplevel-management-unstable-v1.xml)
+    set(TOPLEVEL_H ${CMAKE_CURRENT_BINARY_DIR}/wayland-wlr-foreign-toplevel-client-protocol.h)
+    set(TOPLEVEL_C ${CMAKE_CURRENT_BINARY_DIR}/wayland-wlr-foreign-toplevel-protocol.c)
+    add_custom_command(OUTPUT ${TOPLEVEL_H} COMMAND ${WAYLAND_SCANNER} client-header ${TOPLEVEL_XML} ${TOPLEVEL_H} DEPENDS ${TOPLEVEL_XML})
+    add_custom_command(OUTPUT ${TOPLEVEL_C} COMMAND ${WAYLAND_SCANNER} private-code ${TOPLEVEL_XML} ${TOPLEVEL_C} DEPENDS ${TOPLEVEL_XML})
     enable_language(C)
-    target_sources(darwinism-finder PRIVATE src/WaylandAppMenu.cpp ${APPMENU_H} ${APPMENU_C})
-    target_include_directories(darwinism-finder PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+    target_sources(darwinism-finder PRIVATE
+        src/WaylandAppMenu.cpp ${APPMENU_H} ${APPMENU_C}
+        ../darwin-apps/aqua/src/WaylandToplevels.cpp ${TOPLEVEL_H} ${TOPLEVEL_C})
+    target_include_directories(darwinism-finder PRIVATE
+        ${CMAKE_CURRENT_BINARY_DIR}
+        ${CMAKE_CURRENT_SOURCE_DIR}/../darwin-apps/aqua/src)
     target_compile_definitions(darwinism-finder PRIVATE HAVE_WAYLAND_APPMENU)
     target_link_libraries(darwinism-finder PRIVATE Qt${QT_VERSION_MAJOR}::GuiPrivate PkgConfig::WAYLAND_CLIENT)
 else()

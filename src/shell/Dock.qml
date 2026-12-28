@@ -13,6 +13,7 @@ import Shell.Native
 import "ApplicationEntry.js" as ApplicationEntry
 import "DockLayout.js" as DockLayout
 import "DroppedFiles.js" as DroppedFiles
+import "PanelWindows.js" as PanelWindows
 import "StartProgram.js" as StartProgram
 import "ThemeValues.js" as ThemeValues
 
@@ -327,8 +328,13 @@ PanelWindow {
 
         // A running program without a desktop entry still gets a tile, by its
         // windows' app ID; it cannot be kept, having nothing to start again.
+        // A panel of a faceless process ([window] panel_app_ids) gets none, as
+        // on OS X, where the classic About This Mac panel has no Dock icon.
         const listedAppIds = []
         for (const window of ToplevelManager.toplevels.values) {
+            if (PanelWindows.isPanel(settings.config, window.appId)) {
+                continue
+            }
             const entry = ApplicationEntry.of(DesktopEntries, window.appId)
             if (entry !== null && !listed.includes(entry)) {
                 groups[0].push({ isSeparator: false, entry: entry, window: null, isTrash: false,

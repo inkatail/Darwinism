@@ -62,7 +62,8 @@ Item {
         visible: !button.showsProgress
         themeDirectory: button.looks.themeDirectory
         fill: {
-            const kind = button.confirming ? "button_confirm" : "button"
+            const kind = button.confirming ? "button_confirm"
+                : button.hasUpdate && button.looks.value("button_update") !== undefined ? "button_update" : "button"
             return button.looks.value(kind + (area.pressed && area.containsMouse ? "_pressed" : ""))
         }
     }

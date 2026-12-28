@@ -446,7 +446,6 @@ def build_sea_lion(root, work, staging, report):
         ("iTunes' pictures at double density", "rsrcfile.py", itunes / "Images.rsrc", artwork / "itunes/Images"),
         ("more of iTunes' pictures at double density", "rsrcfile.py", itunes / "Images2.rsrc", artwork / "itunes/Images2"),
         ("the dark look's artwork", "carfile.py", frameworks / "ProKit.framework/Versions/A/Resources/ProThemeBits.car", artwork / "prokit"),
-        ("the colour table", "coreui_colors.py", coreui / "CoreUI", work / "coreui-colors.json"),
     ]
     for number, (what, tool, source_file, output) in enumerate(decoders):
         report.detail(f"Reading {what}")

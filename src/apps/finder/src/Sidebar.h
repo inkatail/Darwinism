@@ -20,6 +20,8 @@ public:
         DeviceRole,
     };
     static constexpr const char *RecentsToken = "recents:";
+    static constexpr const char *ComputerToken = "computer:";
+    static constexpr const char *AllTagsToken = "alltags:";
 
     explicit Sidebar(QWidget *parent = nullptr);
     void applyTheme();
@@ -28,7 +30,12 @@ public:
     void addFavorite(const QString &path);
     void rebuild();
     static void refreshAll();
+    static QStringList favorites();
+    static void setFavorite(const QString &path, bool shown);
+    static QStringList serverMounts();
+    static QString serverName(const QString &mount);
     static int iconSize();
+    static int rowHeight();
     void removeFavorite(const QString &path);
     static QIcon colourIcon(const QModelIndex &index);
 
@@ -54,8 +61,10 @@ private:
     void rebuildDevices();
     void rebuildSnowLeopard();
     int m_builtDesign = -1;
+    int m_builtIconSize = -1;
+    bool m_builtMavericksSidebar = false;
+    bool m_allTags = false;
     void restoreSelection();
-    QStringList favorites() const;
     void saveFavorites(const QStringList &f);
     QStandardItem *header(const QString &title, bool first);
     QRect ejectRect(const QRect &row) const;

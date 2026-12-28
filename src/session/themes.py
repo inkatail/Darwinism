@@ -14,8 +14,10 @@ would keep both. Which is which, TOML does not keep once read: the theme
 format's list of tables (theme-keys.json, made from docs/themes/) says.
 """
 
+import colorsys
 import json
 import os
+import re
 import shutil
 import sys
 import tomllib
@@ -25,6 +27,11 @@ from paths import DATA_DIR, THEMES_DIR
 from toml_text import toml_text
 
 THEME_FILE = "theme.toml"
+# A theme's other colourings, each a folder shaped like a theme that is laid
+# over it when the config's [appearance] color names it.
+APPEARANCES_FOLDER = "appearances"
+PLAIN_NAME = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
+HEX_COLOR = re.compile(r"^#[0-9a-fA-F]{6}$")
 FORMAT_KEYS_FILE = DATA_DIR / "theme-keys.json"
 
 # Icon themes tried, in order, when the one a theme names is not installed.
@@ -170,25 +177,103 @@ def link_files(layers, target):
             (target / name).symlink_to(entries[0].resolve())
 
 
-def find_theme(name):
+def appearance_folder(chain, appearance):
+    """Where the first theme in `chain` that has the colouring called
+    `appearance` keeps it; None for the themes' own, or one none of them has."""
+    if not isinstance(appearance, str) or not PLAIN_NAME.match(appearance):
+        return None
+    for folder in chain:
+        candidate = folder / APPEARANCES_FOLDER / appearance
+        if (candidate / THEME_FILE).is_file():
+            return candidate
+    return None
+
+
+def selection_for(color):
+    """What a selected row is marked with for a highlight colour the user mixed:
+    more saturated and darker, each by a fifth, as AppKit works it out."""
+    red, green, blue = (int(color[at:at + 2], 16) / 255 for at in (1, 3, 5))
+    hue, saturation, value = colorsys.rgb_to_hsv(red, green, blue)
+    if saturation > 0:
+        saturation = min(1.0, saturation + 0.2)
+    mixed = colorsys.hsv_to_rgb(hue, saturation, max(0.0, value - 0.2))
+    return "#" + "".join(f"{round(channel * 255):02x}" for channel in mixed)
+
+
+def highlight_changes(theme, highlight):
+    """The theme's keys a highlight colour changes: `highlight` is one of the
+    theme's [controls.highlight_choices] by name, or a colour. {} for the
+    theme's own ("", or a name it does not have)."""
+    controls = theme.get("controls")
+    if controls is None or not isinstance(highlight, str) or not highlight:
+        return {}
+    if HEX_COLOR.match(highlight):
+        text, selection = highlight.lower(), selection_for(highlight)
+    else:
+        choice = controls.get("highlight_choices", {}).get(highlight)
+        if choice is None:
+            return {}
+        text, selection = choice["text"], choice["selection"]
+        if text == controls.get("text_highlight_color"):
+            return {}
+    changes = {"controls": {
+        "text_highlight_color": text,
+        "text_highlight_text_color": "#000000",
+        "highlight_color": selection,
+        "highlight_text_color": "#ffffff",
+        "selected_item": {"fill": [selection], "top_line": selection, "bottom_line": selection,
+                          "text_color": "#ffffff"},
+    }}
+    if "text_highlight_inactive_color" not in controls:
+        changes["controls"]["text_highlight_inactive_color"] = text
+    if "selection" in theme.get("settings", {}).get("search_results", {}):
+        changes["settings"] = {"search_results": {"selection": selection}}
+    icons = theme.get("desktop", {}).get("icons", {})
+    name = icons.get("name", {})
+    icon_changes = {}
+    if isinstance(name.get("picked_background"), dict):
+        background = dict(name["picked_background"], color=selection)
+        icon_changes["name"] = dict(name, picked_background=background)
+    if name:
+        # The field a name is changed in.
+        icon_changes["name_field"] = dict(icons.get("name_field", {}), selection_color=text)
+    if icon_changes:
+        changes["desktop"] = {"icons": icon_changes}
+    return changes
+
+
+def find_theme(name, looks=None):
     """The folder to read the theme called `name` from; ends the program if
-    the theme, or one it is based on, is missing."""
+    the theme, or one it is based on, is missing.
+
+    `looks` is the config's [appearance]: which of the theme's colourings to
+    lay over it, and the highlight colour."""
+    looks = looks if isinstance(looks, dict) else {}
     chain = theme_chain(name)
-    if len(chain) == 1:
+    appearance = appearance_folder(chain, looks.get("color"))
+    layers = [appearance, *chain] if appearance is not None else chain
+    if len(layers) == 1 and not highlight_changes(read_theme(chain[0]), looks.get("highlight")):
         return chain[0]
 
     tables = format_tables()
     theme = {}
-    for folder in reversed(chain):
+    for folder in reversed(layers):
         theme = joined(theme, read_theme(folder), tables)
+    changes = highlight_changes(theme, looks.get("highlight"))
+    theme = joined(theme, changes, tables)
     theme.pop("based_on", None)
 
+    # A folder of its own for each colouring, so the compositor sees another
+    # path and reads the theme again. The last part stays the theme's name:
+    # extensions keep their looks under it.
     folder = joined_themes_dir() / name
+    if appearance is not None or changes:
+        folder = joined_themes_dir() / f"with-{appearance.name if appearance else 'highlight'}" / name
     # Made beside the old one and then put in its place, so a program that
     # reads the theme meanwhile finds the old one whole.
     fresh = folder.with_name(name + ".new")
     shutil.rmtree(fresh, ignore_errors=True)
-    link_files(chain, fresh)
+    link_files(layers, fresh)
     (fresh / THEME_FILE).write_text(toml_text(theme))
     shutil.rmtree(folder, ignore_errors=True)
     fresh.rename(folder)

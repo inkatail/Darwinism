@@ -38,6 +38,22 @@ Copy one of the config files into `~/.local/share/darwinism/config/` under a new
 
 You don't have to copy everything. A config that says `based_on = "NAME"` is that desktop with your own keys laid on top. So a tiny file can change just one thing about a desktop you like.
 
+### Appearance and highlight color
+
+```toml
+[appearance]
+color = "graphite"      # one of the theme's other colourings; empty for its own
+highlight = "purple"    # selected text and rows: a name the theme offers, or "#rrggbb"; empty for the theme's own
+highlight_other = "#7f7f7f"   # the colour last mixed with "Other…"
+sidebar_icon_size = 2   # Finder sidebar icons: 1 Small (16 px), 2 Medium (18 px), 3 Large (32 px)
+```
+
+Settings has these in **General**. Appearance and Highlight color apply at once: the shell restarts, and the desktop's own programs that are open follow. Other open programs keep their look until you open them again. A theme without that colouring, or without that colour, keeps its own look. Finder watches `sidebar_icon_size` in the user's choices directly, so changing **Sidebar icon size** re-lays out its open sidebars without restarting the shell.
+
+For Mavericks looks, Small/Medium/Large use 16/18/32 px icons in 20/24/34 px rows, with 11/13/13 px labels. Theme revision 41 supplies the native size-specific artwork, including its gradient, emboss and Eject button; older imports keep their legacy fallback until they are imported again.
+
+`darwinism-reconfigure --look` applies them after you've edited the file by hand.
+
 ## What you change while using it
 
 Some things you change as you go: which programs are in the dock, its size, magnification, and anything you set in the Settings window. These aren't written into the config. They go into a file of your own, `~/.config/darwinism/NAME.json`, which is laid over the config every time the desktop starts.
@@ -59,7 +75,15 @@ Closing and quitting work like this:
 
 In the program switcher, Down on the marked program shows its windows, most recently used first, and letting go of the key goes to the marked one. `[window] switcher_windows = false` (Settings, Windows) turns that off.
 
+`[window] panel_app_ids` lists app IDs whose windows behave as panels of a faceless process, as on OS X: they get no Dock tile and stay out of the program switcher and the Force Quit list. The plain desktop sets `["darwinism-about-classic"]` because the classic About This Mac panel belongs to loginwindow on a Mac, which has no Dock icon; the Sea Lion desktop inherits the key. Remove an app ID from the list to give its windows an ordinary Dock tile again.
+
+`[window] no_fullscreen_button_apps` lists app IDs whose windows cannot go full screen: the decoration draws no fullscreen button for them, though they stay resizable. The Sea Lion desktop lists `["darwinism-about", "darwinism-settings"]` because OS X 10.9.5's About This Mac has no fullscreen button even on its resizable Storage page (RE_SPEC U7.3), and its System Preferences has none either; the key is written to the compositor as the `no_fullscreen_views` window matcher, next to `joined_views`.
+
 Two keys belong to the compositor, so they work even when nothing else does: Super+Enter opens a terminal, and Ctrl+Alt+Backspace ends the session right away. [Using the desktop](usage.md) lists the keys for each desktop.
+
+`[settings] order` lays out the first page of Settings by group (`"categories"`) or by name (`"alphabetical"`), and `hidden_panes` lists the panes left out of it, such as `["trackpad"]`; they can still be opened from the View menu. View, Organize and View, Customize change both.
+
+`[settings.search_terms]` lists what the search in Settings finds inside a pane, besides the pane's own name: `sound = [{ title = "Sound output", index = "speakers" }, { word = "sound_enabled", index = "effects" }]`. The list of results shows `title`, or the `[settings.words]` entry `word` that labels it in the pane; `index` holds more words that find it. A search finds words from their start, and choosing a result opens its pane.
 
 The keyboard layout is your system's (see `localectl status`) until you pick one in Settings, Keyboard, Input Sources.
 
@@ -272,12 +296,15 @@ rows = ["processor", "memory", "startup_disk"]
 more_rows = ["graphics", "computer"]   # shown by the second button while it has no program
 keep_idle_buttons = false              # true keeps a button with nothing to start, greyed out
 # update_command = ["…"]               # what the first button starts
-# more_command = ["…"]                 # what the second button starts
+# more_command = ["…"]                 # the classic layout's "More Info..." button
+# report_command = ["…"]               # the Mavericks Overview page's "System Report…" button
 # displays_command = ["…"]             # Displays Preferences… in the Mavericks layout
 # storage_command, memory_command, manual_command, help_command,
 # os_support_command, specifications_command, hardware_support_command,
 # service_command, service_status_command and service_plan_command name the
-# other pages' optional actions. Without a command their buttons stay greyed.
+# other pages' optional actions. Without a command their buttons stay greyed,
+# except the Storage page's Disk Utility… button: 10.9.5 never disables it
+# (verified), so it stays enabled and a click without a command does nothing.
 footer = ["Darwinism"]
 
 [about.words]
@@ -288,6 +315,7 @@ graphics = "Graphics"
 computer = "Computer"
 update = "Update…"
 more = "More…"
+system_report = "System Report…"
 
 # To set a fact yourself instead of asking the computer:
 # [about.values]

@@ -16,17 +16,23 @@
 // DESKTOP_SHELL_SETTINGS, written by make_shell_config.py when the session
 // starts.
 
+#include <QApplication>
 #include <QFile>
-#include <QGuiApplication>
+#include <QIcon>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
+#include <QQuickWindow>
+#include <QtQml>
 
 #include <cstdio>
+#include <memory>
 
 #include "launcher.hpp"
 #include "machine.hpp"
+#include "menus.hpp"
+#include "wellitem.hpp"
 
 // Reads the settings file; ends the program with a message if it cannot.
 static QVariantMap read_settings()
@@ -95,16 +101,30 @@ int main(int argc, char** argv)
         return 1;
     }
 
-    QGuiApplication application(argc, argv);
+    QApplication application(argc, argv);
     // The name by which the dock and the panel recognise the program's
     // window. The classic panel has another id so the compositor does not
     // join its title bar to the Mavericks toolbar.
-    QGuiApplication::setDesktopFileName(
+    QApplication::setDesktopFileName(
         classic ? QStringLiteral("darwinism-about-classic") : QStringLiteral("darwinism-about"));
 
     const QVariantMap settings = read_settings();
+    QApplication::setOrganizationName(QStringLiteral("Darwinism"));
+    // The exported application menu has its own Mavericks name. Setting Qt's
+    // application display name as well makes the shell append it to the About
+    // window's title ("About This Mac — System Information"), unlike 10.9.
+    QApplication::setApplicationVersion(QStringLiteral(DARWINISM_VERSION));
+    const QString icon_theme = settings.value(QStringLiteral("theme")).toMap().value(QStringLiteral("icons")).toMap().value(QStringLiteral("theme")).toString();
+    if (!icon_theme.isEmpty())
+    {
+        QIcon::setThemeName(icon_theme);
+    }
 
     Launcher launcher;
+
+    // The selected tab's well, painted the way CoreUI 10.9.5 draws its
+    // ToolbarItemWell widget (docs/re/RE_SPEC_SystemInformation_About.md U2b).
+    qmlRegisterType<ToolbarWellItem>("Darwinism.About", 1, 0, "ToolbarWellItem");
 
     QQmlApplicationEngine engine;
     engine.rootContext()->setContextProperty(QStringLiteral("launcher"), &launcher);
@@ -118,6 +138,18 @@ int main(int argc, char** argv)
     {
         std::fprintf(stderr, "darwinism-about: could not load %s/Main.qml (messages above)\n", QML_DIRECTORY);
         return 1;
+    }
+
+    std::unique_ptr<AboutMenus> menus;
+    if (!classic)
+    {
+        auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().constFirst());
+        if (!window)
+        {
+            std::fprintf(stderr, "darwinism-about: Main.qml did not create a window\n");
+            return 1;
+        }
+        menus = std::make_unique<AboutMenus>(window, settings, &launcher);
     }
 
     return application.exec();

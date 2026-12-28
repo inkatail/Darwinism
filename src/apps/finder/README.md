@@ -132,8 +132,10 @@ If the menu bar shows only "Finder" on the desktop, run
 ## What follows your theme
 
 The window chrome (title bar, toolbar, sidebar, list, path and status bars) is
-drawn by the app so it matches Mavericks pixel for pixel. Everything else comes
-from the desktop:
+drawn by the app using the Mavericks metrics and artwork recovered so far.
+This is an ongoing compatibility port, not a blanket pixel-for-pixel guarantee:
+`docs/re/RE_SPEC_Finder.md` records the verified components and the remaining
+unverified states. Everything else comes from the desktop:
 
 - **Icons**: file, folder and app icons come from your desktop's icon theme
   (GNOME's `icon-theme` setting, or `~/.config/gtk-3.0/settings.ini`), including
@@ -144,7 +146,24 @@ from the desktop:
   or the palette. It switches live when you change the Darwinism theme.
 - **Fonts**: Lucida Grande when it's installed, otherwise the desktop font.
 - **Menus and dialogs**: these use your Qt style, including the App Style
-  setting "Qt programs drawn in the desktop's look".
+  setting "Qt programs drawn in the desktop's look". A context menu's selected
+  item also uses the theme's `[menu].highlight` and `highlight_text_color`, so
+  its Blue and Graphite appearances match the shell. **Sidebar icon size** comes
+  from System Preferences > General and updates open Finder sidebars at once.
+  Mavericks uses 16/18/32 px icons in 20/24/34 px rows (11/13/13 px labels);
+  theme revision 41 supplies the native artwork and the regular 18 pt Eject button.
+- **Tabs**: theme revision 42 supplies the steady-state cap/fill artwork and
+  add-tab mask. A complete set in light Mavericks mode uses the recovered
+  24 pt multi-tab strip; dark, legacy, single-tab and incomplete-asset cases
+  keep the procedural fallback. Close/hover/pressed, pulled/overflow tabs and
+  the final add-plus compositing are not yet claimed as pixel-accurate.
+- **Toolbar glyphs**: theme revision 43 supplies the referenced navigation,
+  view, Arrange, Action, Share and dropdown alpha masks, plus the native Tags
+  toggle mask. Light Mavericks uses them with per-glyph fallback for missing
+  pairs; dark, legacy and unmapped controls keep the procedural renderer.
+  This slice corrects shapes and measured origins, but final gradient/emboss,
+  native button backgrounds, interactive states and the state-dependent
+  Home/Cover Flow layout are still open in `docs/re/RE_SPEC_Finder.md` §11.
 
 You can override the appearance from the gear menu (Appearance > Automatic /
 Light / Dark), with `--light` or `--dark` for one run, or with
@@ -157,9 +176,13 @@ Light / Dark), with `--light` or `--dark` for one run, or with
 - The Mavericks menu bar: Finder, File, Edit, View, Go, Window and Help. It
   goes into the desktop's global menu bar when there is one, otherwise it sits
   at the top of the window (Preferences > Menu bar).
-- Mavericks-style menus and a right-click menu laid out like 10.9: Compress,
-  Share, Quick Look, Tags with the colour row, Services, plus Cut/Copy/Paste,
-  Open With, Run / Run in Terminal, Extract Here / Extract To… and New Document.
+- The menu bar follows the archived 10.9 structure for the verified normal
+  items. The right-click menu keeps the recovered Finder items (Compress,
+  Share, Quick Look, Tags, Cut/Copy/Paste and Open With). Linux-only additions
+  such as Run / Run in Terminal, Extract, Convert, New Document, file Hide,
+  New Terminal and Show Hidden Files are gated to non-Mavericks design modes;
+  they are not presented as original Finder behavior. Dynamic alternate items
+  and exact context-menu states are tracked in `docs/re/RE_SPEC_Finder.md`.
 - A toolbar button for New Folder, Text Document, Empty File and anything in
   your Templates folder.
 - Spring-loaded folders: while dragging, hold an item over a folder (or a
@@ -177,7 +200,8 @@ Light / Dark), with `--light` or `--dark` for one run, or with
   "Allow executing file as program" and "Apply to enclosed items".
 - Executable scripts ask whether to Run, Run in Terminal or Display them.
 - Undo (Ctrl+Z) for Move to Trash, moves, renames and newly made items.
-- Hidden files are drawn faded when shown (Ctrl+Shift+. or Ctrl+H).
+- Hidden files are drawn faded when shown (Ctrl+Shift+. in the extension
+  controls). Ctrl+H belongs to Hide Finder, as in the Mavericks menu mapping.
 - Search of the current folder or "This Mac" (your home folder).
 - Smart Folders: File > New Smart Folder (Ctrl+Alt+N), or Save in a search's
   scope bar, saves a search (name contains, kind, tag, last modified, where to
@@ -225,12 +249,23 @@ Light / Dark), with `--light` or `--dark` for one run, or with
   cover.jpg or folder.jpg beside them).
 - Cover Flow as in Mavericks: a black stage with a glossy floor, side covers
   turned in perspective, covers that glide into place, and a scroller to drag.
-- Connect to Server (Ctrl+K) for smb, sftp, ftp and WebDAV, through gio.
+- Connect to Server (Ctrl+Alt+K, the port's Command+Option+K mapping) for smb,
+  sftp, ftp and WebDAV, through gio.
 - View Options (Ctrl+J): text size, sort, columns, relative dates, Calculate
   all sizes (list view shows folder sizes, worked out in the background,
-  instead of "--"), icon preview, folders on top. Preferences (Ctrl+,): new-window folder, tabs,
-  appearance, sidebar items, file extensions and more.
-- Finder Help (F1) lists every keyboard shortcut.
+  instead of "--"), icon preview, folders on top.
+- Preferences (Ctrl+,): in the Mavericks look, its own General, Tags, Sidebar
+  and Advanced panes, with disks, discs and servers on the desktop, tags with
+  names and colours of your own, up to seven favorite tags for the menus, a
+  warning before an extension changes, and Empty Trash securely. That last one
+  overwrites each file once; flash storage, Btrfs and snapshots may still keep
+  older copies. AirDrop, Back to My Mac and Bonjour computers are greyed out.
+  Other looks keep one window with the appearance, menu bar, terminal and
+  startup disk options, which the Mavericks panes don't show; settings made
+  there still apply (`docs/re/RE_SPEC_FinderPreferences.md`).
+- Help Center (Ctrl+?, with F1 retained as a secondary Linux shortcut) opens
+  the local shortcut reference. It is not represented as the original Apple
+  Help Book; the local table does not claim to list every shortcut.
 
 ## Window options
 

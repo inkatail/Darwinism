@@ -13,6 +13,7 @@
 #include "session.hpp"
 #include "report_text.hpp"
 #include "menu_style.hpp"
+#include "../about/panel.hpp"
 
 #include <QApplication>
 
@@ -307,94 +308,16 @@ QLabel* path_separator(QWidget* parent)
     return separator;
 }
 
-// The panel a program's own menu answers About with, drawn as the About panel
-// of the desktop's other programs is (AquaWidgets::showAbout): the program's
-// picture over its name, the version below that, and a line of its own in the
-// small grey face under both. A Mac keeps one such panel for a program and
-// raises the one already open rather than standing a second beside it.
-class AboutPanel : public QDialog
-{
-  public:
-    AboutPanel(const QString& name, const QString& version, const QIcon& icon, const QString& line, QWidget* parent)
-        : QDialog(parent)
-    {
-        // A Mac's About panel carries no title of its own; the menu bar names the
-        // program while the panel stands.
-        setWindowTitle(QString());
-        setAttribute(Qt::WA_DeleteOnClose);
-        // One size, with a button to close it and none to fill the screen with
-        // it: a Mac's About panel is neither grown nor zoomed, and a fixed size
-        // is what tells the desktop it cannot be.
-        setWindowFlags(Qt::Dialog | Qt::WindowTitleHint | Qt::WindowCloseButtonHint);
-        setFixedSize(290, 230);
-        // The three sizes of the panel's words: fourteen points for the name,
-        // the program's own face for the version, ten for the line below, all
-        // read off the desktop's body size so a larger face keeps them in step.
-        const QFont face = QApplication::font();
-        const int body = face.pixelSize() > 0 ? face.pixelSize() : qRound(face.pointSizeF() * 4.0 / 3.0);
-        const auto sized = [body](qreal points, bool bold) {
-            QFont one = QApplication::font();
-            one.setPixelSize(qMax(8, qRound(body * points / 13.0)));
-            one.setBold(bold);
-            return one;
-        };
-
-        auto* body_widget = new QWidget(this);
-        auto* column = new QVBoxLayout(body_widget);
-        column->setContentsMargins(24, 14, 24, 18);
-        column->setSpacing(6);
-
-        auto* picture = new QLabel(body_widget);
-        picture->setPixmap(icon.pixmap(64, 64));
-        picture->setAlignment(Qt::AlignCenter);
-        column->addWidget(picture);
-
-        auto* name_line = new QLabel(name, body_widget);
-        name_line->setFont(sized(14, true));
-        name_line->setAlignment(Qt::AlignCenter);
-        column->addWidget(name_line);
-
-        auto* version_line = new QLabel(version, body_widget);
-        version_line->setFont(sized(11, false));
-        version_line->setAlignment(Qt::AlignCenter);
-        column->addWidget(version_line);
-
-        column->addSpacing(12);
-
-        auto* note = new QLabel(line, body_widget);
-        note->setFont(sized(10, false));
-        note->setAlignment(Qt::AlignCenter);
-        note->setWordWrap(true);
-        // The line stands in the grey a Mac sets it in, taken from the palette
-        // the desktop gives an unspoken word.
-        QPalette grey = note->palette();
-        grey.setColor(QPalette::WindowText, grey.color(QPalette::Disabled, QPalette::WindowText));
-        note->setPalette(grey);
-        column->addWidget(note);
-
-        auto* whole = new QVBoxLayout(this);
-        whole->setContentsMargins(0, 0, 0, 0);
-        whole->addWidget(body_widget);
-    }
-};
-
-// The panel itself, kept while it stands so a second About raises the first.
+// The panel a program's own menu answers About with. The implementation is
+// shared with the tabbed About This Mac window, which belongs to the same
+// application in Mavericks.
 void show_about(QWidget* parent, const Session& session)
 {
-    static QPointer<AboutPanel> panel;
-    if (panel)
-    {
-        panel->show();
-        panel->raise();
-        panel->activateWindow();
-        return;
-    }
     const QString note = session.word("about_body", "OS X 10.9's System Profiler, as Darwinism draws it.");
     const QString version = session.word("about_version", "Version %1").arg(QApplication::applicationVersion());
-    panel = new AboutPanel(session.name(), version,
+    showAboutPanel(parent, session.name(), version,
         QIcon::fromTheme(session.iconName(), QIcon::fromTheme(QStringLiteral("com.apple.SystemProfiler"),
-            QIcon::fromTheme(QStringLiteral("preferences-system")))), note, parent);
-    panel->show();
+            QIcon::fromTheme(QStringLiteral("preferences-system")))), note);
 }
 
 // The report's text view. A right-click asks AppKit's dynamic menu for the
@@ -406,6 +329,16 @@ class MacReportText : public QTextEdit
     using QTextEdit::QTextEdit;
 
     void set_report_menu(QMenu* menu) { report_menu = menu; }
+
+    // NSTextContainer's lineFragmentPadding, which SPWindow.nib does not
+    // archive (its only container keys are NSWidth and NSTCFlags), so the
+    // AppKit default of 5.0 points applies: every line fragment keeps this
+    // many points clear on the left and right while the text container
+    // itself starts at the view's top-left corner. QTextDocument's margin is
+    // uniform on all four sides, so the horizontal half of the Mac's layout
+    // goes on the viewport instead, which narrows the wrap width exactly as
+    // the line fragment padding does.
+    void set_line_fragment_padding(int padding) { setViewportMargins(padding, 0, padding, 0); }
 
   protected:
     void contextMenuEvent(QContextMenuEvent* event) override
@@ -1075,8 +1008,18 @@ SystemInformationWindow::SystemInformationWindow(const Session& session) : sessi
     // instead of disappearing behind a horizontal scroll bar.
     details->setLineWrapMode(QTextEdit::WidgetWidth);
     details->setWordWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
-    details->document()->setDocumentMargin(10);
-    // A Mac sets each row's value in a column of its own, about 115 points in.
+    // SPWindow.nib archives no NSInset for the text view, so AppKit's default
+    // textContainerInset of {0, 0} applies (NSTextView's _commonInitIvarBlock
+    // zeroes both components, and initWithCoder: only decodes the key when
+    // present). The report text therefore starts at the very top of the pane;
+    // the five points of horizontal padding are the container's
+    // lineFragmentPadding, set above. A document margin would wrongly push
+    // the text down from the top edge as well.
+    details->document()->setDocumentMargin(0);
+    static_cast<MacReportText*>(details)->set_line_fragment_padding(qMax(1, qRound(body * 5.0 / 13.0)));
+    // Every report row paragraph carries its own measured tab stop (SPSupport
+    // sets one NSTextTab per object at its widest key plus a gap), so this
+    // document-wide interval is only a fallback no report row reaches.
     details->setTabStopDistance(120);
     details->setFont(small);
 
@@ -1526,6 +1469,13 @@ void SystemInformationWindow::buildMenus()
         copy_here->setEnabled(copy_action->isEnabled());
         updateSpeechActions();
     });
+    // The menu background is the theme's extracted CoreUI facet, not a file
+    // this repository carries; without one the style paints its fallback.
+    const QString menu_background = session.themeTable(QStringLiteral("system_information"))
+        .value(QStringLiteral("menu_background")).toString();
+    setMavericksReportMenuBackground(menu_background.isEmpty() || session.themeDirectory().isEmpty()
+        ? QString()
+        : session.themeDirectory() + QLatin1Char('/') + menu_background);
     configureMavericksReportContextMenu(report_menu);
     static_cast<MacReportText*>(details)->set_report_menu(report_menu);
 

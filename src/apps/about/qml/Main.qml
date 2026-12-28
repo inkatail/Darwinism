@@ -130,23 +130,50 @@ Window {
     title: wishes.name ?? "About"
     flags: tabbed ? (Qt.Window | Qt.FramelessWindowHint) : Qt.Window
     color: tabbed ? "transparent" : ThemeValues.color(looks.background ?? "#f4f4f4")
-    // The window cannot be resized by hand: it is as large as what it shows.
-    // Mavericks changes that size when another page is chosen, as the original
-    // does. (The smallest and largest sizes are tied to what is wanted, not to
-    // `width` and `height`: those are also set by the compositor, and a
-    // size it sets once would then stay for good.)
+    // Mavericks changes the fixed window size when another page is chosen.
+    // Storage is the exception: SPInfoWindowController adds NSResizableWindowMask
+    // only for "disks". Its minSize and maxSize keep the width fixed, while the
+    // height can grow from the 226-pixel minimum decoded from windowDidLoad.
     readonly property bool tabbed: looks.layout === "tabs"
     readonly property bool mavericks: looks.layout === "mavericks"
     readonly property real wantedWidth: looks.width ?? ((tabbed || mavericks) ? 586 : 320)
     readonly property real mavericksToolbarHeight: looks.toolbar_height ?? 20
-    readonly property var mavericksContentHeights: [290, 387, 494, 413, 310, 372]
+    readonly property int mavericksMemoryRows: {
+        const slots = Number(memoryInfo.slots ?? 0)
+        if (slots === 1 || slots === 2) return 1
+        if (slots === 4) return 2
+        if (slots === 6) return 3
+        if (slots === 8 || slots === 12) return 4
+        return 0
+    }
+    readonly property real mavericksMemoryHeight: 167 + 58 * mavericksMemoryRows
+    readonly property var mavericksContentHeights: [290, 387, 494, mavericksMemoryHeight, 310, 372]
     readonly property real mavericksContentHeight: mavericksContentHeights[activeTab] ?? 290
+    property real mavericksStorageZoomHeight: 0
     readonly property real wantedHeight: mavericks
-        ? mavericksToolbarHeight + mavericksContentHeight
+        ? (mavericksStorageResizable && mavericksStorageZoomHeight > 0
+            ? mavericksStorageZoomHeight
+            : mavericksToolbarHeight + mavericksContentHeight)
         : (tabbed
             ? (looks.height ?? 354)
             : (footer.y + footerLines.length * footerPitch + (looks.bottom_gap ?? 16)))
     property int activeTab: startTab
+    readonly property bool mavericksStorageResizable: mavericks && activeTab === 2
+    onActiveTabChanged: {
+        if (activeTab === 2) {
+            // The Storage page appearing is what starts the profiler in
+            // 10.9.5 (SPInfoDiskCell setDisk: -> startProfiler:).
+            ensureStorageScan()
+        }
+        if (activeTab !== 2) {
+            mavericksStorageZoomHeight = 0
+        }
+        // A compositor configure or a manual resize can replace the current
+        // height value. Recreate both bindings so every tab change still
+        // applies that tab's actual size instead of leaving a stale frame.
+        width = Qt.binding(function() { return wantedWidth })
+        height = Qt.binding(function() { return wantedHeight })
+    }
     readonly property var mavericksTabNames: [
         words.tab_overview ?? "Overview",
         words.tab_displays ?? "Displays",
@@ -162,15 +189,61 @@ Window {
         words.tab_support ?? "Support",
         words.tab_service ?? "Service"
     ]
-    readonly property var storageInfo: machine.storageStats()
+    // The base storage facts come from the machine at once; the five
+    // category byte counts arrive later from the background scan (below),
+    // mirroring 10.9.5's setPartition: -> startProfiler: -> scanDone: flow.
+    property var storageInfo: machine.storageStats()
+    property bool storageScanning: false
+    property bool storageScanStarted: false
     readonly property var memoryInfo: machine.memoryStats()
+
+    // SPInfoDiskProfiler startForPath:'s verified shape: the scan runs on a
+    // background queue when the Storage page appears, the spinner shows
+    // while it runs, and scanDone: (DiskScanCompleted) delivers the sizes.
+    function ensureStorageScan() {
+        if (storageScanStarted) {
+            return
+        }
+        storageScanStarted = true
+        storageScanning = true
+        machine.startStorageScan()
+    }
+
+    Connections {
+        target: machine
+
+        function onStorageScanFinished(categories) {
+            window.storageScanning = false
+            const info = Object.assign({}, window.storageInfo)
+            const partitions = (info.partitions ?? []).slice()
+            if (partitions.length > 0) {
+                const partition = Object.assign({}, partitions[0])
+                partition.music_bytes = Number(categories.music_bytes ?? 0)
+                partition.movies_bytes = Number(categories.movies_bytes ?? 0)
+                partition.photos_bytes = Number(categories.photos_bytes ?? 0)
+                partition.apps_bytes = Number(categories.apps_bytes ?? 0)
+                partition.backups_bytes = Number(categories.backups_bytes ?? 0)
+                partitions[0] = partition
+                info.partitions = partitions
+            }
+            window.storageInfo = info
+        }
+    }
     width: wantedWidth
     height: wantedHeight
     minimumWidth: wantedWidth
     maximumWidth: wantedWidth
-    minimumHeight: wantedHeight
-    maximumHeight: wantedHeight
+    minimumHeight: mavericksStorageResizable ? 226 : wantedHeight
+    maximumHeight: mavericksStorageResizable ? 10000 : wantedHeight
     visible: true
+
+    // A window opened directly on the Storage tab (--tab storage) never
+    // fires onActiveTabChanged, so the scan starts here as well.
+    Component.onCompleted: {
+        if (activeTab === 2) {
+            ensureStorageScan()
+        }
+    }
 
     // --- Yosemite-Catalina tabbed layout -----------------------------------------
     Rectangle {
@@ -456,7 +529,9 @@ Window {
                         fonts: window.fonts
                         labelFont: window.typeFor("about_button")
                         themeDirectory: window.themeDirectory
-                        text: words.more ?? "System Report…"
+                        // AboutThisMac.nib moreInfoButton: 'More Info...'
+                        // (three ASCII periods), action moreInfoClicked:.
+                        text: words.more ?? "More Info..."
                         width: Math.max(wantedWidth, looks.button_width ?? 128)
                         enabled: window.moreStartsProgram || window.moreHasRows
                         visible: enabled || window.keepsIdleButtons || window.showsMore
@@ -750,6 +825,8 @@ Window {
         font.family: window.typeFor("about_heading").family
         font.pixelSize: window.typeFor("about_heading").size
         font.bold: window.typeFor("about_heading").bold ?? false
+        font.hintingPreference: Font.PreferNoHinting
+        renderType: Text.NativeRendering
     }
 
     // The line about the system. A press shows the next of its lines.
@@ -761,6 +838,8 @@ Window {
         color: ThemeValues.color(looks.version_color ?? looks.text_color ?? "#000000")
         font.family: window.typeFor("about_version").family
         font.pixelSize: window.typeFor("about_version").size
+        font.hintingPreference: Font.PreferNoHinting
+        renderType: Text.NativeRendering
 
         MouseArea {
             anchors.fill: parent
@@ -836,6 +915,8 @@ Window {
                     font.family: window.typeFor("about_label").family
                     font.pixelSize: window.typeFor("about_label").size
                     font.bold: window.typeFor("about_label").bold ?? true
+                    font.hintingPreference: Font.PreferNoHinting
+                    renderType: Text.NativeRendering
                     onImplicitWidthChanged: rowsBlock.measure()
                 }
                 Text {
@@ -847,6 +928,8 @@ Window {
                     color: label.color
                     font.family: window.typeFor("about_value").family
                     font.pixelSize: window.typeFor("about_value").size
+                    font.hintingPreference: Font.PreferNoHinting
+                    renderType: Text.NativeRendering
                     onImplicitWidthChanged: rowsBlock.measure()
                 }
             }
@@ -859,7 +942,7 @@ Window {
         fonts: window.fonts
         labelFont: window.typeFor("about_button")
         themeDirectory: window.themeDirectory
-        text: words.more ?? "More…"
+        text: words.more ?? "More Info..."
         width: Math.max(wantedWidth, looks.button_width ?? 0)
         x: Math.round((window.wantedWidth - width) / 2)
         y: window.rowsBottom + (looks.more_button_gap ?? 12)
@@ -894,6 +977,8 @@ Window {
                 color: ThemeValues.color(looks.footer_color ?? looks.text_color ?? "#000000")
                 font.family: window.typeFor("about_footer").family
                 font.pixelSize: window.typeFor("about_footer").size
+                font.hintingPreference: Font.PreferNoHinting
+                renderType: Text.NativeRendering
             }
         }
     }

@@ -278,6 +278,21 @@ QString pathForLocation(const QString &location)
     return location;
 }
 
+QString newWindowLocation()
+{
+    const QString p = QSettings().value(QStringLiteral("General/NewWindowPath"), QDir::homePath()).toString();
+    if (p == QLatin1String("recents:"))
+        return p;
+    if (p == QLatin1String("computer:"))
+        return QStringLiteral("/");
+    return QFileInfo(p).isDir() ? p : QDir::homePath();
+}
+
+int searchScopePreference()
+{
+    return qBound(0, QSettings().value(QStringLiteral("Advanced/SearchScope"), Theme::mavericks() ? 0 : 1).toInt(), 2);
+}
+
 bool isInTrash(const QString &path)
 {
     const QString t = trashFilesPath();
@@ -908,15 +923,63 @@ QVector<App> appsFor(const QString &path)
     return apps;
 }
 
+static constexpr int kTagColours = 7;
+static constexpr int kFavoriteTags = 7;
+
+QColor tagPaletteColor(int colour)
+{
+    static const QColor colours[kTagColours] = {QColor(252, 75, 70),  QColor(253, 156, 48),  QColor(253, 214, 56),
+                                                QColor(84, 200, 76),  QColor(56, 146, 250),  QColor(196, 110, 226),
+                                                QColor(160, 160, 164)};
+    return colour >= 1 && colour <= kTagColours ? colours[colour - 1] : QColor(0, 0, 0, 0);
+}
+
+QString tagPaletteName(int colour)
+{
+    static const char *const names[kTagColours] = {"Red", "Orange", "Yellow", "Green", "Blue", "Purple", "Gray"};
+    return colour >= 1 && colour <= kTagColours ? QString::fromLatin1(names[colour - 1]) : QString();
+}
+
+static QVector<TagDef> &tagStore()
+{
+    static QVector<TagDef> defs;
+    static int builtFor = -1;
+    const int design = Theme::mavericks() ? 1 : 0;
+    if (builtFor == design)
+        return defs;
+    builtFor = design;
+    defs.clear();
+    const QSettings s;
+    if (s.contains(QStringLiteral("Tags/List"))) {
+        // "3:Yellow" — the colour's number, then the name.
+        for (const QString &entry : s.value(QStringLiteral("Tags/List")).toStringList()) {
+            const int colour = qBound(0, entry.section(QLatin1Char(':'), 0, 0).toInt(), kTagColours);
+            const QString name = entry.section(QLatin1Char(':'), 1);
+            if (!name.isEmpty())
+                defs.append({name, tagPaletteColor(colour), colour});
+        }
+        return defs;
+    }
+    for (int i = 1; i <= kTagColours; ++i)
+        defs.append({tagPaletteName(i), tagPaletteColor(i), i});
+    if (design == 1)
+        for (const char *name : {"Work", "Home", "Important"})
+            defs.append({QString::fromLatin1(name), tagPaletteColor(0), 0});
+    return defs;
+}
+
 const QVector<TagDef> &tagDefs()
 {
-    static const QVector<TagDef> defs = {
-        {QStringLiteral("Red"), QColor(252, 75, 70)},       {QStringLiteral("Orange"), QColor(253, 156, 48)},
-        {QStringLiteral("Yellow"), QColor(253, 214, 56)},   {QStringLiteral("Green"), QColor(84, 200, 76)},
-        {QStringLiteral("Blue"), QColor(56, 146, 250)},     {QStringLiteral("Purple"), QColor(196, 110, 226)},
-        {QStringLiteral("Gray"), QColor(160, 160, 164)},
-    };
-    return defs;
+    return tagStore();
+}
+
+void setTagDefs(const QVector<TagDef> &defs)
+{
+    QStringList list;
+    for (const TagDef &d : defs)
+        list << QString::number(d.colour) + QLatin1Char(':') + d.name;
+    QSettings().setValue(QStringLiteral("Tags/List"), list);
+    tagStore() = defs;
 }
 
 QColor tagColor(const QString &name)
@@ -925,6 +988,90 @@ QColor tagColor(const QString &name)
         if (d.name.compare(name, Qt::CaseInsensitive) == 0)
             return d.color;
     return QColor(160, 160, 164);
+}
+
+QStringList favoriteTags()
+{
+    const QSettings s;
+    if (s.contains(QStringLiteral("Tags/Favorites")))
+        return s.value(QStringLiteral("Tags/Favorites")).toStringList().mid(0, kFavoriteTags);
+    QStringList out;
+    for (const TagDef &d : tagDefs())
+        if (d.colour > 0 && out.size() < kFavoriteTags)
+            out << d.name;
+    return out;
+}
+
+void setFavoriteTags(const QStringList &names)
+{
+    QSettings().setValue(QStringLiteral("Tags/Favorites"), names.mid(0, kFavoriteTags));
+}
+
+TagInSidebar tagInSidebar(const QString &name)
+{
+    const QSettings s;
+    const QVariantMap chosen = s.value(QStringLiteral("Sidebar/Tags")).toMap();
+    if (chosen.contains(name))
+        return chosen.value(name).toBool() ? TagInSidebar::Shown : TagInSidebar::Hidden;
+    return s.value(QStringLiteral("Sidebar/ShowTags"), true).toBool() ? TagInSidebar::Recent : TagInSidebar::Hidden;
+}
+
+void setTagInSidebar(const QString &name, TagInSidebar state)
+{
+    QSettings s;
+    QVariantMap chosen = s.value(QStringLiteral("Sidebar/Tags")).toMap();
+    if (state == TagInSidebar::Recent)
+        chosen.remove(name);
+    else
+        chosen.insert(name, state == TagInSidebar::Shown);
+    s.setValue(QStringLiteral("Sidebar/Tags"), chosen);
+}
+
+void renameTag(const QString &from, const QString &to)
+{
+    const QStringList favorites = favoriteTags();
+    QVector<TagDef> defs = tagDefs();
+    for (TagDef &d : defs)
+        if (d.name == from)
+            d.name = to;
+    setTagDefs(defs);
+    if (favorites.contains(from)) {
+        QStringList renamed = favorites;
+        renamed[renamed.indexOf(from)] = to;
+        setFavoriteTags(renamed);
+    }
+    QSettings s;
+    QVariantMap chosen = s.value(QStringLiteral("Sidebar/Tags")).toMap();
+    if (chosen.contains(from)) {
+        chosen.insert(to, chosen.take(from));
+        s.setValue(QStringLiteral("Sidebar/Tags"), chosen);
+    }
+}
+
+void removeTag(const QString &name)
+{
+    QStringList favorites = favoriteTags();
+    QVector<TagDef> defs = tagDefs();
+    for (int i = defs.size() - 1; i >= 0; --i)
+        if (defs[i].name == name)
+            defs.removeAt(i);
+    setTagDefs(defs);
+    if (favorites.removeAll(name))
+        setFavoriteTags(favorites);
+    setTagInSidebar(name, TagInSidebar::Recent);
+}
+
+QStringList filesTagged(const QString &root, const QString &name)
+{
+    QStringList out;
+    QDirIterator it(root, QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System, QDirIterator::Subdirectories);
+    while (it.hasNext()) {
+        const QString p = it.next();
+        // The tags of a link are those of the file it leads to, maybe elsewhere.
+        if (!it.fileInfo().isSymLink() && tags(p).contains(name, Qt::CaseInsensitive))
+            out << p;
+    }
+    return out;
 }
 
 static const char kTagAttr[] = "user.xdg.tags";

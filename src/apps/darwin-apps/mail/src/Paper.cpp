@@ -121,7 +121,7 @@ void Paper::applyTheme()
     QPalette pal = palette();
     pal.setColor(QPalette::Base, Qt::transparent);
     pal.setColor(QPalette::Text, inkColor());
-    pal.setColor(QPalette::Highlight, Theme::dark() ? QColor(90, 110, 150) : QColor(181, 213, 255));
+    pal.setColor(QPalette::Highlight, Theme::dark() ? QColor(90, 110, 150) : Theme::c().textSel);
     pal.setColor(QPalette::HighlightedText, inkColor());
     setPalette(pal);
     viewport()->update();

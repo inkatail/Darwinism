@@ -43,6 +43,21 @@ Choices::Choices()
     reload();
 }
 
+void Choices::reread()
+{
+    QFile file(qEnvironmentVariable("DESKTOP_SHELL_SETTINGS"));
+    if (!file.open(QIODevice::ReadOnly))
+    {
+        return;
+    }
+    const QVariantMap fresh = QJsonDocument::fromJson(file.readAll()).object().toVariantMap();
+    if (!fresh.isEmpty())
+    {
+        settings = fresh;
+        reload();
+    }
+}
+
 void Choices::reload()
 {
     // The session's file is as old as the session; the user's changes as

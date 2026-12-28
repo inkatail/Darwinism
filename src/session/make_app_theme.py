@@ -300,8 +300,21 @@ def write_kvantum_theme(theme, theme_directory, output_directory):
         highlight_color = kvantum_color(controls["highlight_color"])
         colors["highlight.color"] = highlight_color
         colors["inactive.highlight.color"] = highlight_color
+    # Kvantum has one highlight for selected text and rows, but draws rows
+    # with [controls.selected_item] where the theme has it.
+    if "text_highlight_color" in controls and "selected_item" in controls:
+        text_highlight_color = kvantum_color(controls["text_highlight_color"])
+        colors["highlight.color"] = text_highlight_color
+        colors["inactive.highlight.color"] = kvantum_color(
+            controls.get("text_highlight_inactive_color", controls["text_highlight_color"]))
     if "highlight_text_color" in controls:
-        colors["highlight.text.color"] = kvantum_color(controls["highlight_text_color"])
+        highlight_text_color = kvantum_color(controls["highlight_text_color"])
+        colors["highlight.text.color"] = highlight_text_color
+        colors["inactive.highlight.text.color"] = highlight_text_color
+    if "text_highlight_text_color" in controls and "selected_item" in controls:
+        text_highlight_text_color = kvantum_color(controls["text_highlight_text_color"])
+        colors["highlight.text.color"] = text_highlight_text_color
+        colors["inactive.highlight.text.color"] = text_highlight_text_color
 
     button = controls.get("button")
     if button is not None:
@@ -526,6 +539,10 @@ def write_kvantum_theme(theme, theme_directory, output_directory):
         logical = (ITEM_PICTURE_WIDTH, ITEM_PICTURE_HEIGHT)
         for state in ("toggled", "pressed"):
             picture.add_nine_parts_of(f"itemview-{state}", selected, logical, ITEM_PICTURE_EDGES)
+        if "fill_inactive" in selected_item:
+            inactive = item_picture(selected_item["fill_inactive"])
+            for state in ("toggled-inactive", "pressed-inactive"):
+                picture.add_nine_parts_of(f"itemview-{state}", inactive, logical, ITEM_PICTURE_EDGES)
         if "hover_fill" in selected_item:
             # Without this key an item under the pointer is not marked.
             hovered = item_picture(selected_item["hover_fill"])
@@ -543,6 +560,8 @@ def write_kvantum_theme(theme, theme_directory, output_directory):
             selected_text_color = kvantum_color(selected_item["text_color"])
             for state in ("toggle", "press", "toggle.inactive"):
                 section[f"text.{state}.color"] = selected_text_color
+        if "text_color_inactive" in selected_item:
+            section["text.toggle.inactive.color"] = kvantum_color(selected_item["text_color_inactive"])
 
     if "checkbox" in controls:
         # Checkboxes and radio buttons are drawn at this size.
@@ -632,6 +651,14 @@ def gtk_css(theme, theme_directory, version):
             f"selection, *:selected {{ background-color: {controls['highlight_color']}; color: {selected_text}; }}",
             "",
         ]
+    if "text_highlight_color" in controls:
+        selected_text = controls.get("text_highlight_text_color", "#000000")
+        lines += [
+            f"selection {{ background-color: {controls['text_highlight_color']}; color: {selected_text}; }}",
+            "",
+        ]
+        if "text_highlight_inactive_color" in controls:
+            lines += [f"selection:backdrop {{ background-color: {controls['text_highlight_inactive_color']}; }}", ""]
 
     # Libadwaita (GTK 4) reads named @define-color tokens rather than GTK 3's
     # theme_bg_color / theme_fg_color, so provide them from [controls].
@@ -650,11 +677,12 @@ def gtk_css(theme, theme_directory, version):
             adw_colors.append(f"@define-color sidebar_fg_color {controls['text_color']};")
         if "base_color" in controls:
             adw_colors.append(f"@define-color view_bg_color {controls['base_color']};")
-        if "highlight_color" in controls:
+        accent = controls.get("accent_color", controls.get("highlight_color"))
+        if accent is not None:
             selected_text = controls.get("highlight_text_color", "#ffffff")
-            adw_colors.append(f"@define-color accent_bg_color {controls['highlight_color']};")
+            adw_colors.append(f"@define-color accent_bg_color {accent};")
             adw_colors.append(f"@define-color accent_fg_color {selected_text};")
-            adw_colors.append(f"@define-color accent_color {controls['highlight_color']};")
+            adw_colors.append(f"@define-color accent_color {accent};")
         if adw_colors:
             lines += adw_colors + [""]
 
@@ -804,6 +832,13 @@ def gtk_css(theme, theme_directory, version):
         if "text_color" in selected_item:
             lines += [f"  color: {selected_item['text_color']};"]
         lines += ["}", ""]
+        if "fill_inactive" in selected_item:
+            fill = selected_item["fill_inactive"]
+            lines += [", ".join(f"{item}:backdrop" for item in items.split(", ")) + " {"]
+            lines += [f"  background-image: linear-gradient(to bottom, {fill[0]}, {fill[-1]});", "  box-shadow: none;"]
+            if "text_color_inactive" in selected_item:
+                lines += [f"  color: {selected_item['text_color_inactive']};"]
+            lines += ["}", ""]
 
     button = controls.get("button")
     if button is not None:

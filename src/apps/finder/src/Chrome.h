@@ -3,13 +3,14 @@
 #include "Glyphs.h"
 #include "Theme.h"
 
+#include <QHash>
 #include <QIcon>
+#include <QImage>
 #include <QPointer>
 #include <QVector>
 #include <QWidget>
 
 class QLineEdit;
-class QImage;
 class QMargins;
 class QRect;
 
@@ -165,9 +166,19 @@ private:
     QRect tabRect(int i) const;
     QRect closeRect(int i) const;
     int tabAt(const QPoint &p) const;
+    QVector<int> tabBoundaries() const;
+    bool hasNativeArt() const { return m_nativeArt && m_titles.size() > 1; }
+    QImage nativeArt(const QString &base, int density) const;
+    void reloadNativeArt();
+    void updateNativeGeometry();
+    void paintNativeArt(QPainter &p);
+    void paintNativeAdd(QPainter &p);
     QStringList m_titles;
     int m_current = 0;
     int m_hover = -1;
+    bool m_nativeArt = false;
+    QString m_artThemeDirectory;
+    QHash<QString, QImage> m_art;
 };
 
 class PathBar : public QWidget {

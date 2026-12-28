@@ -166,6 +166,22 @@ def decoration_section(config, theme_dir):
             fail(f"window.joined_tool_bar_apps holds {app_id!r}; it must list program ids as plain strings")
     joined_views = " | ".join(f'app_id is "{app_id}"' for app_id in joined_apps) or "none"
 
+    # Windows that cannot go full screen: no fullscreen button, though they
+    # stay resizable. Written as Wayfire window criteria, or "none".
+    no_fullscreen_apps = window.get("no_fullscreen_button_apps", [])
+    for app_id in no_fullscreen_apps:
+        if not isinstance(app_id, str) or '"' in app_id:
+            fail(f"window.no_fullscreen_button_apps holds {app_id!r}; it must list program ids as plain strings")
+    no_fullscreen_views = " | ".join(f'app_id is "{app_id}"' for app_id in no_fullscreen_apps) or "none"
+
+    # Utility panel windows (NSUtilityWindowMask, e.g. the classic About This
+    # Mac panel): compact title bar with smaller traffic-light buttons.
+    utility_apps = window.get("utility_panel_apps", [])
+    for app_id in utility_apps:
+        if not isinstance(app_id, str) or '"' in app_id:
+            fail(f"window.utility_panel_apps holds {app_id!r}; it must list program ids as plain strings")
+    utility_views = " | ".join(f'app_id is "{app_id}"' for app_id in utility_apps) or "none"
+
     title_font = str(config.get("fonts", {}).get("family", "")).strip()
 
     return [
@@ -178,6 +194,8 @@ def decoration_section(config, theme_dir):
         f"green_button = {green}",
         f"resize_grip = {resize_reach}",
         f"joined_views = {joined_views}",
+        f"no_fullscreen_views = {no_fullscreen_views}",
+        f"utility_views = {utility_views}",
     ]
 
 
@@ -1094,7 +1112,14 @@ def window_handling_sections(config, theme, grid_section, grid_key_lines):
         "[move]",
         f"activate = {move_with}",
         f"enable_snap = {yes_or_no(snaps)}",
-        f"enable_snap_off = {yes_or_no(snaps)}",
+        # Snap-off is not edge snapping: it is what lets a dragged tiled (maximized)
+        # window leave its tile at all. With it off, the drop re-applies the tile and
+        # the window snaps back. OS X 10.9.5 moves a dragged zoomed window freely and
+        # leaves it where it is dropped — the Window Server drags the window relative
+        # to the mouse and nothing consults the zoom state (verified in AppKit
+        # 10.9.5, docs/re/RE_SPEC_Mavericks_Chrome.md) — so snap-off stays on even
+        # when snap_to_edges is off.
+        "enable_snap_off = true",
         f"snap_threshold = {int(window.get('snap_distance', 10))}",
         f"quarter_snap_threshold = {int(window.get('snap_corner_distance', 50))}",
         f"workspace_switch_after = {to_next_desktop_ms}",
@@ -1305,7 +1330,7 @@ def main():
     config = with_quit_closing_app(with_user_choices(load_desktop_config(arguments.config), arguments.config))
     if "theme" not in config:
         fail(f"{arguments.config} does not name a theme")
-    theme_dir = find_theme(config["theme"])
+    theme_dir = find_theme(config["theme"], config.get("appearance"))
     theme = load_toml(theme_dir / "theme.toml")
 
     plugins = list(BASE_PLUGINS)

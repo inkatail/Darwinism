@@ -17,6 +17,7 @@
 #include "Volumes.h"
 #ifdef HAVE_WAYLAND_APPMENU
 #include "WaylandAppMenu.h"
+#include "WaylandToplevels.h"
 #include <qpa/qplatformnativeinterface.h>
 #endif
 #ifdef HAVE_DBUS
@@ -69,6 +70,44 @@ namespace {
 using Frame::drawNinePatch;
 using Frame::makeShadow;
 using Frame::shadowMargins;
+
+// Wayland has no separate application-hidden state. Keep track of the Finder
+// windows this process minimized so Show All does not restore windows the user
+// minimized manually. Foreign-application Hide Others uses the same small
+// wlr-foreign-toplevel helper as the other Darwinism applications.
+QList<QPointer<FinderWindow>> g_hiddenFinderWindows;
+
+void hideFinderWindows()
+{
+    for (QWidget *widget : QApplication::topLevelWidgets()) {
+        auto *window = qobject_cast<FinderWindow *>(widget);
+        if (!window || !window->isVisible() || window->isMinimized())
+            continue;
+        g_hiddenFinderWindows.append(window);
+        window->showMinimized();
+    }
+}
+
+void showAllFinderWindows()
+{
+#ifdef HAVE_WAYLAND_APPMENU
+    WaylandToplevels::showAll();
+#endif
+    const auto hidden = g_hiddenFinderWindows;
+    g_hiddenFinderWindows.clear();
+    for (const QPointer<FinderWindow> &window : hidden)
+        if (window)
+            window->showNormal();
+}
+
+bool foreignToplevelsAvailable()
+{
+#ifdef HAVE_WAYLAND_APPMENU
+    return WaylandToplevels::available();
+#else
+    return false;
+#endif
+}
 
 class InnerRimOverlay : public QWidget {
 public:
@@ -196,6 +235,8 @@ public:
         , m_toggle(std::move(toggle))
     {
         setMouseTracking(true);
+        for (const QString &name : FileUtil::favoriteTags())
+            m_tags.append({name, FileUtil::tagColor(name)});
         setFixedSize(30 + 7 * 21, 40);
     }
 
@@ -203,7 +244,7 @@ protected:
     QRectF dot(int i) const { return QRectF(26 + i * 21, 3, 16, 16); }
     int hit(const QPoint &pos) const
     {
-        for (int i = 0; i < 7; ++i)
+        for (int i = 0; i < m_tags.size(); ++i)
             if (dot(i).adjusted(-2, -3, 3, 3).contains(pos))
                 return i;
         return -1;
@@ -212,15 +253,18 @@ protected:
     {
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing, true);
-        const auto &defs = FileUtil::tagDefs();
+        const auto &defs = m_tags;
         const QColor ring = Theme::dark() ? QColor(42, 42, 44) : Qt::white;
         for (int i = 0; i < defs.size(); ++i) {
             const qreal r = i == m_hover ? 7.5 : 6;
             p.setPen(QPen(ring, 1.5));
             p.setBrush(defs[i].color);
-            p.drawEllipse(dot(i).center(), r, r);
+            if (defs[i].color.alpha() == 0)
+                Glyph::tagDot(p, dot(i).center(), r, defs[i].color);
+            else
+                p.drawEllipse(dot(i).center(), r, r);
             if (m_active.contains(defs[i].name, Qt::CaseInsensitive)) {
-                p.setPen(QPen(Qt::white, 1.6));
+                p.setPen(QPen(defs[i].color.alpha() == 0 ? QColor(110, 110, 110) : QColor(Qt::white), 1.6));
                 p.drawLine(dot(i).center() + QPointF(-3, 0), dot(i).center() + QPointF(-1, 2.5));
                 p.drawLine(dot(i).center() + QPointF(-1, 2.5), dot(i).center() + QPointF(3.5, -2.5));
             }
@@ -253,7 +297,7 @@ protected:
         const int i = hit(e->pos());
         if (i < 0)
             return;
-        m_toggle(FileUtil::tagDefs()[i].name);
+        m_toggle(m_tags[i].name);
         for (QWidget *w = parentWidget(); w; w = w->parentWidget())
             if (auto *m = qobject_cast<QMenu *>(w)) {
                 m->close();
@@ -262,6 +306,7 @@ protected:
     }
 
 private:
+    QVector<FileUtil::TagDef> m_tags;
     QStringList m_active;
     std::function<void(const QString &)> m_toggle;
     int m_hover = -1;
@@ -280,6 +325,38 @@ QString itemsText(int n)
 {
     return n == 1 ? QApplication::translate("Finder", "1 item") : QApplication::translate("Finder", "%1 items").arg(n);
 }
+}
+
+void FinderWindow::hideApplication()
+{
+    hideFinderWindows();
+}
+
+void FinderWindow::hideOtherApplications()
+{
+#ifdef HAVE_WAYLAND_APPMENU
+    WaylandToplevels::hideOthers();
+#endif
+}
+
+void FinderWindow::showAllApplications()
+{
+    showAllFinderWindows();
+}
+
+bool FinderWindow::canHideOtherApplications()
+{
+    return foreignToplevelsAvailable();
+}
+
+bool FinderWindow::canShowAllApplications()
+{
+    if (foreignToplevelsAvailable())
+        return true;
+    for (const QPointer<FinderWindow> &window : g_hiddenFinderWindows)
+        if (window)
+            return true;
+    return false;
 }
 
 FinderWindow::FinderWindow(const QString &path, const WindowOptions &opts, QWidget *parent)
@@ -322,6 +399,8 @@ FinderWindow::FinderWindow(const QString &path, const WindowOptions &opts, QWidg
         start = QDir::homePath();
     TabState first;
     first.loc = {Location::Folder, start, QString(), 1};
+    if (path == QLatin1String(Sidebar::RecentsToken))
+        first.loc = {Location::Recents, QString(), QString(), 1};
     m_tabs.append(first);
     applyFolderViewSettings(first.loc);
     m_tabs[0].mode = m_mode;
@@ -349,6 +428,7 @@ FinderWindow::FinderWindow(const QString &path, const WindowOptions &opts, QWidg
         if (!here.isEmpty())
             selectPathsSoon(here, false);
         scheduleStatus();
+        updateMenus();
     });
 
     m_fsAnim = new QVariantAnimation(this);
@@ -513,7 +593,7 @@ void FinderWindow::buildUi()
     connect(m_model->fs(), &QFileSystemModel::directoryLoaded, this, &FinderWindow::scheduleStatus);
     connect(m_model->fs(), &QFileSystemModel::directoryLoaded, this, &FinderWindow::syncFolderRoot);
     connect(m_model->fs(), &QFileSystemModel::fileRenamed, this, [](const QString &dir, const QString &from, const QString &to) {
-        FileOps::recordRename(QDir(dir).filePath(from), QDir(dir).filePath(to));
+        FileOps::recordModelRename(QDir(dir).filePath(from), QDir(dir).filePath(to));
     });
 
     m_sidebar->viewport()->installEventFilter(this);
@@ -714,6 +794,7 @@ void FinderWindow::buildUi()
     connect(m_scope, &ScopeBar::scopeChanged, this, [this](int scope) {
         Location loc = tab().loc;
         loc.scope = scope;
+        QSettings().setValue(QStringLiteral("Search/LastScope"), scope);
         navigate(loc, false);
     });
 
@@ -751,6 +832,12 @@ void FinderWindow::watchView(QAbstractItemView *v)
 
 QAction *FinderWindow::act(const QString &id, const QString &text, const QKeySequence &key, std::function<void()> fn)
 {
+    // Never silently replace a live action: menu lookups use this ID as their
+    // identity. A duplicate is a programming error, not an alternate item.
+    if (m_act.contains(id)) {
+        qWarning("FinderWindow: duplicate action id '%s' ignored", qPrintable(id));
+        return m_act.value(id);
+    }
     auto *a = new QAction(text, this);
     if (!key.isEmpty())
         a->setShortcut(key);
@@ -772,12 +859,6 @@ QList<FinderWindow *> FinderWindow::windows()
     return out;
 }
 
-static QString newWindowPath()
-{
-    const QString p = QSettings().value(QStringLiteral("General/NewWindowPath"), QDir::homePath()).toString();
-    return QFileInfo(p).isDir() ? p : QDir::homePath();
-}
-
 void FinderWindow::buildActions()
 {
     using K = QKeySequence;
@@ -788,38 +869,51 @@ void FinderWindow::buildActions()
     const QString home = QDir::homePath();
 
     act(QStringLiteral("about"), tr("About Finder"), K(), [this] { Panels::showAbout(this); });
+    act(QStringLiteral("simpleFinder"), tr("Return to Simple Finder"), K(), {})->setEnabled(false);
     act(QStringLiteral("prefs"), tr("Preferences…"), key("Ctrl+,"), [this] { PreferencesDialog::showFor(this); })
         ->setMenuRole(QAction::PreferencesRole);
-    act(QStringLiteral("emptyTrash"), tr("Empty Trash…"), key("Ctrl+Shift+Backspace"), [this] { FileOps::emptyTrash(this); });
-    act(QStringLiteral("hide"), tr("Hide Finder"), K(), [] {
-        for (FinderWindow *w : windows())
-            w->showMinimized();
-    });
-    act(QStringLiteral("quit"), tr("Quit Finder"), key("Ctrl+Q"), [] { QApplication::closeAllWindows(); });
+    act(QStringLiteral("emptyTrash"), tr("Empty Trash"), key("Ctrl+Shift+Backspace"), [this] { FileOps::emptyTrash(this); });
+    act(QStringLiteral("secureEmptyTrash"), tr("Secure Empty Trash…"), K(), [this] { FileOps::secureEmptyTrash(this); });
+    act(QStringLiteral("hideFinder"), tr("Hide Finder"), key("Ctrl+H"), [] { hideFinderWindows(); });
+    act(QStringLiteral("hideOthers"), tr("Hide Others"), key("Ctrl+Alt+H"), [] { FinderWindow::hideOtherApplications(); })
+        ->setEnabled(foreignToplevelsAvailable());
+    act(QStringLiteral("showAll"), tr("Show All"), K(), [] { showAllFinderWindows(); });
+    // MenuBar.nib connects Quit Finder to terminate:, not merely closeWindow:.
+    act(QStringLiteral("quit"), tr("Quit Finder"), key("Ctrl+Q"), [] { QApplication::quit(); });
 
     act(QStringLiteral("newWindow"), tr("New Finder Window"), key("Ctrl+N"), [this] {
-        const QString p = newWindowPath();
+        const QString p = FileUtil::newWindowLocation();
         auto *w = new FinderWindow(p, m_opts);
         w->show();
     });
     act(QStringLiteral("newFolder"), tr("New Folder"), key("Ctrl+Shift+N"), [this] { newFolder(); });
     act(QStringLiteral("newSmartFolder"), tr("New Smart Folder"), key("Ctrl+Alt+N"), [this] { newSmartFolder(false); });
-    act(QStringLiteral("newFolderSel"), tr("New Folder with Selection"), key("Ctrl+Alt+N"), [this] {
+    act(QStringLiteral("newBurnFolder"), tr("New Burn Folder"), K(), {})->setEnabled(false);
+    // MenuBar.nib: Command+Control+N. Keep the existing Darwinism Ctrl+Meta
+    // convention for Command+Control (also used by QuickTime and TextEdit).
+    act(QStringLiteral("newFolderSel"), tr("New Folder with Selection"), key("Ctrl+Meta+N"), [this] {
         const QString f = FileOps::newFolderWithSelection(this, selectedPaths());
         if (!f.isEmpty())
             selectPathsSoon({f}, true);
     });
     act(QStringLiteral("newTab"), tr("New Tab"), key("Ctrl+T"), [this] {
-        addTab(currentDir().isEmpty() ? newWindowPath() : currentDir());
+        addTab(currentDir().isEmpty() ? FileUtil::newWindowLocation() : currentDir());
     });
     act(QStringLiteral("open"), tr("Open"), key("Ctrl+O"), [this] { openSelection(); });
     act(QStringLiteral("close"), tr("Close Window"), key("Ctrl+W"), [this] { m_tabs.size() > 1 ? closeTab(m_tab) : void(close()); });
+    act(QStringLiteral("closeTab"), tr("Close Tab"), K(), [this] {
+        if (m_tabs.size() > 1)
+            closeTab(m_tab);
+    });
     act(QStringLiteral("info"), tr("Get Info"), key("Ctrl+I"), [this] { showInfo(); });
+    act(QStringLiteral("print"), tr("Print"), key("Ctrl+P"), {})->setEnabled(false);
     act(QStringLiteral("compress"), tr("Compress"), K(), [this] { FileOps::compress(this, selectedPaths()); });
     act(QStringLiteral("extract"), tr("Extract Here"), K(), [this] { FileOps::extract(this, selectedPaths()); });
     act(QStringLiteral("extractTo"), tr("Extract To…"), K(), [this] { extractTo(selectedPaths()); });
     act(QStringLiteral("duplicate"), tr("Duplicate"), key("Ctrl+D"), [this] { FileOps::duplicate(this, selectedPaths()); });
-    act(QStringLiteral("hide"), tr("Hide"), key("Ctrl+Alt+H"), [this] {
+    // Linux-specific file hiding is kept as an extension action, but it must
+    // not collide with the application menu's Hide Finder/Hide Others items.
+    act(QStringLiteral("hideFiles"), tr("Hide"), K(), [this] {
         const QStringList paths = selectedPaths();
         if (paths.isEmpty())
             return;
@@ -828,7 +922,7 @@ void FinderWindow::buildActions()
     act(QStringLiteral("alias"), tr("Make Alias"), key("Ctrl+L"), [this] { FileOps::makeAlias(this, selectedPaths()); });
     act(QStringLiteral("quickLook"), tr("Quick Look"), key("Ctrl+Y"), [this] { toggleQuickLook(); });
     act(QStringLiteral("original"), tr("Show Original"), key("Ctrl+R"), [this] { showOriginal(); });
-    act(QStringLiteral("addSidebar"), tr("Add to Sidebar"), K(), [this] {
+    act(QStringLiteral("addSidebar"), tr("Add to Sidebar"), key("Ctrl+Meta+T"), [this] {
         for (const QString &p : selectedPaths())
             if (QFileInfo(p).isDir())
                 m_sidebar->addFavorite(p);
@@ -844,6 +938,7 @@ void FinderWindow::buildActions()
             QProcess::startDetached(QStringLiteral("gio"), {QStringLiteral("mount"), QStringLiteral("-u"), target});
         }
     });
+    act(QStringLiteral("burnDisc"), tr("Burn Disc"), K(), {})->setEnabled(false);
     act(QStringLiteral("find"), tr("Find"), key("Ctrl+F"), [this] { m_toolbar->search->focusField(); });
     act(QStringLiteral("tags"), tr("Tags…"), K(), [this] {
         if (Panels::editTags(this, selectedPaths())) {
@@ -852,8 +947,8 @@ void FinderWindow::buildActions()
         }
     });
 
-    act(QStringLiteral("undo"), tr("Undo"), key("Ctrl+Z"), [this] { FileOps::undo(this); });
-    act(QStringLiteral("redo"), tr("Redo"), key("Ctrl+Shift+Z"), {})->setEnabled(false);
+    act(QStringLiteral("undo"), tr("Undo"), key("Ctrl+Z"), [this] { FileOps::undo(this); updateMenus(); });
+    act(QStringLiteral("redo"), tr("Redo"), key("Ctrl+Shift+Z"), [this] { FileOps::redo(this); updateMenus(); });
     act(QStringLiteral("cut"), tr("Cut"), K::Cut, [this] {
         if (!selectedPaths().isEmpty())
             FileOps::copyToClipboard(selectedPaths(), true);
@@ -862,11 +957,11 @@ void FinderWindow::buildActions()
         if (!selectedPaths().isEmpty())
             FileOps::copyToClipboard(selectedPaths(), false);
     });
-    act(QStringLiteral("paste"), tr("Paste Item"), K::Paste, [this] {
+    act(QStringLiteral("paste"), tr("Paste"), K::Paste, [this] {
         if (!currentDir().isEmpty())
             FileOps::paste(this, currentDir());
     });
-    act(QStringLiteral("moveHere"), tr("Move Item Here"), key("Ctrl+Alt+V"), [this] {
+    act(QStringLiteral("moveHere"), tr("Move Items Here"), key("Ctrl+Alt+V"), [this] {
         const QMimeData *md = QApplication::clipboard()->mimeData();
         if (!md || currentDir().isEmpty())
             return;
@@ -878,6 +973,7 @@ void FinderWindow::buildActions()
         QApplication::clipboard()->clear();
     });
     act(QStringLiteral("selectAll"), tr("Select All"), K::SelectAll, [this] { selectAll(); });
+    act(QStringLiteral("showClipboard"), tr("Show Clipboard"), K(), {})->setEnabled(false);
 
     const char *viewNames[] = {QT_TR_NOOP("as Icons"), QT_TR_NOOP("as List"), QT_TR_NOOP("as Columns"), QT_TR_NOOP("as Cover Flow")};
     for (int i = 0; i < 4; ++i) {
@@ -902,17 +998,20 @@ void FinderWindow::buildActions()
         m_showSidebar = !m_showSidebar;
         applyChromeVisibility();
     });
-    act(QStringLiteral("toolbar"), tr("Hide Toolbar"), K(), [this] {
+    act(QStringLiteral("toolbar"), tr("Hide Toolbar"), key("Ctrl+Alt+T"), [this] {
         m_showToolbar = !m_showToolbar;
         applyChromeVisibility();
     });
     act(QStringLiteral("viewOptions"), tr("Show View Options"), key("Ctrl+J"), [this] { showViewOptions(); });
+    act(QStringLiteral("customizeToolbar"), tr("Customize Toolbar…"), K(), {})->setEnabled(false);
+    act(QStringLiteral("fullScreen"), tr("Enter Full Screen"), key("Ctrl+Meta+F"), [this] {
+        isFullScreen() ? showNormal() : showFullScreen();
+    });
     auto toggleHidden = [this] {
         QSettings().setValue(QStringLiteral("View/ShowHidden"), !m_model->showHidden());
         PrefsNotifier::instance().notify();
     };
     act(QStringLiteral("hidden"), tr("Show Hidden Files"), key("Ctrl+Shift+."), toggleHidden)->setCheckable(true);
-    act(QStringLiteral("hidden2"), QString(), key("Ctrl+H"), toggleHidden);
     act(QStringLiteral("refresh"), tr("Refresh"), key("F5"), [this] { applyLocation(); });
 
     act(QStringLiteral("back"), tr("Back"), key("Ctrl+["), [this] { goBack(); });
@@ -927,6 +1026,7 @@ void FinderWindow::buildActions()
     act(QStringLiteral("goDownloads"), tr("Downloads"), key("Ctrl+Alt+L"), go(QStandardPaths::DownloadLocation));
     act(QStringLiteral("goHome"), tr("Home"), key("Ctrl+Shift+H"), [this, home] { openFolder(home); });
     act(QStringLiteral("goComputer"), tr("Computer"), key("Ctrl+Shift+C"), [this] { openFolder(QStringLiteral("/")); });
+    act(QStringLiteral("goAirDrop"), tr("AirDrop"), key("Ctrl+Shift+R"), {})->setEnabled(false);
     act(QStringLiteral("goNetwork"), tr("Network"), key("Ctrl+Shift+K"), [this] {
         const QString gvfs = QStringLiteral("/run/user/%1/gvfs").arg(getuid());
         if (QFileInfo(gvfs).isDir())
@@ -935,15 +1035,26 @@ void FinderWindow::buildActions()
             connectToServer();
     });
     act(QStringLiteral("goApplications"), tr("Applications"), key("Ctrl+Shift+A"), [this] { openFolder(FileUtil::applicationsPath()); });
+    act(QStringLiteral("goUtilities"), tr("Utilities"), key("Ctrl+Shift+U"), {})->setEnabled(false);
     act(QStringLiteral("goTrash"), tr("Trash"), K(), [this] {
         QDir().mkpath(FileUtil::trashFilesPath());
         openFolder(FileUtil::trashFilesPath());
     });
     act(QStringLiteral("goToFolder"), tr("Go to Folder…"), key("Ctrl+Shift+G"), [this] { goToFolderDialog(); });
-    act(QStringLiteral("connect"), tr("Connect to Server…"), key("Ctrl+K"), [this] { connectToServer(); });
+    act(QStringLiteral("connect"), tr("Connect to Server…"), key("Ctrl+Alt+K"), [this] { connectToServer(); });
 
     act(QStringLiteral("minimize"), tr("Minimize"), key("Ctrl+M"), [this] { showMinimized(); });
     act(QStringLiteral("zoom"), tr("Zoom"), K(), [this] { isMaximized() ? showNormal() : showMaximized(); });
+    act(QStringLiteral("cycleWindows"), tr("Cycle Through Windows"), key("Ctrl+`"), [this] {
+        const QList<FinderWindow *> all = windows();
+        if (all.size() < 2)
+            return;
+        const int index = all.indexOf(this);
+        FinderWindow *next = all[(index + 1 + all.size()) % all.size()];
+        next->showNormal();
+        next->raise();
+        next->activateWindow();
+    });
     act(QStringLiteral("prevTab"), tr("Show Previous Tab"), key("Ctrl+Shift+Tab"), [this] { switchTab((m_tab + m_tabs.size() - 1) % m_tabs.size()); });
     act(QStringLiteral("nextTab"), tr("Show Next Tab"), key("Ctrl+Tab"), [this] { switchTab((m_tab + 1) % m_tabs.size()); });
     act(QStringLiteral("moveTab"), tr("Move Tab to New Window"), K(), [this] { moveTabToNewWindow(); });
@@ -954,7 +1065,11 @@ void FinderWindow::buildActions()
             w->raise();
         }
     });
-    act(QStringLiteral("help"), tr("Finder Help"), key("F1"), [this] { Panels::showHelp(this); });
+    QAction *help = act(QStringLiteral("help"), tr("Help Center"), key("Ctrl+?"), [this] { Panels::showHelp(this); });
+    // Keep the existing Linux help key as a secondary shortcut; the archived
+    // Mavericks menu equivalent is Command+?.
+    help->setShortcuts({key("Ctrl+?"), key("F1")});
+    act(QStringLiteral("whatIsNew"), tr("What’s New in OS X Mavericks"), K(), {})->setEnabled(false);
 }
 
 void FinderWindow::buildMenuBar()
@@ -967,6 +1082,13 @@ void FinderWindow::buildMenuBar()
     }
     m_menuExport = nullptr;
     m_menuOnShell = false;
+    m_menuServices = nullptr;
+    m_menuNewDoc = nullptr;
+    m_menuOpenWith = nullptr;
+    m_menuConvert = nullptr;
+    m_menuRecent = nullptr;
+    m_menuWindow = nullptr;
+    m_extensionActions.clear();
     m_menuChecks.clear();
     m_windowEntries.clear();
     m_dynamicKeys.clear();
@@ -974,10 +1096,6 @@ void FinderWindow::buildMenuBar()
         updateMargins();
         return;
     }
-#ifdef HAVE_WAYLAND_APPMENU
-    if (WaylandAppMenu::available())
-        QCoreApplication::setAttribute(Qt::AA_DontUseNativeMenuBar, true);
-#endif
     m_menuBar = new QMenuBar(this);
     bool useQtGlobalMenu = mode == QLatin1String("auto");
 #ifdef HAVE_WAYLAND_APPMENU
@@ -990,14 +1108,19 @@ void FinderWindow::buildMenuBar()
 
     QMenu *finder = m_menuBar->addMenu(tr("Finder"));
     finder->addAction(a("about"));
+    finder->addAction(a("simpleFinder"));
     finder->addSeparator();
     finder->addAction(a("prefs"));
     finder->addSeparator();
     finder->addAction(a("emptyTrash"));
+    finder->addAction(a("secureEmptyTrash"));
     finder->addSeparator();
     m_menuServices = finder->addMenu(tr("Services"));
     finder->addSeparator();
-    finder->addAction(a("hide"));
+    finder->addAction(a("hideFinder"));
+    finder->addAction(a("hideOthers"));
+    finder->addAction(a("showAll"));
+    finder->addSeparator();
     finder->addAction(a("quit"));
 
     QMenu *file = m_menuBar->addMenu(tr("File"));
@@ -1005,11 +1128,15 @@ void FinderWindow::buildMenuBar()
     file->addAction(a("newFolder"));
     file->addAction(a("newFolderSel"));
     file->addAction(a("newSmartFolder"));
+    file->addAction(a("newBurnFolder"));
     m_menuNewDoc = file->addMenu(tr("New Document"));
+    m_extensionActions.append(m_menuNewDoc->menuAction());
     file->addAction(a("newTab"));
     file->addAction(a("open"));
     m_menuOpenWith = file->addMenu(tr("Open With"));
+    file->addAction(a("print"));
     file->addAction(a("close"));
+    file->addAction(a("closeTab"));
     file->addSeparator();
     file->addAction(a("info"));
     file->addSeparator();
@@ -1017,8 +1144,12 @@ void FinderWindow::buildMenuBar()
     m_menuConvert = file->addMenu(tr("Convert"));
     file->addAction(a("extract"));
     file->addAction(a("extractTo"));
+    m_extensionActions.append(m_menuConvert->menuAction());
+    m_extensionActions.append(a("extract"));
+    m_extensionActions.append(a("extractTo"));
     file->addAction(a("duplicate"));
-    file->addAction(a("hide"));
+    file->addAction(a("hideFiles"));
+    m_extensionActions.append(a("hideFiles"));
     file->addAction(a("alias"));
     file->addAction(a("quickLook"));
     file->addAction(a("original"));
@@ -1026,6 +1157,7 @@ void FinderWindow::buildMenuBar()
     file->addSeparator();
     file->addAction(a("trash"));
     file->addAction(a("eject"));
+    file->addAction(a("burnDisc"));
     file->addSeparator();
     file->addAction(a("find"));
     file->addSeparator();
@@ -1050,6 +1182,8 @@ void FinderWindow::buildMenuBar()
     edit->addAction(a("paste"));
     edit->addAction(a("moveHere"));
     edit->addAction(a("selectAll"));
+    edit->addSeparator();
+    edit->addAction(a("showClipboard"));
 
     QMenu *view = m_menuBar->addMenu(tr("View"));
     auto *modes = new QActionGroup(view);
@@ -1079,9 +1213,12 @@ void FinderWindow::buildMenuBar()
     view->addAction(a("sidebar"));
     view->addSeparator();
     view->addAction(a("toolbar"));
+    view->addAction(a("customizeToolbar"));
     view->addSeparator();
     view->addAction(a("viewOptions"));
     view->addSeparator();
+    view->addAction(a("fullScreen"));
+    QAction *extensionSeparator = view->addSeparator();
     view->addAction(a("hidden"));
     QMenu *look = view->addMenu(tr("Appearance"));
     auto *lookGroup = new QActionGroup(look);
@@ -1094,15 +1231,21 @@ void FinderWindow::buildMenuBar()
         m_menuChecks.append({x, [mode] { return Theme::instance().mode() == mode; }});
     }
     view->addAction(a("refresh"));
+    m_extensionActions.append(extensionSeparator);
+    m_extensionActions.append(a("hidden"));
+    m_extensionActions.append(look->menuAction());
+    m_extensionActions.append(a("refresh"));
 
     QMenu *goMenu = m_menuBar->addMenu(tr("Go"));
     goMenu->addAction(a("back"));
     goMenu->addAction(a("forward"));
     goMenu->addAction(a("up"));
     goMenu->addSeparator();
-    for (const char *id : {"goRecents", "goDocuments", "goDesktop", "goDownloads", "goHome", "goComputer", "goNetwork",
-                           "goApplications", "goTrash"})
+    for (const char *id : {"goRecents", "goDocuments", "goDesktop", "goDownloads", "goHome", "goComputer", "goAirDrop",
+                           "goNetwork", "goApplications", "goUtilities"})
         goMenu->addAction(a(id));
+    goMenu->addAction(a("goTrash"));
+    m_extensionActions.append(a("goTrash"));
     goMenu->addSeparator();
     m_menuRecent = goMenu->addMenu(tr("Recent Folders"));
     goMenu->addSeparator();
@@ -1112,6 +1255,7 @@ void FinderWindow::buildMenuBar()
     QMenu *window = m_menuBar->addMenu(tr("Window"));
     window->addAction(a("minimize"));
     window->addAction(a("zoom"));
+    window->addAction(a("cycleWindows"));
     window->addSeparator();
     window->addAction(a("prevTab"));
     window->addAction(a("nextTab"));
@@ -1124,6 +1268,8 @@ void FinderWindow::buildMenuBar()
 
     QMenu *help = m_menuBar->addMenu(tr("Help"));
     help->addAction(a("help"));
+    help->addSeparator();
+    help->addAction(a("whatIsNew"));
 
     if (!native) {
         static_cast<QVBoxLayout *>(m_frame->layout())->insertWidget(0, m_menuBar);
@@ -1245,18 +1391,18 @@ void FinderWindow::refreshDynamicMenus()
         m_menuServices->clear();
         populateServices(m_menuServices, sel);
     }
-    if (changed(QStringLiteral("newdoc"), dir)) {
+    if (m_menuNewDoc && changed(QStringLiteral("newdoc"), dir)) {
         m_menuNewDoc->clear();
         populateNewDocument(m_menuNewDoc, dir);
     }
     const QString one = sel.size() == 1 && !QFileInfo(sel.first()).isDir() ? sel.first() : QString();
-    if (changed(QStringLiteral("openwith"), one)) {
+    if (m_menuOpenWith && changed(QStringLiteral("openwith"), one)) {
         m_menuOpenWith->clear();
         if (!one.isEmpty())
             populateOpenWith(m_menuOpenWith, one);
         m_menuOpenWith->setEnabled(!one.isEmpty());
     }
-    if (changed(QStringLiteral("convert"), sel.join(QLatin1Char('\n')))) {
+    if (m_menuConvert && changed(QStringLiteral("convert"), sel.join(QLatin1Char('\n')))) {
         m_menuConvert->clear();
         const bool can = !sel.isEmpty() && !Convert::targetsFor(sel).isEmpty();
         if (can)
@@ -1267,7 +1413,7 @@ void FinderWindow::refreshDynamicMenus()
                                                        : tr("Convert %1 Items To").arg(sel.size()));
     }
     const QStringList recent = QSettings().value(QStringLiteral("Go/RecentFolders")).toStringList();
-    if (changed(QStringLiteral("recent"), recent.join(QLatin1Char('\n')))) {
+    if (m_menuRecent && changed(QStringLiteral("recent"), recent.join(QLatin1Char('\n')))) {
         m_menuRecent->clear();
         for (const QString &p : recent) {
             if (!QFileInfo(p).isDir())
@@ -1284,7 +1430,7 @@ void FinderWindow::refreshDynamicMenus()
     QStringList titles;
     for (FinderWindow *w : windows())
         titles << QString::number(quintptr(w)) + w->windowTitle();
-    if (changed(QStringLiteral("windows"), titles.join(QLatin1Char('\n')))) {
+    if (m_menuWindow && changed(QStringLiteral("windows"), titles.join(QLatin1Char('\n')))) {
         qDeleteAll(m_windowEntries);
         m_windowEntries.clear();
         for (FinderWindow *w : windows()) {
@@ -1313,8 +1459,17 @@ void FinderWindow::refreshAllWindowMenus()
     });
 }
 
+void FinderWindow::applyMenuDesignGate()
+{
+    const bool visible = !Theme::mavericks();
+    for (QAction *action : m_extensionActions)
+        if (action)
+            action->setVisible(visible);
+}
+
 void FinderWindow::updateMenus()
 {
+    applyMenuDesignGate();
     if (m_act.isEmpty())
         return;
     for (const auto &check : m_menuChecks)
@@ -1331,10 +1486,16 @@ void FinderWindow::updateMenus()
 
     a("newFolder")->setEnabled(folder && QFileInfo(dir).isWritable());
     a("newFolderSel")->setEnabled(folder && any);
+    a("newFolderSel")->setVisible(any);
     a("newFolderSel")->setText(sel.size() > 1 ? tr("New Folder with Selection (%1 Items)").arg(sel.size()) : tr("New Folder with Selection"));
-    for (const char *id : {"open", "info", "duplicate", "hide", "alias", "quickLook", "cut", "copy"})
+    a("closeTab")->setEnabled(m_tabs.size() > 1);
+    a("cycleWindows")->setEnabled(windows().size() > 1);
+    a("fullScreen")->setText(isFullScreen() ? tr("Exit Full Screen") : tr("Enter Full Screen"));
+    for (const char *id : {"open", "info", "duplicate", "hideFiles", "alias", "quickLook", "cut", "copy"})
         a(id)->setEnabled(any || QString::fromLatin1(id) == QLatin1String("info"));
-    a("hide")->setText(any && FileUtil::isListedHidden(sel.first()) ? tr("Unhide") : tr("Hide"));
+    a("hideFiles")->setText(any && FileUtil::isListedHidden(sel.first()) ? tr("Unhide") : tr("Hide"));
+    a("hideOthers")->setEnabled(foreignToplevelsAvailable());
+    a("showAll")->setEnabled(canShowAllApplications());
     a("compress")->setEnabled(any);
     a("compress")->setText(any ? named(tr("Compress “%1”"), tr("Compress %1 Items")) : tr("Compress"));
     bool archives = any;
@@ -1355,6 +1516,9 @@ void FinderWindow::updateMenus()
     const QString undo = FileOps::undoTitle();
     a("undo")->setEnabled(!undo.isEmpty());
     a("undo")->setText(undo.isEmpty() ? tr("Undo") : undo);
+    const QString redo = FileOps::redoTitle();
+    a("redo")->setEnabled(!redo.isEmpty());
+    a("redo")->setText(redo.isEmpty() ? tr("Redo") : redo);
     for (int i = 0; i < 4; ++i)
         m_act.value(QStringLiteral("view%1").arg(i))->setChecked(m_mode == i);
     m_act.value(QStringLiteral("view2"))->setEnabled(folder);
@@ -1437,6 +1601,8 @@ void FinderWindow::applyTheme()
     update();
     for (QWidget *w : findChildren<QWidget *>())
         w->update();
+    m_dynamicKeys.clear();
+    refreshDynamicMenus();
     updateMenus();
 }
 
@@ -1831,6 +1997,8 @@ void FinderWindow::addTab(const QString &path)
 {
     TabState t;
     t.loc = {SmartQuery::isSmartFolder(path) ? Location::Smart : Location::Folder, path, QString(), 1};
+    if (path == QLatin1String(Sidebar::RecentsToken))
+        t.loc = {Location::Recents, QString(), QString(), 1};
     t.mode = tab().mode;
     m_tabs.insert(m_tab + 1, t);
     switchTab(m_tab + 1);
@@ -1953,6 +2121,18 @@ void FinderWindow::goUp()
     selectPathsSoon({child}, false);
 }
 
+void FinderWindow::openAnother(const QString &path)
+{
+    if (QSettings().value(QStringLiteral("General/OpenInTabs"), true).toBool()) {
+        addTab(path);
+        return;
+    }
+    auto *w = new FinderWindow(SmartQuery::isSmartFolder(path) ? QFileInfo(path).absolutePath() : path, m_opts);
+    if (SmartQuery::isSmartFolder(path))
+        w->navigate({Location::Smart, path, QString(), 1});
+    w->show();
+}
+
 void FinderWindow::openPaths(const QStringList &paths, bool newTab)
 {
     bool navigated = false;
@@ -1962,7 +2142,7 @@ void FinderWindow::openPaths(const QStringList &paths, bool newTab)
         if (SmartQuery::isSmartFolder(p)) {
             const Location smart{Location::Smart, p, QString(), 1};
             if (newTab || navigated) {
-                addTab(p);
+                openAnother(p);
             } else {
                 navigate(smart);
                 navigated = true;
@@ -1971,7 +2151,7 @@ void FinderWindow::openPaths(const QStringList &paths, bool newTab)
         }
         if (QFileInfo(p).isDir()) {
             if (newTab || navigated) {
-                addTab(p);
+                openAnother(p);
             } else {
                 openFolder(p);
                 navigated = true;
@@ -2190,7 +2370,13 @@ void FinderWindow::startSearch()
         navigate(loc, false);
     } else {
         loc.path = cur.kind == Location::Folder ? cur.path : QDir::homePath();
-        loc.scope = cur.kind == Location::Folder ? 1 : 0;
+        // Preferences: this Mac, the current folder, or whatever was searched last.
+        int scope = FileUtil::searchScopePreference();
+        if (scope == 2)
+            scope = QSettings().value(QStringLiteral("Search/LastScope"), 0).toInt();
+        else
+            scope = scope == 0 ? 0 : 1;
+        loc.scope = cur.kind == Location::Folder && scope == 1 ? 1 : 0;
         navigate(loc, true);
     }
 }
@@ -2384,6 +2570,12 @@ void FinderWindow::populateShare(QMenu *menu, const QStringList &paths)
 
 void FinderWindow::populateServices(QMenu *menu, const QStringList &paths)
 {
+    // The archived Mavericks Services menu is empty and is populated by the
+    // system service provider. These Linux commands are extensions, not
+    // evidence of Finder's services. Keep them out of the Mavericks menu;
+    // the exact runtime placeholder for an empty service list remains UNKNOWN.
+    if (Theme::mavericks())
+        return;
     const QString dir = paths.size() == 1 && QFileInfo(paths.first()).isDir() ? paths.first() : currentDir();
     menu->addAction(FileUtil::themeIcon(QStringLiteral("utilities-terminal"), QStringLiteral("application-x-executable")),
                     tr("New Terminal at Folder"), this, [this, dir] { openTerminal(dir); })
@@ -2456,6 +2648,7 @@ void FinderWindow::addTagRow(QMenu *menu, const QStringList &paths)
 
 void FinderWindow::populateMenu(QMenu *menu, const QStringList &paths)
 {
+    const bool mavericks = Theme::mavericks();
     const bool folderView = tab().loc.kind == Location::Folder;
     if (!paths.isEmpty()) {
         const QString first = paths.first();
@@ -2474,7 +2667,7 @@ void FinderWindow::populateMenu(QMenu *menu, const QStringList &paths)
             menu->addAction(tr("Open"), this, [this, paths] { openPaths(paths, false); });
             if (one) {
                 populateOpenWith(menu->addMenu(tr("Open With")), first);
-                if (FileUtil::isProgram(fi)) {
+                if (!mavericks && FileUtil::isProgram(fi)) {
                     menu->addAction(tr("Run"), this, [first] { FileUtil::runProgram(first, false); });
                     menu->addAction(tr("Run in Terminal"), this, [first] { FileUtil::runProgram(first, true); });
                 }
@@ -2482,7 +2675,7 @@ void FinderWindow::populateMenu(QMenu *menu, const QStringList &paths)
             bool archives = true;
             for (const QString &p : paths)
                 archives = archives && FileOps::isArchive(p);
-            if (archives) {
+            if (!mavericks && archives) {
                 menu->addAction(tr("Extract Here"), this, [this, paths] { FileOps::extract(this, paths); });
                 menu->addAction(tr("Extract To…"), this, [this, paths] { extractTo(paths); });
             }
@@ -2490,7 +2683,8 @@ void FinderWindow::populateMenu(QMenu *menu, const QStringList &paths)
         menu->addSeparator();
         if (inTrash) {
             menu->addAction(tr("Put Back"), this, [this, paths] { FileOps::putBack(this, paths); });
-            menu->addAction(tr("Delete Immediately…"), this, [this] { deleteSelection(); });
+            if (!mavericks)
+                menu->addAction(tr("Delete Immediately…"), this, [this] { deleteSelection(); });
             menu->addAction(tr("Empty Trash"), this, [this] { FileOps::emptyTrash(this); });
         } else {
             menu->addAction(tr("Move to Trash"), this, [this, paths] { FileOps::trash(this, paths); });
@@ -2500,13 +2694,15 @@ void FinderWindow::populateMenu(QMenu *menu, const QStringList &paths)
         if (one && folderView)
             menu->addAction(tr("Rename"), this, [this] { startRename(); });
         menu->addAction(named(tr("Compress “%1”"), tr("Compress %1 Items")), this, [this, paths] { FileOps::compress(this, paths); });
-        if (!inTrash && !Convert::targetsFor(paths).isEmpty())
+        if (!mavericks && !inTrash && !Convert::targetsFor(paths).isEmpty())
             Convert::populate(menu->addMenu(named(tr("Convert “%1” To"), tr("Convert %1 Items To"))), this, paths);
         menu->addAction(tr("Duplicate"), this, [this, paths] { FileOps::duplicate(this, paths); });
         menu->addAction(tr("Make Alias"), this, [this, paths] { FileOps::makeAlias(this, paths); });
-        const bool listed = FileUtil::isListedHidden(paths.first());
-        menu->addAction(listed ? named(tr("Unhide “%1”"), tr("Unhide %1 Items")) : named(tr("Hide “%1”"), tr("Hide %1 Items")), this,
-                        [this, paths, listed] { hidePaths(paths, !listed); });
+        if (!mavericks) {
+            const bool listed = FileUtil::isListedHidden(paths.first());
+            menu->addAction(listed ? named(tr("Unhide “%1”"), tr("Unhide %1 Items")) : named(tr("Hide “%1”"), tr("Hide %1 Items")), this,
+                            [this, paths, listed] { hidePaths(paths, !listed); });
+        }
         if (one && fi.isSymLink())
             menu->addAction(tr("Show Original"), this, [this] { showOriginal(); });
         menu->addAction(named(tr("Quick Look “%1”"), tr("Quick Look %1 Items")), this, [this] { toggleQuickLook(); });
@@ -2536,7 +2732,7 @@ void FinderWindow::populateMenu(QMenu *menu, const QStringList &paths)
         });
         addTagRow(menu, paths);
         menu->addSeparator();
-        if (paths.size() == 1 && QFileInfo(paths.first()).isDir()) {
+        if (!mavericks && paths.size() == 1 && QFileInfo(paths.first()).isDir()) {
             const QString d = paths.first();
             menu->addAction(tr("New Terminal at Folder"), this, [this, d] { openTerminal(d); });
         }
@@ -2547,25 +2743,28 @@ void FinderWindow::populateMenu(QMenu *menu, const QStringList &paths)
     const QString dir = currentDir();
     const bool writable = !dir.isEmpty() && QFileInfo(dir).isWritable();
     menu->addAction(tr("New Folder"), this, [this] { newFolder(); })->setEnabled(writable);
-    populateNewDocument(menu->addMenu(tr("New Document")), dir);
+    if (!mavericks)
+        populateNewDocument(menu->addMenu(tr("New Document")), dir);
     menu->addAction(tr("Get Info"), this, [this] { showInfo(); })->setEnabled(!dir.isEmpty());
     menu->addSeparator();
     menu->addAction(tr("Paste Item"), this, [this, dir] { FileOps::paste(this, dir); })
         ->setEnabled(writable && FileOps::clipboardHasFiles());
     menu->addSeparator();
     populateViewMenu(menu);
-    QAction *hidden = menu->addAction(tr("Show Hidden Files"), this, [] {
-        QSettings().setValue(QStringLiteral("View/ShowHidden"), !QSettings().value(QStringLiteral("View/ShowHidden")).toBool());
-        PrefsNotifier::instance().notify();
-    });
-    hidden->setCheckable(true);
-    hidden->setChecked(m_model->showHidden());
+    if (!mavericks) {
+        QAction *hidden = menu->addAction(tr("Show Hidden Files"), this, [] {
+            QSettings().setValue(QStringLiteral("View/ShowHidden"), !QSettings().value(QStringLiteral("View/ShowHidden")).toBool());
+            PrefsNotifier::instance().notify();
+        });
+        hidden->setCheckable(true);
+        hidden->setChecked(m_model->showHidden());
+    }
     if (folderView && dir == FileUtil::trashFilesPath()) {
         menu->addSeparator();
         menu->addAction(tr("Empty Trash"), this, [this] { FileOps::emptyTrash(this); });
     }
     menu->addSeparator();
-    if (!currentDir().isEmpty()) {
+    if (!mavericks && !currentDir().isEmpty()) {
         const QString d = currentDir();
         menu->addAction(tr("New Terminal at Folder"), this, [this, d] { openTerminal(d); });
     }

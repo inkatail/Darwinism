@@ -69,6 +69,7 @@ public:
     int current() const { return m_current; }
     void setCurrent(int index);
     QVariant currentData() const { return m_items.value(m_current).data; }
+    Item currentItem() const { return m_items.value(m_current); }
     QSize sizeHint() const override;
 
 signals:

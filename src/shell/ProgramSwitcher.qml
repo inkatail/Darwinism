@@ -14,6 +14,7 @@ import Quickshell.Wayland
 import Shell.Native
 import "ApplicationEntry.js" as ApplicationEntry
 import "ApplicationName.js" as ApplicationName
+import "PanelWindows.js" as PanelWindows
 import "ThemeValues.js" as ThemeValues
 
 PanelWindow {
@@ -55,7 +56,10 @@ PanelWindow {
     // [{ appId, windows }], most recently used first; windows never active come
     // last, in the compositor's order.
     function programsNow() {
+        // Panels of faceless processes ([window] panel_app_ids) are not
+        // programs, as on OS X, so they stay out of the switcher.
         const open = ToplevelManager.toplevels.values
+            .filter(window => !PanelWindows.isPanel(settings.config, window.appId))
         const ordered = recentWindows.filter(window => open.includes(window))
             .concat(open.filter(window => !recentWindows.includes(window)))
         const programs = []

@@ -4,6 +4,8 @@
 
 test_sources = '..' / 'src'
 
+cairo = dependency('cairo')
+
 tests = {
     'snap-keys': {
         'sources': [test_sources / 'compositor/snap-keys/snap-steps.cpp'],
@@ -21,9 +23,12 @@ tests = {
         'dependencies': [],
     },
     'theme-file': {
-        'sources': [test_sources / 'compositor/decoration/theme-file.cpp'],
+        'sources': [
+            test_sources / 'compositor/decoration/theme-file.cpp',
+            test_sources / 'compositor/decoration/fill-painter.cpp',
+        ],
         'include': test_sources / 'compositor/decoration',
-        'dependencies': [tomlplusplus],
+        'dependencies': [tomlplusplus, cairo],
     },
     'keyboard': {
         'sources': [
@@ -100,7 +105,11 @@ test(
     'system-information',
     python,
     args: [files('test_system_information.py')],
-    env: {'SYSTEM_INFORMATION_BINARY': system_information_executable.full_path()},
+    env: {
+      'SYSTEM_INFORMATION_BINARY': system_information_executable.full_path(),
+      'SYSTEM_INFORMATION_SOURCE_DIR': meson.project_source_root() / 'src' / 'apps' / 'system-information',
+      'CONFIG_SOURCE_DIR': meson.project_source_root() / 'data' / 'config',
+    },
     depends: system_information_executable,
     timeout: 120,
 )
@@ -108,5 +117,26 @@ test(
 test(
     'system-information-window',
     system_information_window_test,
+    timeout: 120,
+)
+
+settings_frame_test = executable(
+    'test-settings-frame',
+    ['test_settings_frame.cpp', qt.compile_moc(sources: 'test_settings_frame.cpp', dependencies: [qt_test, qt_widgets])],
+    include_directories: include_directories('../src/apps/settings'),
+    link_with: settings_parts,
+    dependencies: [qt_test, qt_widgets, gio],
+)
+
+test(
+    'settings-frame',
+    settings_frame_test,
+    env: {
+        # The panes ask nothing of the desktop the tests run in.
+        'DBUS_SESSION_BUS_ADDRESS': 'unix:path=/nonexistent',
+        'DBUS_SYSTEM_BUS_ADDRESS': 'unix:path=/nonexistent',
+        'WAYFIRE_SOCKET': '',
+        'WAYLAND_DISPLAY': '',
+    },
     timeout: 120,
 )

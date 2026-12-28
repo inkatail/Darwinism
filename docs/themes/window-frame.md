@@ -3,8 +3,17 @@
 ```toml
 [window.titlebar]
 height = 22
+# Optional: compact title bar height for utility panel windows
+# (NSPanel with NSUtilityWindowMask, e.g. the classic About This Mac).
+# Falls back to `height` when left out or 0.
+height_utility = 16
 background          = { gradient = ["#ebebeb", "#d2d2d2"] }
 background_inactive = { color = "#f6f6f6" }
+# Optional, each falling back to the plain key if left out: the fill for
+# utility panel windows (NSPanel with NSUtilityWindowMask), whose compact
+# bar (height_utility) 10.9.5 draws from its own artwork.
+background_utility          = { gradient = ["#f7f7f7", "#cfcfcf"] }
+background_utility_inactive = { color = "#f0f0f0" }
 # Optional thin lines under the bar, one pixel each, between the bar and the
 # window's content. They add to the frame's height: a bar of 22 with one
 # line takes 23 rows. The first colour is the lowest line. The bar's fill
@@ -17,13 +26,38 @@ highlight_inactive  = ["#ffffff40"]
 # Optional, and each falls back to the plain key if left out. These are for
 # windows whose program draws its own tool bar right under the title bar
 # (the desktop config's joined_tool_bar_apps lists them), so the title bar
-# and tool bar look like one piece.
+# and tool bar look like one piece. A theme that bakes a separator row into
+# the plain `background` (as Sea Lion does, matching the 10.9.5 pattern
+# artwork) MUST also give `background_joined` without that row and empty
+# `separator_joined` — otherwise a joined window paints the regular bar's
+# dark bottom row as a line above its tool bar. Real 10.9.5 draws the
+# unified title+tool bar area from one smooth gradient artwork with no line
+# between (Extras2.rsrc 'pxm#' 5900/5910 — docs/re/RE_SPEC_Mavericks_Chrome.md
+# §7), so the app's tool bar gradient should continue `background_joined`'s
+# slope: see the [about] toolbar keys in docs/themes/programs.md.
 background_joined          = { gradient = ["#e8e8e8", "#d1d1d1"] }
 background_joined_inactive = { gradient = ["#f6f6f6", "#e8e8e8"] }
 separator_joined           = ["#00000000"]     # no line between bar and tool bar
 separator_joined_inactive  = ["#00000000"]
-title_color          = "#404040"
-title_color_inactive = "#a0a0a0"
+title_color          = "#000000"
+# 10.9.5 draws the title in the SAME black in the active and inactive state
+# (verified: _currentTitleColor returns windowFrameTextColor for regular
+# themed windows in both states — docs/re/RE_SPEC_Mavericks_Chrome.md §3);
+# the inactive look comes from the lighter bar pattern and greyed buttons.
+title_color_inactive = "#000000"
+# Optional: a light emboss one pixel under the glyphs, drawn behind the
+# text. OS X 10.9.5 draws this on ALL windows in both states (verified
+# against AppKit 10.9.5 NSThemeFrame: white at alpha 0.4, 1pt below —
+# docs/re/RE_SPEC_Mavericks_Chrome.md §5).
+title_emboss_color          = "#ffffff66"
+title_emboss_color_inactive = "#ffffff66"
+# Optional, each falling back to the plain title style if left out: how a
+# joined window draws its title. On 10.9.5 the joined and ordinary title
+# styles are the same (regular weight, black, light emboss); these
+# keys remain for themes that distinguish the two.
+title_color_joined        = "#000000"
+title_bold_joined         = false
+title_emboss_color_joined = "#ffffff66"
 title_align = "center"                 # "left", "center" or "right"
 title_padding = 8                      # space kept free at both ends of the title
 
@@ -35,18 +69,54 @@ size = [16, 16]          # width and height of each button's box
 spacing = 8
 edge_inset = 8
 hover_together = true    # optional: all buttons show their hover state while the pointer is over any one
+# Optional utility-window (NSUtilityWindowMask) button metrics and artwork.
+# Each falls back to the regular value when left out or 0/empty. The
+# Sea Lion theme uses 17x17 ArtFile "utilwin" variant2 artwork (11x11 solid
+# circle at offset 3,3), matching the 10.9.5 reference screenshot's visible
+# 11pt circles. AppKit lays utility buttons out in 13x14pt cells at
+# x = 5, 23, 41 (pitch 18); the variant2 pictures are centred in the cells
+# at x = 3, 21, 39, putting the solid circles at x = 6, 24, 42 — the
+# reference's measured positions (docs/re/RE_SPEC_Mavericks_Chrome.md §6).
+size_utility = [17, 17]
+spacing_utility = 1
+edge_inset_utility = 3
+
+[window.buttons.close_utility]       # optional: utility-window close button
+normal   = { image = "images/close-utility-normal.png" }
+hover    = { image = "images/close-utility-hover.png" }
+pressed  = { image = "images/close-utility-pressed.png" }
+inactive = { image = "images/close-utility-inactive.png" }
+disabled = { image = "images/close-utility-disabled.png" }
+
+[window.buttons.minimize_utility]    # optional: utility-window minimize button
+normal   = { image = "images/minimize-utility-normal.png" }
+# ... (same states as close_utility)
+
+[window.buttons.maximize_utility]    # optional: utility-window maximize button
+normal   = { image = "images/maximize-utility-normal.png" }
+# ... (same states as close_utility)
 
 [window.frame]
 border_width = 1                    # line around the window; 0 for none
 border_color          = "#a0a0a0"
 border_color_inactive = "#c0c0c0"
 corner_radius = 4                   # rounding of the top corners
+# Optional (falls back to corner_radius): rounding of the top corners for
+# utility windows (NSUtilityWindowMask, e.g. the classic About This Mac
+# panel). OS X 10.9.5 draws these panels as a perfect rectangle — all four
+# corners square (0px), verified by raw-pixel measurement of the reference
+# screenshot (docs/re/RE_SPEC_Mavericks_Chrome.md §2). 0 is a real value
+# (square), not "unset".
+corner_radius_utility = 0
 # Optional (0, square, if left out): rounding of the bottom corners. Below
 # the title bar, a window is the program's own picture. The compositor cuts
 # its corners round, and the shadow and rim follow the rounding. This is
 # meant for frames without a border (`border_width = 0`), since a border
 # stays square.
 bottom_corner_radius = 4
+# Optional (falls back to bottom_corner_radius): the bottom corners for
+# utility windows. 10.9.5 utility panels are square here too (0px).
+bottom_corner_radius_utility = 0
 # Optional (4 if left out): how far outside the window's edge a press still
 # grabs the edge to resize the window. The strip isn't drawn. It's what
 # lets you resize a window with `border_width = 0` by its edges.
@@ -83,3 +153,14 @@ color_inactive = "#00000040"
 blur_radius_inactive = 12
 offset_inactive = [0, 5]
 ```
+
+## Utility panel windows
+
+Windows listed in the desktop config's `utility_panel_apps` (written as
+`utility_views` under `[themed-decoration]`) are drawn as utility panels
+(NSPanel with NSUtilityWindowMask on OS X): the title bar uses
+`height_utility` and the buttons use the `*_utility` metrics and artwork
+when the theme provides them. The classic About This Mac panel
+(`darwinism-about --classic`) is the primary example — on 10.9.5 it is an
+NSPanel with styleMask 147 (Titled | Closable | Utility | NonactivatingPanel),
+with only the close button enabled.

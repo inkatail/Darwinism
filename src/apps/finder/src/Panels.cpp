@@ -7,7 +7,6 @@
 #include "FileUtil.h"
 #include "Glyphs.h"
 #include "Sidebar.h"
-#include <QSignalBlocker>
 #include "Theme.h"
 
 #include <QApplication>
@@ -267,6 +266,15 @@ PreferencesDialog::PreferencesDialog(QWidget *parent)
     setLightsEnabled(true, true, false);
     setUnifiedToolbar(true);
     setWindowTitle(tr("Finder Preferences"));
+    const bool mavericks = Theme::mavericks() && !Theme::plain();
+    connect(&Theme::instance(), &Theme::changed, this, [this, mavericks] {
+        if (mavericks != (Theme::mavericks() && !Theme::plain()))
+            close();
+    });
+    if (mavericks) {
+        buildMavericks();
+        return;
+    }
     auto *tabs = new PrefsPages(body());
     tabs->pageChanged = [this](const QString &title) {
         setWindowTitle(title);
@@ -355,29 +363,6 @@ PreferencesDialog::PreferencesDialog(QWidget *parent)
 
     auto *side = new QWidget;
     auto *sv = new QVBoxLayout(side);
-    {
-        auto *row = new QHBoxLayout;
-        row->addWidget(new QLabel(tr("Sidebar icon size:"), side));
-        auto *preset = new QComboBox(side);
-        preset->addItems({tr("Small"), tr("Medium"), tr("Large")});
-        auto *slider = new QSlider(Qt::Horizontal, side);
-        slider->setRange(12, 32);
-        slider->setMinimumWidth(110);
-        const int cur = Sidebar::iconSize();
-        slider->setValue(cur);
-        auto presetFor = [](int v) { return v < 17 ? 0 : v < 21 ? 1 : 2; };
-        preset->setCurrentIndex(presetFor(cur));
-        row->addWidget(preset);
-        row->addWidget(slider, 1);
-        sv->addLayout(row);
-        connect(preset, qOverload<int>(&QComboBox::activated), slider, [slider](int i) { slider->setValue(i == 0 ? 16 : i == 1 ? 18 : 24); });
-        connect(slider, &QSlider::valueChanged, this, [preset, presetFor](int v) {
-            QSettings().setValue(QStringLiteral("Sidebar/IconSize"), v);
-            const QSignalBlocker block(preset);
-            preset->setCurrentIndex(presetFor(v));
-            Sidebar::refreshAll();
-        });
-    }
     sv->addWidget(new QLabel(tr("Show these items in the sidebar:"), side));
     auto *fav = new QGroupBox(tr("Favorites"), side);
     auto *fv = new QVBoxLayout(fav);

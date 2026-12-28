@@ -15,7 +15,10 @@ Item {
     Shell.Fill {
         anchors.fill: parent
         themeDirectory: button.looks.themeDirectory
-        fill: button.looks.value(area.pressed && area.containsMouse ? "button_pressed" : "button")
+        fill: {
+            const kind = button.looks.value("button_update") !== undefined ? "button_update" : "button"
+            return button.looks.value(kind + (area.pressed && area.containsMouse ? "_pressed" : ""))
+        }
     }
 
     StoreText {

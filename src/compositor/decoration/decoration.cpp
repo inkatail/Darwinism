@@ -25,6 +25,7 @@ extern "C"
 #include <sstream>
 
 #include "deco-subsurface.hpp"
+#include "deco-theme.hpp"
 #include "wayfire/core.hpp"
 #include "wayfire/plugin.hpp"
 #include "wayfire/signal-provider.hpp"
@@ -61,6 +62,8 @@ class wayfire_decoration : public wf::plugin_interface_t
     wf::view_matcher_t ignore_views{"themed-decoration/ignore_views"};
     wf::view_matcher_t forced_views{"themed-decoration/forced_views"};
     wf::view_matcher_t joined_views{"themed-decoration/joined_views"};
+    wf::view_matcher_t no_fullscreen_views{"themed-decoration/no_fullscreen_views"};
+    wf::view_matcher_t utility_views{"themed-decoration/utility_views"};
     wf::option_wrapper_t<std::string> theme_directory{"themed-decoration/theme"};
     wf::option_wrapper_t<std::string> preferred_mode{"core/preferred_decoration_mode"};
     wf::option_wrapper_t<bool> force_preferred_mode{"workarounds/force_preferred_decoration_mode"};
@@ -184,6 +187,15 @@ class wayfire_decoration : public wf::plugin_interface_t
         }
     };
 
+    // A theme re-imported while the session runs replaces theme.toml on disk;
+    // the frames in memory keep the old artwork until they are made anew.
+    wf::ipc::method_callback on_reload_theme = [=] (const wf::json_t&)
+    {
+        wf::decor::forget_shared_themes();
+        redecorate_all_views();
+        return wf::ipc::json_ok();
+    };
+
     wf::signal::connection_t<wf::txn::new_transaction_signal> on_new_tx =
         [=] (wf::txn::new_transaction_signal *ev)
     {
@@ -242,6 +254,7 @@ class wayfire_decoration : public wf::plugin_interface_t
         wf::get_core().connect(&on_view_unmapped);
         ipc_repo->register_method("themed-decoration/watch", on_watch);
         ipc_repo->register_method("themed-decoration/set-fullscreen-bar", on_set_fullscreen_bar);
+        ipc_repo->register_method("themed-decoration/reload-theme", on_reload_theme);
         ipc_repo->connect(&on_client_disconnected);
 
         for (auto& view : wf::get_core().get_all_views())
@@ -275,6 +288,7 @@ class wayfire_decoration : public wf::plugin_interface_t
         on_view_unmapped.disconnect();
         on_client_disconnected.disconnect();
         ipc_repo->unregister_method("themed-decoration/set-fullscreen-bar");
+        ipc_repo->unregister_method("themed-decoration/reload-theme");
         ipc_repo->unregister_method("themed-decoration/watch");
         watchers.clear();
         for (auto view : wf::get_core().get_all_views())
@@ -349,6 +363,8 @@ class wayfire_decoration : public wf::plugin_interface_t
 
         toplevel->store_data(std::make_unique<wf::simple_decorator_t>(view,
             joined_views.matches(view) || app_asks_to_join(view->get_app_id()),
+            no_fullscreen_views.matches(view),
+            utility_views.matches(view),
             [this] (bool) { broadcast_hover_state(); }));
         auto deco     = toplevel->get_data<wf::simple_decorator_t>();
         auto& pending = toplevel->pending();

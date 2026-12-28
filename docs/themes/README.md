@@ -26,6 +26,20 @@ NAME/
 
 Programs that aren't part of the desktop, such as the apps of the App Store's mavernix-apps, look for their own pictures by name, not through `theme.toml`: `images/apps/APP/NAME.png`, with `NAME@2x.png` beside it for a double-size one (`images/apps/textedit/list.png`). The program draws a stand-in for a picture that isn't there, so a theme needn't have any. The Theme Installer puts Mavericks' into the Sea Lion themes.
 
+### Other colourings
+
+A theme can have more than one colouring, as OS X has Blue and Graphite. Each is a folder in `appearances/` shaped like a theme of its own: a `theme.toml` with only the keys that differ, and the pictures that take the place of the theme's by having the same name.
+
+```
+NAME/
+  appearances/
+    graphite/
+      theme.toml
+      images/close.png
+```
+
+The config's `[appearance] color` picks one (see [configuration](../configuration.md#appearance-and-highlight-color)). The session then lays it over the theme, the way it lays a theme over the one it's based on.
+
 ## Building on another theme
 
 A theme can start from another one and only say what's different:
@@ -86,6 +100,8 @@ A picture that stretches. `slice` says how many pixels at each edge stay fixed w
 background = { image = "images/titlebar.png", slice = [0, 6, 0, 6] }
 ```
 
+A picture can instead keep its shape: `fit = "cover"` scales it until it covers the whole area and trims the overhang evenly, and `fit = "contain"` scales it uniformly up or down to fit inside the area, centred, aspect kept — the way AppKit's `NSImageScaleProportionallyUpOrDown` with `NSImageAlignCenter` draws an image view (OS X 10.9's About This Mac overview picture, RE_SPEC U7.2).
+
 A plain fill can also have a `radius` (corner rounding) and a `border = { color = "...", width = 1 }`.
 
 Any fill can also have an `overlay`. That's a picture tiled across the whole area on top of the fill, for grain or texture. `opacity` runs from 0.0 to 1.0. `blend` says how the picture mixes with what's underneath:
@@ -138,6 +154,7 @@ Every bit of text on the desktop gets its font from here. Each part's page says 
 [fonts]
 interface    = { family = "Lucida Grande", size = 13 }   # also for any part whose font is left out
 window_title = { family = "Lucida Grande", size = 13 }
+window_title_utility = { family = "Lucida Grande", size = 11 }   # optional; utility-window titles
 menu         = { family = "Lucida Grande", size = 14 }
 panel        = { family = "Lucida Grande", size = 14 }
 dock_label   = { family = "Lucida Grande", size = 14 }
@@ -161,7 +178,7 @@ theme_installer_heading = { family = "Lucida Grande", size = 15, bold = true }
 theme_installer_text    = { family = "Lucida Grande", size = 13 }
 ```
 
-`window_title` also accepts `bold = true`; omitting it keeps the title regular. Sea Lion uses the bold title required by its Mavericks reference.
+`window_title` also accepts `bold = true`; omitting it keeps the title regular. OS X 10.9.5 draws window titles regular weight (verified against AppKit — docs/re/RE_SPEC_Mavericks_Chrome.md §4), in its hidden `.LucidaGrandeUI` face (fontconfig family `.Lucida Grande UI`), 13 pixels regular windows and 11 on utility (NSUtilityWindowMask) windows. `window_title_utility` is optional: a theme without it draws utility-window titles in the plain `window_title` font. Sea Lion uses the verified regular 13/11 `.Lucida Grande UI` titles.
 
 Sizes are in **logical pixels**, like every other length in a theme, not in points. To Linux toolkits a "point" is 1/72 inch, but to some other systems it's one screen pixel. So "13 pt" could mean two different sizes depending on who reads it. Pixels only mean one thing. (For reference, 13 pixels is what Linux toolkits call 9.75 pt at the usual 96 dots per inch.)
 

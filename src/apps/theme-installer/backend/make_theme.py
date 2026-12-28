@@ -7,19 +7,21 @@ the colour table, which must exist already:
 
     WORK/artwork/artfile-1x, artfile-2x   (artfile.py)
     WORK/artwork/sartfile                 (sartfile.py)
-    WORK/coreui-colors.json               (coreui_colors.py)
 """
 
 import argparse
 import json
 import shutil
+import struct
+import math
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, ImageChops, ImageFilter
 
+import rsrcfile
 from make_app_assets import CORETYPES_RESOURCES, extract_icns_image
 
 # --- Window buttons -------------------------------------------------------------
@@ -34,41 +36,174 @@ BUTTON_PICTURES = {
     "maximize": {"normal": 2470, "hover": 2594, "pressed": 2591, "inactive": 2576, "disabled": 2570},
 }
 
-# --- Title bar ------------------------------------------------------------------
-TITLEBAR_HEIGHT = 22
-FIRST_BUTTON_INSET = 7       # from the window's left edge to the first button cell
-BUTTON_CELL_WIDTH = 14
-BUTTON_CELL_GAP = 6
+# Utility-window (NSUtilityWindowMask) button pictures, ArtFile "utilwin"
+# variant2: 17x17 at 1x with an 11x11 solid circle at offset (3,3), matching
+# the 10.9.5 reference screenshot's visible 11pt circles exactly. (Variant1
+# is 14x14 with only an 8x8 solid circle — too small; the reference PNG
+# shows 11pt circles.) Verified against AppKit 10.9.5 NSThemeFrame and the
+# ArtFile.bin image table (docs/re/RE_SPEC_Mavericks_Chrome.md §6), and by
+# pixel measurement of re-workspace/mavericks-screenshots/
+# 10-9-Mavericks-About-This-Mac.png (2880x1800 Retina): visible circle
+# 11x11 logical px at x=6.0/24.0/42.0 from the window's left edge, pitch 18.
+#
+# The ArtFile "active-...-utilwin" entries are the main-NOT-key variants:
+# they draw GREY buttons. The key-window (coloured) variants are the
+# "...-key-utilwin" entries — red close 2500, yellow minimize 2580, green
+# zoom 2582 (variant2) — verified by pixel inspection of the extracted
+# ArtFile artwork.
+UTILITY_BUTTON_PICTURES = {
+    "close":    {"normal": 2500, "hover": 2506, "pressed": 2503, "inactive": 2498, "disabled": 2495},
+    "minimize": {"normal": 2580, "hover": 2588, "pressed": 2585, "inactive": 2575, "disabled": 2569},
+    "maximize": {"normal": 2582, "hover": 2596, "pressed": 2593, "inactive": 2578, "disabled": 2572},
+}
 
-# Colour numbers in CoreUI's colour table, each with its place along the
-# gradient: 1.0 is the top of the bar, 0.0 the bottom.
-ACTIVE_GRADIENT = [(234, 1.0), (235, 0.5), (236, 0.25), (237, 0.0)]
-INACTIVE_GRADIENT = [(238, 1.0), (239, 0.0)]
+# --- Title bar ------------------------------------------------------------------
+# [VERIFIED] AppKit 10.9.5 `+[NSThemeFrame _windowTitlebarTitleMinHeight:]`
+# @0x3e923: regular windows return DAT_00a3f860 = 22.0; the bar height formula
+# in `+[NSTitledFrame _titlebarHeight:]` @0x74a64b takes max(button cell 18,
+# title cell) + 2.0 and then the max with this minimum, so the regular bar is
+# exactly 22.0. See docs/re/RE_SPEC_Mavericks_Chrome.md.
+TITLEBAR_HEIGHT = 22
+# Utility windows (NSPanel with NSUtilityWindowMask, e.g. the classic About
+# This Mac panel) draw a compact title bar. [VERIFIED] same method @0x3e923:
+# styleMask & 0x10 (NSUtilityWindowMask) returns DAT_00a3f818 = 16.0.
+UTILITY_TITLEBAR_HEIGHT = 16
+# Button geometry, as AppKit lays the titlebar widgets out ([VERIFIED] against
+# AppKit 10.9.5, docs/re/RE_SPEC_Mavericks_Chrome.md §6): the widget CELLS are
+# 20x18 pt on regular windows (`+[NSThemeFrame sizeOfTitlebarButtons:]`
+# @0x5256e, DAT_00a3f568/DAT_00a3f820), the first cell's left edge sits
+# `_minXTitlebarWidgetInset` = DAT_00a3f038 = 5.0 pt from the window's left
+# edge, and cells are `_windowTitlebarButtonSpacingWidth` = DAT_00a3f078 =
+# 1.0 pt apart — cell origins x = 5, 26, 47 (pitch 21). The 16x16 button
+# pictures are centred in their cells, so the emitted picture layout is
+# edge_inset 7, spacing 5 (picture origins x = 7, 28, 49).
+FIRST_BUTTON_INSET = 5       # from the window's left edge to the first button CELL
+BUTTON_CELL_WIDTH = 20
+BUTTON_CELL_GAP = 1
+# Utility-window button metrics [VERIFIED]: cells 13x14 pt (DAT_00a3f130 /
+# DAT_00a3f1b8), first inset 5.0, spacing 5.0 — cell origins x = 5, 23, 41
+# (pitch 18). The variant2 17x17 pictures are centred in the 13pt cells,
+# which puts them at x = cell_x - 2 = 3, 21, 39; the solid 11x11 circle
+# inside each picture (at offset 3,3) then lands at x = 6, 24, 42 — exactly
+# the reference PNG's measured circle positions. The theme format and the
+# compositor lay pictures out on whole pixels, so the emission uses
+# edge_inset_utility 3, size_utility [17, 17], spacing_utility 1 → picture
+# origins x = 3, 21, 39 (pitch 18) — [VERIFIED] against the reference
+# screenshot.
+
+# The title bar's fill, row by row, decoded from the pattern artwork
+# AppKit actually tiles: HIToolbox's Extras2.rsrc 'pxm#' resources 2005
+# (regular 22-row bar, "Document Window Titlebar Stretch"), 2210 (utility
+# 16-row bar) and 2216 (side-utility), reached through AppKit's
+# _gThemeResourceTable — NOT through CoreUI's colour table, whose numbers
+# the earlier revisions used (they belong to other theme parts and do not
+# match this artwork). [VERIFIED] end-to-end in
+# docs/re/RE_SPEC_Mavericks_Chrome.md §7. Each entry is
+# (colour, first row, row count); the bar's bottom row is its separator
+# line, baked in here, so the theme's separator keys stay empty.
+TITLEBAR_ROWS = 22
+TITLEBAR_ACTIVE = [
+    ("#f9f9f9", 0, 1), ("#efefef", 1, 1), ("#e8e8e8", 2, 1), ("#e6e6e6", 3, 3),
+    ("#e4e4e4", 6, 1), ("#e3e3e3", 7, 1), ("#e2e2e2", 8, 1), ("#e0e0e0", 9, 1),
+    ("#dfdfdf", 10, 1), ("#dddddd", 11, 1), ("#dbdbdb", 12, 1), ("#d9d9d9", 13, 1),
+    ("#d7d7d7", 14, 1), ("#d6d6d6", 15, 1), ("#d3d3d3", 16, 1), ("#d1d1d1", 17, 1),
+    ("#cfcfcf", 18, 1), ("#cccccc", 19, 1), ("#cacaca", 20, 1),
+    ("#8c8c8c", 21, 1),
+]
+# The inactive bar alternates 2-row stripes; the artwork bakes the pattern
+# in (AppKit disables dithering for non-key windows and the stripes are
+# part of the pattern itself).
+TITLEBAR_INACTIVE = [
+    ("#fafafa", 0, 1), ("#f1f1f1", 1, 1), ("#ececec", 2, 1),
+    ("#f0f0f0", 3, 2), ("#ececec", 5, 2), ("#f0f0f0", 7, 2), ("#ececec", 9, 2),
+    ("#f0f0f0", 11, 2), ("#ececec", 13, 2), ("#f0f0f0", 15, 2), ("#ececec", 17, 2),
+    ("#f0f0f0", 19, 2),
+    ("#8c8c8c", 21, 1),
+]
+UTILITY_TITLEBAR_ROWS = 16
+UTILITY_TITLEBAR_ACTIVE = [
+    ("#f7f7f7", 0, 1), ("#ebebeb", 1, 1), ("#e6e6e6", 2, 2), ("#e5e5e5", 4, 1),
+    ("#e3e3e3", 5, 1), ("#e1e1e1", 6, 1), ("#dfdfdf", 7, 1), ("#dddddd", 8, 1),
+    ("#dadada", 9, 1), ("#d7d7d7", 10, 1), ("#d4d4d4", 11, 1), ("#d2d2d2", 12, 1),
+    ("#cfcfcf", 13, 2),
+    ("#8e8e8e", 15, 1),
+]
+# The utility bar's inactive separator is lighter than the active one.
+UTILITY_TITLEBAR_INACTIVE = [
+    ("#f0f0f0", 0, 2), ("#ececec", 2, 2), ("#f0f0f0", 4, 2), ("#ececec", 6, 2),
+    ("#f0f0f0", 8, 2), ("#ececec", 10, 2), ("#f0f0f0", 12, 2), ("#ececec", 14, 1),
+    ("#b3b3b3", 15, 1),
+]
 
 CORNER_RADIUS = 4
+# Utility windows (NSUtilityWindowMask) draw a perfect rectangle on 10.9.5:
+# ALL FOUR corners are square (0px radius). [VERIFIED] by raw-pixel
+# measurement of the reference screenshot
+# (re-workspace/mavericks-screenshots/10-9-Mavericks-About-This-Mac.png,
+# 2880x1800 Retina): the left frame edge sits at the same x on every row
+# from the first titlebar row to the last content row, and the right edge
+# likewise — no inward curve at any corner, unlike the regular window's 4px.
+# The drop shadow hugging the frame follows the same square shape.
+# See docs/re/RE_SPEC_Mavericks_Chrome.md §2.
+UTILITY_CORNER_RADIUS = 0
 
-# A grey noise texture (shared art entry 112, 128x128) tiled over the
-# gradient in "overlay" blend mode at this opacity.
-NOISE_SHARED_ART_ENTRY = 112
-NOISE_OPACITY = 0.3
-
-# The dark line under the bar. The light line CoreUI also has (241, 243)
-# shows only on windows with a toolbar, and our frame is a plain window.
-SEPARATOR_ACTIVE = [240]
-SEPARATOR_INACTIVE = [242]
-
-# The bar's lighter first row: white at 30 % over the gradient's first colour.
+# The bar's lighter first row on the menu bar (the panel keeps its own
+# highlight line; the title bar's first row is baked into the bands above).
 TOP_LINE = "#ffffff4d"
 
-# An inactive window's title is black at this opacity.
+# The window title: 10.9.5 draws it regular weight (not bold) in black with a
+# light emboss one pixel under the glyphs, on ALL windows — not only
+# unified/joined ones. [VERIFIED] chain (docs/re/RE_SPEC_Mavericks_Chrome.md
+# §3): `-[NSThemeFrame _currentTitleColor]` @0x16e959 returns
+# `+[NSColor windowFrameTextColor]` for regular themed windows in BOTH the
+# active and the inactive state (the inactive branch re-checks
+# `-[NSWindow _isDarkWindow]` @0x50c3d, which is YES for every NSThemeFrame
+# window: `__NSUseLeopardWindowValues` @0x3e709 returns constant 1 and
+# `_-usesCustomDrawing` @0x50c89 is NO because the border view is a member of
+# NSThemeFrame). `windowFrameTextColor` resolves on screen through
+# `-[NSDynamicSystemColor recacheColor]` @0x6434a →
+# `+[NSDynamicSystemColor windowFrameTextColor]` @0x799c2 →
+# `+[NSColor blackDeviceColor]` @0x64762 → block invoke @0x6479e →
+# `initWithWhite:0.0 alpha:1.0` = device black #000000. The inactive look
+# comes from the lighter inactive titlebar pattern (CoreUI state 3) and the
+# greyed traffic lights, not from dimmed text; the black@0.63 alpha path
+# (DAT_00a44e80) applies only to non-dark custom-drawing windows, and
+# white@0.63 only to HUD windows.
 TITLE_COLOR = "#000000"
-TITLE_INACTIVE_OPACITY = 0.63
+# [VERIFIED] emboss: the title cell's backgroundStyle is 2 (Dark) — set in
+# `-[NSFrameView initTitleCell:]` @0x64965 and not changed by activation — so
+# `__NSDrawTextCell` @0x189010 draws a copy of the glyphs 1pt BELOW them
+# (offset DAT_00a40320[0] = −1.0 in the unflipped title view) behind the main
+# text, in `+[NSColor _engravedOffsetTextColor]` @0x1a718d = white 1.0 at
+# alpha DAT_00a3f098 = 0.4 → #ffffff66, in both the active and inactive
+# state.
+TITLE_EMBOSS_COLOR = "#ffffff66"
 
-# The system's interface face in LucidaGrande.ttc.
-TITLE_FONT_FAMILY = "Lucida Grande"
-# The reference About window's glyph metrics match the Lucida Grande faces
-# in LucidaGrande.ttc. The fontconfig "System Font" alias selects the wider
-# .LucidaGrandeUI faces instead, so don't use that alias for this window.
+# The window-title face in LucidaGrande.ttc. [VERIFIED] AppKit 10.9.5
+# meta-font chain (docs/re/RE_SPEC_Mavericks_Chrome.md §4): the title font is
+# `+[NSFont titleBarFontOfSize:]` @0x64c58 → meta font 3 of
+# `___NSSpecialFontTable` @0xd1ef40 (unnamed, default size 13.0); unnamed meta
+# fonts fall back to entry 4's name ".LucidaGrandeUI", which
+# `+[NSFont initialize]` keeps for apps linked on/after 10.7 (all system
+# apps). On this machine fontconfig resolves the family ".Lucida Grande UI"
+# to that exact face (LucidaGrande.ttc, the "System Font" face).
+TITLE_FONT_FAMILY = ".Lucida Grande UI"
+# The general interface face for the other UI text keys (menus, dialogs,
+# dock labels, …). [VERIFIED] every general-UI meta font selector routes
+# to the hidden .LucidaGrandeUI face, not the public "Lucida Grande" one
+# (docs/re/RE_SPEC_Mavericks_Chrome.md §4): menuFontOfSize:,
+# controlContentFontOfSize:, messageFontOfSize:, systemFontOfSize:,
+# labelFontOfSize:, toolTipsFontOfSize: and the unnamed entries of
+# ___NSSpecialFontTable all resolve to ".LucidaGrandeUI" (LucidaGrande.ttc
+# face 2, which the theme copies whole, so fontconfig resolves the family
+# ".Lucida Grande UI" — regular and bold — from it).
+UI_FONT_FAMILY = ".Lucida Grande UI"
+# The classic About This Mac panel's text fields archive plain "Lucida Grande"
+# (10/11/12 pt, plus LucidaGrande-Bold 11) explicitly in AboutThisMac.nib —
+# [VERIFIED] in docs/re/RE_SPEC_SystemInformation_About.md — so this window
+# keeps the public face rather than the hidden system face. (The two faces
+# differ by ~1 % in advance widths; the "System Font" face is the slightly
+# NARROWER one, measured with PIL at 13px.)
 ABOUT_FONT_FAMILY = "Lucida Grande"
 
 # The App Store, as OS X 10.9.5's draws it (measured from its window): a grey
@@ -94,7 +229,7 @@ secondary_text_color = "#787878"
 failure_text_color = "#c03030"
 separator_color = "#d7d7d7"
 side_margin = 20
-toolbar = { gradient = ["#d0d0d0", "#afafaf"] }
+toolbar = { gradient = ["#d1d1d1", "#afafaf"] }
 toolbar_inactive = { gradient = ["#ededed", "#dfdfdf"] }
 toolbar_border_color = "#6b6b6b"
 toolbar_border_color_inactive = "#a7a7a7"
@@ -121,6 +256,8 @@ button_padding = 10
 button = { gradient = ["#b5b7bb", "#8d8e90"], radius = 3 }
 button_pressed = { gradient = ["#8d8e90", "#75767a"], radius = 3 }
 button_text_color = "#ffffff"
+button_update = { color = "#858784", radius = 3, border = { color = "#646666", width = 1 } }
+button_update_pressed = { gradient = ["#696a70", "#a3a5af"], radius = 3, border = { color = "#4e4f54", width = 1 } }
 button_confirm = { gradient = ["#6dd640", "#3eab08"], radius = 3 }
 button_confirm_pressed = { gradient = ["#4fb823", "#2f8a05"], radius = 3 }
 button_confirm_text_color = "#ffffff"
@@ -298,6 +435,12 @@ line_color = "#7b7b7b"
 text_color = "#000000"
 """
 TITLE_FONT_SIZE = 13
+# Utility-window (NSUtilityWindowMask) title size. [VERIFIED] AppKit 10.9.5
+# `+[NSFrameView _defaultTitleFontForWindowWithStyleMask:]` @0x64c29 selects
+# `paletteFontOfSize:` for styleMask & 0x2010, which resolves through meta
+# font 7 of ___NSSpecialFontTable (unnamed, default size 11.0) to the same
+# .LucidaGrandeUI face at 11pt. See docs/re/RE_SPEC_Mavericks_Chrome.md §4.
+UTILITY_TITLE_FONT_SIZE = 11
 
 
 def fail(message):
@@ -383,20 +526,26 @@ def copy_button_pictures(artwork_dir, images_dir):
                 shutil.copyfile(source, images_dir / f"{button}-{state}{suffix}.png")
             sizes.add((index_1x[number]["width"], index_1x[number]["height"]))
 
+    # Utility-window (NSUtilityWindowMask) button pictures: ArtFile "utilwin"
+    # variant2, 17x17 at 1x (11x11 solid circle). Verified against AppKit
+    # 10.9.5 NSThemeFrame, ArtFile.bin, and the reference screenshot
+    # (docs/re/RE_SPEC_Mavericks_Chrome.md §6).
+    utility_sizes = set()
+    for button, states in UTILITY_BUTTON_PICTURES.items():
+        for state, number in states.items():
+            for index, source_dir, suffix in (
+                (index_1x, "artfile-1x", ""),
+                (index_2x, "artfile-2x", "@2x"),
+            ):
+                source = artwork_dir / source_dir / index[number]["file"]
+                shutil.copyfile(source, images_dir / f"{button}-utility-{state}{suffix}.png")
+            utility_sizes.add((index_1x[number]["width"], index_1x[number]["height"]))
+
     if len(sizes) != 1:
         fail(f"the button pictures are not all the same size: {sorted(sizes)}")
     size = sizes.pop()
     write_fullscreen_button_pictures(images_dir, size)
     return size
-
-
-def copy_noise_picture(artwork_dir, images_dir):
-    """Copies the title bar's noise texture into the theme, unchanged."""
-    for suffix, theme_suffix in (("1x", ""), ("2x", "@2x")):
-        source = artwork_dir / "sartfile" / f"{NOISE_SHARED_ART_ENTRY:03d}-{suffix}.png"
-        if not source.is_file():
-            fail(f"{source} is missing. Decode SArtFile.bin first.")
-        shutil.copyfile(source, images_dir / f"titlebar-noise{theme_suffix}.png")
 
 
 # --- Panel (the menu bar) ------------------------------------------------------
@@ -542,6 +691,9 @@ CONTROL_PICTURES = {
     "toolbar-segments-inactive": "tbsegments-inactive-regular",
     "toolbar-segments-separator": "tbsegments-active-regular-separator",
     "toolbar-search-field": "textfieldround-active-fortoolbars-regular",
+    # The round field elsewhere, such as Spotlight's: its edge is see-through
+    # black, so it takes its colour from what is behind it.
+    "search-field": "textfieldround-active-regular",
     # The small size, which the About window's buttons have.
     "button-small": "pushbutton-clear-small",
     "button-small-pressed": "pushbutton-clear-pressed-small",
@@ -581,6 +733,10 @@ CONTROL_PICTURES = {
     "tool-button": "tbsegments-active-regular",
     "tool-button-pressed": "tbsegments-pressed-regular",
     "tool-button-disabled": "tbsegments-disabled-regular",
+    # The round button with a question mark, as in System Preferences' panes.
+    "help-button": "roundbutton-help-regular",
+    "help-button-pressed": "roundbutton-help-pressed-regular",
+    "help-button-inactive": "roundbutton-help-inactive-regular",
 }
 # The push button's picture (48 by 32) has empty rows, 4 above the body and
 # 6 below. The shell's dialogs draw it whole, at its own height.
@@ -591,8 +747,10 @@ CONTROL_BUTTON_SLICE = [12, 20, 8, 20]   # top, right, bottom, left
 CONTROL_BUTTON_BOX_SLICE = [5, 20, 5, 20]
 CONTROL_BUTTON_BOX_PICTURES = ["button", "button-pressed", "button-disabled", "button-default",
                                "button-default-pressed"]
-# The small push button: drawn at its own height, it stretches sideways
-# only, between end caps of 17 (the art file's columns).
+# The small push button: drawn at its own height (27 rows, so the slice's
+# zero top/bottom keep it 1:1), it stretches sideways only, between end caps
+# of 17 — [VERIFIED] the ArtFile index lists pushbutton-clear-small as three
+# columns of widths [17, 10, 17].
 ABOUT_BUTTON_SLICE = [0, 17, 0, 17]
 CONTROL_INDICATOR_SIZE = [18, 18]        # checkbox and radio pictures
 # The slices below (top, right, bottom, left) keep borders, rounded corners
@@ -662,17 +820,76 @@ DIALOG_PICTURES = {
 DIALOG_ICON_SIZE = 64
 
 # The Mavericks About window's machine picture, and the separate OS wordmark
-# that the classic panel and Support use. The latter's file holds it at
-# 428 by 248 and at 214 by 124. The reference Overview uses the silver Cinema
-# Display, not one of the iMac icons; Displays keeps its own black LED display.
+# used by the classic panel. Support instead uses System Information's silver
+# Apple PNG. The reference Overview uses the silver Cinema Display, not one of
+# the iMac icons; Displays keeps its own black LED display.
 ABOUT_PICTURE = "com.apple.cinema-display.icns"
 ABOUT_PICTURE_SIZE = (248, 248)
 ABOUT_BACKGROUND = "#f7f7f7"
 ABOUT_OS_PICTURE = "MacOSX.tiff"
 ABOUT_OS_PICTURE_SIZE = (214, 124)
 ABOUT_DISPLAY_PICTURE = "com.apple.led-cinema-display-27.icns"
-ABOUT_DISK_PICTURE = "SidebarInternalDisk.icns"
+ABOUT_GENERIC_DISPLAY_PICTURE = "public.generic-lcd.icns"
+# The Storage tab's drive icon. Verified from System Information.app
+# (RE_SPEC, "Storage drive icon"): SPInfoDiskCell setDisk: @0x100007ffe sets
+# the cell's 80x80 _iconView to the first partition's image, else
+# [NSImage imageNamed:@"HardDisk"]; SPInfoDiskPartition image @0x100008c30
+# returns [[NSWorkspace sharedWorkspace] iconForFile: mountPath] (nil for an
+# encrypted, locked partition), else GetIconRef(kOnSystemDisk, 'macs',
+# 'hdsk'). A volume's Workspace icon resolves through the device's
+# IOMediaIcon registry property — a {CFBundleIdentifier, IOBundleResourceFile}
+# dictionary — which IOStorageFamily.kext composes from the device's
+# Protocol Characteristics (its binary carries "IOMediaIcon",
+# "Protocol Characteristics", "CFBundleIdentifier", "IOBundleResourceFile"
+# and "Internal.icns"/"External.icns"/"Removable.icns"). An internal disk
+# therefore shows this kext's Internal.icns — not CoreTypes' sidebar icon.
+IOSTORAGEFAMILY_RESOURCES = "System/Library/Extensions/IOStorageFamily.kext/Contents/Resources"
+ABOUT_DISK_PICTURE = "Internal.icns"
+ABOUT_SERVICE_PICTURE = "ToolbarUtilitiesFolderIcon.icns"
+ABOUT_RESOURCES_PICTURE = "MacOSX.png"
+ABOUT_LINK_ARROWS = {
+    "Arrow_Right.pdf": "about-arrow-right",
+    "Arrow_Right_Selected.pdf": "about-arrow-right-selected",
+    "Arrow_Left.pdf": "about-arrow-left",
+    "Arrow_Left_Selected.pdf": "about-arrow-left-selected",
+}
 SYSTEM_INFORMATION_RESOURCES = "Applications/Utilities/System Information.app/Contents/Resources"
+
+# The toolbar's selected-tab well. Verified against AppKit 10.9.5
+# disassembly (docs/re/RE_SPEC_SystemInformation_About.md U2b): the About
+# This Mac window takes AppKit's Leopard path, which draws the selection
+# with CoreUI's ToolbarItemWell widget (state "normal"/"inactive"). CoreUI
+# draws that well procedurally — CUIArtFileRenderer::DrawToolbarItemWell
+# @0x3df32, five full-height strips (1pt edge columns, 1pt inner columns,
+# a middle fill that stretches), each a vertical gradient with stops at 0,
+# 0.5 and 1 that is clear at the top and bottom and darkest halfway down;
+# the inactive window's ramps carry half the alpha. These are the colours
+# it uses (colour blobs @0xcbff0/0xcc0b0/0xcc170, #rrggbbaa), painted by
+# Mavericks.qml's ToolbarWellItem; no ArtFile.bin rendition exists.
+ABOUT_TAB_WELL = {
+    "tab_well_edge_end": "#00000000",
+    "tab_well_edge_mid": "#303030b0",
+    "tab_well_edge_mid_inactive": "#30303058",
+    "tab_well_inner_end": "#00000000",
+    "tab_well_inner_mid": "#30303060",
+    "tab_well_inner_mid_inactive": "#30303030",
+    "tab_well_middle_end": "#50505000",
+    "tab_well_middle_mid": "#60606060",
+    "tab_well_middle_mid_inactive": "#60606030",
+}
+
+# HIToolbox's fallback-path art for the same well, kept for QML that
+# predates the tab_well_* keys: this theme picture pxm# 5470,
+# "ToolbarSelectionWell", kept in HIToolbox's Extras2.rsrc (nine 7-pixel
+# parts in a 3x3 grid, 21x21 in all, each part a 1-bit mask plane followed
+# by its premultiplied RGBA pixels). Only a 1x source exists; Qt scales it
+# on dense displays. Windows that do not take the Leopard path (HUD or
+# custom drawing) are the ones AppKit draws with it.
+TOOLBAR_SELECTION_RSRC = ("System/Library/Frameworks/Carbon.framework/Versions/A/"
+                          "Frameworks/HIToolbox.framework/Versions/A/Resources/Extras2.rsrc")
+TOOLBAR_SELECTION_PXM = 5470
+TOOLBAR_SELECTION_PART = 7
+TOOLBAR_SELECTION_PARTS = 9
 
 
 # --- Notifications -------------------------------------------------------------
@@ -721,7 +938,22 @@ HELVETICA_FILE = "System/Library/Fonts/Helvetica.dfont"
 
 
 def copy_typeface(root_dir, fonts_dir):
-    """Copies the system's font files into the theme, unchanged."""
+    """Copies the system's font files into the theme, unchanged, and cuts the
+    hidden UI face out of the collection under its own family name.
+
+    LucidaGrande.ttc carries four faces: the public "Lucida Grande" Regular
+    and Bold (faces 0/1) and the hidden system-UI face (faces 2/3, PostScript
+    names .LucidaGrandeUI/.LucidaGrandeUI-Bold) whose name table gives the
+    family as "System Font". Fontconfig reads the alternate family entry
+    ".Lucida Grande UI" and matches it, but Qt reads only the first family
+    value, so a QML font.family of ".Lucida Grande UI" never matches exactly
+    and Qt falls back to whatever else claims "System Font" — on a machine
+    with another theme's San Francisco fonts installed, that is SF, which is
+    what made bold panel and dock text look bloated and wrong. Cutting the
+    two hidden faces out as standalone fonts whose family really is
+    ".Lucida Grande UI" makes the match exact and independent of every other
+    installed font. The whole collection is still copied, unchanged, for the
+    public "Lucida Grande" family the classic About panel archives."""
     fonts_dir.mkdir(parents=True, exist_ok=True)
     for name in (SYSTEM_FONT_FILE, HELVETICA_FILE):
         font_file = root_dir / name
@@ -729,6 +961,50 @@ def copy_typeface(root_dir, fonts_dir):
             fail(f"{font_file} is missing")
 
         shutil.copyfile(font_file, fonts_dir / font_file.name)
+
+    extract_ui_typeface(root_dir / SYSTEM_FONT_FILE, fonts_dir)
+
+
+UI_FACE_FILES = {"Regular": "LucidaGrandeUI.ttf", "Bold": "LucidaGrandeUI-Bold.ttf"}
+
+
+def extract_ui_typeface(collection_file, fonts_dir):
+    """Writes the hidden .LucidaGrandeUI faces as standalone fonts whose
+    family name is really ".Lucida Grande UI" (see copy_typeface)."""
+    try:
+        from fontTools.ttLib import TTCollection
+    except ImportError:
+        fail("python-fonttools is required to cut the UI face out of "
+             f"{collection_file.name}")
+
+    collection = TTCollection(str(collection_file), lazy=True)
+    found = set()
+    for font in collection.fonts:
+        name_table = font["name"]
+        postscript = name_table.getDebugName(6) or ""
+        if not postscript.startswith(".LucidaGrandeUI"):
+            continue
+        bold = "Bold" in postscript
+        style = "Bold" if bold else "Regular"
+        family = ".Lucida Grande UI"
+        full = family + (" Bold" if bold else "")
+        for name_id in (1, 2, 3, 4, 6, 16, 17):
+            name_table.removeNames(nameID=name_id)
+        for name_id, value in ((1, family), (2, style), (3, f"{full};darwinism"),
+                               (4, full), (6, postscript), (16, family), (17, style)):
+            name_table.setName(value, name_id, 3, 1, 0x409)  # Windows, Unicode
+            name_table.setName(value, name_id, 1, 0, 0)      # Macintosh, Roman
+        # Apple's faces carry usWeightClass 500/600; Qt maps those to
+        # Medium/DemiBold, so a bold request would not match exactly and could
+        # be synthetically emboldened on top of the real Bold face. The style
+        # bits (fsSelection, macStyle) are already correct; normalise the
+        # weight class to the standard 400/700 so the match is exact.
+        font["OS/2"].usWeightClass = 700 if bold else 400
+        font.save(str(fonts_dir / UI_FACE_FILES[style]))
+        found.add(style)
+    if found != set(UI_FACE_FILES):
+        fail(f"{collection_file} does not carry both .LucidaGrandeUI faces "
+             f"(found: {sorted(found) or 'none'})")
 
 
 def copy_desktop_pictures(source_dir, pictures_dir):
@@ -750,30 +1026,22 @@ def copy_shared_art(artwork_dir, images_dir, entry, name):
         shutil.copyfile(source, images_dir / f"{name}{theme_suffix}.png")
 
 
-def hex_with_opacity(color):
-    """A colour of CoreUI's table as #rrggbbaa."""
-    return color["hex"] + f"{round(color['alpha'] * 255):02x}"
+def titlebar_fill(rows, height):
+    """The theme's fill for a title bar whose rows are known exactly.
 
-
-def color_list(numbers, colors):
-    return "[" + ", ".join(f'"{hex_with_opacity(colors[number])}"' for number in numbers) + "]"
-
-
-def gradient_for_theme(stops, colors):
-    """Turns CoreUI's stops into the theme's form.
-
-    CoreUI counts positions from the bottom of the bar (0.0) to the top
-    (1.0). The theme format counts from the top (0.0) to the bottom (1.0),
-    so each position is flipped, and the stops are listed top first.
+    Each run of equal-coloured rows becomes two gradient stops at the
+    run's first and last row boundary; neighbouring runs share a boundary
+    position, which cairo renders as a hard edge (verified), so every row
+    comes out in its exact colour at any display scale. Positions count
+    from the top of the bar (0.0) to the bottom (1.0).
     """
-    flipped = sorted((1.0 - position, colors[number]["hex"]) for number, position in stops)
-    gradient_colors = ", ".join(f'"{color}"' for _, color in flipped)
-    positions = ", ".join(f"{position:g}" for position, _ in flipped)
-    overlay = (
-        f'overlay = {{ image = "images/titlebar-noise.png", '
-        f'opacity = {NOISE_OPACITY}, blend = "overlay" }}'
-    )
-    return f"{{ gradient = [{gradient_colors}], positions = [{positions}], {overlay} }}"
+    stops = []
+    for color, first, count in rows:
+        stops.append((first / height, color))
+        stops.append(((first + count) / height, color))
+    gradient_colors = ", ".join(f'"{color}"' for _, color in stops)
+    positions = ", ".join(f"{position:.9g}" for position, _ in stops)
+    return f"{{ gradient = [{gradient_colors}], positions = [{positions}] }}"
 
 
 def copy_dock_pictures(resources_dir, images_dir):
@@ -800,6 +1068,28 @@ def join_scroll_thumb(resources_dir, images_dir):
         joined.paste(piece, (0, top))
         top += piece.height
     joined.save(images_dir / "dock-folder-scroll-thumb.png")
+
+
+# The report context menu's background: CoreUI's menu-allround facet, decoded
+# from ArtFile.bin by artfile.py. System Information loads it from the theme
+# directory; no Apple file is kept in the repository.
+MENU_BACKGROUND_TAGS = "menu-allround"
+
+
+def copy_menu_pictures(artwork_dir, images_dir):
+    """Copies the menu background facet into the theme, at both densities.
+
+    The decoded pictures are named "NUMBER-tags.png" and found by their tags,
+    as the control pictures are.
+    """
+    for folder, suffix in (("artfile-1x", ""), ("artfile-2x", "@2x")):
+        matches = list((artwork_dir / folder).glob(f"*-{MENU_BACKGROUND_TAGS}.png"))
+        # "menu-allround" must not also match a longer tag ending in it.
+        matches = [path for path in matches if path.name.split("-", 1)[1] == f"{MENU_BACKGROUND_TAGS}.png"]
+        if len(matches) != 1:
+            fail(f"expected one picture tagged {MENU_BACKGROUND_TAGS} in {artwork_dir / folder}, "
+                 f"found {len(matches)}")
+        shutil.copyfile(matches[0], images_dir / f"menu-allround{suffix}.png")
 
 
 def copy_control_pictures(artwork_dir, images_dir):
@@ -875,6 +1165,67 @@ def make_toolbar_glyphs(artwork_dir, images_dir):
         paint_glyph(shapes["search"], SEARCH_ICON_COLOR, SEARCH_ICON_COLOR).save(target / f"search{theme_suffix}.png")
 
 
+# System Preferences' ◀ and ▶ are smaller ones than the App Store's: SArtFile
+# 134 and 165, found by laying every template of that size over the pixels of
+# 10-9-Mavericks-System-Preferences-Dock.png. AppKit engraves them: a gradient,
+# with the shadow of the shape's own edge falling into it and a light edge
+# under it. An arrow with nowhere to go is the same at half strength. The
+# numbers are fitted to that screenshot and to ...-0.png.
+SETTINGS_ARROW_ENTRIES = {"back": 134, "forward": 165}
+SETTINGS_ARROW_TOP = 117
+SETTINGS_ARROW_BOTTOM = 136
+SETTINGS_ARROW_SHADOW = 0.83
+SETTINGS_ARROW_SHADOW_BLUR = 0.575
+SETTINGS_ARROW_LIGHT = 0.27
+SETTINGS_ARROW_DISABLED_OPACITY = 0.555
+
+
+def engrave_glyph(shape, density, top=SETTINGS_ARROW_TOP, bottom=SETTINGS_ARROW_BOTTOM,
+                  shadow=SETTINGS_ARROW_SHADOW, blur=SETTINGS_ARROW_SHADOW_BLUR, light=SETTINGS_ARROW_LIGHT,
+                  opacity=1.0):
+    """The template `shape` as AppKit engraves it into a bar, with a point of
+    room around it. `blur` is in points, `top` and `bottom` are greys."""
+    room = density
+    size = (shape.width + 2 * room, shape.height + 2 * room)
+    alpha = Image.new("L", size)
+    alpha.paste(shape.convert("RGBA").getchannel("A"), (room, room))
+
+    # Outside the shape, a point lower: what falls into it as shadow.
+    outside = Image.new("L", size, 255)
+    outside.paste(alpha.point(lambda value: 255 - value), (0, density))
+    outside = outside.filter(ImageFilter.GaussianBlur(blur * density))
+
+    grey = Image.new("L", size)
+    for y in range(size[1]):
+        share = min(1, max(0, (y - room) / max(1, shape.height - 1)))
+        grey.paste(round(top + (bottom - top) * share), (0, y, size[0], y + 1))
+    grey = ImageChops.multiply(grey, outside.point(lambda value: round(255 - value * shadow)))
+
+    engraved = Image.new("RGBA", size, (255, 255, 255, 0))
+    lit = Image.new("L", size)
+    lit.paste(alpha.point(lambda value: round(value * light)), (0, density))
+    engraved.putalpha(lit)
+    face = Image.merge("RGBA", (grey, grey, grey, alpha))
+    engraved.alpha_composite(face)
+    engraved.putalpha(engraved.getchannel("A").point(lambda value: round(value * opacity)))
+    return engraved
+
+
+def make_settings_arrows(artwork_dir, images_dir):
+    """Writes images/settings/: back and forward, and their -disabled forms."""
+    target = images_dir / "settings"
+    target.mkdir(parents=True, exist_ok=True)
+    for suffix, theme_suffix, density in (("1x", "", 1), ("2x", "@2x", 2)):
+        for name, entry in SETTINGS_ARROW_ENTRIES.items():
+            source = artwork_dir / "sartfile" / f"{entry:03d}-{suffix}.png"
+            if not source.is_file():
+                fail(f"{source} is missing. Decode SArtFile.bin first.")
+            with Image.open(source) as shape:
+                engrave_glyph(shape, density).save(target / f"{name}{theme_suffix}.png")
+                engrave_glyph(shape, density, opacity=SETTINGS_ARROW_DISABLED_OPACITY).save(
+                    target / f"{name}-disabled{theme_suffix}.png")
+
+
 # --- The App Store's tabs ----------------------------------------------------------
 # The store's own toolbar icons, black shapes in StoreUI. Its toolbar now
 # comes from Apple's servers without them, so they were measured in an
@@ -946,15 +1297,137 @@ def trim_toolbar_separator(images_dir):
         picture.crop((middle, density, middle + density, picture.height - 2 * density)).save(file)
 
 
-def cut_button_boxes(images_dir):
-    """Writes CONTROL_BUTTON_BOX_PICTURES: the push buttons without their empty rows."""
+# AppKit draws a pop-up button of two pictures: "popup" (above), square at its
+# left, and a label end with the round corners there — [VERIFIED] on the pixels
+# of 10-9-Mavericks-System-Preferences-General.png.
+POPUP_LABEL_ENDS = {
+    "popup-button": ("popup", "popup-labelend-regular-rightsidebutton"),
+    "popup-button-pressed": ("popup-pressed", "popup-labelend-pressed-regular-rightsidebutton"),
+    "popup-button-disabled": ("popup-disabled", "popup-disabled-labelend-regular-rightsidebutton"),
+}
+POPUP_LABEL_END_WIDTH = 6
+
+
+def join_popup_buttons(artwork_dir, images_dir):
+    """Writes the whole pop-up buttons, after copy_control_pictures."""
+    controls_dir = images_dir / "controls"
+    for theme_name, (rest_name, tags) in POPUP_LABEL_ENDS.items():
+        for folder, suffix, density in (("artfile-1x", "", 1), ("artfile-2x", "@2x", 2)):
+            matches = [path for path in (artwork_dir / folder).glob(f"*-{tags}.png")
+                       if path.name.split("-", 1)[1] == f"{tags}.png"]
+            if len(matches) != 1:
+                fail(f"expected one picture tagged {tags} in {artwork_dir / folder}, found {len(matches)}")
+            end = Image.open(matches[0]).convert("RGBA")
+            whole = Image.open(controls_dir / f"{rest_name}{suffix}.png").convert("RGBA")
+            if end.height != whole.height:
+                fail(f"{matches[0]} is not as high as {rest_name}{suffix}.png")
+            # Both begin with empty columns, not equally many.
+            into, start = whole.getbbox()[0], end.getbbox()[0]
+            width = POPUP_LABEL_END_WIDTH * density
+            whole.paste(end.crop((start, 0, start + width, end.height)), (into, 0))
+            whole.save(controls_dir / f"{theme_name}{suffix}.png")
+
+
+def cut_button_boxes(images_dir, plain_dir=None):
+    """Writes CONTROL_BUTTON_BOX_PICTURES: the push buttons without their empty
+    rows. An appearance that has only some of them gives in `plain_dir` where
+    the theme's plain button is."""
     controls_dir = images_dir / "controls"
     for suffix in ("", "@2x"):
-        plain = Image.open(controls_dir / f"button{suffix}.png").convert("RGBA")
+        plain = Image.open((plain_dir or images_dir) / "controls" / f"button{suffix}.png").convert("RGBA")
         first_row, last_row = plain.getchannel("A").getbbox()[1::2]
         for name in CONTROL_BUTTON_BOX_PICTURES:
+            if plain_dir is not None and not (controls_dir / f"{name}{suffix}.png").is_file():
+                continue
             picture = Image.open(controls_dir / f"{name}{suffix}.png").convert("RGBA")
             picture.crop((0, first_row, picture.width, last_row)).save(controls_dir / f"{name}-box{suffix}.png")
+
+
+# --- The Graphite appearance -------------------------------------------------------
+# General's Appearance menu (AppleAquaColorVariant 6 instead of 1). Laid over
+# the theme by src/session/themes.py when it is chosen. Every blue or
+# red-yellow-green picture of ArtFile.bin has a twin with the tag "graphite"
+# in place of "blue" or "colorsryg"; the menus' highlights have their own
+# shared art entries. docs/re/RE_SPEC_GeneralPane.md, section 7.
+GRAPHITE = "appearances/graphite"
+GRAPHITE_TAG = "graphite"
+COLORED_TAGS = {"blue", "colorsryg"}
+GRAPHITE_SHARED_ART = {"panel-title-highlight": 50, "menu-highlight": 108}
+
+# Colours: [VERIFIED] CoreUI's DrawGradient pairs 0x41 to 0x43 (menus; the
+# blue ones are 0x3e to 0x40). A selected row follows the highlight colour instead.
+# [VERIFIED] Spotlight's bar is shared art 111 (the blue one 110), its rows are
+# the menus'; rings are CoreUI's focus colour 62, Generic RGB #5e6b79 (the blue
+# one 61, #4b89d0).
+# [INFERRED] The lock field's ring has the blue one's strengths.
+GRAPHITE_THEME_TEXT = """# The Graphite appearance: what differs from the theme around this folder.
+[window.snap_preview]
+color = "#73849940"
+border_color = "#738499cc"
+
+[theme_installer]
+step_marker_current = { color = "#738499", radius = 5 }
+drop_well_ready = { color = "#eff1f3", radius = 10, border = { color = "#738499", width = 2 } }
+progress_fill = { color = "#738499", radius = 4 }
+stage_running_color = "#738499"
+
+[settings.toolbar]
+focus_color = "#707e8b"
+
+[search]
+header_background = { gradient = ["#7e868d", "#7e868d", "#7a828a", "#767e87", "#717a84", "#6d7681", "#69737e", "#68727d"], positions = [0.008, 0.024, 0.234, 0.395, 0.556, 0.718, 0.879, 0.96] }
+header_line_color = "#3f4e5c"
+highlight = { gradient = ["#727b83", "#7e868e", "#68717c", "#54616c"], positions = [0.025, 0.075, 0.925, 0.975] }
+
+[lock.field]
+fill = { color = "#ffffff", border = { width = 2, color = "#707e8b78" } }
+focus_rings = ["#707e8bd9", "#707e8b8c", "#707e8b3d"]
+
+[controls]
+accent_color = "#738499"
+"""
+
+
+def graphite_picture(folder, name):
+    """The Graphite twin of the decoded picture called `name` ("NUMBER-tags.png")
+    in `folder`; None for one that is neither blue nor red, yellow or green."""
+    tags = Path(name).stem.split("-")[1:]
+    if not COLORED_TAGS & set(tags):
+        return None
+    wanted = sorted(GRAPHITE_TAG if tag in COLORED_TAGS else tag for tag in tags)
+    matches = [path for path in folder.glob(f"*-{tags[0]}-*{GRAPHITE_TAG}*.png")
+               if sorted(path.stem.split("-")[1:]) == wanted]
+    if len(matches) != 1:
+        fail(f"expected one Graphite twin of {name} in {folder}, found {len(matches)}")
+    return matches[0]
+
+
+def make_graphite_appearance(artwork_dir, output_dir):
+    """Writes the pictures and the theme.toml of the Graphite appearance, once
+    the theme's own pictures are there."""
+    import make_app_assets
+
+    graphite_dir = output_dir / GRAPHITE
+    images_dir = graphite_dir / "images"
+    controls_dir = images_dir / "controls"
+    controls_dir.mkdir(parents=True, exist_ok=True)
+    for folder, suffix in (("artfile-1x", ""), ("artfile-2x", "@2x")):
+        source_dir = artwork_dir / folder
+        files = {image["index"]: image["file"] for image in load_json(source_dir / "index.json")["images"]}
+        for pictures, middle in ((BUTTON_PICTURES, ""), (UTILITY_BUTTON_PICTURES, "-utility")):
+            for button, states in pictures.items():
+                for state, number in states.items():
+                    shutil.copyfile(graphite_picture(source_dir, files[number]),
+                                    images_dir / f"{button}{middle}-{state}{suffix}.png")
+        for name, tags in CONTROL_PICTURES.items():
+            twin = graphite_picture(source_dir, f"0-{tags}.png")
+            if twin is not None:
+                shutil.copyfile(twin, controls_dir / f"{name}{suffix}.png")
+    for name, entry in GRAPHITE_SHARED_ART.items():
+        copy_shared_art(artwork_dir, images_dir, entry, name)
+    cut_button_boxes(images_dir, plain_dir=output_dir / "images")
+    make_app_assets.copy_caption_buttons(images_dir, graphite_dir / "app-assets", False)
+    (graphite_dir / "theme.toml").write_text(GRAPHITE_THEME_TEXT)
 
 
 # --- Bandstand's pictures, from iTunes ----------------------------------------------
@@ -1055,7 +1528,6 @@ FONT_BOOK_RESOURCES = f"{APPS_DIR}/Font Book.app/Contents/Resources"
 MAIL_RESOURCES = f"{APPS_DIR}/Mail.app/Contents/Resources"
 NOTES_RESOURCES = f"{APPS_DIR}/Notes.app/Contents/Resources"
 PREVIEW_RESOURCES = f"{APPS_DIR}/Preview.app/Contents/Resources"
-CORETYPES_RESOURCES = "System/Library/CoreServices/CoreTypes.bundle/Contents/Resources"
 
 # Mail's sidebar (its mailboxes' templates, and the marks of its message list).
 MAIL_PICTURES = {
@@ -1292,15 +1764,21 @@ def make_dialog_pictures(root, images_dir):
 def copy_about_pictures(root, images_dir):
     """Writes the Mavericks About window's pictures at both densities.
 
-    The machine, display and disk come from CoreTypes' own icons. The OS
-    wordmark stays separate: the dark theme repaints its name, not the machine.
+    The machine, display and repair pictures come from CoreTypes' own icons;
+    the Storage tab's drive icon comes from IOStorageFamily.kext, whose
+    Internal.icns is what the device's IOMediaIcon property names (see
+    ABOUT_DISK_PICTURE). The classic OS wordmark stays separate from
+    Support's silver Apple: the dark theme repaints the wordmark's name, not
+    the machine.
     """
-    for source_name, output_name, size in (
-        (ABOUT_PICTURE, "about", ABOUT_PICTURE_SIZE[0]),
-        (ABOUT_DISPLAY_PICTURE, "about-display", 256),
-        (ABOUT_DISK_PICTURE, "about-disk", 80),
+    for source_dir, source_name, output_name, size in (
+        (CORETYPES_RESOURCES, ABOUT_PICTURE, "about", ABOUT_PICTURE_SIZE[0]),
+        (CORETYPES_RESOURCES, ABOUT_DISPLAY_PICTURE, "about-display", 256),
+        (CORETYPES_RESOURCES, ABOUT_GENERIC_DISPLAY_PICTURE, "about-generic-display", 256),
+        (IOSTORAGEFAMILY_RESOURCES, ABOUT_DISK_PICTURE, "about-disk", 80),
+        (CORETYPES_RESOURCES, ABOUT_SERVICE_PICTURE, "about-service", 64),
     ):
-        source = root / CORETYPES_RESOURCES / source_name
+        source = root / source_dir / source_name
         for density, suffix in ((1, ""), (2, "@2x")):
             side = size * density
             # Ask for each density separately: the installer's large icons
@@ -1324,8 +1802,8 @@ def copy_about_pictures(root, images_dir):
     if wanted:
         fail(f"{source} does not hold the picture at {sorted(wanted)}")
 
-    # Service uses System Information's own Apple and AppleCare pictures.
-    for file_name, output_name in (("MacOSX.png", "about-service"),
+    # Support and the AppleCare box use System Information's own pictures.
+    for file_name, output_name in ((ABOUT_RESOURCES_PICTURE, "about-resources"),
                                    ("AppleCareBox.png", "about-applecare")):
         source = root / SYSTEM_INFORMATION_RESOURCES / file_name
         if not source.is_file():
@@ -1335,6 +1813,76 @@ def copy_about_pictures(root, images_dir):
         picture.save(images_dir / f"{output_name}.png")
         picture.resize((2 * picture.width, 2 * picture.height), Image.LANCZOS).save(
             images_dir / f"{output_name}@2x.png")
+
+    # SPInfoLinkButton's four states are 14-point PDFs, not push-button art.
+    for file_name, output_name in ABOUT_LINK_ARROWS.items():
+        source = root / SYSTEM_INFORMATION_RESOURCES / file_name
+        for density, suffix in ((1, ""), (2, "@2x")):
+            convert_status_picture(source, images_dir / f"{output_name}{suffix}.png", density)
+
+
+def decode_pxm_list(blob):
+    """Assembles a HIToolbox pxm# picture list into one RGBA image.
+
+    The header holds the part size (7 here) and the part count; each part is
+    a 1-bit mask plane, one big-endian word per row, most significant bit
+    first, then the part's pixels as premultiplied RGBA, alpha last. The
+    parts tile the picture row-major in a square grid. A part whose mask
+    bit is clear leaves its pixel transparent.
+    """
+    header = 0x18
+    if len(blob) < header:
+        fail("the pxm# resource is shorter than its header")
+    # Five little-endian u16s at offset 2: flags, then the part's bounds
+    # (top, left, bottom, right), here 0, 0, 7, 7; the part count follows
+    # at 0x16. The bounds read as the part's height and width.
+    _flags, _top, _left, bottom, right = struct.unpack_from("<HHHHH", blob, 2)
+    (count,) = struct.unpack_from("<H", blob, 0x16)
+    if (bottom, right) != (TOOLBAR_SELECTION_PART, TOOLBAR_SELECTION_PART) \
+            or count != TOOLBAR_SELECTION_PARTS:
+        fail(f"the pxm# resource holds {count} parts of {bottom}x{right} pixels, "
+             f"not {TOOLBAR_SELECTION_PARTS} of {TOOLBAR_SELECTION_PART}")
+    side = TOOLBAR_SELECTION_PART
+    mask_size = ((side + 15) >> 4) * side * 2
+    pixel_size = side * side * 4
+    if header + count * (mask_size + pixel_size) != len(blob):
+        fail("the pxm# resource's length does not match its header")
+
+    grid = int(count ** 0.5)
+    if grid * grid != count:
+        fail(f"the pxm# resource's {count} parts do not tile a square")
+    picture = Image.new("RGBA", (grid * side, grid * side), (0, 0, 0, 0))
+    masks_at = header
+    pixels_at = header + count * mask_size
+    for index in range(count):
+        part_image = Image.new("RGBA", (side, side), (0, 0, 0, 0))
+        pixels = part_image.load()
+        for y in range(side):
+            (mask,) = struct.unpack_from(">H", blob, masks_at + index * mask_size + y * 2)
+            for x in range(side):
+                if not (mask >> (15 - x)) & 1:
+                    continue
+                at = pixels_at + index * pixel_size + (y * side + x) * 4
+                red, green, blue, alpha = blob[at:at + 4]
+                if alpha:
+                    # The pixels are premultiplied; PNG wants them straight.
+                    red = min(255, round(red * 255 / alpha))
+                    green = min(255, round(green * 255 / alpha))
+                    blue = min(255, round(blue * 255 / alpha))
+                pixels[x, y] = (red, green, blue, alpha)
+        picture.paste(part_image, ((index % grid) * side, (index // grid) * side))
+    return picture
+
+
+def copy_toolbar_selection_picture(root, images_dir):
+    """Writes the toolbar's selected-tab well from HIToolbox's Extras2.rsrc."""
+    source = root / TOOLBAR_SELECTION_RSRC
+    if not source.is_file():
+        fail(f"{source} is missing")
+    pictures = dict(rsrcfile.resources(source.read_bytes(), b"pxm#"))
+    if TOOLBAR_SELECTION_PXM not in pictures:
+        fail(f"{source} holds no pxm# resource {TOOLBAR_SELECTION_PXM}")
+    decode_pxm_list(pictures[TOOLBAR_SELECTION_PXM]).save(images_dir / "about-tab-selected.png")
 
 
 def tiff_frame(source, width):
@@ -1477,6 +2025,49 @@ def extract_dashboard_assets(root, images_dir):
                 shutil.copyfile(png, out_sub / png.name)
 
 
+SETTINGS_RESOURCES = "Applications/System Preferences.app/Contents/Resources"
+# The lights System Preferences' search throws on the panes it finds: black
+# squares, see-through where the light falls. spotlightdim is for each pane
+# found, spotlight for the one chosen.
+SETTINGS_PICTURES = {
+    "spotlight-found": "spotlightdim",
+    "spotlight-chosen": "spotlight",
+}
+
+
+def copy_settings_pictures(resources_dir, images_dir):
+    """Copies the Settings overview's spotlight, at both densities."""
+    target_dir = images_dir / "settings"
+    target_dir.mkdir(parents=True, exist_ok=True)
+    for theme_name, file_name in SETTINGS_PICTURES.items():
+        for suffix in ("", "@2x"):
+            source = resources_dir / f"{file_name}{suffix}.png"
+            if not source.is_file():
+                fail(f"{source} is missing")
+            shutil.copyfile(source, target_dir / f"{theme_name}{suffix}.png")
+
+
+GENERAL_PANE_RESOURCES = "System/Library/PreferencePanes/Appearance.prefPane/Contents/Resources"
+# The General pane's own pictures: the swatches in its Appearance menu and the
+# line between its sections (LookPref.nib, docs/re/RE_SPEC_GeneralPane.md).
+GENERAL_PANE_PICTURES = {
+    "appearance-blue": "aqua_blue.tiff",
+    "appearance-graphite": "graphite.tiff",
+    "divider": "Divider.tiff",
+}
+
+
+def make_general_pane_pictures(resources_dir, images_dir):
+    """Writes the General pane's pictures to images/settings/, at both densities."""
+    target_dir = images_dir / "settings"
+    target_dir.mkdir(parents=True, exist_ok=True)
+    for theme_name, file_name in GENERAL_PANE_PICTURES.items():
+        source = resources_dir / file_name
+        if not source.is_file():
+            fail(f"{source} is missing")
+        save_densities(tiff_pages(source), target_dir, theme_name)
+
+
 def copy_window_overview_pictures(resources_dir, images_dir):
     """Copies the window overview's pictures, at both densities."""
     target_dir = images_dir / "window_overview"
@@ -1520,8 +2111,33 @@ def button_tables(picture_width):
     return "\n".join(lines)
 
 
+def utility_button_tables():
+    """The state lines for each utility-window (NSUtilityWindowMask) button.
+
+    Uses the ArtFile 'utilwin' variant2 artwork (17x17 at 1x, 11x11 solid
+    circle at offset 3,3), verified against AppKit 10.9.5 NSThemeFrame,
+    ArtFile.bin, and the 10.9.5 reference screenshot
+    (docs/re/RE_SPEC_Mavericks_Chrome.md §6).
+    """
+    lines = []
+    for button, states in UTILITY_BUTTON_PICTURES.items():
+        lines.append(f"[window.buttons.{button}_utility]")
+        for state in states:
+            lines.append(f'{state:8} = {{ image = "images/{button}-utility-{state}.png" }}')
+        lines.append("")
+    return "\n".join(lines)
+
+
 def about_classic_table():
-    """The original About This Mac panel, kept beside the Mavericks window."""
+    """The original About This Mac panel, kept beside the Mavericks window.
+
+    Metrics verified against the 10.9.5 reference screenshot
+    (re-workspace/mavericks-screenshots/10-9-Mavericks-About-This-Mac.png,
+    2880x1800 Retina, window at physical x=1132..1746, y=250..1008) and
+    AboutThisMac.nib (loginwindow English.lproj). All values are logical
+    pixels relative to the content area (the 16pt utility title bar sits
+    above); the nib archives bottom-left origins, converted here.
+    """
     return f"""[about_classic]
 # Apple menu's About This Mac: the OS X logo and the original vertical rows.
 # System Information's Window menu opens the Mavericks window in [about].
@@ -1533,22 +2149,49 @@ version_color = "#808080"
 footer_color = "#808080"
 picture = "images/about-os.png"
 picture_size = [{ABOUT_OS_PICTURE_SIZE[0]}, {ABOUT_OS_PICTURE_SIZE[1]}]
+# Reference: Apple logo top at window y=45 (content y=29); the MacOSX.tiff
+# image (214x124) carries both the logo and the OS X wordmark.
 picture_top = 29
-version_top = 148
+# Reference: "Version 10.9.5" glyphs at window y=167.5..175.5 (content 151.5).
+version_top = 151
+# Reference: Software Update button's visible bevel at window y=188..205
+# (content 172..190), 122 wide, centred (x=92.5..214.5). AboutThisMac.nib
+# archives both buttons as 133x28 frames at x=87 ({{87,27}},{{133,28}} and
+# {{87,49}},{{133,28}}, bottom-left origins); the ArtFile small-button artwork
+# (44x27) draws its bevel inset 5 columns from each side and 3 rows from the
+# top, so a 133-wide frame shows a 122-wide bevel at frame x+5 — the
+# reference's exact span. The item is the frame; its top sits 3 rows above
+# the bevel's top border, hence 169, not the bevel's 172.
 update_button_top = 169
-rows_top = 209
-row_pitch = 29
+# Reference: Processor row glyphs at window y=227.5 (content 211.5);
+# Memory at 255.5, Startup Disk at 283.5 — pitch 28.
+rows_top = 211
+row_pitch = 28
 row_height = 14
 row_gap = 9
 side_margin = 20
-more_button_gap = 7
-footer_gap = 10
+# Reference: More Info bevel at window y=306..323 (content 290..308), so its
+# item top is 287 — rows_bottom (281 with the reference's three rows) + 6.
+more_button_gap = 6
+# Reference: footer glyphs at window y=342..364.5 (content 326..348.5); the
+# footer column starts at 326 = the More Info item top (287) + its height
+# (27) + 12, which keeps the window the reference's 379 tall.
+footer_gap = 12
 footer_pitch = 13
-bottom_gap = 13
+bottom_gap = 11
+# NSSmallControlSize push button, drawn at the nib's frame size so the
+# artwork renders 1:1 and keeps its crisp 1px border and smooth Aqua gloss:
+# AboutThisMac.nib's frames are 133x28; the ArtFile artwork
+# (pushbutton-clear-small, 44x27) has the visible bevel in rows 3..20 and
+# columns 5..38 with transparent padding around it, so the item height is
+# the artwork's own 27 rows (the nib frame's 28th row is transparent slack)
+# and the width the frame's 133, which shows the reference's 122-wide bevel.
+# The label baseline sits on the item's row 15.5, where the reference's
+# glyphs put it (caps on rows 7..15.5, centred in the bevel's rows 3..20).
 button_height = 27
 button_width = 133
-button_padding = 17
-button_text_baseline_row = 16
+button_padding = 13
+button_text_baseline_row = 15.5
 button = {{ image = "images/controls/button-small.png", slice = {ABOUT_BUTTON_SLICE} }}
 button_pressed = {{ image = "images/controls/button-small-pressed.png", slice = {ABOUT_BUTTON_SLICE} }}
 button_disabled = {{ image = "images/controls/button-small-disabled.png", slice = {ABOUT_BUTTON_SLICE} }}
@@ -1557,11 +2200,15 @@ button_disabled_text_color = "#00000060"
 """
 
 
-def build_theme_text(colors, picture_size, status_icons, dialog_icons, banner_backgrounds):
+def build_theme_text(picture_size, status_icons, dialog_icons, banner_backgrounds):
     picture_width, picture_height = picture_size
 
-    # The button pictures are wider than their cells and centred on them, so
-    # each overhangs its cell by half the difference on both sides.
+    # The button pictures are centred on their cells ([VERIFIED] AppKit cell
+    # model: 20x18pt cells at x = 5, 26, 47 with 1pt gaps; the 16x16 pictures
+    # sit 2pt inside each cell), so each picture is offset from its cell by
+    # half the difference on both sides — negative here, since the pictures
+    # are NARROWER than the cells. With the verified constants this emits
+    # edge_inset 7 and spacing 5: picture origins x = 7, 28, 49, pitch 21.
     overhang = (picture_width - BUTTON_CELL_WIDTH) // 2
     edge_inset = FIRST_BUTTON_INSET - overhang
     spacing = BUTTON_CELL_GAP - 2 * overhang
@@ -1569,10 +2216,18 @@ def build_theme_text(colors, picture_size, status_icons, dialog_icons, banner_ba
     banner_background_list = ", ".join(
         '{ image = "' + path + '", slice = ' + str(BANNER_SLICE) + ' }' for path in banner_backgrounds)
 
-    active_gradient = gradient_for_theme(ACTIVE_GRADIENT, colors)
-    inactive_gradient = gradient_for_theme(INACTIVE_GRADIENT, colors)
+    active_gradient = titlebar_fill(TITLEBAR_ACTIVE, TITLEBAR_ROWS)
+    inactive_gradient = titlebar_fill(TITLEBAR_INACTIVE, TITLEBAR_ROWS)
+    utility_active_gradient = titlebar_fill(UTILITY_TITLEBAR_ACTIVE, UTILITY_TITLEBAR_ROWS)
+    utility_inactive_gradient = titlebar_fill(UTILITY_TITLEBAR_INACTIVE, UTILITY_TITLEBAR_ROWS)
 
-    inactive_title_color = TITLE_COLOR + f"{round(TITLE_INACTIVE_OPACITY * 255):02x}"
+    # [VERIFIED] the inactive title is the same windowFrameTextColor black as
+    # the active one (AppKit _currentTitleColor @0x16e959: the inactive branch
+    # returns windowFrameTextColor for _isDarkWindow = YES, which every
+    # NSThemeFrame window is); only HUD and custom-drawing windows dim.
+    inactive_title_color = TITLE_COLOR
+
+    about_tab_well_lines = "\n".join(f'{key} = "{value}"' for key, value in ABOUT_TAB_WELL.items())
 
     return f"""# The Sea Lion theme, made by the Theme Installer.
 # docs/themes/ describes every key.
@@ -1582,65 +2237,104 @@ description = "The look of OS X 10.9 Mavericks."
 format = 0
 
 [fonts]
-interface    = {{ family = "{TITLE_FONT_FAMILY}", size = {TITLE_FONT_SIZE} }}
-window_title = {{ family = "{TITLE_FONT_FAMILY}", size = {TITLE_FONT_SIZE}, bold = true }}
-panel        = {{ family = "{TITLE_FONT_FAMILY}", size = {PANEL_FONT_SIZE} }}
-dock_label   = {{ family = "{TITLE_FONT_FAMILY}", size = 14, bold = true }}
+interface    = {{ family = "{UI_FONT_FAMILY}", size = {TITLE_FONT_SIZE} }}
+window_title = {{ family = "{TITLE_FONT_FAMILY}", size = {TITLE_FONT_SIZE} }}
+# Utility windows (NSUtilityWindowMask) draw their title in the palette font:
+# the same .LucidaGrandeUI face at 11pt ([VERIFIED] AppKit meta font 7, see
+# docs/re/RE_SPEC_Mavericks_Chrome.md §4).
+window_title_utility = {{ family = "{TITLE_FONT_FAMILY}", size = {UTILITY_TITLE_FONT_SIZE} }}
+panel        = {{ family = "{UI_FONT_FAMILY}", size = {PANEL_FONT_SIZE} }}
+dock_label   = {{ family = "{UI_FONT_FAMILY}", size = 14, bold = true }}
 notification_list = {{ family = "Helvetica", size = 13 }}
 notification_list_heading = {{ family = "Helvetica", size = 14, bold = true }}
 notification_list_time = {{ family = "Helvetica", size = 11, bold = true }}
-lock_name    = {{ family = "{TITLE_FONT_FAMILY}", size = 13, bold = true }}
-dock_folder  = {{ family = "{TITLE_FONT_FAMILY}", size = 12, bold = true }}
-window_overview_label = {{ family = "{TITLE_FONT_FAMILY}", size = 13, bold = true }}
-menu         = {{ family = "{TITLE_FONT_FAMILY}", size = {MENU_FONT_SIZE} }}
-search         = {{ family = "{TITLE_FONT_FAMILY}", size = 12 }}
-search_heading = {{ family = "{TITLE_FONT_FAMILY}", size = 11 }}
-search_label   = {{ family = "{TITLE_FONT_FAMILY}", size = 12, bold = true }}
-dialog_title = {{ family = "{TITLE_FONT_FAMILY}", size = 13, bold = true }}
-dialog_text  = {{ family = "{TITLE_FONT_FAMILY}", size = 11 }}
-theme_installer_heading = {{ family = "{TITLE_FONT_FAMILY}", size = 15, bold = true }}
-theme_installer_text    = {{ family = "{TITLE_FONT_FAMILY}", size = 13 }}
+lock_name    = {{ family = "{UI_FONT_FAMILY}", size = 13, bold = true }}
+dock_folder  = {{ family = "{UI_FONT_FAMILY}", size = 12, bold = true }}
+window_overview_label = {{ family = "{UI_FONT_FAMILY}", size = 13, bold = true }}
+menu         = {{ family = "{UI_FONT_FAMILY}", size = {MENU_FONT_SIZE} }}
+search         = {{ family = "{UI_FONT_FAMILY}", size = 12 }}
+search_heading = {{ family = "{UI_FONT_FAMILY}", size = 11 }}
+search_label   = {{ family = "{UI_FONT_FAMILY}", size = 12, bold = true }}
+dialog_title = {{ family = "{UI_FONT_FAMILY}", size = 13, bold = true }}
+dialog_text  = {{ family = "{UI_FONT_FAMILY}", size = 11 }}
+theme_installer_heading = {{ family = "{UI_FONT_FAMILY}", size = 15, bold = true }}
+theme_installer_text    = {{ family = "{UI_FONT_FAMILY}", size = 13 }}
 about_heading = {{ family = "{ABOUT_FONT_FAMILY}", size = 24, bold = true }}
-about_version = {{ family = "{TITLE_FONT_FAMILY}", size = 12 }}
+# The classic panel's version and copyright lines archive plain Lucida Grande
+# 12/10 in AboutThisMac.nib ([VERIFIED] RE_SPEC_SystemInformation_About.md),
+# so they use the panel face, not the hidden system face.
+about_version = {{ family = "{ABOUT_FONT_FAMILY}", size = 12 }}
 about_label   = {{ family = "{ABOUT_FONT_FAMILY}", size = 11, bold = true }}
 about_value   = {{ family = "{ABOUT_FONT_FAMILY}", size = 11 }}
 about_button  = {{ family = "{ABOUT_FONT_FAMILY}", size = 11 }}
-about_footer  = {{ family = "{TITLE_FONT_FAMILY}", size = 10 }}
-app_store_tab     = {{ family = "{TITLE_FONT_FAMILY}", size = 11 }}
-app_store_heading = {{ family = "{TITLE_FONT_FAMILY}", size = 14 }}
-app_store_title   = {{ family = "{TITLE_FONT_FAMILY}", size = 22 }}
-app_store_name    = {{ family = "{TITLE_FONT_FAMILY}", size = 12 }}
-app_store_text    = {{ family = "{TITLE_FONT_FAMILY}", size = 12 }}
-app_store_small   = {{ family = "{TITLE_FONT_FAMILY}", size = 10 }}
-app_store_button  = {{ family = "{TITLE_FONT_FAMILY}", size = 9, bold = true }}
-program_switcher = {{ family = "{TITLE_FONT_FAMILY}", size = 12, bold = true }}
-desktop_icon = {{ family = "{TITLE_FONT_FAMILY}", size = 12, bold = true }}
-banner_title = {{ family = "{TITLE_FONT_FAMILY}", size = 13, bold = true }}
-banner_text  = {{ family = "{TITLE_FONT_FAMILY}", size = 11 }}
-app_grid_label = {{ family = "{TITLE_FONT_FAMILY}", size = 13, bold = true }}
+about_footer  = {{ family = "{ABOUT_FONT_FAMILY}", size = 10 }}
+app_store_tab     = {{ family = "{UI_FONT_FAMILY}", size = 11 }}
+app_store_heading = {{ family = "{UI_FONT_FAMILY}", size = 14 }}
+app_store_title   = {{ family = "{UI_FONT_FAMILY}", size = 22 }}
+app_store_name    = {{ family = "{UI_FONT_FAMILY}", size = 12 }}
+app_store_text    = {{ family = "{UI_FONT_FAMILY}", size = 12 }}
+app_store_small   = {{ family = "{UI_FONT_FAMILY}", size = 10 }}
+app_store_button  = {{ family = "{UI_FONT_FAMILY}", size = 9, bold = true }}
+program_switcher = {{ family = "{UI_FONT_FAMILY}", size = 12, bold = true }}
+desktop_icon = {{ family = "{UI_FONT_FAMILY}", size = 12, bold = true }}
+banner_title = {{ family = "{UI_FONT_FAMILY}", size = 13, bold = true }}
+banner_text  = {{ family = "{UI_FONT_FAMILY}", size = 11 }}
+app_grid_label = {{ family = "{UI_FONT_FAMILY}", size = 13, bold = true }}
 
 [window.titlebar]
 height = {TITLEBAR_HEIGHT}
 
+# The bars' fills are the verified Extras2.rsrc 'pxm#' pattern rows
+# (docs/re/RE_SPEC_Mavericks_Chrome.md §7), one gradient stop pair per row
+# run, so each row keeps its exact colour. The bottom row of each bar is
+# its separator line and the top row its highlight, both baked into the
+# bands, so the separator and highlight keys stay empty. The pattern
+# artwork carries no noise texture — _drawNormalTitleBar makes a single
+# pattern fill — so there is no overlay either.
 background          = {active_gradient}
 background_inactive = {inactive_gradient}
 
-separator          = {color_list(SEPARATOR_ACTIVE, colors)}
-separator_inactive = {color_list(SEPARATOR_INACTIVE, colors)}
+# Utility windows (NSUtilityWindowMask) draw the compact 16-row bar.
+background_utility          = {utility_active_gradient}
+background_utility_inactive = {utility_inactive_gradient}
 
-highlight          = ["{TOP_LINE}"]
-highlight_inactive = ["{TOP_LINE}"]
+separator          = []
+separator_inactive = []
 
-background_joined = {{ gradient = ["#e8e8e8", "#d1d1d1"], positions = [0, 1], overlay = {{ image = "images/titlebar-noise.png", opacity = {NOISE_OPACITY}, blend = "overlay" }} }}
-separator_joined = ["#00000000"]
-background_joined_inactive = {{ gradient = ["#f8f8f8", "#eeeeee"], positions = [0, 1], overlay = {{ image = "images/titlebar-noise.png", opacity = {NOISE_OPACITY}, blend = "overlay" }} }}
-separator_joined_inactive = ["#00000000"]
+highlight          = []
+highlight_inactive = []
+
+background_joined = {{ gradient = ["#e8e8e8", "#d1d1d1"], positions = [0, 1] }}
+separator_joined = []
+background_joined_inactive = {{ gradient = ["#f8f8f8", "#eeeeee"], positions = [0, 1] }}
+separator_joined_inactive = []
 
 title_color          = "{TITLE_COLOR}"
 title_color_inactive = "{inactive_title_color}"
+# 10.9.5 draws the title with a light emboss one pixel under the glyphs on
+# ALL windows ([VERIFIED] against the AppKit 10.9.5 NSThemeFrame drawing
+# chain; see docs/re/RE_SPEC_Mavericks_Chrome.md §5): a copy of the glyphs 1pt
+# below, drawn behind the text, in white at alpha 0.4 — the title cell keeps
+# backgroundStyle 2 (Dark) in both the active and inactive state, so the
+# emboss is the same for both.
+title_emboss_color          = "{TITLE_EMBOSS_COLOR}"
+title_emboss_color_inactive = "{TITLE_EMBOSS_COLOR}"
+
+# A window whose tool bar joins the title bar draws its title the same way
+# as any other window on 10.9.5 (regular weight, black, light emboss); these
+# keys remain for themes that distinguish the two.
+title_color_joined = "{TITLE_COLOR}"
+title_bold_joined = false
+title_emboss_color_joined = "{TITLE_EMBOSS_COLOR}"
 
 title_align = "center"
 title_padding = 8
+
+# Utility windows (NSPanel with NSUtilityWindowMask, e.g. the classic About
+# This Mac panel) draw a compact title bar with smaller 14x14 traffic-light
+# buttons. Verified against AppKit 10.9.5 NSThemeFrame and ArtFile.bin
+# (docs/re/RE_SPEC_Mavericks_Chrome.md).
+height_utility = {UTILITY_TITLEBAR_HEIGHT}
 
 [window.buttons]
 size = [{picture_width}, {picture_height}]
@@ -1650,7 +2344,17 @@ edge_inset = {edge_inset}
 
 hover_together = true
 
+# Utility-window buttons: variant2 17x17 artwork (11x11 solid circle at
+# offset 3,3) matching the reference PNG's 11pt visible circles. Picture
+# origins x = 3, 21, 39 (pitch 18); the solid circles land at x = 6, 24, 42
+# from the window's left edge — [VERIFIED] against the 10.9.5 reference
+# screenshot (docs/re/RE_SPEC_Mavericks_Chrome.md §6).
+size_utility = [17, 17]
+spacing_utility = 1
+edge_inset_utility = 3
+
 {button_tables(picture_width)}
+{utility_button_tables()}
 [window.frame]
 border_width = 0
 border_color          = "#000000"
@@ -1661,7 +2365,15 @@ resize_grip_in_title_bar = 3
 resize_corner = 15
 
 corner_radius = {CORNER_RADIUS}
+# Utility windows (NSUtilityWindowMask, e.g. the classic About This Mac
+# panel) draw a perfect rectangle on 10.9.5 — [VERIFIED] by raw-pixel
+# measurement of the reference screenshot
+# (re-workspace/mavericks-screenshots/10-9-Mavericks-About-This-Mac.png):
+# all four corners are square (0px), top and bottom alike, unlike the
+# regular window's 4px. See docs/re/RE_SPEC_Mavericks_Chrome.md §2.
+corner_radius_utility = {UTILITY_CORNER_RADIUS}
 bottom_corner_radius = {CORNER_RADIUS}
+bottom_corner_radius_utility = {UTILITY_CORNER_RADIUS}
 
 rim          = ["#00000026", "#00000042", "#00000054"]
 rim_inactive = ["#0000001c", "#0000002b", "#00000029"]
@@ -1696,6 +2408,12 @@ logo_spacing = 16
 item_spacing = 20
 
 app_name_bold = true
+
+# The menu bar title's light emboss one pixel under the glyphs, drawn behind
+# the text — the same engraved style 10.9.5 gives window titles (verified
+# there; HIMenuBarView.DrawTextTitle draws the title through the same helper
+# twice with a 1.0pt y offset, docs/re/RE_SPEC_Mavericks_Chrome.md §16).
+title_emboss_color = "#ffffff66"
 
 shadow = {{ color = "#000000d9", blur = 16 }}
 
@@ -1756,27 +2474,98 @@ separator_color = "#c8c8c8"
 picture = "images/about.png"
 picture_size = [{ABOUT_PICTURE_SIZE[0]}, {ABOUT_PICTURE_SIZE[1]}]
 display_picture = "images/about-display.png"
+generic_display_picture = "images/about-generic-display.png"
 disk_picture = "images/about-disk.png"
-os_picture = "images/about-os.png"
+resources_picture = "images/about-resources.png"
 service_picture = "images/about-service.png"
 applecare_picture = "images/about-applecare.png"
+link_arrow_right = "images/about-arrow-right.png"
+link_arrow_right_selected = "images/about-arrow-right-selected.png"
+link_arrow_left = "images/about-arrow-left.png"
+link_arrow_left_selected = "images/about-arrow-left-selected.png"
 # The compositor's 22-row title bar runs on into this 20-row toolbar.
 toolbar_height = 20
-toolbar = {{ gradient = ["#d1d1d1", "#b4b4b4"] }}
-toolbar_inactive = {{ gradient = ["#eeeeee", "#e1e1e1"] }}
+# Left margin before the first toolbar tab. The tab bar sits BELOW the
+# traffic lights (the compositor draws the title bar above the QML content),
+# so the tabs only need a small leading margin aligning near the red
+# button's left edge (~5pt cell inset + ~2-3pt padding), not the full
+# traffic-light width. [VERIFIED] against the 10.9.5 appearance: the
+# Overview well starts ~7-8px from the left window border.
+toolbar_left_margin = 8
+# The toolbar continues the joined title bar as ONE continuous ramp: real
+# 10.9.5 draws the unified title+toolbar area from a single smooth gradient
+# artwork (Extras2.rsrc 'pxm#' 5900/5910 via _drawUnifiedToolbarBackgroundInRect:
+# [VERIFIED] docs/re/RE_SPEC_Mavericks_Chrome.md §7), with no line where the
+# title bar meets the toolbar. The compositor's 22-row background_joined runs
+# #e8e8e8->#d1d1d1; this 20-row toolbar keeps that slope (~1.05/row) down to
+# #bdbdbd — a steeper bottom (the old #b4b4b4, ~1.53/row) kinked the ramp at
+# the boundary and read as a faint horizontal line above the tabs. The top is
+# #d2d2d2, one step ABOVE the title bar's last #d1d1d1 on purpose: both
+# renderers sample gradients at pixel centres, and measured live that pair
+# renders the boundary as an exact 1-value step like every other row (with
+# #d1d1d1 the two roundings straddle and render a doubled step). Do not
+# "fix" the apparent off-by-one. Inactive likewise continues
+# background_joined_inactive's #f8f8f8->#eeeeee (~0.45/row) to #e5e5e5.
+toolbar = {{ gradient = ["#d2d2d2", "#bdbdbd"] }}
+toolbar_inactive = {{ gradient = ["#eeeeee", "#e5e5e5"] }}
 toolbar_border_color = "#6a6a6a"
 toolbar_border_color_inactive = "#a6a6a6"
-tab_selected = {{ image = "images/app_store/tab-selected.png", slice = [0, 2, 0, 2] }}
-tab_selected_inactive = {{ image = "images/app_store/tab-selected-inactive.png", slice = [0, 2, 0, 2] }}
-tab_pressed = {{ color = "#00000018", radius = 3 }}
-storage_used_color = "#e5a84b"
-storage_free_color = "#8bc49a"
-# Overview's buttons are the small size. Displays and Storage use the
-# regular button; Support, Service and Memory use its cropped, shorter box.
-button_height = 27
+tab_selected_top = "#c4c4c4"
+tab_selected_bottom = "#bababa"
+tab_selected_inactive_top = "#e2e2e2"
+tab_selected_inactive_bottom = "#dcdcdc"
+tab_selected_border = "#a6a6a6"
+# The selected tab's well as CoreUI 10.9.5 actually draws it (see
+# ABOUT_TAB_WELL above): five gradient strips, the inactive window's at
+# half the alpha. Mavericks.qml's ToolbarWellItem paints these; the keys
+# above and the picture below remain for themes made before them.
+{about_tab_well_lines}
+# HIToolbox's ToolbarSelectionWell picture (pxm# 5470), a 21-pixel
+# nine-part image: AppKit's art for windows that do not take the Leopard
+# path (HUD or custom drawing), kept for QML that predates the tab_well_*
+# keys; this window always takes the Leopard path (RE_SPEC U2b).
+tab_selected = {{ image = "images/about-tab-selected.png", slice = [7, 7, 7, 7] }}
+# The pressed tab's label shadow (AppKit's CGStyle text shadow, RE_SPEC
+# U5): the original draws no pressed background, only the label text
+# with a black shadow (alpha 1-0.3, 1pt down, blur 1.0); the port
+# approximates the blurred shadow with a hard 1pt-down label copy.
+tab_label_shadow_color = "#00000066"
+# The tab labels themselves, as 10.9.5 draws them (RE_SPEC U7.3): regular
+# weight with a light emboss 1pt under the glyphs. They follow the window
+# title colour (TITLE_COLOR — [VERIFIED] black via the windowFrameTextColor
+# chain, docs/re/RE_SPEC_Mavericks_Chrome.md §3) and emboss
+# (TITLE_EMBOSS_COLOR — [VERIFIED] white at alpha 0.4); that the tab labels
+# match the title exactly is [INFERRED] from the 10.9.5 appearance. Themes
+# without these keys (plain) keep the table's text colour and draw no emboss.
+tab_label_color = "{TITLE_COLOR}"
+tab_label_emboss_color = "{TITLE_EMBOSS_COLOR}"
+# Memory page: the blue capacity badge and the slot tiles (SPInfoMemoryView).
+# [VERIFIED] SPInfoMemoryBadgeView drawRect: @0x10000cccc — HSB(0.55, 0.8, 0.8)
+# at the top = #299bcc, HSB(0.55, 0.8, 0.5) at the bottom = #1a6180, angle 90.
+memory_badge_top = "#299bcc"
+memory_badge_bottom = "#1a6180"
+memory_badge_border = "#e6ffffff"
+memory_badge_text = "#ffffff"
+memory_slot_fill = "#808080"
+memory_slot_text = "#ffffff"
+memory_slot_empty_fill = "#ffffff"
+memory_slot_empty_border = "#808080"
+# [VERIFIED] SPInfoMemoryModuleView drawRect: @0x10000cf39 — an empty slot's
+# label is lightGrayColor (#aaaaaa), not a lighter grey.
+memory_slot_empty_text = "#aaaaaa"
+# SPInfoLinkButton's hover bezel (Memory, Support, Service pages).
+link_hover_background = "#d3d3d3"
+link_pressed_background = "#808080"
+link_pressed_text = "#ffffff"
+link_disabled_text = "#808080"
+# Overview's buttons are the small size, 28 rows as SPInfoSystemView.nib
+# gives their frames (RE_SPEC U7.1); the label row follows the 27-row art
+# stretched by one. Displays and Storage use the regular button; Support,
+# Service and Memory use SPInfoLinkButton in QML.
+button_height = 28
 button_width = 133
 button_padding = 17
-button_text_baseline_row = 16
+button_text_baseline_row = 17
 button = {{ image = "images/controls/button-small.png", slice = {ABOUT_BUTTON_SLICE} }}
 button_pressed = {{ image = "images/controls/button-small-pressed.png", slice = {ABOUT_BUTTON_SLICE} }}
 button_disabled = {{ image = "images/controls/button-small-disabled.png", slice = {ABOUT_BUTTON_SLICE} }}
@@ -1793,6 +2582,13 @@ mini_button_pressed = {{ image = "images/controls/button-pressed-box.png", slice
 mini_button_disabled = {{ image = "images/controls/button-disabled-box.png", slice = {CONTROL_BUTTON_BOX_SLICE} }}
 
 {about_classic_table()}
+[system_information]
+# The report window's right-click menu background: CoreUI's menu-allround
+# facet, extracted from ArtFile.bin at both densities. System Information
+# loads it from the theme directory and paints a procedural fallback when a
+# theme carries no picture.
+menu_background = "images/menu-allround.png"
+
 {APP_STORE_TABLE}{APP_STORE_PICTURES}
 {MUSIC_TABLE}
 [theme_installer]
@@ -1848,54 +2644,123 @@ icon_size = 40
 cell_pitch = 82
 first_cell_middle = 47
 line_pitch = 92
-group_bottom = 19
+# -createShowAllViewWithGroups: sets kIconRowTotalHeight to 112: a line of 92
+# and 20 under it. The two lines between groups lie on their edge.
+group_bottom = 20
+group_gap = 0
 icon_top = 22
-label_baseline = 79
+label_baseline = 79.5
+label_baseline_two_lines = 78.5
 label_line_pitch = 14
 label_font_size = 12
 label_color = "#313131"
+# Read off 10-9-Mavericks-System-Preferences-0.png, exact to the pixel.
 stripe = "#ededed"
 stripe_alternate = "#e5e5e5"
 line_colors = ["#d4d4d4", "#cdcdcd"]
 light_line_colors = ["#efefef", "#f4f4f4"]
+spotlight_found = "images/settings/spotlight-found.png"
+spotlight_chosen = "images/settings/spotlight-chosen.png"
+spotlight_middle = 56
+spotlight_shade = 0.25
+spotlight_fade_ms = 200
+# A result chosen puts its light out and on again, twice, before it opens.
+spotlight_blinks = 2
+spotlight_blink_ms = 100
+# -createShowAllViewInAlphabeticalOrder: sets kIconRowTotalHeight to 100, not
+# the groups' 112, of which 20 lie under the next line.
+alphabetical_line_pitch = 80
+alphabetical_bottom = 40
+
+# The list of what a search finds, a borderless window under the field
+# (-[NSPrefSearchManager _controlTextDidChange:], RE_SPEC 6.6).
+[settings.search_results]
+row_height = 20
+text_inset = 6
+text_top = 1
+extra_width = 30
+screen_margin = 100
+font_size = 12
+background = "#ffffff"
+opacity = 0.9
+text_color = "#000000"
+selection = "#3875d7"
+selected_text_color = "#ffffff"
 
 # The window's toolbar, drawn from AppKit's own toolbar pictures: the capsule
 # Back and Forward share with a line between its halves, Show All as one
 # segment of that capsule with its words in it, and the toolbar's rounded
-# search field. [app_store] reads the same pictures and sizes. The numbers are
-# the ones a Mavericks window measures, in points: 53 for the pair, 8 between
-# it and Show All, 80 for Show All, 167 for the field, all 22 tall, 8 from the
-# window's edge to the controls at its ends, 2 from the bar's top to them, and
-# 32 for the bar under the title bar, which leaves the 8 OS X leaves below.
+# search field. The numbers are read off 10-9-Mavericks-System-Preferences-0.png,
+# in points: 53 for the pair, 8 between it and Show All, 80 for Show All, 165
+# for the field, 8 from the window's edge to the controls at its ends, 1 from
+# the bar's top to them, and 32 for the bar under the title bar. The pictures
+# are 23 tall, 22 of control and a line of light under it (light_below). The
+# ring's strengths are those of its blue over what lies under it there.
 [settings.toolbar]
 height = 32
 margin = 8
 gap = 8
-controls_top = 2
+controls_top = 1
 text_size = 13
-back_forward_size = [53, 22]
+back_forward_size = [53, 23]
 back_forward = {{ image = "images/controls/toolbar-segments.png", slice = [0, 5, 0, 5] }}
 back_forward_pressed = {{ image = "images/controls/toolbar-segments-pressed.png", slice = [0, 5, 0, 5] }}
 back_forward_inactive = {{ image = "images/controls/toolbar-segments-inactive.png", slice = [0, 5, 0, 5] }}
 separator = {{ image = "images/controls/toolbar-segments-separator.png" }}
 separator_width = 1
 separator_inset = [1, 2]
-show_all_size = [80, 22]
-back_glyph = "images/app_store/back.png"
-back_glyph_disabled = "images/app_store/back-disabled.png"
-forward_glyph = "images/app_store/forward.png"
-forward_glyph_disabled = "images/app_store/forward-disabled.png"
+show_all_size = [80, 23]
+back_glyph = "images/settings/back.png"
+back_glyph_disabled = "images/settings/back-disabled.png"
+forward_glyph = "images/settings/forward.png"
+forward_glyph_disabled = "images/settings/forward-disabled.png"
 arrow_color = "#2d2d2d"
 show_all_text_color = "#333333"
-search_field_size = [167, 22]
+search_field_size = [165, 23]
 search_field = {{ image = "images/controls/toolbar-search-field.png", slice = [0, 11, 0, 11] }}
 search_icon = "images/app_store/search.png"
 search_text_color = "#000000"
+light_below = 1
+focus_ring = [0.16, 0.30, 0.44, 0.55, 0.65, 0.60, 0.45, 0.31, 0.18]
+focus_ring_outside = 1.5
+focus_color = "#599bd7"
 
-# AppKit's own timing for a window resizing: 0.2 s for 150 points.
+# The General pane. The highlight colours are highlightColors.plist's, turned
+# from its Generic RGB into the sRGB a screen shows; each has a line of black at
+# 0.4 around it (-[LookPref addNamedColor:toPopUp:]).
+[settings.general]
+appearance_blue = "images/settings/appearance-blue.png"
+appearance_graphite = "images/settings/appearance-graphite.png"
+divider = "images/settings/divider.png"
+help_button = "images/controls/help-button.png"
+help_button_pressed = "images/controls/help-button-pressed.png"
+help_button_inactive = "images/controls/help-button-inactive.png"
+swatch_frame = "#00000066"
+pop_up = {{ image = "images/controls/popup-button.png", slice = [5, 16, 7, 8] }}
+pop_up_pressed = {{ image = "images/controls/popup-button-pressed.png", slice = [5, 16, 7, 8] }}
+pop_up_disabled = {{ image = "images/controls/popup-button-disabled.png", slice = [5, 16, 7, 8] }}
+
+[settings.general.highlight_colors]
+graphite = "#d1d9e2"
+silver = "#d1d1d1"
+blue = "#c1deff"
+gold = "#fcee85"
+red = "#ffbf9d"
+orange = "#ffda93"
+green = "#ccf7a2"
+purple = "#eec8ff"
+other = "#929292"
+
+# -[NSPrefCrossFadeWindow animationResizeTime:]: 80 ms times the natural
+# logarithm of a quarter of the points plus one, never under 250 ms, which
+# System Preferences then multiplies by 0.777 (RE_SPEC_SystemPreferences 7.2).
 [animation.settings_page]
 kind = "resize"
-duration_ms = 200
+growth_ms = 80
+growth_per_point = 0.25
+shortest_ms = 250
+factor = 0.777
+curve = "sine"
 
 [program_switcher]
 background = {{ color = "#00000059", radius = 22 }}
@@ -1911,8 +2776,8 @@ appear_after_ms = 190
 width = 430
 right_inset = 46
 header_height = 31
-header_background = {{ gradient = ["#647ff5", "#2850f2"] }}
-header_line_color = "#173ee8"
+header_background = {{ gradient = ["#6485f5", "#6485f5", "#597ef4", "#4e76f4", "#416df3", "#3564f3", "#2b5ef2", "#285bf2"], positions = [0.008, 0.024, 0.234, 0.395, 0.556, 0.718, 0.879, 0.96] }}
+header_line_color = "#184ce8"
 header_text_color = "#ffffff"
 header_text_shadow_color = "#00000040"
 label_gap = 6
@@ -1926,11 +2791,11 @@ field_right = 6
 field_top = 4
 field_height = 22
 field_text_baseline_row = 16
-field = {{ color = "#ffffff", radius = 11, border = {{ width = 1, color = "#354db3" }} }}
+field = {{ image = "images/controls/search-field.png", slice = [0, 11, 0, 11] }}
 field_text_inset = 12
 field_text_color = "#000000"
 row_height = 20
-highlight = {{ gradient = ["#5979ee", "#6283f7", "#2457f6", "#0e46eb"], positions = [0.025, 0.075, 0.925, 0.975] }}
+highlight = {{ gradient = ["#587fee", "#6389f8", "#2160f6", "#0d52eb"], positions = [0.025, 0.075, 0.925, 0.975] }}
 highlight_text_color = "#ffffff"
 row_gap = 1
 kind_gap = 9
@@ -2193,8 +3058,8 @@ round = true
 top = 184
 width = 162
 height = 20
-fill = {{ color = "#ffffff", border = {{ width = 2, color = "#a5c6e7" }} }}
-focus_rings = ["#6ea0d1", "#9bbdde", "#bfd0e0"]
+fill = {{ color = "#ffffff", border = {{ width = 2, color = "#599bd778" }} }}
+focus_rings = ["#599bd7d9", "#599bd78c", "#599bd73d"]
 text_inset = 5
 placeholder_color = "#a0a0a0"
 
@@ -2369,8 +3234,29 @@ kvantum_base = "KvMojaveLight"
 window_color = "{CONTROL_WINDOW_COLOR}"
 text_color = "#000000"
 base_color = "#ffffff"
-highlight_color = "#5199db"
+# alternateSelectedControlColor for the highlight colour Blue.
+highlight_color = "#3875d7"
 highlight_text_color = "#ffffff"
+# What the controls are tinted with: the appearance's, not the highlight's.
+accent_color = "#5199db"
+# selectedTextBackgroundColor and selectedTextColor; secondarySelectedControlColor
+# (white 0.8314) while the window isn't the key one.
+text_highlight_color = "#b5d5ff"
+text_highlight_text_color = "#000000"
+text_highlight_inactive_color = "#d4d4d4"
+
+# General's highlight colours: AppleHighlightColor as highlightColors.plist has
+# it, and the colour AppKit marks a selected row with for each
+# (+[NSDynamicSystemColor alternateSelectedControlColor], its two tables).
+[controls.highlight_choices]
+graphite = {{ text = "#c7d0db", selection = "#738499" }}
+silver = {{ text = "#c6c6c6", selection = "#7f7f7f" }}
+blue = {{ text = "#b5d5ff", selection = "#3875d7" }}
+gold = {{ text = "#fbed73", selection = "#ffc11f" }}
+red = {{ text = "#ffb18c", selection = "#f34648" }}
+orange = {{ text = "#ffd281", selection = "#ff8a22" }}
+green = {{ text = "#c3f991", selection = "#66c547" }}
+purple = {{ text = "#e9b8ff", selection = "#8c4eb8" }}
 
 [controls.tool_bar]
 fill = ["#d1d1d1", "#b0b0b0"]
@@ -2378,11 +3264,14 @@ bottom_line = "#696969"
 fill_inactive = ["#eeeeee", "#e0e0e0"]
 bottom_line_inactive = "#a6a6a6"
 
+# -[NSTableRowView drawSelectionInRect:]: one flat colour, primarySelectionColor
+# or, in a window that isn't the key one, secondarySelectedControlColor. Only a
+# source list has the appearance's gradient, and the toolkits cannot tell one.
 [controls.selected_item]
-fill = ["#73b8ea", "#3984d2"]
-top_line = "#5ea3df"
-bottom_line = "#3577c2"
+fill = ["#3875d7"]
 text_color = "#ffffff"
+fill_inactive = ["#d4d4d4"]
+text_color_inactive = "#000000"
 
 [controls.button]
 slice = {CONTROL_BUTTON_BOX_SLICE}
@@ -2520,7 +3409,7 @@ edge_to_icon_middle = 62
 bottom_room = 110
 picked = {{ color = "#0000004f", radius = 3, border = {{ color = "#ffffff3b", width = 2 }} }}
 picked_reach = 4
-name = {{ color = "#ffffff", shadow_color = "#000000a0", height = 18, padding = 7, gap = 5, most_width = 110, picked_background = {{ color = "#3a70d7", radius = 9 }} }}
+name = {{ color = "#ffffff", shadow_color = "#000000a0", height = 18, padding = 7, gap = 5, most_width = 110, picked_background = {{ color = "#3875d7", radius = 9 }} }}
 preview_frame = {{ color = "#ffffff", width = 3, share = 0.86, shadow_color = "#00000080", shadow_blur = 4, shadow_drop = 1 }}
 band = {{ color = "#ffffff26", border_color = "#ffffff91", border_width = 1 }}
 """
@@ -2577,19 +3466,17 @@ def make_login_pictures(root: Path, images_dir: Path) -> None:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("work", type=Path, help="the work folder: root/, artwork/ and coreui-colors.json")
+    parser.add_argument("work", type=Path, help="the work folder: root/ and artwork/")
     parser.add_argument("output", type=Path, help="theme directory to create")
     arguments = parser.parse_args()
 
     root = arguments.work / "root"
     artwork_dir = arguments.work / "artwork"
-    colors = {color["number"]: color for color in load_json(arguments.work / "coreui-colors.json")["colors"]}
 
     images_dir = arguments.output / "images"
     images_dir.mkdir(parents=True, exist_ok=True)
 
     picture_size = copy_button_pictures(artwork_dir, images_dir)
-    copy_noise_picture(artwork_dir, images_dir)
     copy_shared_art(artwork_dir, images_dir, PANEL_BACKGROUND_ENTRY, "panel-background")
     copy_shared_art(artwork_dir, images_dir, PANEL_LOGO_ENTRY, "panel-logo")
     copy_shared_art(artwork_dir, images_dir, PANEL_TITLE_HIGHLIGHT_ENTRY, "panel-title-highlight")
@@ -2599,6 +3486,8 @@ def main():
     copy_dock_pictures(root / DOCK_RESOURCES, images_dir)
     join_scroll_thumb(root / DOCK_RESOURCES, images_dir)
     copy_control_pictures(artwork_dir, images_dir)
+    join_popup_buttons(artwork_dir, images_dir)
+    copy_menu_pictures(artwork_dir, images_dir)
     cut_button_boxes(images_dir)
     trim_toolbar_separator(images_dir)
     make_toolbar_glyphs(artwork_dir, images_dir)
@@ -2608,6 +3497,9 @@ def main():
     make_app_pictures(root, artwork_dir, images_dir)
     copy_app_grid_pictures(root / DOCK_RESOURCES, images_dir)
     copy_window_overview_pictures(root / DOCK_RESOURCES, images_dir)
+    copy_settings_pictures(root / SETTINGS_RESOURCES, images_dir)
+    make_general_pane_pictures(root / GENERAL_PANE_RESOURCES, images_dir)
+    make_settings_arrows(artwork_dir, images_dir)
     extract_dashboard_assets(root, images_dir)
 
     copy_desktop_pictures(root / DESKTOP_PICTURES,
@@ -2617,6 +3509,7 @@ def main():
     make_volume_display_pictures(root, images_dir)
     dialog_icons = make_dialog_pictures(root, images_dir)
     copy_about_pictures(root, images_dir)
+    copy_toolbar_selection_picture(root, images_dir)
     banner_backgrounds = copy_notification_pictures(root, images_dir)
     copy_notification_list_pictures(root, images_dir)
     make_login_pictures(root, images_dir)
@@ -2626,10 +3519,13 @@ def main():
         root, images_dir, arguments.output,
         design_prefix="sl",
         is_dark=False,
+        artwork_dir=artwork_dir,
+        convert_pdf_fn=convert_status_picture,
     )
     print(f"wrote {app_asset_count} app-assets into {arguments.output / 'app-assets'}")
+    make_graphite_appearance(artwork_dir, arguments.output)
     status_icons["preferences-system-notifications"] = "images/notifications/list-status.png"
-    theme_text = build_theme_text(colors, picture_size, status_icons, dialog_icons, banner_backgrounds)
+    theme_text = build_theme_text(picture_size, status_icons, dialog_icons, banner_backgrounds)
     if "[apps.names]" not in theme_text:
         theme_text = theme_text.rstrip() + """
 
@@ -2643,7 +3539,8 @@ darwinism-activity-monitor = "Activity Monitor"
 darwinism-font-book = "Font Book"
 darwinism-messages = "Messages"
 darwinism-preview = "Preview"
-darwinism-about = "About This Mac"
+# The tabbed panel is a window of System Information.app in Mavericks.
+darwinism-about = "System Information"
 darwinism-about-classic = "About This Mac"
 startup_disk = "Macintosh HD"
 """

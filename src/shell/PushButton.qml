@@ -52,6 +52,8 @@ Item {
         font.family: button.labelFont.family
         font.pixelSize: button.labelFont.size
         font.bold: button.labelFont.bold ?? false
+        font.hintingPreference: Font.PreferNoHinting
+        renderType: Text.NativeRendering
         anchors.horizontalCenter: parent.horizontalCenter
         // The theme may fix the baseline row; otherwise the label is centred.
         y: button.looks.button_text_baseline_row !== undefined

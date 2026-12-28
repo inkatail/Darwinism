@@ -14,6 +14,7 @@
 #include <QAbstractButton>
 #include <QColor>
 #include <QLineEdit>
+#include <QList>
 #include <QMargins>
 #include <QPointer>
 #include <QSize>
@@ -97,6 +98,13 @@ struct Looks
     // The ring around the field while it has the keyboard; the palette's
     // highlight when the theme names none.
     QColor focus_color;
+    // The ring's strength, 0 to 1, for each half point from its outside in,
+    // and how far outside the field it starts, in points.
+    QList<qreal> focus_ring;
+    qreal focus_ring_outside = 0;
+    // Points of light under the controls that are part of their pictures; what
+    // is in a control is centred over them.
+    int light_below = 0;
 };
 
 Looks looks_from(const QVariantMap& table, const QString& directory);
@@ -106,6 +114,9 @@ void paint_fill(QPainter& painter, const QRectF& box, const Fill& fill, const QS
 
 // The theme's picture at the scale it is drawn at, else a null one.
 QPixmap picture(const QString& path, qreal device_pixel_ratio);
+
+// A theme's colour, #rrggbb or #rrggbbaa.
+QColor read_color(const QVariant& value, const QColor& otherwise = QColor());
 
 // Back and Forward, one capsule with a line between its halves, as OS X's
 // toolbars have them. A half that has nowhere to go is greyed and can't be
@@ -182,20 +193,28 @@ class SearchField : public QLineEdit
     void paintEvent(QPaintEvent*) override;
     void keyPressEvent(QKeyEvent* event) override;
     void showEvent(QShowEvent* event) override;
+    void moveEvent(QMoveEvent* event) override;
+    void resizeEvent(QResizeEvent* event) override;
+    void focusInEvent(QFocusEvent* event) override;
+    void focusOutEvent(QFocusEvent* event) override;
     bool eventFilter(QObject* watched, QEvent* event) override;
 
   private:
     // OS X keeps the magnifier 6 pixels from the field's left end, and the
     // words start a few pixels after it.
-    static constexpr int magnifier_center = 13;
+    static constexpr qreal magnifier_center = 12.5;
     static constexpr int magnifier_width = 13;
 
     bool window_active() const;
-    void paint_magnifier(QPainter& painter, const QPoint& center);
+    void paint_magnifier(QPainter& painter, const QPointF& center);
+    void place_ring();
     int word_width() const;
 
     Looks looks;
     QString word;
     QPointer<QWidget> watched_window;
+    // The light around the field, which reaches past its edges and so lies
+    // over the window.
+    QPointer<QWidget> ring;
 };
 } // namespace settings_toolbar

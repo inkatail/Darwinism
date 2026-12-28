@@ -33,8 +33,12 @@ cell_pitch = 110            # from one icon's middle to the next
 first_cell_middle = 65      # from the window's left to the first icon's middle (and the same at the right)
 line_pitch = 104            # from one line of icons to the next within a group
 group_bottom = 12           # room under a group's last line
+group_gap = 2               # between two groups, for the two lines; at 0 they lie on the edge
+alphabetical_line_pitch = 104 # line_pitch and group_bottom with the panes by name; theirs if left out
+alphabetical_bottom = 12
 icon_top = 14               # from a line's top to the icon's square
 label_baseline = 82         # from a line's top to the baseline of the name's first line
+label_baseline_two_lines = 82  # the same for a name of two lines; both may have half points
 label_line_pitch = 15       # to its second line
 label_font_size = 12        # in the interface's face ([fonts] interface)
 label_color = "#202020"
@@ -45,7 +49,18 @@ stripe_alternate = "#eeeeee"  # the second, fourth, …
 # `stripe_alternate`.
 line_colors = ["#dcdcdc", "#dcdcdc"]
 light_line_colors = ["#fafafa", "#fafafa"]
+# The search's spotlight. Without the two pictures the panes a search doesn't
+# find are paled instead.
+spotlight_found = "images/settings/spotlight-found.png"    # on each pane found
+spotlight_chosen = "images/settings/spotlight-chosen.png"  # on the one the search is sure of
+spotlight_middle = 56       # from a line's top to the light's middle
+spotlight_shade = 0.25      # how dark it gets around the lights, 0 to 1
+spotlight_fade_ms = 200
+spotlight_blinks = 2        # how often the chosen light goes out before the pane opens
+spotlight_blink_ms = 100    # how long it stays out, and on
 ```
+
+A search lays black over the whole page at `spotlight_shade`, and each light cuts into it: the pictures are black, and as see-through as the light is bright. They're drawn at their own size, with an `@2x` picture beside each for dense screens. The search is sure of a pane when it finds no other, or when its whole name has been typed.
 
 If your theme leaves the table out, it gets these numbers. All the text in the window uses `[fonts] interface`.
 
@@ -60,6 +75,7 @@ The table takes the same names as the App Store's toolbar (`[app_store]`), so a 
 height = 32                  # the bar under the title bar; leave it out for the toolkit's own height
 margin = 6                   # from the window's edge to the controls at the bar's ends
 gap = 8                      # between the pair and Show All
+light_below = 0              # points at the foot of the controls' pictures that are only light under them
 controls_top = 2             # from the bar's top to the controls, as OS X puts them
 text_size = 13               # the words in Show All, and the field's own text, in pixels
 
@@ -86,6 +102,57 @@ search_field_size = [148, 23]
 search_field = { image = "images/controls/toolbar-search-field.png", slice = [0, 11, 0, 11] }
 search_icon = "images/app_store/search.png"      # the magnifier; without it one is drawn
 search_text_color = "#000000"
+# The ring round the field while it has the keyboard: its strength for each
+# half point from the outside in, and how far outside the field it starts.
+focus_ring = [0.16, 0.30, 0.44, 0.55, 0.65, 0.60, 0.45, 0.31, 0.18]
+focus_ring_outside = 1.5
+focus_color = "#4080c0"        # the ring's colour, there and in the General pane; the palette's highlight if left out
+```
+
+What a search finds is listed under the field in a small window of its own. Up and Down in the field move through it, and Return or a click opens the pane. Without this table the list takes the toolkit's colours:
+
+```toml
+[settings.search_results]
+row_height = 20
+text_inset = 6
+text_top = 1
+extra_width = 30        # what the list is wider than its longest name; it's never narrower than the field
+screen_margin = 100     # what it leaves of the screen's height at most
+font_size = 12
+opacity = 0.9
+background = "#ffffff"
+text_color = "#000000"
+selection = "#3875d7"
+selected_text_color = "#ffffff"
+```
+
+Its shadow is the menus' (`[menu] shadow`).
+
+The General pane has a few pictures and colours of its own. Without a picture it draws a plain one, and a highlight colour that is left out has no swatch in the menu:
+
+```toml
+[settings.general]
+appearance_blue = "images/settings/appearance-blue.png"          # 24 by 12, in the Appearance menu
+appearance_graphite = "images/settings/appearance-graphite.png"
+divider = "images/settings/divider.png"                          # between the sections, drawn 594 by 2
+pop_up = { image = "images/controls/popup-button.png", slice = [5, 16, 7, 8] }  # arrows and all; [controls.popup_button] if left out
+pop_up_pressed = { image = "images/controls/popup-button-pressed.png", slice = [5, 16, 7, 8] }
+pop_up_disabled = { image = "images/controls/popup-button-disabled.png", slice = [5, 16, 7, 8] }
+help_button = "images/controls/help-button.png"                  # 21 by 22, the question mark
+help_button_pressed = "images/controls/help-button-pressed.png"
+help_button_inactive = "images/controls/help-button-inactive.png"
+swatch_frame = "#00000066"      # the line around a highlight colour
+
+[settings.general.highlight_colors]
+graphite = "#d0d4da"
+silver = "#d0d0d0"
+blue = "#b8d4f0"
+gold = "#f0e090"
+red = "#f0b8a0"
+orange = "#f4d498"
+green = "#c8eca0"
+purple = "#e4c8f0"
+other = "#909090"
 ```
 
 A half of the pair that has nowhere to go is greyed and can't be pressed, and its arrow is the theme's `_disabled` picture. While the window isn't the active one the capsule is `back_forward_inactive` and both arrows are greyed. Show All stays black on the overview too, as OS X draws it: pressing it there does nothing. The word in the search field while it is empty follows the magnifier. The window opens with the field holding the keyboard and its rim lit, as System Preferences does; `focus_color` is that rim's colour, else the palette's highlight.
@@ -96,9 +163,16 @@ How the window goes from one page to the next is up to `[animation.settings_page
 [animation.settings_page]
 kind = "resize"     # "resize" or "none"
 duration_ms = 200   # for a change of 150 points in height
+curve = "quad"      # "quad" or "sine", both slow at the two ends
+# Instead of duration_ms, OS X's own timing for this window:
+# factor * max(shortest_ms, growth_ms * ln(points * growth_per_point + 1))
+# growth_ms = 80
+# growth_per_point = 0.25
+# shortest_ms = 250
+# factor = 0.777
 ```
 
-With "resize", the window grows or shrinks to the new page's height while the page it leaves fades out over it. The time grows with the change in height, as AppKit times a window's resizing: `duration_ms` for every 150 points. Between pages of the same height there is only the fade, over half of `duration_ms`. Without the table, the window takes the new page's height at once.
+With "resize", the window grows or shrinks to the new page's height while the page it leaves fades out over it. With `duration_ms`, the time grows in proportion to the change in height, and between pages of the same height there is only the fade, over half of `duration_ms`. With `growth_ms`, it grows with the logarithm of the change, as in System Preferences, and the fade always takes as long as the resize would. Sea Lion uses the second: 194 ms for a small change, 227 ms for 150 points. Without the table, the window takes the new page's height at once.
 
 ## Theme Installer
 
@@ -163,7 +237,7 @@ about_heading = { family = "DejaVu Sans", size = 24, bold = true }   # the headi
 about_version = { family = "DejaVu Sans", size = 12 }                # the line under it
 about_label   = { family = "DejaVu Sans", size = 12, bold = true }   # a row's label
 about_value   = { family = "DejaVu Sans", size = 12 }                # a row's fact
-about_button  = { family = "DejaVu Sans", size = 12 }
+about_button  = { family = "DejaVu Sans", size = 11 }
 about_footer  = { family = "DejaVu Sans", size = 11 }                # the closing lines
 
 [about]
@@ -231,11 +305,22 @@ layout = "plain"
 
 If the first button is left out (the config has nothing for it to start and doesn't keep idle buttons), the rows start at `update_button_top`.
 
-For `layout = "mavericks"`, `width` is 586 and the page heights are fixed at 290, 387, 494, 413, 310 and 372 pixels. `toolbar_height` is 20; `toolbar`, `toolbar_inactive` and their border colours continue the compositor's title bar, so the desktop config should list `darwinism-about` in `joined_tool_bar_apps`. `tab_selected`, `tab_selected_inactive` and `tab_pressed` draw the toolbar's chosen page. `background` is `#f7f7f7`, as in the reference Overview. `picture` is the 248×248 silver Cinema Display from `com.apple.cinema-display.icns`, with `display_picture`, `disk_picture`, `os_picture`, `service_picture` and `applecare_picture` for the other pages. Overview uses `button*`; Displays and Storage use `large_button*` and `large_button_height`; Memory, Support and Service use `mini_button*` and `mini_button_height`. `storage_used_color` and `storage_free_color` colour the capacity bar.
+For `layout = "mavericks"`, `width` is 586 and the page heights are 290, 387, 494, 310 and 372 pixels; Memory's height is computed from the slot count as `167 + 58 × rows` (1 row for 1–2 slots, 2 for 4, 3 for 6, 4 for 8 or 12), as `SPInfoMemoryView` does. `toolbar_height` is 20; `toolbar`, `toolbar_inactive` and their border colours continue the compositor's title bar, so the desktop config should list `darwinism-about` in `joined_tool_bar_apps`. The toolbar gradient must keep the joined title bar's slope across the boundary — real 10.9.5 draws the unified title+toolbar area from one smooth artwork with no line between (Extras2.rsrc 'pxm#' 5900/5910, docs/re/RE_SPEC_Mavericks_Chrome.md §7); Sea Lion's `toolbar` runs `#d2d2d2`→`#bdbdbd` (~1.05/row, continuing `background_joined`'s `#e8e8e8`→`#d1d1d1`), its top one step above the title bar's last row on purpose so both renderers' pixel-centre rounding renders the boundary as an exact 1-value step (measured live; do not "fix" the apparent off-by-one). The chosen toolbar page's well is drawn by `ToolbarWellItem` (src/apps/about/wellitem.hpp) from the `tab_well_*` colour keys — Sea Lion's values are CoreUI 10.9.5's own: the `ToolbarItemWell` widget is **procedural** (verified by decompiling `CUIArtFileRenderer::DrawToolbarItemWell` @0x3df32, RE_SPEC U2b — no `ArtFile.bin` rendition exists): five full-height strips, 1pt edge columns, 1pt inner columns and a middle fill that stretches, each a vertical gradient with stops at 0, 0.5 and 1 that is clear at the top and bottom and darkest halfway down; `tab_well_edge_mid` `#303030b0` / `tab_well_edge_mid_inactive` `#30303058`, `tab_well_inner_mid` `#30303060` / `tab_well_inner_mid_inactive` `#30303030`, `tab_well_middle_mid` `#60606060` / `tab_well_middle_mid_inactive` `#60606030` over `tab_well_middle_end` `#50505000`, with `tab_well_edge_end`/`tab_well_inner_end` `#00000000` — the inactive window's ramps carry exactly half the alpha, and the right-hand strips sit one point further in when the display scale is above 1. Themes without the `tab_well_*` keys (plain, or imported before revision 17) fall back to the `tab_selected` fill — Sea Lion sets it to `{ image = "images/about-tab-selected.png", slice = [7, 7, 7, 7] }`, the nine-part selection well (HIToolbox resource pxm# 5470 `ToolbarSelectionWell`, extracted from `Extras2.rsrc` by the theme installer; `slice` is top, right, bottom, left as in every fill), AppKit's art for windows that do **not** take the Leopard path (HUD or custom drawing) — then to the colour keys `tab_selected_top`, `tab_selected_bottom`, `tab_selected_inactive_top`, `tab_selected_inactive_bottom`, `tab_selected_border`, with `tab_label_shadow_color` for the pressed label's text shadow (AppKit draws no pressed background — `_highlightColorForCell:` returns nil — only a CGStyle shadow on the label text, RE_SPEC U5). Verified against AppKit 10.9.5 disassembly (RE_SPEC U2b): this window (styleMask 0x1007, plain NSWindow) always takes AppKit's Leopard path, which draws the well with CoreUI's `ToolbarItemWell` widget at state `normal`/`inactive`. `background` is `#f7f7f7`, as in the reference Overview. `picture` is the 248×248 silver Cinema Display from `com.apple.cinema-display.icns`, with `display_picture` (Apple displays), `generic_display_picture` (other displays), `disk_picture` (the internal-disk artwork from `IOStorageFamily.kext/Contents/Resources/Internal.icns` — `SPInfoDiskPartition image`'s `IOMediaIcon` source, RE_SPEC "Storage drive icon"), `resources_picture` (Support's silver Apple, from System Information's `MacOSX.png`), `service_picture` (Service's utilities folder) and `applecare_picture` for the other pages, plus `link_arrow_right`, `link_arrow_left` and their `_selected` variants for the link buttons' arrows. Overview uses `button*`; Displays and Storage use `large_button*` and `large_button_height`; Memory, Support and Service use the QML `LinkButton`, which draws SPInfoLinkButton's own hover bezel and arrow; its colors are the looks keys `link_hover_background` (`#d3d3d3`), `link_pressed_background` (`#808080`), `link_pressed_text` (`#ffffff`) and `link_disabled_text` (`#808080`). Memory's blue capacity badge uses `memory_badge_top` (`#299bcc`), `memory_badge_bottom` (`#1a6180`), `memory_badge_border` (`#e6ffffff`) and `memory_badge_text` (`#ffffff`), and its slot tiles use `memory_slot_fill` (`#808080`), `memory_slot_text` (`#ffffff`), `memory_slot_empty_fill` (`#ffffff`), `memory_slot_empty_border` (`#808080`) and `memory_slot_empty_text` (`#aaaaaa`). The Storage page follows System Information's `SPInfoDiskCell`/`SPInfoPartitionCell`/`SPInfoCapacityBarView`: the disk title uses the `disk_size*` word formats (fusion > onboard flash > RAID > solid state > plain — SPInfoDisk displayName's verified order, binary @0x100009696 — with the size through the adaptive ~3-significant-digit file-size formatter, flags 0x440000; `ext_*` for external disks, the protocol choosing the `*_type*` variant), the capacity field the `free_out_of` word, and the capacity bar is the six-category segmented bar whose segment colours are the looks keys `storage_audio_color` (`#6e9ed4`), `storage_movies_color` (`#a25fa5`), `storage_photos_color` (`#f58f62`), `storage_apps_color` (`#89d263`), `storage_backups_color` (`#d281c3`) and `storage_other_color` (`#e7d741`), over the verified SPInfoCapacityBarView drawRect: recipe (binary @0x10000aeb7): a white-0.9 rounded track (`storage_track_color`, #e6e6e6), a black-0.25 inset underlay that clips the segments, the free portion's opaque white-0.8→0.95 gloss (`storage_bar_free_top_color`/`storage_bar_free_bottom_color`) with a black-0.05 boundary line, white-0.2 and black-0.025 inner lines, a 5pt black-0.33 top inner shadow, 2pt black-0.2 right and 3pt black-0.33 left edge shades, and 1pt black-0.33 top/bottom plus black-0.2 left/right border lines; the disk cell itself fills white 0.95 (`storage_disk_cell_background`, #f2f2f2, SPInfoDiskCell drawRect: @0x10000add8); the partition cell's groove box uses `storage_groove_color`/`storage_groove_highlight`, and the legend swatches, names (`audio`, `movies`, `photos`, `apps`, `backups`, `other` words) and sizes follow the same colours, each 10×10 swatch carrying a black-50% hairline border (`storage_swatch_border_color`, `#80000000`; SPInfoCapacityBarLabel drawRect: @0x10000b9fd strokes the 0.5pt-inset bounds at line width 0.5 with black at alpha 0.5 — QML's integer inside border approximates the hairline). The old `storage_used_color`/`storage_free_color` two-colour bar is replaced. Per-category usage bytes come from an asynchronous Linux walk of the startup volume (`Machine::startStorageScan`, RE_SPEC U6) that starts when the Storage tab appears — the verified `startProfiler:` → `DiskScanCompleted` flow — classifying by extension, `*.app` bundles/AppImages and backup/snapshot directories ([INFERRED] mapping of the Spotlight UTI categories); the spinner (`storage_spinner_picture`) shows while it runs, and Other is the verified used − sum remainder. The Disk Utility… button stays enabled as in 10.9.5 (verified: the binary never disables it) and starts the optional `storage_command` when the config sets one. Overview's `button*` buttons are 28 rows as `SPInfoSystemView.nib` gives their frames (RE_SPEC U7.1), `button_text_baseline_row` following the 27-row art stretched by one. The tab labels take `tab_label_color` (Sea Lion `#000000`) with a light emboss `tab_label_emboss_color` (`#ffffff66`, white at alpha 0.4) one pixel under the glyphs, as 10.9.5 draws them (RE_SPEC U7.3; the values follow the window title's verified chain — docs/re/RE_SPEC_Mavericks_Chrome.md §§3,5; that the tab labels match the title exactly is [INFERRED] from the 10.9.5 appearance) — themes without these keys keep the table's text colour and draw no emboss. The Overview `picture` is drawn with `fit = "contain"` — aspect kept, scaled up or down, centred — as the nib's image cell scales it (`NSImageScaleProportionallyUpOrDown`, `NSImageAlignCenter`; RE_SPEC U7.2), not stretched.
 
-Overview's rows share the nib's 263-pixel field at `x = 306`: the label is left-aligned and its value follows 8 pixels after that label's own width, not in a fixed right-aligned column. About's heading, labels, values and buttons use `Lucida Grande`, whose glyph metrics match the reference; the fontconfig `System Font` alias selects the wider `.LucidaGrandeUI` faces instead. Sea Lion's `window_title` is 13-pixel `Lucida Grande` in bold, as in the reference title bar.
+Overview's rows share the nib's 263-pixel field at `x = 306`: the label is left-aligned and its value follows 8 pixels after that label's own width, not in a fixed right-aligned column. About's heading, labels, values and buttons use `Lucida Grande`, whose glyph metrics match the reference (the classic panel's nib archives that family explicitly; the hidden `.LucidaGrandeUI` "System Font" face is about 1 % narrower, not wider). Sea Lion's `window_title` is 13-pixel regular `.Lucida Grande UI` — the hidden system face AppKit's meta-font chain selects for titles (verified, docs/re/RE_SPEC_Mavericks_Chrome.md §4) — and 11-pixel on utility windows via `window_title_utility`.
 
-Sea Lion also has an `[about_classic]` table with the same keys as the classic `[about]` layout. `darwinism-about --classic` uses it together with the config's `[about_classic]`; this is the original OS X logo panel from the Apple menu, independent of the Mavericks window in `[about]`. Its app id is `darwinism-about-classic`, which stays out of `joined_tool_bar_apps` because the classic panel has no toolbar. Both ids have `apps.names` entries, so the panel, Dock and program switcher call them About This Mac without desktop entries that would add them to the app grid or search.
+Sea Lion also has an `[about_classic]` table with the same keys as the classic `[about]` layout. `darwinism-about --classic` uses it together with the config's `[about_classic]`; this is the original OS X logo panel, which loginwindow's `AboutThisMac.nib` shows from the Apple menu (verified against the 10.9.5 artifact: OS X logo image, version field, Processor/Memory/Startup Disk rows, More Info… and Software Update… buttons), independent of the Mavericks window in `[about]`. Its app id is `darwinism-about-classic`, which stays out of `joined_tool_bar_apps` because the classic panel has no toolbar. Both ids have `apps.names` entries, so the panel, Dock and program switcher call them About This Mac without desktop entries that would add them to the app grid or search.
+
+## System Information
+
+System Information (`src/apps/system-information/`) keeps its report context menu's Aqua rendering app-local. The theme's `[system_information]` table names the menu background picture:
+
+```toml
+[system_information]
+menu_background = "images/menu-allround.png"
+```
+
+`menu_background` is CoreUI's menu-allround facet (image 0943), extracted from `ArtFile.bin`/`ArtFile200.bin` by the Theme Installer at both densities; the app resolves it against the theme's directory. No Apple file is kept in the repository. When the key is absent or the picture does not load, the app logs a warning and paints a procedural fallback in the recovered interior colour (#F7F7F7 at alpha 251) with the artifact's rounded corners, so the menu works before any theme is installed. The menu's metrics, selection gradient and separator are recovered constants in `menu_style.cpp`, not theme keys.
 
 ## App Store
 
@@ -351,6 +436,9 @@ button_padding = 12                  # room beside the words
 button = { color = "#ffffff", radius = 4, border = { color = "#b0b0b0", width = 1 } }
 button_pressed = { color = "#e0e0e0", radius = 4, border = { color = "#b0b0b0", width = 1 } }
 button_text_color = "#202020"
+# Optional: UPDATE and UPDATE ALL, if they differ from the others (both keys).
+button_update = { color = "#858784", radius = 3 }
+button_update_pressed = { color = "#6a6c69", radius = 3 }
 button_confirm = { color = "#3a8a3a", radius = 4 }
 button_confirm_pressed = { color = "#2e6e2e", radius = 4 }
 button_confirm_text_color = "#ffffff"

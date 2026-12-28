@@ -393,7 +393,7 @@ Sticky::Sticky(const QString &id)
     QPalette pal = m_edit->palette();
     pal.setColor(QPalette::Text, Qt::black);
     pal.setColor(QPalette::Base, Qt::transparent);
-    pal.setColor(QPalette::Highlight, QColor(181, 213, 255));
+    pal.setColor(QPalette::Highlight, Theme::dark() ? QColor(181, 213, 255) : Theme::c().textSel);
     pal.setColor(QPalette::HighlightedText, Qt::black);
     m_edit->setPalette(pal);
     m_edit->document()->setDefaultFont(noteFont());

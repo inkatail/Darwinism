@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QAtomicInt>
+#include <QFileInfo>
 #include <QMutex>
 #include <QObject>
 #include <QPointer>
@@ -98,6 +99,9 @@ class RemoveJob : public FileJob {
 public:
     enum Mode { ToTrash, Delete };
     RemoveJob(Mode mode, const QStringList &paths, QObject *parent = nullptr);
+    // Overwrites each file before removing it. This can't reach copies the disk
+    // or the file system keeps elsewhere (flash storage, Btrfs, snapshots).
+    void setSecure(bool on) { m_secure = on; }
     Mode mode() const { return m_mode; }
     QStringList complete(QWidget *owner);
 
@@ -106,6 +110,8 @@ protected:
 
 private:
     bool removeTree(const QString &path);
+    bool overwrite(const QString &path);
+    bool m_secure = false;
     Mode m_mode;
     QVector<QPair<QString, QString>> m_trashed;
     QStringList m_failed;
@@ -139,6 +145,11 @@ void trash(QWidget *parent, const QStringList &paths);
 void deleteNow(QWidget *parent, const QStringList &paths, bool ask = true);
 void putBack(QWidget *parent, const QStringList &paths);
 void emptyTrash(QWidget *parent);
+void secureEmptyTrash(QWidget *parent);
+// Asks before a new name changes the file's extension, if Preferences say so.
+// Returns the name to use, which keeps the extension if that was chosen.
+bool renameChangesExtension(const QFileInfo &file, const QString &newName);
+QString askAboutExtension(QWidget *parent, const QFileInfo &file, const QString &newName);
 QString newFolder(QWidget *parent, const QString &dir);
 
 void copyToClipboard(const QStringList &paths, bool cut);
@@ -164,8 +175,13 @@ struct UndoStep {
 };
 void recordUndo(const UndoStep &step);
 void recordRename(const QString &from, const QString &to);
+// QFileSystemModel notifications need separate handling: a notification caused
+// by undo/redo must not become a new user operation when delivered later.
+void recordModelRename(const QString &from, const QString &to);
 QString undoTitle();
 void undo(QWidget *parent);
+QString redoTitle();
+void redo(QWidget *parent);
 
 bool sameDevice(const QString &a, const QString &b);
 bool removeTree(const QString &path);

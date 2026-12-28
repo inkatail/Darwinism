@@ -1,12 +1,14 @@
 // The settings window: an overview of the panes (overview.hpp) and one pane
-// at a time, with back and forward and a search field, and the View and
-// Window menus a Mac's System Preferences has. The config's [settings] panes
+// at a time, with back and forward and a search field, and the menus a Mac's
+// System Preferences has. The config's [settings] panes
 // and [settings.words] say which panes there are.
 
 #pragma once
 
+#include <QList>
 #include <QMainWindow>
 #include <QMap>
+#include <QPair>
 #include <QPointer>
 #include <QString>
 #include <QStringList>
@@ -19,7 +21,9 @@ class QAction;
 class QLineEdit;
 class QPixmap;
 class QVariantAnimation;
+class SearchResults;
 class QStackedWidget;
+class QTimer;
 class QToolButton;
 
 namespace settings_toolbar
@@ -33,6 +37,7 @@ class SettingsWindow : public QMainWindow
 
   public:
     explicit SettingsWindow(Choices& choices);
+    ~SettingsWindow() override;
 
     // Does nothing for a name the window has no pane for.
     void showPane(const QString& name);
@@ -43,6 +48,8 @@ class SettingsWindow : public QMainWindow
     bool eventFilter(QObject* watched, QEvent* event) override;
     void paintEvent(QPaintEvent* event) override;
     void showEvent(QShowEvent* event) override;
+    // On the overview, typing a pane's name goes to it.
+    void keyPressEvent(QKeyEvent* event) override;
 
   private:
     // The window takes the shown page's height.
@@ -67,7 +74,7 @@ class SettingsWindow : public QMainWindow
 
     Choices& choices;
     QString program_name;
-    // [animation.settings_page]: { kind: "resize" | "none", duration_ms }.
+    // [animation.settings_page], see page-motion.hpp.
     QVariantMap page_motion;
     QVariantAnimation* resizing = nullptr;
     // While pages change: pictures of both over the real pages.
@@ -85,6 +92,33 @@ class SettingsWindow : public QMainWindow
     // Back (-1) or forward (1).
     void stepInHistory(int by);
     void showPlace();
+    // The toolbar's Show All, which is Done while customizing.
+    void showAllOrDone();
+    // As Show All, which also ends a search.
+    void showAll();
+    void updateNavigation();
+
+    // Lights the panes the search field's words find, and lists them under it.
+    void runSearch();
+    // A result chosen: its light blinks, then its pane opens.
+    void openResult(const QString& name);
+
+    void makeApplicationMenu();
+    // Out of sight, but in the Dock to be brought back.
+    void hideProgram();
+
+    // Lays the overview out as [settings] order and hidden_panes say.
+    void arrangeOverview();
+    void organize(bool alphabetical);
+    // Customize…: boxes on the overview's panes say which of them stay, and
+    // Show All reads Done until it is over.
+    void setCustomizing(bool on);
+    void keepPane(const QString& name, bool kept);
+    bool alphabetical() const;
+
+    // The text field the Edit menu works on; null if none has the keyboard.
+    QWidget* editedField() const;
+    void updateEditMenu();
 
     Overview* overview = nullptr;
     // The theme's own toolbar controls ([settings.toolbar]); else the
@@ -96,10 +130,22 @@ class SettingsWindow : public QMainWindow
     QAction* back_action = nullptr;
     QAction* forward_action = nullptr;
     QAction* show_all_action = nullptr;
+    QAction* customize_action = nullptr;
+    QAction* categories_action = nullptr;
+    QAction* alphabetical_action = nullptr;
+    QAction* search_action = nullptr;
+    // Each with the slot of a text field it stands for.
+    QList<QPair<QAction*, const char*>> edit_actions;
+    bool customizing = false;
     QLineEdit* search = nullptr;
+    SearchResults* results = nullptr;
+    QAction* hide_others_action = nullptr;
     // The search field takes the keyboard once, when the window opens, as
     // System Preferences' does; Show All later leaves it with the panes.
     bool search_took_keyboard = false;
+    // What was typed on the overview, forgotten half a second after the last key.
+    QString typed;
+    QTimer* typed_timeout = nullptr;
     QStringList history;
     int history_place = -1;
 };

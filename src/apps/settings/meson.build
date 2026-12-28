@@ -2,26 +2,32 @@
 # the session makes Qt programs follow the desktop's theme.
 
 moc_sources = qt.compile_moc(
-    headers: ['settings-window.hpp', 'overview.hpp', 'dock-pane.hpp', 'desktop-pane.hpp', 'theme-pane.hpp', 'sound-pane.hpp',
+    headers: ['settings-window.hpp', 'overview.hpp', 'dock-pane.hpp', 'desktop-pane.hpp', 'theme-pane.hpp', 'general-pane.hpp', 'sound-pane.hpp',
         'trackpad-pane.hpp', 'mouse-pane.hpp', 'network-pane.hpp', 'picture-chooser.hpp', 'energy-pane.hpp', 'display-pane.hpp',
         'desktops-pane.hpp', 'windows-pane.hpp', 'toolkits-pane.hpp', 'extensions-pane.hpp', 'source-list-delegate.hpp', 'bluetooth-pane.hpp',
         'icons-pane.hpp', 'keyboard-pane.hpp', 'defaults-pane.hpp', 'shortcut-editor.hpp', 'program-shortcut-dialog.hpp',
         'shortcut-recorder.hpp', 'compositor-link.hpp', 'input-sources-pane.hpp', 'icon-chooser.hpp', 'startup-pane.hpp', 'notifications-pane.hpp', 'classic-app-styles.hpp', 'display-modes.hpp', 'screen-arrangement.hpp', 'printers-pane.hpp',
-        'datetime-pane.hpp', 'security-pane.hpp', 'users-pane.hpp', 'accessibility-pane.hpp', 'sharing-pane.hpp', 'locale-pane.hpp', 'spotlight-pane.hpp', 'update-pane.hpp'],
+        'datetime-pane.hpp', 'security-pane.hpp', 'users-pane.hpp', 'accessibility-pane.hpp', 'sharing-pane.hpp', 'locale-pane.hpp', 'spotlight-pane.hpp', 'update-pane.hpp',
+        'search-results.hpp', '../about/panel.hpp'],
     dependencies: qt_widgets,
 )
 
-executable(
-    'darwinism-settings',
+# Everything but main(), so that the tests can open the window too.
+settings_parts = static_library(
+    'darwinism-settings-parts',
     [
-        'main.cpp',
         'choices.cpp',
         'settings-window.cpp',
         'settings-toolbar.cpp',
         'overview.cpp',
+        'page-motion.cpp',
+        'spotlight-shade.cpp',
+        'search-results.cpp',
+        '../about/panel.cpp',
         'dock-pane.cpp',
         'desktop-pane.cpp',
         'theme-pane.cpp',
+        'general-pane.cpp',
         'sound-pane.cpp',
         'trackpad-pane.cpp',
         'mouse-pane.cpp',
@@ -72,11 +78,18 @@ executable(
         'compositor-call.cpp',
         moc_sources,
     ],
-    dependencies: [qt_widgets, dependency('qt6', modules: ['Concurrent']), gio],
+    dependencies: [qt_widgets, dependency('qt6', modules: ['Concurrent']), gio, wayland_toplevels],
     cpp_args: [
         '-DSETTINGS_DATADIR="' + (get_option('prefix') / darwinism_datadir / 'settings') + '"',
         '-DDARWINISM_VERSION="' + meson.project_version() + '"',
     ],
+)
+
+executable(
+    'darwinism-settings',
+    'main.cpp',
+    link_with: settings_parts,
+    dependencies: [qt_widgets, gio],
     install: true,
     install_dir: darwinism_bindir,
 )

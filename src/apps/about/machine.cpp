@@ -1,5 +1,6 @@
 #include "machine.hpp"
 
+#include <QCoreApplication>
 #include <QDate>
 #include <QDir>
 #include <QFile>
@@ -8,7 +9,9 @@
 #include <QRegularExpression>
 #include <QSet>
 #include <QStorageInfo>
+#include <QStringList>
 #include <QSysInfo>
+#include <QtConcurrent/QtConcurrent>
 
 #include <cmath>
 
@@ -493,7 +496,117 @@ QVariantMap Machine::storageStats() const
     stats.insert(QStringLiteral("available_gb"), available > 0 ? available / toGb : 0.0);
     stats.insert(QStringLiteral("used_gb"), used > 0 ? used / toGb : 0.0);
     stats.insert(QStringLiteral("used_fraction"), total > 0 ? static_cast<double>(used) / total : 0.0);
+    // Raw bytes: the Mavericks Storage page formats every size through
+    // NSLocalizedFileSizeDescription, so the QML needs the exact counts.
+    stats.insert(QStringLiteral("total_bytes"), total);
+    stats.insert(QStringLiteral("available_bytes"), available);
+    stats.insert(QStringLiteral("used_bytes"), used);
+    // SPInfoDisk's flags, as far as Linux can tell them. The root disk is
+    // internal; solid state comes from sysfs when the device resolves;
+    // RAID, onboard flash and fusion drives have no Linux equivalent and
+    // stay false, which selects the plain DISK_SIZE wording. The protocol
+    // (USB, SATA, …) that feed SPInfoDisk's *_TYPE title variants has no
+    // stable Linux equivalent either, so it stays empty.
+    stats.insert(QStringLiteral("internal"), true);
+    stats.insert(QStringLiteral("raid"), false);
+    stats.insert(QStringLiteral("flash"), false);
+    stats.insert(QStringLiteral("fusion"), false);
+    stats.insert(QStringLiteral("protocol"), QString());
+    bool solidState = false;
+    const QString device = root.device(); // e.g. "/dev/sda1" or "/dev/nvme0n1p1"
+    if (device.startsWith(QLatin1String("/dev/")))
+    {
+        const QString full = device.mid(5);
+        // Candidate block-device names: the full name, then with a
+        // partition suffix stripped (sda1 -> sda, nvme0n1p1 -> nvme0n1,
+        // mmcblk0p1 -> mmcblk0). The first that exists under /sys/block
+        // wins, so a whole-disk name is never mis-stripped.
+        QStringList candidates{full};
+        QString stripped = full;
+        while (!stripped.isEmpty() && stripped.back().isDigit())
+            stripped.chop(1);
+        if (stripped.size() < full.size()) {
+            if (stripped.size() > 1 && stripped.back() == QLatin1Char('p')
+                && stripped.at(stripped.size() - 2).isDigit()) {
+                stripped.chop(1);
+            }
+            candidates << stripped;
+        }
+        for (const QString& candidate : candidates) {
+            const QString block = QStringLiteral("/sys/block/") + candidate;
+            if (!QDir(block).exists())
+                continue;
+            QFile rotational(block + QStringLiteral("/queue/rotational"));
+            if (rotational.open(QIODevice::ReadOnly | QIODevice::Text)) {
+                solidState = rotational.readAll().trimmed() == QLatin1String("0");
+            }
+            break;
+        }
+    }
+    stats.insert(QStringLiteral("solid_state"), solidState);
+    // One partition cell for the root volume, mirroring SPInfoDiskPartition.
+    // The per-category byte counts start at zero and are filled in when the
+    // background scan finishes (startStorageScan below), mirroring the
+    // verified 10.9.5 flow: setPartition: shows the cell with reset bar
+    // values, startProfiler: scans on a background queue, and scanDone:
+    // (DiskScanCompleted) delivers the category sizes.
+    QVariantMap partition;
+    partition.insert(QStringLiteral("name"), startupDisk());
+    partition.insert(QStringLiteral("mount_path"), QStringLiteral("/"));
+    partition.insert(QStringLiteral("capacity_bytes"), total);
+    partition.insert(QStringLiteral("used_bytes"), used);
+    partition.insert(QStringLiteral("free_bytes"), available);
+    partition.insert(QStringLiteral("locked"), false);
+    partition.insert(QStringLiteral("encrypted"), false);
+    partition.insert(QStringLiteral("boot"), true);
+    partition.insert(QStringLiteral("time_machine"), false);
+    partition.insert(QStringLiteral("music_bytes"), 0);
+    partition.insert(QStringLiteral("photos_bytes"), 0);
+    partition.insert(QStringLiteral("movies_bytes"), 0);
+    partition.insert(QStringLiteral("apps_bytes"), 0);
+    partition.insert(QStringLiteral("backups_bytes"), 0);
+    stats.insert(QStringLiteral("partitions"), QVariantList{partition});
     return stats;
+}
+
+// SPInfoDiskProfiler startForPath:/executeQuery: mapped to Linux: the walk
+// runs on a worker thread (10.9.5 dispatches to a global queue) and the
+// result is delivered on the main thread, like the DiskScanCompleted
+// notification scanDone: receives. The worker captures only the shared
+// cancel flag, never this, so a quit during the scan is safe; aboutToQuit
+// sets the flag so the walk stops instead of delaying the exit.
+void Machine::startStorageScan(const QString& root_path)
+{
+    if (m_scanStarted)
+    {
+        return;
+    }
+    m_scanStarted = true;
+    m_scanCancel = std::make_shared<std::atomic<bool>>(false);
+    connect(&m_storageWatcher, &QFutureWatcher<StorageCategories>::finished, this, [this]() {
+        const StorageCategories categories = m_storageWatcher.result();
+        QVariantMap result;
+        result.insert(QStringLiteral("music_bytes"), static_cast<qint64>(categories.music));
+        result.insert(QStringLiteral("movies_bytes"), static_cast<qint64>(categories.movies));
+        result.insert(QStringLiteral("photos_bytes"), static_cast<qint64>(categories.photos));
+        result.insert(QStringLiteral("apps_bytes"), static_cast<qint64>(categories.apps));
+        result.insert(QStringLiteral("backups_bytes"), static_cast<qint64>(categories.backups));
+        emit storageScanFinished(result);
+    });
+    if (QCoreApplication::instance() != nullptr)
+    {
+        connect(QCoreApplication::instance(), &QCoreApplication::aboutToQuit, this,
+            [this]() {
+                if (m_scanCancel)
+                {
+                    m_scanCancel->store(true);
+                }
+            });
+    }
+    const std::shared_ptr<std::atomic<bool>> cancel = m_scanCancel;
+    // Copied into the worker: the QString must not dangle while the walk runs.
+    const QByteArray root = root_path.toLocal8Bit();
+    m_storageWatcher.setFuture(QtConcurrent::run([cancel, root]() { return scan_storage_tree(root.constData(), cancel.get()); }));
 }
 
 // --- The system ----------------------------------------------------------------------

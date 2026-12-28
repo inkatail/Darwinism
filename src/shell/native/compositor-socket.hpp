@@ -22,12 +22,12 @@ class CompositorSocket : public QObject
 
     // Separate from the constructor: a local socket may connect at once,
     // before the caller listens for `connected`.
-    void open();
-    bool isConnected() const;
-    bool isConnecting() const;
+    virtual void open();
+    virtual bool isConnected() const;
+    virtual bool isConnecting() const;
 
     // An answer that is a list arrives as an object with the field "list".
-    void request(const QString& method, const QJsonObject& data, AnswerHandler onAnswer);
+    virtual void request(const QString& method, const QJsonObject& data, AnswerHandler onAnswer);
 
   signals:
     void connected();

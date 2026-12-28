@@ -141,7 +141,7 @@ def main():
             config.pop("theme", None)
     if "theme" not in config:
         sys.exit(f"make_shell_config: {arguments.config} does not name a theme")
-    theme_dir = find_theme(config["theme"])
+    theme_dir = find_theme(config["theme"], config.get("appearance"))
     theme = load_toml(theme_dir / "theme.toml")
     chosen_font = str(config.get("fonts", {}).get("family", "")).strip()
     if chosen_font:

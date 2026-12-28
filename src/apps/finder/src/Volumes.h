@@ -21,6 +21,11 @@ struct Volume {
     bool optical = false;
     QString image;
     bool phone = false;
+
+    // The three kinds Finder's Preferences tell apart.
+    bool isRemovableMedia() const { return optical || phone; }
+    bool isExternalDisk() const { return !isRemovableMedia() && (removable || !image.isEmpty()); }
+    bool isHardDisk() const { return !isRemovableMedia() && !isExternalDisk(); }
 };
 
 class Volumes : public QObject {

@@ -33,7 +33,7 @@ about_heading = { family = "DejaVu Sans", size = 24, bold = true }
 about_version = { family = "DejaVu Sans", size = 12 }
 about_label   = { family = "DejaVu Sans", size = 12, bold = true }
 about_value   = { family = "DejaVu Sans", size = 12 }
-about_button  = { family = "DejaVu Sans", size = 12 }
+about_button  = { family = "DejaVu Sans", size = 11 }
 about_footer  = { family = "DejaVu Sans", size = 11 }
 # The App Store: its tabs, headings, an app's name on its page and in a tile,
 # descriptions, small print (categories, versions) and its buttons.
@@ -402,6 +402,21 @@ stripe = "#f6f6f6"
 stripe_alternate = "#eeeeee"
 line_colors = ["#dcdcdc", "#dcdcdc"]
 light_line_colors = ["#fafafa", "#fafafa"]
+
+[settings.general]
+# The General pane's highlight colours, each with a line around it.
+swatch_frame = "#00000066"
+
+[settings.general.highlight_colors]
+graphite = "#d0d4da"
+silver = "#d0d0d0"
+blue = "#b8d4f0"
+gold = "#f0e090"
+red = "#f0b8a0"
+orange = "#f4d498"
+green = "#c8eca0"
+purple = "#e4c8f0"
+other = "#909090"
 
 [program_switcher]
 # The plate that shows the programs while the switching key is held.

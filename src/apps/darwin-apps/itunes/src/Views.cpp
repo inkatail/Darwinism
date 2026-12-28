@@ -31,6 +31,37 @@ using namespace Aqua;
 
 static const int RatingRole = Qt::UserRole + 2;
 
+// [VERIFIED] iTunes 11 never asks for the highlight colour. Its rows are
+// picture 301, whose Graphite twin 12301 is taken by AppleAquaColorVariant
+// (docs/re/RE_SPEC_GeneralPane.md, section 7).
+static bool ownRows()
+{
+    return Theme::mavericks() && !Theme::mojave() && !Theme::dark();
+}
+
+static void fillSelectedRow(QPainter &p, const QRectF &r, bool active)
+{
+    if (!ownRows()) {
+        p.fillRect(r, active ? Theme::c().listSel : Theme::c().listSelInactive);
+        return;
+    }
+    struct Row {
+        QRgb line, high, top, bottom, end;
+    };
+    static const Row blue{0xff5da1da, 0xff7cb9e6, 0xff6cafe1, 0xff418ad1, 0xff367dc9};
+    static const Row blueBehind{0xffb0bcd3, 0xffc4cddf, 0xffbbc6db, 0xff9eabc5, 0xff93a1bd};
+    static const Row graphite{0xff8091a3, 0xff9eadbc, 0xff90a1b1, 0xff566f86, 0xff4a6077};
+    static const Row graphiteBehind{0xffa8b5c1, 0xffbfcad3, 0xffb6c2cc, 0xff92a1b2, 0xff8494a5};
+    const Row &row = Theme::c().graphite ? (active ? graphite : graphiteBehind) : (active ? blue : blueBehind);
+    QLinearGradient body(r.topLeft(), r.bottomLeft());
+    body.setColorAt(0, QColor(row.top));
+    body.setColorAt(1, QColor(row.bottom));
+    p.fillRect(r, body);
+    p.fillRect(QRectF(r.left(), r.top(), r.width(), 1), QColor(row.line));
+    p.fillRect(QRectF(r.left(), r.top() + 1, r.width(), 1), QColor(row.high));
+    p.fillRect(QRectF(r.left(), r.bottom() - 1, r.width(), 1), QColor(row.end));
+}
+
 TrackModel::TrackModel(QObject *parent)
     : QAbstractTableModel(parent)
 {
@@ -452,8 +483,12 @@ void TrackDelegate::paint(QPainter *p, const QStyleOptionViewItem &opt, const QM
         style->drawPrimitive(QStyle::PE_PanelItemViewItem, &o, p, o.widget);
         return;
     }
-    QStyle *style = o.widget ? o.widget->style() : QApplication::style();
-    style->drawPrimitive(QStyle::PE_PanelItemViewItem, &o, p, o.widget);
+    if (sel) {
+        fillSelectedRow(*p, o.rect, active);
+    } else {
+        QStyle *style = o.widget ? o.widget->style() : QApplication::style();
+        style->drawPrimitive(QStyle::PE_PanelItemViewItem, &o, p, o.widget);
+    }
     if (c == TrackModel::Playing) {
         if (Player::instance().current() == idx.data(TrackModel::IdRole).toInt())
             speakerGlyph(*p, o.rect, sel && active ? fg : (Theme::dark() ? QColor(150, 180, 230) : QColor(30, 30, 30)), Player::instance().isPlaying());
@@ -589,7 +624,11 @@ TrackView::TrackView(TrackModel *model, QWidget *parent)
 
 void TrackView::drawRow(QPainter *p, const QStyleOptionViewItem &opt, const QModelIndex &idx) const
 {
-    QTreeView::drawRow(p, opt, idx);
+    QStyleOptionViewItem row(opt);
+    // [VERIFIED] iTunes' own colour 0x0e; Graphite's 0x11 is the system's.
+    if (ownRows() && !Theme::c().graphite)
+        row.palette.setColor(QPalette::AlternateBase, QColor(241, 244, 247));
+    QTreeView::drawRow(p, row, idx);
     if (!m_model->albumMode())
         return;
     const QPair<int, int> span = m_model->albumSpan(idx.row());
@@ -672,6 +711,8 @@ public:
             p->drawPixmap(art, Library::instance().artwork(*t, s * 2));
         const bool sel = opt.state & QStyle::State_Selected;
         if (sel) {
+            // iTunes keeps this blue whatever the desktop's colours are
+            // (docs/re/RE_SPEC_GeneralPane.md, section 7).
             p->setPen(QPen(Theme::dark() ? QColor(120, 160, 230) : QColor(56, 117, 215), 3));
             p->setBrush(Qt::NoBrush);
             p->drawRoundedRect(QRectF(art).adjusted(-2.5, -2.5, 2.5, 2.5), 2, 2);
@@ -922,9 +963,12 @@ void AlbumPanel::paintEvent(QPaintEvent *)
         const QRectF r(32 + col * (colW + 40), 92 + row * 23, colW + 14, 23);
         m_rows << r;
         if (i == m_selected) {
-            p.setPen(Qt::NoPen);
-            p.setBrush(lt ? QColor(56, 117, 215) : QColor(70, 70, 70));
-            p.drawRect(r);
+            // [VERIFIED] ITSelectionIndicationPainter: the album's own colour, or
+            // white 0.333 for one whose artwork gave none, as here.
+            if (lt)
+                p.fillRect(r, ownRows() ? QColor(85, 85, 85) : Theme::c().listSel);
+            else
+                p.fillRect(r, ownRows() ? QColor(85, 85, 85) : QColor(70, 70, 70));
         }
         const bool picked = i == m_selected && lt;
         p.setFont(rf);

@@ -1019,6 +1019,13 @@ void SourceList::drawRow(QPainter *p, const QStyleOptionViewItem &opt, const QMo
             line = m_selLine, top = m_selTop, bottom = m_selBottom;
         vgradient(*p, QRectF(r), top, bottom);
         p->fillRect(QRect(r.left(), r.top(), r.width(), 1), line);
+        // Graphite has these two only in a window that isn't the key one.
+        const bool inUse = active && hasFocus();
+        const QColor high = inUse ? c.sideSelHigh : c.sideSelHighU, end = inUse ? c.sideSelEnd : c.sideSelEndU;
+        if (high.isValid() && (!active || c.sideSelHigh.isValid()) && !(m_selTop.isValid() && active)) {
+            p->fillRect(QRect(r.left(), r.top() + 1, r.width(), 1), high);
+            p->fillRect(QRect(r.left(), r.bottom(), r.width(), 1), end);
+        }
     }
     const QIcon icon = idx.data(Qt::DecorationRole).value<QIcon>();
     int x = r.left() + m_itemInset;

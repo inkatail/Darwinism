@@ -89,7 +89,8 @@ public:
         const QIcon icon = index.data(Qt::DecorationRole).value<QIcon>();
         const QString num = index.data(Qt::DisplayRole).toString();
         const bool sel = opt.state & QStyle::State_Selected;
-        const QColor blue(56, 117, 215);
+        // ImageKit's browser marks with alternateSelectedControlColor.
+        const QColor mark = Theme::c().listSel;
         const QRect r = opt.rect;
         QPixmap pm = icon.pixmap(QSize(110, 110), p->device() ? p->device()->devicePixelRatioF() : 1.0);
         const QSizeF ps = pm.deviceIndependentSize();
@@ -99,7 +100,7 @@ public:
         p->fillRect(pr.translated(0, 1).adjusted(-1, 0, 1, 1), QColor(0, 0, 0, 40));
         p->drawPixmap(pr.topLeft(), pm);
         if (sel) {
-            p->setPen(QPen(blue, 2));
+            p->setPen(QPen(mark, 2));
             p->setBrush(Qt::NoBrush);
             p->drawRect(pr.adjusted(-3, -3, 3, 3));
         }
@@ -111,7 +112,7 @@ public:
             const qreal w = fm.horizontalAdvance(num) + 16;
             const QRectF pill(tr.center().x() - w / 2, tr.top(), w, 15);
             p->setPen(Qt::NoPen);
-            p->setBrush(blue);
+            p->setBrush(mark);
             p->drawRoundedRect(pill, 7.5, 7.5);
             p->setPen(Qt::white);
         } else {

@@ -118,8 +118,12 @@ class decoration_layout_t
     void set_fullscreen(bool is_fullscreen);
 
   private:
-    const int titlebar_size;
-    const int border_size;
+    /* Re-read from the theme on every resize(): the decorator sets window
+     * flags (utility, joined) on the theme AFTER this layout is constructed,
+     * so caching these at construction time would lay out a utility window's
+     * widgets for the regular 22pt bar. */
+    int titlebar_size;
+    int border_size;
     const decoration_theme_t& theme;
 
     std::function<void(wf::geometry_t)> damage_callback;

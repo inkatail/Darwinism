@@ -17,7 +17,7 @@ depends=(
   'quickshell'
   'qt6-base' 'qt6-declarative' 'qt6-multimedia' 'qt6-wayland' 'qt6-svg' 'qt6-imageformats' 'qt6-websockets'
   'librsvg' 'glib2' 'tomlplusplus' 'libxcb'
-  'python' 'python-pillow'
+  'python' 'python-pillow' 'python-fonttools'
   'kvantum'
   'gsettings-desktop-schemas'
   'gvfs'

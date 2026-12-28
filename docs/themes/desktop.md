@@ -43,6 +43,7 @@ picked_reach = 4                                # how far it reaches past the ic
 # it can get before it's cut short. picked_background is the plate behind a
 # picked file's name (any fill, `padding` wider than the name at each end).
 name = { color = "#ffffff", shadow_color = "#000000c0", height = 18, padding = 5, gap = 4, most_width = 96, picked_background = { color = "#3a6ea5", radius = 4 } }
+name_field = { color = "#ffffff", border_color = "#808080", text_color = "#000000", selection_color = "#b8d4f0" }   # optional: where you type a new name
 # Optional: a frame for a picture that's shown as its own icon. It has an
 # edge of one colour and width, and a soft shadow behind it. `share` is how
 # much of the icon's square the framed picture may take. Without it, the

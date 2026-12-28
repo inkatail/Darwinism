@@ -11,6 +11,7 @@ import Quickshell.Wayland
 import Shell.Native
 import "ApplicationEntry.js" as ApplicationEntry
 import "ApplicationName.js" as ApplicationName
+import "PanelWindows.js" as PanelWindows
 import "ThemeValues.js" as ThemeValues
 
 PanelWindow {
@@ -46,24 +47,28 @@ PanelWindow {
     readonly property var controls: theme.controls ?? ({})
     readonly property color listBackground: ThemeValues.color(controls.base_color ?? "#ffffff")
     readonly property color listText: ThemeValues.color(controls.text_color ?? looks.text_color ?? "#000000")
-    readonly property color listSelection: ThemeValues.color(controls.highlight_color ?? "#3a70d7")
+    readonly property color listSelection: ThemeValues.color(controls.highlight_color ?? "#3875d7")
     readonly property color listSelectionText: ThemeValues.color(controls.highlight_text_color ?? "#ffffff")
 
-    readonly property var listedApps: runningApps.apps.map(app => {
-        const entry = app.appId !== "" ? ApplicationEntry.of(DesktopEntries, app.appId) : null
-        const friendly = entry !== null
-            ? ApplicationName.of(entry, overlay.choices)
-            : (app.appId !== "" ? app.appId : app.title)
-        const iconSource = entry !== null
-            ? themeIcons.forEntry(entry)
-            : themeIcons.path(app.appId, "application-x-executable")
-        return {
-            name: friendly,
-            appId: app.appId,
-            icon: iconSource,
-            pids: app.pids
-        }
-    })
+    // Panels of faceless processes ([window] panel_app_ids) are not
+    // applications, as on OS X, so the Force Quit list leaves them out.
+    readonly property var listedApps: runningApps.apps
+        .filter(app => !PanelWindows.isPanel(settings.config, app.appId))
+        .map(app => {
+            const entry = app.appId !== "" ? ApplicationEntry.of(DesktopEntries, app.appId) : null
+            const friendly = entry !== null
+                ? ApplicationName.of(entry, overlay.choices)
+                : (app.appId !== "" ? app.appId : app.title)
+            const iconSource = entry !== null
+                ? themeIcons.forEntry(entry)
+                : themeIcons.path(app.appId, "application-x-executable")
+            return {
+                name: friendly,
+                appId: app.appId,
+                icon: iconSource,
+                pids: app.pids
+            }
+        })
 
     function showDialog() {
         runningApps.refresh()
@@ -96,7 +101,7 @@ PanelWindow {
     Connections {
         target: runningApps
         function onAppsChanged() {
-            const count = runningApps.apps.length
+            const count = overlay.listedApps.length
             if (count === 0) {
                 overlay.selectedIndex = -1
             } else if (overlay.selectedIndex < 0 || overlay.selectedIndex >= count) {

@@ -1,7 +1,9 @@
 #include "session.hpp"
 
+#include <QApplication>
 #include <QCoreApplication>
 #include <QFile>
+#include <QFont>
 #include <QJsonDocument>
 #include <QJsonObject>
 
@@ -69,9 +71,30 @@ int Session::fontSize() const
     return face.value(QStringLiteral("size"), 13).toInt();
 }
 
+void Session::applyApplicationFont(QApplication& application) const
+{
+    // The user's chosen font or the theme's interface face, as in the shell.
+    const QString family = fontFamily();
+    if (family.isEmpty())
+    {
+        return;
+    }
+    QFont font(family);
+    font.setPixelSize(fontSize());
+    // Lucida Grande's metrics want no aggressive Linux hinting, the same
+    // preference the desktop's other Aqua programs set on their faces.
+    font.setHintingPreference(QFont::PreferNoHinting);
+    application.setFont(font);
+}
+
 QVariantMap Session::extensions() const
 {
     return settings.value(QStringLiteral("extensions")).toMap();
+}
+
+QString Session::themeDirectory() const
+{
+    return settings.value(QStringLiteral("theme_directory")).toString();
 }
 
 QString Session::iconName() const

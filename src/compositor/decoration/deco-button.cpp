@@ -63,26 +63,8 @@ bool button_t::is_enabled() const
 
 themed::button_state_t button_t::current_state() const
 {
-    // A disabled button in a background window looks like the others there.
-    if (!enabled)
-    {
-        return is_window_active ? themed::button_state_t::DISABLED : themed::button_state_t::INACTIVE;
-    }
-
-    // Pressing and hovering win over "window inactive": a button in a
-    // background window still responds when the pointer is on it.
-    if (is_pressed)
-    {
-        return themed::button_state_t::PRESSED;
-    }
-
-    if (is_hovered)
-    {
-        return themed::button_state_t::HOVER;
-    }
-
-    return is_window_active ?
-           themed::button_state_t::NORMAL : themed::button_state_t::INACTIVE;
+    return themed::button_state_for(enabled, is_pressed && enabled, is_hovered && enabled,
+        is_window_active);
 }
 
 void button_t::render(const scene::render_instruction_t& data, wf::geometry_t geometry)

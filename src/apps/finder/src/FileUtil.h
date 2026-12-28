@@ -23,6 +23,10 @@ bool isDesktopFile(const QString &path);
 DesktopEntry desktopEntry(const QString &path);
 
 QString displayName(const QFileInfo &fi);
+// Finder's name for the folder new windows show: a path, or a token such as
+// "recents:"; "computer:" is the same folder as "/" with another name.
+QString newWindowLocation();
+int searchScopePreference();
 QString kind(const QFileInfo &fi);
 QString mimeName(const QFileInfo &fi);
 QIcon icon(const QFileInfo &fi);
@@ -74,12 +78,29 @@ struct App {
 };
 QVector<App> appsFor(const QString &path);
 
+// The tags Finder knows, in the order its Preferences list them. "colour" is 0
+// for a tag without one and 1 to 7 for Red to Gray; "color" is transparent then.
 struct TagDef {
     QString name;
     QColor color;
+    int colour = 0;
 };
 const QVector<TagDef> &tagDefs();
+void setTagDefs(const QVector<TagDef> &defs);
+QColor tagPaletteColor(int colour);
+QString tagPaletteName(int colour);
 QColor tagColor(const QString &name);
+// The up to seven tags offered in Finder's menus.
+QStringList favoriteTags();
+void setFavoriteTags(const QStringList &names);
+// Whether the sidebar lists a tag: always, never, or as one of the recent tags.
+enum class TagInSidebar { Hidden, Shown, Recent };
+TagInSidebar tagInSidebar(const QString &name);
+void setTagInSidebar(const QString &name, TagInSidebar state);
+// Gives the tag a new name everywhere it is remembered, but not on files.
+void renameTag(const QString &from, const QString &to);
+void removeTag(const QString &name);
+QStringList filesTagged(const QString &root, const QString &name);
 QStringList tags(const QString &path);
 bool setTags(const QString &path, const QStringList &tags);
 

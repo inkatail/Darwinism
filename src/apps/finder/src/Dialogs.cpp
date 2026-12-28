@@ -1265,12 +1265,20 @@ InfoDialog::InfoDialog(const QString &path, QWidget *parent)
 void InfoDialog::rename()
 {
     const QFileInfo fi(m_path);
-    const QString name = m_name->text().trimmed();
+    QString name = m_name->text().trimmed();
     if (name.isEmpty() || name == fi.fileName())
         return;
     if (name.contains(QLatin1Char('/'))) {
         m_name->setText(fi.fileName());
         return;
+    }
+    if (FileOps::renameChangesExtension(fi, name)) {
+        // The question takes the focus, which would end this field's editing again.
+        const QSignalBlocker quiet(m_name);
+        name = FileOps::askAboutExtension(this, fi, name);
+        m_name->setText(name);
+        if (name == fi.fileName())
+            return;
     }
     const QString dest = QDir(fi.absolutePath()).filePath(name);
     if (QFileInfo::exists(dest) || !QDir().rename(m_path, dest)) {

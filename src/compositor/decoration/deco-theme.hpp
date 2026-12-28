@@ -13,6 +13,13 @@ namespace wf
 namespace decor
 {
 /**
+ * Drops every cached theme, so the next decoration re-reads its theme.toml
+ * from disk. The Theme Installer's import calls this through the
+ * "themed-decoration/reload-theme" IPC method after it replaces a theme.
+ */
+void forget_shared_themes();
+
+/**
  * Holds the window theme and draws the pieces of a window frame from it.
  * Every render_* function returns a cairo surface in device pixels, which
  * the caller turns into a texture and frees.
@@ -48,6 +55,10 @@ class decoration_theme_t
     void set_buttons(button_type_t flags);
     button_type_t button_flags;
     bool tool_bar_joined = false;
+    /** No fullscreen button for this window, though it stays resizable. */
+    bool fullscreen_button_suppressed = false;
+    /** Utility window (NSPanel/NSUtilityWindowMask): compact title bar + smaller buttons. */
+    bool utility_window = false;
 
     /** The colour of the frame line beside and below the window's content. */
     wf::color_t get_border_color(bool active) const;
@@ -78,9 +89,16 @@ class decoration_theme_t
     int get_rim_corner_height() const;
     /** A tool bar right under the title bar takes the theme's "joined" look. */
     void set_tool_bar_joined(bool joined);
+    /** Suppress the fullscreen button: the window cannot go full screen. */
+    void set_fullscreen_button_suppressed(bool suppressed);
+    /** Mark this window as a utility panel (NSUtilityWindowMask). */
+    void set_utility_window(bool utility);
 
     /** @return The radius of the window's bottom corners, in logical pixels (0: square). */
     double get_bottom_corner_radius() const;
+    /** @return The radius of the window's top corners, in logical pixels.
+     *  Utility windows (NSUtilityWindowMask) may override corner_radius. */
+    double get_top_corner_radius() const;
     int get_rim_bottom_corner_height() const;
     /** The colour of one part of the rim. Only valid if has_rim(). */
     wf::color_t get_rim_color(rim_part_t part, bool active) const;

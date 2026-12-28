@@ -19,6 +19,9 @@ int main(int argc, char** argv)
     QApplication application(argc, argv);
     // The dock and the panel recognise the windows by their desktop entry.
     QApplication::setDesktopFileName(QStringLiteral("darwinism-settings"));
+    // Closing the window ends the program, as System Preferences'
+    // applicationShouldTerminateAfterLastWindowClosed: has it.
+    QApplication::setQuitOnLastWindowClosed(true);
 
     Choices choices;
     QString icon_theme = choices.value(QStringLiteral("icons"), QStringLiteral("programs")).toString().trimmed();

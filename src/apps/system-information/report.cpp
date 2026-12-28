@@ -522,9 +522,39 @@ int processor_cores()
     return logical > 0 ? logical : 1;
 }
 
-QString cache_of_level(const QString& level)
+// A cache level's size and the number of logical processors sharing it, as
+// SPPlatformReporter reads them from the processor's own cache description
+// (its hw.cachesize and hw.cacheconfig sysctls). Linux exposes the same two
+// facts in sysfs: the size and the shared_cpu_list of cpu0's cache indexes
+// at that level.
+struct CacheFacts
 {
-    qint64 biggest = 0;
+    qint64 size = 0;
+    qint64 sharing = 0;
+};
+
+// shared_cpu_list lists the sharing processors as ranges, like "0-3,8-11".
+int shared_cpu_count(const QString& list)
+{
+    int count = 0;
+    for (const QString& part : list.split(QLatin1Char(','), Qt::SkipEmptyParts))
+    {
+        const int dash = part.indexOf(QLatin1Char('-'));
+        if (dash < 0)
+        {
+            ++count;
+        }
+        else
+        {
+            count += part.mid(dash + 1).toInt() - part.left(dash).toInt() + 1;
+        }
+    }
+    return count;
+}
+
+CacheFacts cache_facts(const QString& level)
+{
+    CacheFacts facts;
     for (const QString& index : folder_names(QStringLiteral("/sys/devices/system/cpu/cpu0/cache")))
     {
         const QString base = QStringLiteral("/sys/devices/system/cpu/cpu0/cache/") + index;
@@ -545,9 +575,15 @@ QString cache_of_level(const QString& level)
             multiplier = 1024 * 1024;
         }
         const qint64 bytes = size.toLongLong() * multiplier;
-        biggest = qMax(biggest, bytes);
+        if (bytes > facts.size)
+        {
+            facts.size = bytes;
+            // The sharing count belongs to the same cache description the
+            // size came from.
+            facts.sharing = shared_cpu_count(file_text(base + QStringLiteral("/shared_cpu_list")));
+        }
     }
-    return cache_text(biggest);
+    return facts;
 }
 
 // The memory installed in the machine, as the platform reporter prints it.
@@ -822,6 +858,119 @@ void add_row(QList<ReportRow>& rows, const QString& label, const QString& value)
     }
 }
 
+// hw.logicalcpu: the number of logical processors.
+int logical_processors()
+{
+    int logical = 0;
+    for (const QString& line : file_lines(QStringLiteral("/proc/cpuinfo")))
+    {
+        if (line.startsWith(QLatin1String("processor")))
+        {
+            ++logical;
+        }
+    }
+    return logical > 0 ? logical : 1;
+}
+
+// machdep.cpu.core_count: the physical cores in one package.
+int cores_per_package()
+{
+    for (const QString& line : file_lines(QStringLiteral("/proc/cpuinfo")))
+    {
+        if (line.startsWith(QLatin1String("cpu cores")))
+        {
+            const int cores = line.section(QLatin1Char(':'), 1).trimmed().toInt();
+            if (cores > 0)
+            {
+                return cores;
+            }
+        }
+    }
+    const int sockets = processor_sockets();
+    return sockets > 0 ? qMax(1, processor_cores() / sockets) : 1;
+}
+
+// The L2/L3 cache rows exactly as SPPlatformReporter's cpuDictionary sets
+// them (verified against the 10.9.5 binary): with X logical processors
+// sharing the cache, B logical processors per package (hw.logicalcpu divided
+// by hw.packages), C packages and D cores per package, the L2 row is
+//   X == B*C            "L2 Cache"              (size as measured)
+//   X == B              "L2 Cache (per Processor)"
+//   X == 1 or B/X == D  "L2 Cache (per Core)"
+//   otherwise, C >= 2   "L2 Cache (per Processor)", size scaled by B/X
+//   otherwise, C < 2    "L2 Cache",              size scaled by B*C/X
+// and the L3 row chooses between "L3 Cache" (Y == B*C, or the C < 2
+// fallback) and "L3 Cache (per Processor)" the same way, with no per-Core
+// variant. The original's integer arithmetic does the scaling, and the rows
+// appear only when both the size and the sharing count are known, as its
+// sysctl gates require.
+void add_cache_row(QList<ReportRow>& rows, const Session& session, int level)
+{
+    const CacheFacts facts = cache_facts(QString::number(level));
+    if (facts.size <= 0 || facts.sharing <= 0)
+    {
+        return;
+    }
+    const qint64 sharing = facts.sharing;
+    const qint64 packages = processor_sockets();
+    const qint64 logical_per_package = qMax<qint64>(1, logical_processors() / packages);
+    const qint64 cores_in_package = qMax<qint64>(1, cores_per_package());
+    qint64 value = facts.size;
+    const char* key = nullptr;
+    const char* fallback = nullptr;
+    if (level == 2)
+    {
+        if (sharing == logical_per_package * packages)
+        {
+            key = "l2_cache";
+            fallback = "L2 Cache";
+        }
+        else if (sharing == logical_per_package)
+        {
+            key = "l2_cache_share";
+            fallback = "L2 Cache (per Processor)";
+        }
+        else if (sharing == 1 || logical_per_package / sharing == cores_in_package)
+        {
+            key = "l2_cache_core";
+            fallback = "L2 Cache (per Core)";
+        }
+        else if (packages >= 2)
+        {
+            key = "l2_cache_share";
+            fallback = "L2 Cache (per Processor)";
+            value = facts.size * logical_per_package / sharing;
+        }
+        else
+        {
+            key = "l2_cache";
+            fallback = "L2 Cache";
+            value = facts.size * logical_per_package * packages / sharing;
+        }
+    }
+    else if (sharing == logical_per_package * packages)
+    {
+        key = "l3_cache";
+        fallback = "L3 Cache";
+    }
+    else if (sharing == logical_per_package || packages >= 2)
+    {
+        key = "l3_cache_processor";
+        fallback = "L3 Cache (per Processor)";
+        if (sharing != logical_per_package)
+        {
+            value = facts.size * logical_per_package / sharing;
+        }
+    }
+    else
+    {
+        key = "l3_cache";
+        fallback = "L3 Cache";
+        value = facts.size * logical_per_package * packages / sharing;
+    }
+    add_row(rows, session.word(key, fallback), cache_text(value));
+}
+
 // The outline uses the reporter order shown by Mavericks (including PCI Cards
 // before Parallel SCSI and Printer Software before Profiles). Keep that order
 // explicitly; a localized name not in the table falls back to locale collation.
@@ -886,6 +1035,68 @@ void sort_parts(ReportSection& section)
 
 // The words of the report: a key, and the English to fall back on.
 using Words = std::function<QString(const char*, const char*)>;
+
+// NSLocalizedFileSizeDescription(size, 0, 0) exactly as OS X 10.9.5
+// Foundation computes it (verified by decompilation of
+// __NSLocalizedFileSizeDescription @0xb2914 and of the call sites): decimal
+// base 1000, fraction-digit table [0,0,1,2,2,2,2,2,2] for
+// bytes/KB/MB/GB/TB/PB/EB/ZB/YB, the unit chosen as the first whose value
+// rounded at that unit's precision falls below 1000, NSNumberFormatter
+// decimal style with maximumFractionDigits only (trailing zeros dropped),
+// rounding half-up, grouping separator, and "Zero KB" for nothing. The
+// report properties flagged _isByteSize (SPLogsReporter's byteSize and
+// SPHardwareRAIDReporter's capacities) are formatted exactly this way by
+// SPWindowController's outlineView:objectValueForTableColumn:byItem:.
+QString file_size_description(qint64 bytes, const Words& word)
+{
+    static const char* const units[] = {"bytes", "KB", "MB", "GB", "TB", "PB", "EB", "ZB", "YB"};
+    static const int fraction_digits[] = {0, 0, 1, 2, 2, 2, 2, 2, 2};
+    if (bytes <= 0)
+    {
+        return word("zero_kb", "Zero KB");
+    }
+    const double value = static_cast<double>(bytes);
+    int unit = 0;
+    double divisor = 1.0;
+    while (unit < 8)
+    {
+        const double in_unit = value / divisor;
+        const double scale = std::pow(10.0, fraction_digits[unit]);
+        // C round(): half away from zero; the values here are positive.
+        const double rounded = std::round(in_unit * scale) / scale;
+        if (rounded < 1000.0)
+        {
+            break;
+        }
+        divisor *= 1000.0;
+        ++unit;
+    }
+    const double in_unit = value / divisor;
+    const int digits = fraction_digits[unit];
+    const double scale = std::pow(10.0, digits);
+    const double rounded = std::round(in_unit * scale) / scale;
+    QString text = QString::number(rounded, 'f', digits);
+    if (text.contains(QLatin1Char('.')))
+    {
+        while (text.endsWith(QLatin1Char('0')))
+        {
+            text.chop(1);
+        }
+        if (text.endsWith(QLatin1Char('.')))
+        {
+            text.chop(1);
+        }
+    }
+    // Grouping separator every three integer digits (the displayed value is
+    // always below 1000 by the unit choice, so this never fires in practice).
+    const int dot = text.indexOf(QLatin1Char('.'));
+    const int integer_digits = dot < 0 ? text.size() : dot;
+    for (int i = integer_digits - 3; i > 0; i -= 3)
+    {
+        text.insert(i, QLatin1Char(','));
+    }
+    return text + QLatin1Char(' ') + (unit == 0 ? word("bytes", "bytes") : QString::fromLatin1(units[unit]));
+}
 
 // A part named and headed as a Mac names and heads it, with the line it says
 // when it has nothing to list.
@@ -1283,7 +1494,12 @@ ReportPart hardware_raid_part(const Words& word)
         one.name = array;
         add_row(one.rows, word("raid_level", "RAID Level"), file_text(base + QStringLiteral("/md/level")));
         add_row(one.rows, word("status", "Status"), file_text(base + QStringLiteral("/md/array_state")));
-        add_row(one.rows, word("size", "Size"), block_size(array));
+        // SPHardwareRAIDReporter names a RAID set's total capacity
+        // groupTotalCapacity = "Capacity", not the "Size" a memory module keeps.
+        // groupTotalCapacityInBytes is flagged _isByteSize, so the report
+        // formats it with NSLocalizedFileSizeDescription(size, 0, 0).
+        const qint64 capacity_bytes = file_text(base + QStringLiteral("/size")).toLongLong() * 512;
+        add_row(one.rows, word("capacity", "Capacity"), file_size_description(capacity_bytes, word));
         add_row(one.rows, word("devices", "Devices"), file_text(base + QStringLiteral("/md/raid_disks")));
         part.items.append(one);
     }
@@ -1911,8 +2127,10 @@ ReportPart logs_part(const Words& word)
         // A Mac names each log by the file it keeps it in.
         line.name = about.fileName();
         add_row(line.rows, word("source", "Source"), word(log.source_key, log.source));
+        // SPLogsReporter's byteSize property is flagged _isByteSize, so the
+        // report formats it with NSLocalizedFileSizeDescription(size, 0, 0).
         add_row(line.rows, word("size", "Size"),
-            QLocale().toString(qMax<qint64>(about.size(), 0) / 1024) + QLatin1String(" KB"));
+            file_size_description(qMax<qint64>(about.size(), 0), word));
         add_row(line.rows, word("last_modified", "Last Modified"),
             QLocale().toString(about.lastModified(), QLocale::ShortFormat));
         add_row(line.rows, word("location", "Location"), about.absolutePath());
@@ -2068,8 +2286,8 @@ Report::Report(const Session& session)
         overview.rows, word("number_of_processors", "Number of Processors"), QString::number(processor_sockets()));
     add_row(overview.rows, word("total_cores", "Total Number of Cores"),
         QString::number(processor_cores()));
-    add_row(overview.rows, word("l2_cache", "L2 Cache (per Core)"), cache_of_level(QStringLiteral("2")));
-    add_row(overview.rows, word("l3_cache", "L3 Cache"), cache_of_level(QStringLiteral("3")));
+    add_cache_row(overview.rows, session, 2);
+    add_cache_row(overview.rows, session, 3);
     add_row(overview.rows, word("memory", "Memory"), total_memory());
     serial_number = board_fact("product_serial");
     add_row(overview.rows, word("serial_number_system", "Serial Number (system)"), serial_number);
@@ -2544,7 +2762,12 @@ Report::Report(const Session& session)
     usb.note = word("no_information", "No information found.");
     {
         const auto bus_name = [&word](const QString& speed) {
-            // Mavericks names a bus by what it can carry.
+            // Mavericks names a bus by what its controller is, which the speed
+            // here stands in for: SPUSBReporter names the root hub simulations
+            // "USB Bus" (OHCI/UHCI), "USB Hi-Speed Bus" (EHCI) and
+            // "SuperSpeed USB Bus" (XHCI). The mapping from /sys's speed to
+            // those names is the port's own inference. 10 Gb/sec and faster
+            // postdate 10.9, so that name remains a port extension.
             const double megabits = speed.toDouble();
             if (megabits >= 10000.0)
             {
@@ -2552,17 +2775,13 @@ Report::Report(const Session& session)
             }
             if (megabits >= 5000.0)
             {
-                return word("usb_bus_superspeed", "USB SuperSpeed Bus");
+                return word("usb_bus_superspeed", "SuperSpeed USB Bus");
             }
             if (megabits >= 480.0)
             {
                 return word("usb_bus_high", "USB Hi-Speed Bus");
             }
-            if (megabits >= 12.0)
-            {
-                return word("usb_bus_full", "USB Full-Speed Bus");
-            }
-            return word("usb_bus_low", "USB Low-Speed Bus");
+            return word("usb_bus", "USB Bus");
         };
 
         // Each device by the name /sys gives it ("usb1", "1-4", "1-4.2"); a

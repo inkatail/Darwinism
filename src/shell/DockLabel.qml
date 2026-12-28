@@ -41,6 +41,10 @@ Item {
             font.family: label.font.family
             font.pixelSize: label.font.size
             font.bold: label.font.bold ?? false
+            // Native, unhinted rendering like 10.9.5's Dock: Qt's default
+            // distance-field rendering bloats bold glyphs at this size.
+            renderType: Text.NativeRendering
+            font.hintingPreference: Font.PreferNoHinting
         }
     }
 

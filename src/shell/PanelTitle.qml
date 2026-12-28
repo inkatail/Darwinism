@@ -78,6 +78,20 @@ Item {
     }
 
     Text {
+        id: labelEmboss
+        visible: title.showsText && title.panel.looks.title_emboss_color !== undefined
+        anchors.verticalCenter: parent.verticalCenter
+        anchors.verticalCenterOffset: 1
+        text: title.text
+        color: ThemeValues.color(title.panel.looks.title_emboss_color ?? "#00000000")
+        font.family: title.panel.font.family
+        font.pixelSize: title.panel.font.size
+        font.bold: title.bold
+        renderType: Text.NativeRendering
+        font.hintingPreference: Font.PreferNoHinting
+    }
+
+    Text {
         id: label
         visible: title.showsText
         anchors.verticalCenter: parent.verticalCenter
@@ -86,6 +100,13 @@ Item {
         font.family: title.panel.font.family
         font.pixelSize: title.panel.font.size
         font.bold: title.bold
+        // 10.9.5 draws the menu bar title with the native rasteriser and no
+        // hinting — Lucida Grande's outlines are made for Mac's unhinted
+        // rendering. Qt's default distance-field rendering bloats and
+        // distorts bold glyphs at these sizes, and FreeType's auto-hinter
+        // reshapes them.
+        renderType: Text.NativeRendering
+        font.hintingPreference: Font.PreferNoHinting
     }
 
     Image {

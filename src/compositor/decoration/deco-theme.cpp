@@ -2,7 +2,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
 #include <map>
+#include <system_error>
 
 #include <wayfire/core.hpp>
 #include <wayfire/debug.hpp>
@@ -15,15 +17,39 @@ namespace decor
 {
 namespace
 {
+/** A parsed theme and the mtime its theme.toml had when it was read. */
+struct cached_theme_t
+{
+    std::shared_ptr<const themed::window_theme_t> theme;
+    std::filesystem::file_time_type stamp = std::filesystem::file_time_type::min();
+};
+
+std::map<std::string, cached_theme_t>& loaded_themes()
+{
+    static std::map<std::string, cached_theme_t> loaded;
+    return loaded;
+}
+
 /** Every window has its own decoration_theme_t; the parsed theme is shared. */
 std::shared_ptr<const themed::window_theme_t> shared_theme(const std::string& directory)
 {
-    static std::map<std::string, std::shared_ptr<const themed::window_theme_t>> loaded;
+    auto& loaded = loaded_themes();
+
+    // The Theme Installer writes theme.toml last, after its pictures, so its
+    // mtime says when a re-import finished. A cache that never looked would
+    // keep drawing the old artwork until the next login.
+    std::error_code stat_error;
+    const auto stamp = std::filesystem::last_write_time(directory + "/theme.toml", stat_error);
 
     auto found = loaded.find(directory);
     if (found != loaded.end())
     {
-        return found->second;
+        // Without a readable theme.toml there is nothing new to read; a
+        // failure is remembered so the error is logged only once per state.
+        if (stat_error || (found->second.stamp == stamp))
+        {
+            return found->second.theme;
+        }
     }
 
     std::shared_ptr<const themed::window_theme_t> theme;
@@ -39,13 +65,34 @@ std::shared_ptr<const themed::window_theme_t> shared_theme(const std::string& di
         theme = std::make_shared<themed::window_theme_t>(themed::fallback_window_theme());
     }
 
-    // A failure is remembered too, so the error is logged only once.
-    return loaded[directory] = theme;
+    // A failure is remembered too, so the error is logged only once; it is
+    // remembered under the mtime that was read, so a theme.toml still being
+    // written (an earlier mtime) is tried again on the next window.
+    loaded[directory] = {theme, stat_error ? std::filesystem::file_time_type::min() : stamp};
+    return theme;
 }
 
 const themed::button_theme_t& button_theme(const themed::window_theme_t& theme,
-    button_type_t button)
+    button_type_t button, bool utility)
 {
+    if (utility)
+    {
+        switch (button)
+        {
+          case BUTTON_CLOSE:
+            return theme.close_utility.looks.empty() ? theme.close : theme.close_utility;
+
+          case BUTTON_MINIMIZE:
+            return theme.minimize_utility.looks.empty() ? theme.minimize : theme.minimize_utility;
+
+          case BUTTON_FULLSCREEN:
+            return theme.fullscreen ? *theme.fullscreen : theme.maximize;
+
+          default:
+            return theme.maximize_utility.looks.empty() ? theme.maximize : theme.maximize_utility;
+        }
+    }
+
     switch (button)
     {
       case BUTTON_CLOSE:
@@ -63,6 +110,11 @@ const themed::button_theme_t& button_theme(const themed::window_theme_t& theme,
 }
 } // anonymous namespace
 
+void forget_shared_themes()
+{
+    loaded_themes().clear();
+}
+
 decoration_theme_t::decoration_theme_t() :
     theme(shared_theme(theme_directory))
 {}
@@ -74,16 +126,21 @@ const themed::window_theme_t& decoration_theme_t::values() const
 
 int decoration_theme_t::get_title_height() const
 {
+    if (utility_window && theme->titlebar_height_utility > 0)
+    {
+        return theme->titlebar_height_utility;
+    }
     return theme->titlebar_height;
 }
 
 int decoration_theme_t::get_top_margin() const
 {
     // Active and inactive must take the same room, or a window would jump
-    // when it gains or loses focus.
+    // when it gains or loses focus. Utility windows take their own bar's
+    // height (get_title_height), as on 10.9.5.
     const size_t separator_lines = std::max(theme->titlebar_separator.size(),
         theme->titlebar_separator_inactive.size());
-    return theme->titlebar_height + separator_lines;
+    return get_title_height() + separator_lines;
 }
 
 int decoration_theme_t::get_border_size() const
@@ -208,7 +265,7 @@ bool decoration_theme_t::has_rim(bool active) const
 
 int decoration_theme_t::get_rim_corner_height() const
 {
-    return (int)std::ceil(theme->corner_radius);
+    return (int)std::ceil(get_top_corner_radius());
 }
 
 bool decoration_theme_t::has_fullscreen_button() const
@@ -223,12 +280,32 @@ bool decoration_theme_t::get_buttons_hover_together() const
 
 double decoration_theme_t::get_bottom_corner_radius() const
 {
+    // Utility windows draw square bottom corners on 10.9.5 too ([VERIFIED]
+    // against the reference screenshot: all four corners 0px).
+    if (utility_window && theme->bottom_corner_radius_utility.has_value())
+    {
+        return *theme->bottom_corner_radius_utility;
+    }
     return theme->bottom_corner_radius;
+}
+
+double decoration_theme_t::get_top_corner_radius() const
+{
+    // Utility windows (NSUtilityWindowMask) draw square top corners on
+    // 10.9.5 ([VERIFIED] against the reference screenshot: the frame meets
+    // the desktop at a sharp 90-degree angle, 0px radius, not the regular
+    // 4px). A theme that does not set corner_radius_utility keeps the
+    // regular radius.
+    if (utility_window && theme->corner_radius_utility.has_value())
+    {
+        return *theme->corner_radius_utility;
+    }
+    return theme->corner_radius;
 }
 
 int decoration_theme_t::get_rim_bottom_corner_height() const
 {
-    return (int)std::ceil(theme->bottom_corner_radius);
+    return (int)std::ceil(get_bottom_corner_radius());
 }
 
 wf::color_t decoration_theme_t::get_rim_color(rim_part_t part, bool active) const
@@ -256,7 +333,7 @@ cairo_surface_t*decoration_theme_t::render_rim_top(int width, int height, double
     // only its top and its corners fall inside.
     const double line   = scale;
     const double middle = line / 2.0;
-    const double radius = theme->corner_radius * scale + middle;
+    const double radius = get_top_corner_radius() * scale + middle;
     themed::rounded_rectangle_path(cr, middle, middle, width - line, height * 4.0,
         {radius, radius, 0.0, 0.0});
 
@@ -284,7 +361,8 @@ cairo_surface_t*decoration_theme_t::render_rim_bottom(int width, int height, dou
     // As in render_rim_top, with the outline reaching far up instead.
     const double line   = scale;
     const double middle = line / 2.0;
-    const double radius = (theme->bottom_corner_radius > 0) ? theme->bottom_corner_radius * scale + middle : 0.0;
+    const double bottom_radius = get_bottom_corner_radius();
+    const double radius = (bottom_radius > 0) ? bottom_radius * scale + middle : 0.0;
     const double outline_height = height * 4.0;
     themed::rounded_rectangle_path(cr, middle, height - middle - outline_height, width - line,
         outline_height, {0.0, 0.0, radius, radius});
@@ -325,7 +403,7 @@ cairo_surface_t*decoration_theme_t::render_inner_rim_top(int width, int height, 
     // Strictly inside the frame: stroke middle lies half a pixel inside.
     const double line   = scale;
     const double middle = line / 2.0;
-    const double radius = std::max(0.0, theme->corner_radius * scale - middle);
+    const double radius = std::max(0.0, get_top_corner_radius() * scale - middle);
     themed::rounded_rectangle_path(cr, middle, middle, width - line, height * 4.0,
         {radius, radius, 0.0, 0.0});
 
@@ -352,8 +430,9 @@ cairo_surface_t*decoration_theme_t::render_inner_rim_bottom(int width, int heigh
 
     const double line   = scale;
     const double middle = line / 2.0;
-    const double radius = (theme->bottom_corner_radius > 0)
-        ? std::max(0.0, theme->bottom_corner_radius * scale - middle) : 0.0;
+    const double bottom_radius = get_bottom_corner_radius();
+    const double radius = (bottom_radius > 0)
+        ? std::max(0.0, bottom_radius * scale - middle) : 0.0;
     const double outline_height = height * 4.0;
     themed::rounded_rectangle_path(cr, middle, height - middle - outline_height, width - line,
         outline_height, {0.0, 0.0, radius, radius});
@@ -370,6 +449,16 @@ cairo_surface_t*decoration_theme_t::render_inner_rim_bottom(int width, int heigh
 void decoration_theme_t::set_tool_bar_joined(bool joined)
 {
     tool_bar_joined = joined;
+}
+
+void decoration_theme_t::set_fullscreen_button_suppressed(bool suppressed)
+{
+    fullscreen_button_suppressed = suppressed;
+}
+
+void decoration_theme_t::set_utility_window(bool utility)
+{
+    utility_window = utility;
 }
 
 void decoration_theme_t::set_buttons(button_type_t flags)
@@ -395,7 +484,7 @@ cairo_surface_t*decoration_theme_t::render_titlebar(int width, int height, doubl
     auto cr = cairo_create(surface);
     cairo_set_antialias(cr, CAIRO_ANTIALIAS_BEST);
 
-    const double radius = square_corners ? 0.0 : theme->corner_radius * scale;
+    const double radius = square_corners ? 0.0 : get_top_corner_radius() * scale;
     const themed::corner_radii_t top_corners = {radius, radius, 0.0, 0.0};
 
     cairo_save(cr);
@@ -403,6 +492,8 @@ cairo_surface_t*decoration_theme_t::render_titlebar(int width, int height, doubl
     cairo_clip(cr);
     const themed::fill_t& background = tool_bar_joined ?
         (active ? theme->titlebar_background_joined : theme->titlebar_background_joined_inactive) :
+        utility_window ?
+        (active ? theme->titlebar_background_utility : theme->titlebar_background_utility_inactive) :
         (active ? theme->titlebar_background : theme->titlebar_background_inactive);
 
     // Each thin line is one logical pixel high, in whole device pixels.
@@ -411,7 +502,7 @@ cairo_surface_t*decoration_theme_t::render_titlebar(int width, int height, doubl
     // A gradient ends at the bar's lower edge. The separator rows under it
     // continue with the fill's last row: the fill is drawn once more, moved
     // down, and only its lowest part is let through.
-    const double bar_height = theme->titlebar_height * scale;
+    const double bar_height = get_title_height() * scale;
     themed::paint_fill(cr, background, 0, 0, width, bar_height, scale);
     if (height > bar_height)
     {
@@ -479,14 +570,32 @@ cairo_surface_t*decoration_theme_t::render_text(std::string text, int width, int
 
     auto cr = cairo_create(surface);
 
-    // The theme gives the font size in logical pixels, not points.
-    const double font_pixels = theme->title_font_size * scale;
+    // The theme gives the font size in logical pixels, not points. Utility
+    // windows (NSUtilityWindowMask) draw their title in the smaller palette
+    // font on 10.9.5 (11pt vs the regular 13pt) when the theme provides one.
+    const bool utility_font = utility_window &&
+        (theme->title_font_size_utility > 0.0 || !theme->title_font_family_utility.empty());
+    const double font_pixels =
+        (utility_font && theme->title_font_size_utility > 0.0
+            ? theme->title_font_size_utility
+            : theme->title_font_size) * scale;
 
     const std::string custom_font = title_font_family;
+    const std::string family =
+        utility_font && !theme->title_font_family_utility.empty()
+        ? theme->title_font_family_utility
+        : theme->title_font_family;
     PangoFontDescription *font = pango_font_description_from_string(
-        custom_font.empty() ? theme->title_font_family.c_str() : custom_font.c_str());
+        custom_font.empty() ? family.c_str() : custom_font.c_str());
+    // A window whose tool bar joins the title bar draws its title as
+    // 10.9.5 draws unified windows; the theme may give those their own
+    // weight, colour and emboss.
+    const bool joined = tool_bar_joined;
+    const bool bold = joined && theme->title_bold_joined.has_value()
+        ? *theme->title_bold_joined
+        : theme->title_font_bold;
     pango_font_description_set_weight(font,
-        theme->title_font_bold ? PANGO_WEIGHT_BOLD : PANGO_WEIGHT_NORMAL);
+        bold ? PANGO_WEIGHT_BOLD : PANGO_WEIGHT_NORMAL);
     pango_font_description_set_absolute_size(font, font_pixels * PANGO_SCALE);
 
     PangoLayout *layout = pango_cairo_create_layout(cr);
@@ -520,8 +629,39 @@ cairo_surface_t*decoration_theme_t::render_text(std::string text, int width, int
 
     const double y = (height - text_height) / 2.0;
 
-    themed::set_source_color(cr, active ? theme->title_color : theme->title_color_inactive);
     // Whole pixels, so the text is not blurred.
+    themed::rgba_t color = active ? theme->title_color : theme->title_color_inactive;
+    if (active && joined && theme->title_color_joined.has_value())
+    {
+        color = *theme->title_color_joined;
+    }
+    // A light emboss one logical pixel under the glyphs, drawn behind them.
+    // 10.9.5 draws this on all windows; the joined variant keys override it
+    // for unified windows when a theme distinguishes the two.
+    std::optional<themed::rgba_t> emboss;
+    if (joined && theme->title_emboss_color_joined.has_value())
+    {
+        emboss = theme->title_emboss_color_joined;
+    }
+    else if (active && theme->title_emboss_color.has_value())
+    {
+        emboss = theme->title_emboss_color;
+    }
+    else if (!active && theme->title_emboss_color_inactive.has_value())
+    {
+        emboss = theme->title_emboss_color_inactive;
+    }
+    else if (theme->title_emboss_color.has_value())
+    {
+        emboss = theme->title_emboss_color;
+    }
+    if (emboss.has_value())
+    {
+        themed::set_source_color(cr, *emboss);
+        cairo_move_to(cr, std::round(x), std::round(y) + std::max(1.0, std::round(scale)));
+        pango_cairo_show_layout(cr, layout);
+    }
+    themed::set_source_color(cr, color);
     cairo_move_to(cr, std::round(x), std::round(y));
     pango_cairo_show_layout(cr, layout);
 
@@ -535,14 +675,16 @@ cairo_surface_t*decoration_theme_t::render_text(std::string text, int width, int
 cairo_surface_t*decoration_theme_t::render_button(button_type_t button,
     themed::button_state_t state, double scale) const
 {
-    const int width  = std::ceil(theme->button_width * scale);
-    const int height = std::ceil(theme->button_height * scale);
+    const int width  = std::ceil((utility_window && theme->button_width_utility > 0
+        ? theme->button_width_utility : theme->button_width) * scale);
+    const int height = std::ceil((utility_window && theme->button_height_utility > 0
+        ? theme->button_height_utility : theme->button_height) * scale);
 
     auto surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, width, height);
     auto cr = cairo_create(surface);
     cairo_set_antialias(cr, CAIRO_ANTIALIAS_BEST);
 
-    themed::paint_fill(cr, button_theme(*theme, button).look_for(state),
+    themed::paint_fill(cr, button_theme(*theme, button, utility_window).look_for(state),
         0, 0, width, height, scale);
 
     cairo_destroy(cr);

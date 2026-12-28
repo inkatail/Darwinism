@@ -14,10 +14,12 @@
 #include <QApplication>
 #include <QDragMoveEvent>
 #include <QFileInfo>
+#include <QKeyEvent>
 #include <QLineEdit>
 #include <QMimeData>
 #include <QPainter>
 #include <QPainterPath>
+#include <QPointer>
 #include <QScrollBar>
 #include <QTextLayout>
 #include <QTimer>
@@ -108,6 +110,34 @@ DropHandler::DropHandler(QAbstractItemView *view, std::function<QString()> curre
     });
 }
 
+namespace {
+class SpringKey : public QObject {
+public:
+    QPointer<QTimer> timer;
+
+protected:
+    bool eventFilter(QObject *, QEvent *e) override
+    {
+        if (e->type() != QEvent::KeyPress || !timer || !timer->isActive() ||
+            static_cast<QKeyEvent *>(e)->key() != Qt::Key_Space)
+            return false;
+        timer->start(0);
+        return true;
+    }
+};
+}
+
+void ViewKit::startSpring(QTimer *timer)
+{
+    static auto *key = new SpringKey;
+    key->timer = timer;
+    // Qt's own drag filter swallows key presses. The filter installed last runs
+    // first, and the drag started before this folder was reached.
+    qApp->removeEventFilter(key);
+    qApp->installEventFilter(key);
+    timer->start(FileUtil::prefs().springDelay);
+}
+
 void DropHandler::springAt(const QString &dir)
 {
     if (dir == m_springDir)
@@ -116,7 +146,7 @@ void DropHandler::springAt(const QString &dir)
     if (dir.isEmpty() || !FileUtil::prefs().springLoading)
         m_spring.stop();
     else
-        m_spring.start(FileUtil::prefs().springDelay);
+        ViewKit::startSpring(&m_spring);
 }
 
 QString DropHandler::dropTarget(const QWidget *view)
@@ -365,13 +395,13 @@ static QLineEdit *makeEditor(QWidget *parent, Qt::Alignment align)
     QPalette pal = le->palette();
     pal.setColor(QPalette::Base, c.listBase);
     pal.setColor(QPalette::Text, c.listText);
-    pal.setColor(QPalette::Highlight, c.listSel);
-    pal.setColor(QPalette::HighlightedText, c.listSelText);
+    pal.setColor(QPalette::Highlight, c.textSel);
+    pal.setColor(QPalette::HighlightedText, c.textSelText);
     le->setPalette(pal);
     le->setStyleSheet(
         QStringLiteral("QLineEdit{background:%1;color:%2;border:1px solid %3;padding:0px 2px;"
                        "selection-background-color:%4;selection-color:%5;}")
-            .arg(c.listBase.name(), c.listText.name(), c.focusRing.name(), c.listSel.name(), c.listSelText.name()));
+            .arg(c.listBase.name(), c.listText.name(), c.focusRing.name(), c.textSel.name(), c.textSelText.name()));
     return le;
 }
 

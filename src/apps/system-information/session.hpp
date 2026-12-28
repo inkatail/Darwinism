@@ -11,6 +11,8 @@
 #include <QVariant>
 #include <QVariantMap>
 
+class QApplication;
+
 class Session
 {
   public:
@@ -30,11 +32,20 @@ class Session
     // The theme's interface face and size, or the user's own choice of them.
     QString fontFamily() const;
     int fontSize() const;
+    // Sets the application's font from that face and size, with the no-hinting
+    // preference every Aqua program here keeps for Lucida Grande's metrics.
+    // Does nothing when the session names no face (the plain fallback keeps
+    // the system's own font).
+    void applyApplicationFont(QApplication& application) const;
     // The icon theme the desktop uses, as [icons] or the theme names it.
     QString iconTheme() const;
     // The desktop's extensions, by name: each { directory, manifest, looks,
     // settings }, as the session found them.
     QVariantMap extensions() const;
+    // The directory the active theme was installed into, so app-local artwork
+    // the theme carries (images/…) can be loaded from it. Empty when the
+    // session names none.
+    QString themeDirectory() const;
     // The picture this program is known by ([system_information] icon), which
     // the sea-lion desktop names after the original's own.
     QString iconName() const;

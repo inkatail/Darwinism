@@ -8,7 +8,6 @@
 // are found through DESKTOP_SHELL_SETTINGS.
 
 #include <QApplication>
-#include <QFont>
 #include <QIcon>
 #include <QTextStream>
 
@@ -30,13 +29,7 @@ int main(int argc, char** argv)
         QIcon::setThemeName(icon_theme);
     }
     // The user's chosen font or the theme's interface face, as in the shell.
-    const QString family = session.fontFamily();
-    if (!family.isEmpty())
-    {
-        QFont font(family);
-        font.setPixelSize(session.fontSize());
-        QApplication::setFont(font);
-    }
+    session.applyApplicationFont(application);
     QApplication::setWindowIcon(
         QIcon::fromTheme(session.iconName(), QIcon::fromTheme(QStringLiteral("com.apple.SystemProfiler"),
             QIcon::fromTheme(QStringLiteral("preferences-system")))));

@@ -19,6 +19,10 @@ class Choices
     // Ends the program with a message if there is no settings file.
     Choices();
 
+    // Reads the session's file again, after the session has rewritten it.
+    // Leaves everything as it is if there is no such file any more.
+    void reread();
+
     // Invalid if the desktop does not set it.
     QVariant value(const QString& table, const QString& key) const;
     // As value(), but as the user's file holds it now: another program (the

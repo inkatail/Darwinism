@@ -259,3 +259,11 @@ outline_width = 1
 Translucent colours let the desktop show through the shelf.
 
 *Not supported yet:* a dock at the side of the screen, labels under the icons.
+
+## Typeface note
+
+The hover label renders with Qt's native rasteriser and no hinting
+(DockLabel.qml), like the panel title (see docs/themes/panel.md). The Dock's
+own binary was not reverse-engineered for the label's exact font
+(docs/re/RE_SPEC_Mavericks_Chrome.md §16 marks it [UNKNOWN]); the theme's
+[fonts].dock_label values stand.

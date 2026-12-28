@@ -309,7 +309,7 @@ void TitleBar::paintEvent(QPaintEvent *)
     }
 
     if (!m_title.isEmpty() && !m_vertical && !m_compact) {
-        const QFont f = Theme::font(m_utility ? 11 : 13, m_boldTitle);
+        const QFont f = Theme::titleFont(m_utility ? 11 : 13, m_boldTitle);
         p.setFont(f);
         const QFontMetrics fm(f);
         const int iconW = m_proxy.isNull() || m_utility ? 0 : 20;

@@ -10,6 +10,7 @@
 #include <QTimer>
 #include <QFontDatabase>
 #include <QIcon>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QMenu>
@@ -62,7 +63,7 @@ static FinderColors lightColors()
     c.fieldShade = g(222);
     c.fieldText = Qt::black;
     c.fieldIcon = g(88);
-    c.focusRing = QColor(82, 150, 236, 175);
+    c.focusRing = QColor(89, 155, 215, 175);
 
     c.tabTop = g(141);
     c.tabBottom = g(164);
@@ -79,18 +80,21 @@ static FinderColors lightColors()
     c.sidebarIcon = QColor(116, 128, 144);
     c.sidebarEmboss = QColor(255, 255, 255, 150);
     c.sidebarBorder = g(183);
-    c.selLineTop = QColor(93, 165, 224);
-    c.selTop = QColor(110, 184, 236);
-    c.selBottom = QColor(57, 137, 212);
-    c.selLineBottom = QColor(49, 124, 192);
-    c.selInactiveLineTop = g(180);
-    c.selInactiveTop = g(192);
-    c.selInactiveBottom = g(160);
-    c.selInactiveLineBottom = g(148);
+    // CoreUI's source list gradients (docs/re/RE_SPEC_GeneralPane.md, section 7).
+    c.selLineTop = QColor(92, 164, 223);
+    c.selHigh = QColor(113, 185, 234);
+    c.selTop = QColor(106, 177, 229);
+    c.selBottom = QColor(53, 134, 210);
+    c.selLineBottom = QColor(50, 122, 194);
+    c.selInactiveLineTop = QColor(187, 197, 215);
+    c.selInactiveHigh = QColor(195, 204, 224);
+    c.selInactiveTop = QColor(189, 199, 221);
+    c.selInactiveBottom = QColor(155, 169, 197);
+    c.selInactiveLineBottom = QColor(147, 160, 186);
     c.sidebarSelText = Qt::white;
 
     c.listBase = Qt::white;
-    c.listAlt = QColor(243, 246, 251);
+    c.listAlt = QColor(243, 246, 250);
     c.listText = Qt::black;
     c.listSecondary = g(127);
     c.listSel = QColor(56, 117, 215);
@@ -493,13 +497,90 @@ static FinderColors mojaveLightColors()
     return c;
 }
 
-static FinderColors colorsFor(bool dark, int design)
+static QString finderShellSettingsPath();
+static QJsonObject finderShellSettings();
+static QJsonObject finderUserChoices();
+
+// The desktop's [appearance] as the session has it: the colouring, and the
+// highlight colour's two values (text and selected rows), if the theme knows
+// them (src/session/themes.py). Sidebar icon size also reads the user's file
+// directly, so General can change it without restarting the shell.
+struct ShellLook
+{
+    bool graphite = false;
+    QColor text, selection;
+    int sidebarSize = 2;
+    QString key;
+};
+
+static int sidebarPixels(int mode)
+{
+    // AppKit's NSImageTextFieldCell imageSize table, styles 1/2/3
+    // (docs/re/RE_SPEC_FinderSidebar.md).
+    return mode == 1 ? 16 : mode == 3 ? 32 : 18;
+}
+
+static ShellLook shellLook()
+{
+    ShellLook look;
+    const QJsonObject root = finderShellSettings();
+    const QJsonObject chosen = root.value(QStringLiteral("config")).toObject().value(QStringLiteral("appearance")).toObject();
+    const QJsonObject controls = root.value(QStringLiteral("theme")).toObject().value(QStringLiteral("controls")).toObject();
+    const QJsonValue heldSize = finderUserChoices().value(QStringLiteral("appearance")).toObject().value(QStringLiteral("sidebar_icon_size"));
+    const QJsonValue configSize = chosen.value(QStringLiteral("sidebar_icon_size"));
+    look.sidebarSize = qBound(1, (heldSize.isUndefined() ? configSize : heldSize).toInt(2), 3);
+    look.graphite = chosen.value(QStringLiteral("color")).toString() == QLatin1String("graphite");
+    QString highlight = chosen.value(QStringLiteral("highlight")).toString();
+    if (highlight.isEmpty())
+        highlight = QStringLiteral("blue");
+    if (highlight.startsWith(QLatin1Char('#'))) {
+        look.text = QColor(controls.value(QStringLiteral("text_highlight_color")).toString());
+        look.selection = QColor(controls.value(QStringLiteral("highlight_color")).toString());
+    } else {
+        const QJsonObject choice =
+            controls.value(QStringLiteral("highlight_choices")).toObject().value(highlight).toObject();
+        look.text = QColor(choice.value(QStringLiteral("text")).toString());
+        look.selection = QColor(choice.value(QStringLiteral("selection")).toString());
+    }
+    // The theme's own look keeps the program's own colours in the dark.
+    if (highlight == QLatin1String("blue") && controls.value(QStringLiteral("dark")).toBool())
+        look.text = look.selection = QColor();
+    look.key = QStringLiteral("%1 %2 %3 %4").arg(look.graphite).arg(look.text.name(), look.selection.name()).arg(look.sidebarSize);
+    return look;
+}
+
+static FinderColors designColors(bool dark, int design)
 {
     if (design == 2)
         return dark ? mojaveColors() : mojaveLightColors();
     if (design == 0)
         return dark ? snowLeopardDark() : snowLeopardLight();
     return dark ? darkColors() : lightColors();
+}
+
+static FinderColors colorsFor(bool dark, int design)
+{
+    FinderColors c = designColors(dark, design);
+    const ShellLook look = shellLook();
+    // CoreUI's and AppKit's Graphite (docs/re/RE_SPEC_GeneralPane.md, section 7).
+    if (look.graphite && !c.mojave && !c.snowLeopard) {
+        c.focusRing = QColor(112, 126, 139, c.focusRing.alpha());
+        c.selLineTop = QColor(123, 139, 158);
+        c.selHigh = QColor();
+        c.selTop = QColor(147, 164, 181);
+        c.selBottom = c.selLineBottom = QColor(82, 106, 131);
+        if (!dark)
+            c.listAlt = QColor(246, 247, 249);
+    }
+    c.textSel = c.listSel;
+    c.textSelText = c.listSelText;
+    if (look.selection.isValid())
+        c.listSel = c.labelSel = look.selection;
+    if (look.text.isValid()) {
+        c.textSel = look.text;
+        c.textSelText = Qt::black;
+    }
+    return c;
 }
 
 static QString designFile()
@@ -608,6 +689,7 @@ Theme::Theme()
     const bool dark = m_mode == Dark || (m_mode == Auto && systemPrefersDark());
     m_design = wantedDesign();
     m_colors = colorsFor(dark, m_design);
+    m_sidebarIconSize = sidebarPixels(shellLook().sidebarSize);
     watchDesign();
 }
 
@@ -630,8 +712,21 @@ void Theme::watchDesign()
     watcher->addPath(QFileInfo(desk).absolutePath());
     if (QFileInfo::exists(desk))
         watcher->addPath(desk);
-    auto recheck = [watcher, file, desk, settle] {
-        for (const QString &f : {file, desk})
+    // The session rewrites its settings when the desktop's look changes.
+    const QString shell = finderShellSettingsPath();
+    if (QFileInfo::exists(shell))
+        watcher->addPath(shell);
+    // General writes Sidebar icon size here; unlike Appearance it needs no
+    // new joined theme and no shell restart.
+    const QString choices = finderShellSettings().value(QStringLiteral("user_choices_file")).toString();
+    if (!choices.isEmpty()) {
+        watcher->addPath(QFileInfo(choices).absolutePath());
+        if (QFileInfo::exists(choices))
+            watcher->addPath(choices);
+    }
+    m_look = shellLook().key;
+    auto recheck = [watcher, file, desk, shell, choices, settle] {
+        for (const QString &f : {file, desk, shell, choices})
             if (QFileInfo::exists(f) && !watcher->files().contains(f))
                 watcher->addPath(f);
         settle->start();
@@ -639,10 +734,14 @@ void Theme::watchDesign()
     connect(watcher, &QFileSystemWatcher::directoryChanged, this, recheck);
     connect(watcher, &QFileSystemWatcher::fileChanged, this, recheck);
     connect(settle, &QTimer::timeout, this, [this] {
+        const bool wasLion = g_lion;
         const int d = wantedDesign();
+        const bool lionChanged = wasLion != g_lion;
         const bool wantDark = (m_mode == Dark) || (m_mode == Auto && systemPrefersDark());
-        if (d == m_design && wantDark == m_colors.dark)
+        const QString look = shellLook().key;
+        if (!lionChanged && d == m_design && wantDark == m_colors.dark && look == m_look)
             return;
+        m_look = look;
         m_design = d;
         apply(wantDark, true);
     });
@@ -847,6 +946,7 @@ void Theme::apply(bool dark, bool force)
         return;
     m_applying = true;
     m_colors = colorsFor(dark, m_design);
+    m_sidebarIconSize = sidebarPixels(shellLook().sidebarSize);
     for (QWidget *w : QApplication::allWidgets())
         if (auto *menu = qobject_cast<QMenu *>(w))
             menu->setStyleSheet(menuStyleSheet());
@@ -1002,21 +1102,100 @@ void Theme::setListTextPx(int px)
     QSettings().setValue(QStringLiteral("View/TextSize"), s_listTextPx);
 }
 
+// A theme colour as Qt style sheets write it. Theme files use CSS's
+// #rrggbbaa order, which QColor(QString) would read as #aarrggbb.
+static QString themeColor(const QJsonValue &value)
+{
+    const QString text = value.toString();
+    if (text.size() == 9 && text.startsWith(QLatin1Char('#'))) {
+        bool ok = false;
+        const uint number = text.mid(1).toUInt(&ok, 16);
+        if (ok) {
+            return QStringLiteral("rgba(%1,%2,%3,%4)")
+                .arg((number >> 24) & 0xff)
+                .arg((number >> 16) & 0xff)
+                .arg((number >> 8) & 0xff)
+                .arg(number & 0xff);
+        }
+    }
+    return text;
+}
+
+// The selected item's fill as a style-sheet declaration. In particular, Sea
+// Lion and its Graphite appearance name different menu-highlight pictures;
+// reading the joined theme here keeps Finder on the same Blue/Graphite artwork
+// as the shell instead of keeping a second, always-blue gradient here.
+static QString menuHighlightDeclaration(const QJsonObject &root, QString &textColor)
+{
+    const QJsonObject menu = root.value(QStringLiteral("theme")).toObject().value(QStringLiteral("menu")).toObject();
+    const QString themedText = themeColor(menu.value(QStringLiteral("highlight_text_color")));
+    if (!themedText.isEmpty())
+        textColor = themedText;
+
+    const QJsonValue highlight = menu.value(QStringLiteral("highlight"));
+    const QJsonObject fill = highlight.toObject();
+    const QString image = fill.value(QStringLiteral("image")).toString();
+    const QString directory = root.value(QStringLiteral("theme_directory")).toString();
+    if (!image.isEmpty() && !directory.isEmpty()) {
+        const QString path = QFileInfo(QDir(directory).filePath(image)).absoluteFilePath();
+        if (QFileInfo::exists(path)) {
+            QString quoted = path;
+            quoted.replace(QLatin1Char('\\'), QStringLiteral("\\\\"));
+            quoted.replace(QLatin1Char('\''), QStringLiteral("\\'"));
+            QString sliceText = QStringLiteral("0 0 0 0");
+            const QJsonArray slice = fill.value(QStringLiteral("slice")).toArray();
+            if (slice.size() == 4) {
+                // Theme fills and CSS border-image both use top, right, bottom, left.
+                sliceText = QStringLiteral("%1 %2 %3 %4")
+                                .arg(slice.at(0).toInt())
+                                .arg(slice.at(1).toInt())
+                                .arg(slice.at(2).toInt())
+                                .arg(slice.at(3).toInt());
+            }
+            return QStringLiteral("border-image:url('%1') %2 stretch stretch;").arg(quoted, sliceText);
+        }
+    }
+
+    QJsonArray gradient = fill.value(QStringLiteral("gradient")).toArray();
+    if (highlight.isArray())
+        gradient = highlight.toArray();
+    if (!gradient.isEmpty()) {
+        const QJsonArray positions = fill.value(QStringLiteral("positions")).toArray();
+        QStringList stops;
+        for (int index = 0; index < gradient.size(); ++index) {
+            const qreal position = index < positions.size()
+                ? positions.at(index).toDouble()
+                : (gradient.size() > 1 ? qreal(index) / qreal(gradient.size() - 1) : 0.0);
+            stops << QStringLiteral("stop:%1 %2")
+                         .arg(QString::number(qBound(0.0, position, 1.0), 'g', 6), themeColor(gradient.at(index)));
+        }
+        return QStringLiteral("background:qlineargradient(x1:0,y1:0,x2:0,y2:1,%1);").arg(stops.join(QLatin1Char(',')));
+    }
+
+    const QString color = themeColor(fill.contains(QStringLiteral("color")) ? fill.value(QStringLiteral("color")) : highlight);
+    return color.isEmpty() ? QString() : QStringLiteral("background:%1;").arg(color);
+}
+
 QString Theme::menuStyleSheet()
 {
     const bool d = dark();
     const bool moj = mojave();
     const int radius = s_translucentMenus ? 5 : 0;
-    const QString selBg = moj
-        ? (d ? QStringLiteral("#1f5fc3") : QStringLiteral("#1268e0"))
-        : QStringLiteral("qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #6492f4,stop:1 #2d63ec)");
+    QString selText = QStringLiteral("white");
+    QString selBg = menuHighlightDeclaration(finderShellSettings(), selText);
+    if (selBg.isEmpty()) {
+        const QString background = moj
+            ? (d ? QStringLiteral("#1f5fc3") : QStringLiteral("#1268e0"))
+            : QStringLiteral("qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #6492f4,stop:1 #2d63ec)");
+        selBg = QStringLiteral("background:%1;").arg(background);
+    }
     return QStringLiteral(
                "QMenu{background:%1;border:1px solid %2;border-radius:%3px;padding:4px 0px;color:%4;"
                "font-family:'%5';font-size:14px;}"
                "QMenu::item{padding:2px 24px 2px 21px;background:transparent;border:none;}"
-               "QMenu::item:selected{background:%8;color:white;}"
+               "QMenu::item:selected{%8 color:%9;}"
                "QMenu::item:disabled{color:%6;}"
-               "QMenu::item:disabled:selected{background:transparent;color:%6;}"
+               "QMenu::item:disabled:selected{background:transparent;border-image:none;color:%6;}"
                "QMenu::separator{height:1px;background:%7;margin:5px 1px;}"
                "QMenu::indicator{width:14px;height:14px;left:4px;}"
                "QMenu::icon{padding-left:3px;}"
@@ -1025,7 +1204,7 @@ QString Theme::menuStyleSheet()
              d ? QStringLiteral("rgba(0,0,0,200)") : QStringLiteral("rgba(0,0,0,60)"), QString::number(radius),
              d ? QStringLiteral("#e8e8e8") : QStringLiteral("#000000"), instance().m_family,
              d ? QStringLiteral("#7a7a7a") : QStringLiteral("#a8a8a8"),
-             d ? QStringLiteral("#535355") : QStringLiteral("#e3e3e3"), selBg);
+             d ? QStringLiteral("#535355") : QStringLiteral("#e3e3e3"), selBg, selText);
 }
 
 QString Theme::menuBarStyleSheet(bool roundedTop)
@@ -1082,6 +1261,17 @@ static QJsonObject finderShellSettings()
     if (!f.open(QIODevice::ReadOnly))
         return {};
     return QJsonDocument::fromJson(f.readAll()).object();
+}
+
+static QJsonObject finderUserChoices()
+{
+    const QString path = finderShellSettings().value(QStringLiteral("user_choices_file")).toString();
+    if (path.isEmpty())
+        return {};
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+        return {};
+    return QJsonDocument::fromJson(file.readAll()).object();
 }
 
 QString Theme::themeDirectory()

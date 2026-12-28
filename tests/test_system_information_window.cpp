@@ -197,8 +197,42 @@ int main(int argc, char** argv)
     font.setPixelSize(13);
     QApplication::setFont(font);
 
+    // The pixel assertions below describe Mavericks' light facets. Pin an
+    // explicit light palette so the ambient desktop's theme (this test can
+    // run inside a live dark session) cannot change which branch the custom
+    // widgets paint or what the grabs contain.
+    QPalette light_palette;
+    light_palette.setColor(QPalette::Window, QColor(240, 240, 240));
+    light_palette.setColor(QPalette::WindowText, QColor(0, 0, 0));
+    light_palette.setColor(QPalette::Base, QColor(255, 255, 255));
+    light_palette.setColor(QPalette::Text, QColor(0, 0, 0));
+    light_palette.setColor(QPalette::Button, QColor(240, 240, 240));
+    light_palette.setColor(QPalette::ButtonText, QColor(0, 0, 0));
+    light_palette.setColor(QPalette::Highlight, QColor(48, 140, 198));
+    light_palette.setColor(QPalette::HighlightedText, QColor(255, 255, 255));
+    QApplication::setPalette(light_palette);
+
     // The report's app-local menu style uses the recovered CoreUI pixels, not
     // the shared Aqua style's approximate white fill, flat metrics or gradient.
+    // The background picture itself comes from the active theme, extracted
+    // from the user's own installer by the Theme Installer; no Apple file is
+    // compiled into this test. A synthetic facet with the recovered geometry
+    // stands in for it, and the style must copy it unchanged.
+    QTemporaryDir menu_art_folder;
+    CHECK(menu_art_folder.isValid());
+    const QString menu_art_path = menu_art_folder.filePath(QStringLiteral("menu-allround.png"));
+    {
+        QImage facet(20, 20, QImage::Format_ARGB32);
+        facet.fill(Qt::transparent);
+        QPainter facet_painter(&facet);
+        facet_painter.setRenderHint(QPainter::Antialiasing, true);
+        facet_painter.setPen(Qt::NoPen);
+        facet_painter.setBrush(QColor(247, 247, 247, 251));
+        facet_painter.drawRoundedRect(QRectF(0, 0, 20, 20), 5.0, 5.0);
+        facet_painter.end();
+        CHECK(facet.save(menu_art_path));
+    }
+    setMavericksReportMenuBackground(menu_art_path);
     MavericksReportMenuStyle menu_style;
     QStyleOption menu_background_option;
     menu_background_option.rect = QRect(0, 0, 20, 20);
@@ -208,11 +242,26 @@ int main(int argc, char** argv)
         QPainter painter(&menu_background);
         menu_style.drawPrimitive(QStyle::PE_PanelMenu, &menu_background_option, &painter);
     }
-    const QImage expected_background = QImage(QStringLiteral(":/system-information/menu-allround.png"))
-                                           .convertToFormat(QImage::Format_ARGB32);
+    const QImage expected_background = QImage(menu_art_path).convertToFormat(QImage::Format_ARGB32);
     CHECK(menu_background == expected_background);
     CHECK(menu_background.pixelColor(10, 10) == QColor(247, 247, 247, 251));
     CHECK(menu_background.pixelColor(0, 0).alpha() == 0);
+
+    // Without a theme picture, or with one that does not load, the style
+    // paints the recovered interior colour procedurally and keeps working.
+    for (const QString& file : {QString(), menu_art_folder.filePath(QStringLiteral("missing.png"))})
+    {
+        setMavericksReportMenuBackground(file);
+        QImage fallback_background(20, 20, QImage::Format_ARGB32);
+        fallback_background.fill(Qt::transparent);
+        {
+            QPainter painter(&fallback_background);
+            menu_style.drawPrimitive(QStyle::PE_PanelMenu, &menu_background_option, &painter);
+        }
+        CHECK(fallback_background.pixelColor(10, 10) == QColor(247, 247, 247, 251));
+        CHECK(fallback_background.pixelColor(0, 0).alpha() == 0);
+    }
+    setMavericksReportMenuBackground(QString());
 
     QStyleOptionMenuItem selection_option;
     selection_option.rect = QRect(0, 0, 11, 22);
@@ -225,7 +274,7 @@ int main(int argc, char** argv)
         menu_style.drawControl(QStyle::CE_MenuItem, &selection_option, &painter);
     }
     // REA/IDA recovered CoreUI DrawGradient(10051), not the similarly named
-    // menu-selection PNG: two horizontal hairlines and no vertical border.
+    // menu-selection artifact: two horizontal hairlines and no vertical border.
     for (int x = 0; x < 11; ++x)
     {
         CHECK(selection.pixelColor(x, 0) == QColor(88, 127, 238));
@@ -620,6 +669,46 @@ int main(int argc, char** argv)
     Session session;
     CHECK(session.iconName() == QLatin1String("com.apple.SystemProfiler"));
 
+    // The application font follows the session's face and size and keeps the
+    // no-hinting preference every Aqua program here sets for Lucida Grande's
+    // metrics (the menu style sets it on its own face already).
+    {
+        QTemporaryDir font_folder;
+        CHECK(font_folder.isValid());
+        const QString font_settings_path = font_folder.filePath(QStringLiteral("shell.json"));
+        QJsonObject fonts_choice;
+        fonts_choice.insert(QStringLiteral("family"), QStringLiteral("Test Face"));
+        QJsonObject font_config;
+        font_config.insert(QStringLiteral("fonts"), fonts_choice);
+        QJsonObject interface_face;
+        interface_face.insert(QStringLiteral("family"), QStringLiteral("Theme Face"));
+        interface_face.insert(QStringLiteral("size"), 11);
+        QJsonObject theme_fonts;
+        theme_fonts.insert(QStringLiteral("interface"), interface_face);
+        QJsonObject font_theme;
+        font_theme.insert(QStringLiteral("fonts"), theme_fonts);
+        QJsonObject font_settings;
+        font_settings.insert(QStringLiteral("config"), font_config);
+        font_settings.insert(QStringLiteral("theme"), font_theme);
+        font_settings.insert(QStringLiteral("extensions"), QJsonObject());
+        QFile font_settings_file(font_settings_path);
+        CHECK(font_settings_file.open(QIODevice::WriteOnly));
+        font_settings_file.write(QJsonDocument(font_settings).toJson());
+        font_settings_file.close();
+        qputenv("DESKTOP_SHELL_SETTINGS", font_settings_path.toUtf8());
+
+        Session font_session;
+        CHECK(font_session.fontFamily() == QLatin1String("Test Face"));
+        CHECK(font_session.fontSize() == 11);
+        const QFont before = QApplication::font();
+        font_session.applyApplicationFont(application);
+        CHECK(QApplication::font().family() == QLatin1String("Test Face"));
+        CHECK(QApplication::font().pixelSize() == 11);
+        CHECK(QApplication::font().hintingPreference() == QFont::PreferNoHinting);
+        QApplication::setFont(before);
+        qputenv("DESKTOP_SHELL_SETTINGS", settings_path.toUtf8());
+    }
+
     Report report(session);
     const QList<ReportSection> full = report.sections(1);
     const QList<ReportSection> less = report.sections(0);
@@ -632,6 +721,142 @@ int main(int argc, char** argv)
     CHECK(hasPart(less_software, QStringLiteral("Printer Software")));
     CHECK(full_hardware && less_hardware);
     CHECK(full_hardware->parts.size() == less_hardware->parts.size());
+
+    // The cache rows carry the label SPPlatformReporter's verified selection
+    // picks for this machine's own topology. Recompute the expectation here
+    // from /proc/cpuinfo and sysfs, independently of the report's code:
+    // with X logical processors sharing the cache, B logical per package,
+    // C packages and D cores per package, L2 is plain when X == B*C, "per
+    // Processor" when X == B, "per Core" when X == 1 or B/X == D, and
+    // otherwise "per Processor" (C >= 2) or plain (C < 2); L3 chooses
+    // between plain and "per Processor" the same way.
+    if (full_hardware && !full_hardware->overview.isEmpty())
+    {
+        const auto read_text = [](const QString& path) {
+            QFile file(path);
+            if (!file.open(QIODevice::ReadOnly | QIODevice::Text))
+            {
+                return QString();
+            }
+            return QString::fromUtf8(file.readAll()).trimmed();
+        };
+        int logical = 0;
+        int cores_in_package = 0;
+        QStringList packages;
+        for (const QString& line : read_text(QStringLiteral("/proc/cpuinfo")).split(QLatin1Char('\n')))
+        {
+            if (line.startsWith(QLatin1String("processor")))
+            {
+                ++logical;
+            }
+            else if (line.startsWith(QLatin1String("physical id")))
+            {
+                const QString id = line.section(QLatin1Char(':'), 1).trimmed();
+                if (!packages.contains(id))
+                {
+                    packages.append(id);
+                }
+            }
+            else if (line.startsWith(QLatin1String("cpu cores")) && cores_in_package == 0)
+            {
+                cores_in_package = line.section(QLatin1Char(':'), 1).trimmed().toInt();
+            }
+        }
+        const int socket_count = qMax(1, packages.size());
+        const int logical_per_package = qMax(1, logical / socket_count);
+        if (cores_in_package <= 0)
+        {
+            cores_in_package = 1;
+        }
+        const ReportItem& hardware_overview = full_hardware->overview.first();
+        for (int level = 2; level <= 3; ++level)
+        {
+            qint64 size = 0;
+            int sharing = 0;
+            const QString cache_root = QStringLiteral("/sys/devices/system/cpu/cpu0/cache");
+            for (const QString& index : QDir(cache_root).entryList(QDir::Dirs | QDir::NoDotAndDotDot))
+            {
+                const QString base = cache_root + QLatin1Char('/') + index;
+                if (read_text(base + QStringLiteral("/level")) != QString::number(level))
+                {
+                    continue;
+                }
+                QString size_text = read_text(base + QStringLiteral("/size"));
+                qint64 multiplier = 1;
+                if (size_text.endsWith(QLatin1Char('K')))
+                {
+                    size_text.chop(1);
+                    multiplier = 1024;
+                }
+                else if (size_text.endsWith(QLatin1Char('M')))
+                {
+                    size_text.chop(1);
+                    multiplier = 1024 * 1024;
+                }
+                const qint64 bytes = size_text.toLongLong() * multiplier;
+                if (bytes > size)
+                {
+                    size = bytes;
+                    sharing = 0;
+                    for (const QString& part : read_text(base + QStringLiteral("/shared_cpu_list"))
+                             .split(QLatin1Char(','), Qt::SkipEmptyParts))
+                    {
+                        const int dash = part.indexOf(QLatin1Char('-'));
+                        sharing += dash < 0 ? 1
+                            : part.mid(dash + 1).toInt() - part.left(dash).toInt() + 1;
+                    }
+                }
+            }
+            QString expected_label;
+            if (size > 0 && sharing > 0)
+            {
+                const bool whole_machine = sharing == logical_per_package * socket_count;
+                const bool whole_package = sharing == logical_per_package;
+                const bool per_core = level == 2 && !whole_machine && !whole_package
+                    && (sharing == 1 || logical_per_package / sharing == cores_in_package);
+                const QString plain = level == 2 ? QStringLiteral("L2 Cache") : QStringLiteral("L3 Cache");
+                const QString per_processor = level == 2 ? QStringLiteral("L2 Cache (per Processor)")
+                    : QStringLiteral("L3 Cache (per Processor)");
+                if (whole_machine)
+                {
+                    expected_label = plain;
+                }
+                else if (whole_package)
+                {
+                    expected_label = per_processor;
+                }
+                else if (per_core)
+                {
+                    expected_label = QStringLiteral("L2 Cache (per Core)");
+                }
+                else if (socket_count >= 2)
+                {
+                    expected_label = per_processor;
+                }
+                else
+                {
+                    expected_label = plain;
+                }
+            }
+            const QString prefix = level == 2 ? QStringLiteral("L2 Cache") : QStringLiteral("L3 Cache");
+            QStringList found;
+            for (const ReportRow& row : hardware_overview.rows)
+            {
+                if (row.label.startsWith(prefix))
+                {
+                    found.append(row.label);
+                }
+            }
+            if (expected_label.isEmpty())
+            {
+                CHECK(found.isEmpty());
+            }
+            else
+            {
+                CHECK(found == QStringList{expected_label});
+            }
+        }
+    }
     const QString less_text = report.as_text(0);
     CHECK(less_text.startsWith(ReportText::header(report.hostName(), report.timestamp())));
     const QList<ReportItem> hardware_roots = report.textReports(1, 0, -1);
@@ -730,6 +955,21 @@ int main(int argc, char** argv)
     CHECK(details->acceptRichText());
     CHECK(details->textInteractionFlags() & Qt::TextSelectableByMouse);
     CHECK(details->textInteractionFlags() & Qt::TextSelectableByKeyboard);
+
+    // SPWindow.nib archives neither the text view's NSInset nor the text
+    // container's NSPadding, so the AppKit defaults apply: textContainerInset
+    // {0, 0} (no document margin; the first line starts at the pane's top
+    // edge) and lineFragmentPadding of 5.0 points, scaled like the window's
+    // other nib metrics, kept clear on the left and right by the viewport.
+    const QFont app_font = QApplication::font();
+    const int body_pixels = app_font.pixelSize() > 0 ? app_font.pixelSize()
+        : qRound(app_font.pointSizeF() * 4.0 / 3.0);
+    const int line_padding = qMax(1, qRound(body_pixels * 5.0 / 13.0));
+    CHECK(details->document()->documentMargin() == 0.0);
+    CHECK(details->viewport()->pos() == QPoint(line_padding, 0));
+    QTextCursor first_cursor(details->document());
+    first_cursor.setPosition(0);
+    CHECK(details->cursorRect(first_cursor).topLeft() == QPoint(0, 0));
 
     // Exercise real key input, not just the interaction flags. Command on the
     // desktop is Ctrl, so these are the report's selection and clipboard keys.

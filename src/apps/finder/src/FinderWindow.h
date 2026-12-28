@@ -61,6 +61,11 @@ public:
     void addTab(const QString &path);
     void focusSearch();
     static QList<FinderWindow *> windows();
+    static void hideApplication();
+    static void hideOtherApplications();
+    static void showAllApplications();
+    static bool canHideOtherApplications();
+    static bool canShowAllApplications();
     void reveal(const QStringList &paths);
     void setViewMode(ViewMode mode);
     void newSmartFolder(bool fromSearch = false);
@@ -87,6 +92,7 @@ private:
     void buildActions();
     void buildMenuBar();
     void updateMenus();
+    void applyMenuDesignGate();
     void refreshDynamicMenus();
     static void refreshAllWindowMenus();
     void reloadPrefs();
@@ -135,6 +141,8 @@ private:
     void goForward();
     void goUp();
     void openPaths(const QStringList &paths, bool newTab);
+    // In a tab or a window of its own, as Preferences say.
+    void openAnother(const QString &path);
     void openSelection(bool newTab = false);
     void startRename();
     void newFolder();
@@ -215,6 +223,7 @@ private:
     QMenu *m_menuConvert = nullptr;
     QMenu *m_menuRecent = nullptr;
     QMenu *m_menuWindow = nullptr;
+    QList<QAction *> m_extensionActions;
     QList<QAction *> m_windowEntries;
     QHash<QString, QString> m_dynamicKeys;
     QVector<QPair<QAction *, std::function<bool()>>> m_menuChecks;

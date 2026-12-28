@@ -18,6 +18,9 @@ separator = ["#b0b0b0"]
 highlight = ["#ffffff80"]
 text_color = "#202020"
 app_name_bold = false                 # whether the active application's name is bold
+title_emboss_color = "#ffffff66"      # optional: a light emboss one pixel under the
+                                       # title glyphs, drawn behind the text (10.9.5's
+                                       # engraved menu bar title; docs/re/RE_SPEC_Mavericks_Chrome.md §16)
 item_spacing = 12                     # gap between neighbouring items
 edge_padding = 10                     # gap between the screen edge and the first item
 logo = "images/logo.png"              # optional picture for the "logo" item
@@ -80,3 +83,13 @@ is retained. The Dock and the stored blur strength are unaffected.
 The optional Dock & Menu Bar checkbox **Blur menu bar** (`blur.menu_bar`, off at
 first) blurs the menu bar where `blur.panel` allows it, independently of
 opacity. Changing blur alone does not change the menu bar's background opacity.
+
+## Typeface note
+
+The panel's text renders with Qt's native rasteriser and no hinting
+(PanelTitle.qml), matching 10.9.5's unhinted rendering of Lucida Grande.
+The family the [fonts] table names must be one Qt can match exactly: Sea
+Lion's installer cuts the hidden .LucidaGrandeUI faces out of
+LucidaGrande.ttc as standalone fonts whose family really is
+".Lucida Grande UI" (docs/re/RE_SPEC_Mavericks_Chrome.md §16) — without
+them Qt falls back to whatever other font claims a similar family.

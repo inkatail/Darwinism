@@ -3,6 +3,7 @@
 #include "FileUtil.h"
 
 #include "Dialogs.h"
+#include "Sidebar.h"
 
 #include <QDBusConnection>
 #include <QDBusConnectionInterface>
@@ -60,7 +61,10 @@ bool FileManagerService::forwardToRunning(const QStringList &paths)
         return false;
     QStringList folders, items;
     for (const QString &p : paths)
-        (QFileInfo(p).isDir() ? folders : items) << QUrl::fromLocalFile(p).toString();
+        if (p == QLatin1String(Sidebar::RecentsToken))
+            folders << p;
+        else
+            (QFileInfo(p).isDir() ? folders : items) << QUrl::fromLocalFile(p).toString();
     QDBusInterface fm(QString::fromLatin1(kOwnService), QString::fromLatin1(kPath), QString::fromLatin1(kService), bus);
     if (!fm.isValid())
         return false;
@@ -73,6 +77,8 @@ bool FileManagerService::forwardToRunning(const QStringList &paths)
 
 void FileManagerService::ShowFolders(const QStringList &uris, const QString &)
 {
+    if (uris.contains(QLatin1String(Sidebar::RecentsToken)))
+        m_open({QString::fromLatin1(Sidebar::RecentsToken)}, false);
     for (const QString &p : localPaths(uris))
         m_open({p}, !QFileInfo(p).isDir());
 }

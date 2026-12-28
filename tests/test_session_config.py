@@ -97,6 +97,41 @@ class TestWrittenSettings(SessionTestCase):
                 self.assertIn("themed-decoration", settings["core"]["plugins"].split())
                 self.assertEqual(Path(settings["themed-decoration"]["theme"]).name, desktop)
 
+    def test_a_maximized_window_can_be_dragged_off_its_tile(self):
+        """Snap-off must stay on even with edge snapping off: with it off,
+        dragging a maximized window drops it back into its tile (the window
+        snaps back), while 10.9.5 moves a dragged zoomed window freely and
+        leaves it where it is dropped (docs/re/RE_SPEC_Mavericks_Chrome.md)."""
+        for desktop in DESKTOPS:
+            with self.subTest(desktop=desktop):
+                written = self.home / f"{desktop}.ini"
+                self.run_script("make_wayfire_config.py", CONFIG_DIR / f"{desktop}.toml", written)
+                settings = configparser.ConfigParser(interpolation=None, strict=False)
+                settings.read(written)
+                self.assertEqual(settings["move"]["enable_snap_off"], "true")
+                # Edge snapping itself follows the desktop's snap_to_edges.
+                config = tomllib.loads((CONFIG_DIR / f"{desktop}.toml").read_text())
+                wanted = "true" if config.get("window", {}).get("snap_to_edges", False) else "false"
+                self.assertEqual(settings["move"]["enable_snap"], wanted)
+
+    def test_no_fullscreen_button_apps_reach_the_decoration(self):
+        text = (CONFIG_DIR / "plain.toml").read_text()
+        self.home.mkdir(parents=True, exist_ok=True)
+        desktop = self.home / "plain.toml"
+        desktop.write_text(text.replace("no_fullscreen_button_apps = []",
+                                        'no_fullscreen_button_apps = ["darwinism-about"]'))
+        written = self.home / "plain.ini"
+        self.run_script("make_wayfire_config.py", desktop, written)
+        settings = configparser.ConfigParser(interpolation=None, strict=False)
+        settings.read(written)
+        self.assertEqual(settings["themed-decoration"]["no_fullscreen_views"],
+                         'app_id is "darwinism-about"')
+        # The plain desktop lists none, so the matcher stays "none".
+        plain = self.home / "plain2.ini"
+        self.run_script("make_wayfire_config.py", CONFIG_DIR / "plain.toml", plain)
+        settings.read(plain)
+        self.assertEqual(settings["themed-decoration"]["no_fullscreen_views"], "none")
+
     def test_the_users_own_wayfire_settings_come_last(self):
         own = self.home / ".config" / "darwinism" / "wayfire.ini"
         own.parent.mkdir(parents=True)
@@ -435,6 +470,75 @@ class TestThemes(SessionTestCase):
                          ("breeze", "breeze"))
 
 
+class TestAppearance(SessionTestCase):
+    """The config's [appearance], laid over the theme (themes.find_theme)."""
+
+    def setUp(self):
+        super().setUp()
+        sys.path[:0] = [self.folder.name, str(SESSION_SOURCE_DIR)]
+        try:
+            import themes
+        finally:
+            del sys.path[:2]
+        self.themes = themes
+        base = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.theme = base / "colourful"
+        graphite = self.theme / "appearances" / "graphite"
+        for folder, text in ((self.theme, "own"), (graphite, "gray")):
+            (folder / "images").mkdir(parents=True)
+            (folder / "images" / "close.png").write_text(text)
+        (self.theme / "images" / "kept.png").write_text("own")
+        (self.theme / "theme.toml").write_text(
+            '[controls]\nwindow_color = "#eeeeee"\nhighlight_color = "#0000ff"\n'
+            'text_highlight_color = "#aaaaff"\n[controls.selected_item]\nfill = ["#0000ff"]\n'
+            '[controls.highlight_choices]\nblue = { text = "#aaaaff", selection = "#0000ee" }\n'
+            'red = { text = "#ffaaaa", selection = "#ff0000" }\n')
+        (graphite / "theme.toml").write_text('[controls.selected_item]\nfill = ["#777777"]\n')
+        for name, value in (("theme_chain", lambda name: [self.theme]), ("joined_themes_dir", lambda: base / "made"),
+                            ("FORMAT_KEYS_FILE", Path(self.folder.name) / "share" / "darwinism" / "theme-keys.json")):
+            self.enterContext(unittest.mock.patch.object(themes, name, value))
+
+    def look(self, **looks):
+        folder = self.themes.find_theme("colourful", looks)
+        return folder, tomllib.loads((folder / "theme.toml").read_text())["controls"]
+
+    def test_the_themes_own_look_is_the_theme_itself(self):
+        for looks in ({}, {"color": "", "highlight": ""}, {"color": "blue", "highlight": "blue"},
+                      {"color": "../..", "highlight": "nosuch"}):
+            self.assertEqual(self.look(**looks)[0], self.theme)
+
+    def test_an_appearance_takes_the_place_of_what_it_has(self):
+        folder, controls = self.look(color="graphite")
+        self.assertNotEqual(folder, self.theme)
+        self.assertEqual(folder.name, "colourful")
+        self.assertEqual((folder / "images" / "close.png").read_text(), "gray")
+        self.assertEqual((folder / "images" / "kept.png").read_text(), "own")
+        self.assertEqual(controls["selected_item"]["fill"], ["#777777"])
+        self.assertEqual(controls["highlight_color"], "#0000ff")
+
+    def test_a_highlight_colour_marks_text_and_rows(self):
+        controls = self.look(color="graphite", highlight="red")[1]
+        self.assertEqual(controls["text_highlight_color"], "#ffaaaa")
+        self.assertEqual(controls["highlight_color"], "#ff0000")
+        self.assertEqual(controls["selected_item"]["fill"], ["#ff0000"])
+
+    def test_the_controls_tint_does_not_follow_the_highlight(self):
+        """As in AppKit, where checkboxes and menus know only the appearance."""
+        theme = {"controls": {"accent_color": "#5199db",
+                              "highlight_choices": {"red": {"text": "#ffaaaa", "selection": "#ff0000"}}},
+                 "menu": {"highlight": "menu.png"}, "desktop": {"icons": {"name": {"height": 18}}}}
+        changes = self.themes.highlight_changes(theme, "red")
+        self.assertNotIn("accent_color", changes["controls"])
+        self.assertNotIn("menu", changes)
+        self.assertEqual(changes["desktop"]["icons"]["name_field"], {"selection_color": "#ffaaaa"})
+
+    def test_a_mixed_colour_is_darkened_as_appkit_does(self):
+        self.assertEqual(self.themes.selection_for("#808080"), "#4d4d4d")
+        self.assertEqual(self.themes.selection_for("#ff8080"), "#cc3e3e")
+        self.assertEqual(self.themes.selection_for("#000000"), "#000000")
+        self.assertEqual(self.look(highlight="#FF8080")[1]["text_highlight_color"], "#ff8080")
+
+
 class TestWindowAnimations(SessionTestCase):
     def test_pop_is_our_plugins_and_can_be_shortened(self):
         sys.path[:0] = [self.folder.name, str(SESSION_SOURCE_DIR)]
@@ -607,7 +711,9 @@ class TestSeaLionUpdates(unittest.TestCase):
     def test_the_light_table_is_the_imports(self):
         made = tomllib.loads(self.make_theme.APP_STORE_TABLE + self.make_theme.APP_STORE_STAND_INS)
         self.assertEqual(self.updates[2]["themes"], ["sea-lion"])
-        self.assertEqual(self.updates[2]["settings"]["app_store"], made["app_store"])
+        # The Updates page's buttons came later.
+        given = self.updates[2]["settings"]["app_store"] | self.updates[39]["settings"]["app_store"]
+        self.assertEqual(given, made["app_store"])
 
     def test_the_dark_table_has_the_same_keys(self):
         self.assertEqual(self.updates[3]["themes"], ["sea-lion-dark"])
@@ -624,6 +730,12 @@ class TestSeaLionUpdates(unittest.TestCase):
         [correction] = self.updates[8]["corrections"]
         self.assertEqual((correction["table"], correction["key"]), ("panel", "separator"))
         self.assertEqual(correction["now"], [self.make_theme.PANEL_EDGE])
+
+    def test_older_themes_get_the_procedural_tab_well(self):
+        """Revision 17 hands the About window's tab_well_* colours to themes
+        imported before them; they are a copy of what an import writes."""
+        self.assertNotIn("themes", self.updates[17])
+        self.assertEqual(self.updates[17]["settings"]["about"], self.make_theme.ABOUT_TAB_WELL)
 
 
 class TestSeaLionMusic(unittest.TestCase):

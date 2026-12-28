@@ -35,8 +35,11 @@ class simple_decorator_t : public wf::custom_data_t
     wf::signal::connection_t<wf::view_fullscreen_signal> on_view_fullscreen;
 
   public:
-    /** @param tool_bar_joined  The window matches the plugin's joined_views. */
+    /** @param tool_bar_joined  The window matches the plugin's joined_views.
+     *  @param fullscreen_suppressed  The window matches no_fullscreen_views.
+     *  @param utility_window  The window matches utility_views (NSUtilityWindowMask). */
     simple_decorator_t(wayfire_toplevel_view view, bool tool_bar_joined,
+        bool fullscreen_suppressed, bool utility_window,
         std::function<void(bool)> hover_callback = nullptr);
     ~simple_decorator_t();
     wf::decoration_margins_t get_margins(const wf::toplevel_state_t& state);

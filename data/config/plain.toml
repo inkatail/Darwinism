@@ -11,6 +11,15 @@ title_double_click = "maximize"
 # The third (maximize) button: "fullscreen" puts the window full screen, as on
 # macOS 10.7 and later; "zoom" enlarges it, as on Mavericks.
 green_button = "fullscreen"
+# Windows that cannot go full screen: the decoration draws no fullscreen
+# button for them, though they stay resizable. Sea Lion lists darwinism-about
+# there, as 10.9.5's About This Mac has no such button.
+no_fullscreen_button_apps = []
+# Utility panel windows (NSPanel with NSUtilityWindowMask on OS X): the
+# decoration draws a compact title bar with smaller traffic-light buttons
+# when the theme provides utility metrics. Sea Lion lists
+# darwinism-about-classic there, matching 10.9.5's classic About panel.
+utility_panel_apps = []
 # A full screen window gets a desktop of its own after the others, and leaves
 # it when it is no longer full screen.
 fullscreen_spaces = true
@@ -39,6 +48,11 @@ quit_closes_app = false
 # In the program switcher, Down on a program shows its windows to choose
 # from; false leaves Down unused there.
 switcher_windows = true
+# Windows of these app IDs behave as panels of a faceless process, as on OS X:
+# the classic About This Mac panel belongs to loginwindow there, which has no
+# Dock icon, so they get no Dock tile and stay out of the program switcher and
+# the Force Quit list.
+panel_app_ids = ["darwinism-about-classic"]
 # X11 games get the screen they ask for: a full-screen one opens on that
 # screen, not the focused one, and a window without a frame that asks to
 # cover a whole screen is made full screen there instead of being fitted
@@ -361,6 +375,18 @@ sidebar_style = "rounded"
 # Empty uses the active theme's font; set e.g. "Helvetica Neue" or "Lucida Grande".
 family = ""
 
+[appearance]
+# One of the theme's colourings (Settings, General): "graphite" is a folder in
+# the theme's appearances/. Empty, or one the theme lacks, is its own look.
+color = ""
+# The colour of selected text, and with it of selected rows: a name in the
+# theme's [controls.highlight_choices] or "#rrggbb". Empty is the theme's own.
+highlight = ""
+# The colour last mixed with "Other…".
+highlight_other = "#7f7f7f"
+# Finder's sidebar icons (Settings, General): 1 = Small, 2 = Medium, 3 = Large.
+sidebar_icon_size = 2
+
 [theme_schedule]
 # One desktop by day and another at night (Settings, Theme). At the time the
 # desktop switches, but not while a window is full screen; warn_minutes
@@ -492,7 +518,13 @@ more_rows = []
 # with nothing to do is left out (`keep_idle_buttons = true` keeps it,
 # greyed).
 update_command = ["darwinism-settings", "update"]
-# more_command = ["…"]
+# The plain layout's More button opens the System Information report — the
+# neutral fallback's "more information about your computer".
+more_command = ["darwinism-system-information"]
+# The tabbed layout's Overview 'System Report…' button
+# (SPInfoSystemView.nib _reportButton, action newReportPressed:) opens the
+# System Report window.
+report_command = ["darwinism-system-information"]
 footer = ["Darwinism"]
 
 [about.words]
@@ -502,7 +534,11 @@ startup_disk = "Disk"
 graphics = "Graphics"
 computer = "Computer"
 update = "Update…"
-more = "More…"
+# AboutThisMac.nib archives the classic panel's button as 'More Info...'
+# with three ASCII periods; the tabbed window's Overview button is
+# 'System Report…' with the ellipsis character (SPInfoSystemView.nib).
+more = "More Info..."
+system_report = "System Report…"
 
 [app_store]
 # The App Store (darwinism-app-store): its name in the app grid and the dock,
@@ -687,8 +723,11 @@ processor_name = "Processor Name"
 processor_speed = "Processor Speed"
 number_of_processors = "Number of Processors"
 total_cores = "Total Number of Cores"
-l2_cache = "L2 Cache (per Core)"
+l2_cache = "L2 Cache"
+l2_cache_core = "L2 Cache (per Core)"
+l2_cache_share = "L2 Cache (per Processor)"
 l3_cache = "L3 Cache"
+l3_cache_processor = "L3 Cache (per Processor)"
 serial_number = "Serial Number"
 serial_number_system = "Serial Number (system)"
 hardware_uuid = "Hardware UUID"
@@ -738,13 +777,15 @@ scale = "Scale"
 yes = "Yes"
 no = "No"
 
-# the USB device tree
+# the USB device tree; the bus names are SPUSBReporter's own root hub names
+# (OHCI/UHCI "USB Bus", EHCI "USB Hi-Speed Bus", XHCI "SuperSpeed USB Bus");
+# the speed each /sys hub reports stands in for the controller kind, and
+# 10 Gb/sec postdates 10.9, so that one name remains a port extension.
 usb_tree = "USB Device Tree"
 usb_bus_superspeed_plus = "USB SuperSpeed+ Bus"
-usb_bus_superspeed = "USB SuperSpeed Bus"
+usb_bus_superspeed = "SuperSpeed USB Bus"
 usb_bus_high = "USB Hi-Speed Bus"
-usb_bus_full = "USB Full-Speed Bus"
-usb_bus_low = "USB Low-Speed Bus"
+usb_bus = "USB Bus"
 product_id = "Product ID"
 version = "Version"
 speed = "Speed"
@@ -903,15 +944,127 @@ enabled = []
 
 [settings]
 name = "Settings"
+# The first page's panes in their groups ("categories") or by name
+# ("alphabetical"), and those left out of it. The View menu changes both.
+order = "categories"
+hidden_panes = []
 # The panes, grouped as on the first page.
 groups = [
-    ["theme", "desktop", "dock", "desktops", "locale", "security", "spotlight", "notifications"],
+    ["general", "desktop", "dock", "desktops", "locale", "security", "spotlight", "notifications"],
     ["display", "energy", "keyboard", "mouse", "trackpad", "printers", "sound"],
-    ["update", "network", "bluetooth", "extensions", "sharing"],
+    ["update", "network", "bluetooth", "extensions", "sharing", "theme"],
     ["users", "datetime", "accessibility", "startup", "windows", "toolkits", "icons", "defaults"],
 ]
 
+# What a search finds inside a pane, besides its name: a title, or the
+# [settings.words] entry that labels it there if that says enough by itself,
+# and more words that find it.
+[settings.search_terms]
+keyboard = [
+    { title = "Keyboard shortcuts", index = "hotkeys keys" },
+    { word = "keyboard_tab_input_sources", index = "layout language" },
+    { title = "Shortcuts for programs", index = "hotkeys keys" },
+]
+defaults = [
+    { title = "Default web browser", index = "internet" },
+    { title = "Default email program", index = "email" },
+]
+general = [
+    { title = "Highlight color", index = "selected text highlighting appearance" },
+    { title = "Number of recent items", index = "applications documents servers menu" },
+    { title = "Button, menu and window look", index = "customize personalize appearance blue graphite" },
+    { title = "Scroll bar behavior", index = "window jump scrollbar" },
+    { title = "Font smoothing", index = "antialiasing blurry jagged fuzzy text lcd" },
+    { title = "Sidebar icons", index = "icon size" },
+    { title = "Restore windows", index = "quit quitting open reopen close" },
+]
+theme = [
+    { title = "Theme schedule", index = "night day automatic dark light" },
+]
+desktop = [
+    { word = "desktop_picture", index = "background wallpaper image" },
+    { word = "desktop_show_files", index = "icons folder" },
+    { title = "Desktop name in the menu bar", index = "" },
+]
+dock = [
+    { title = "Dock size", index = "larger smaller resize" },
+    { title = "Dock magnification", index = "zoom icons larger" },
+    { word = "dock_autohide", index = "hidden" },
+    { word = "dock_minimize_into_app_icon", index = "" },
+    { word = "dock_window_reflections", index = "glass mirror" },
+    { word = "dock_blur", index = "transparency" },
+    { title = "Clock with 24 hours", index = "clock" },
+    { title = "Clock with seconds", index = "clock" },
+    { title = "Menu bar transparency", index = "translucent opaque" },
+    { word = "menu_bar_blur", index = "" },
+]
+desktops = [
+    { title = "Number of desktops", index = "spaces workspaces number" },
+    { word = "desktops_swipe", index = "gesture trackpad fingers" },
+    { word = "desktops_dashboard", index = "widgets" },
+]
+display = [
+    { title = "Display brightness", index = "dim brighter darker" },
+    { title = "Display resolution", index = "scale larger text more space" },
+    { title = "Display refresh rate", index = "hertz hz" },
+    { word = "display_vrr", index = "freesync gsync adaptive sync" },
+    { word = "display_sharp_x11", index = "blurry" },
+]
+energy = [
+    { word = "energy_screen_off", index = "screen monitor turn off" },
+    { word = "energy_sleep", index = "suspend standby" },
+    { word = "energy_lid", index = "laptop close" },
+    { word = "energy_lock", index = "security" },
+]
+mouse = [
+    { title = "Mouse tracking speed", index = "pointer cursor faster slower" },
+    { title = "Mouse scroll direction", index = "wheel reverse" },
+    { title = "Mouse scrolling speed", index = "wheel faster slower" },
+    { word = "mouse_primary", index = "left right handed" },
+    { word = "mouse_middle_click_paste", index = "" },
+    { word = "mouse_shake_to_find", index = "cursor larger locate" },
+]
+trackpad = [
+    { title = "Trackpad tracking speed", index = "pointer cursor faster slower" },
+    { word = "trackpad_tap", index = "touch" },
+    { title = "Trackpad scroll direction", index = "reverse" },
+    { title = "Trackpad secondary click", index = "right menu" },
+]
+sound = [
+    { title = "Sound output volume", index = "audio louder quieter speakers level" },
+    { title = "Sound input volume", index = "microphone recording level" },
+    { title = "Sound output", index = "speakers headphones devices" },
+    { title = "Sound input", index = "microphone devices" },
+    { title = "Alert sound", index = "beep effects" },
+    { word = "sound_enabled", index = "effects noises" },
+    { word = "sound_volume_feedback", index = "beep" },
+]
+network = [
+    { word = "network_wifi", index = "wireless wlan airport" },
+    { word = "network_ethernet", index = "cable lan" },
+    { word = "network_join_hidden", index = "wireless" },
+]
+windows = [
+    { word = "windows_snap", index = "tile half quarter" },
+    { word = "windows_buttons", index = "close minimize zoom left right" },
+    { title = "Double-click a window’s title bar", index = "minimize zoom" },
+    { title = "Move and resize windows with a key", index = "option command" },
+]
+toolkits = [
+    { word = "toolkits_icons", index = "theme" },
+    { word = "toolkits_gtk", index = "gnome" },
+    { word = "toolkits_qt", index = "kde plasma" },
+]
+icons = [
+    { title = "Programs in the app grid", index = "hide applications" },
+]
+
 [settings.words]
+keyboard_tab_shortcuts = "Shortcuts"
+keyboard_tab_input_sources = "Input Sources"
+keyboard_category_programs = "Programs"
+defaults_web = "Web browser:"
+defaults_mail = "Email:"
 icons_title = "App icons & names"
 icons_intro = "Give an application another icon, one of the icon theme's or a picture of your own, or another name. They are shown instead of the application's own wherever the desktop shows applications: the dock, the menu bar, the list of all applications, the program switcher and the search."
 icons_search = "Search"
@@ -1007,9 +1160,31 @@ toolkits_qt = "Qt programs:"
 toolkits_qt_theme = "Drawn in the desktop's look"
 toolkits_qt_theme_note = "These programs use the desktop's look after you log in again, so they match the rest."
 show_all = "All settings"
+done = "Done"
+about_version = "Version %1"
+about_body = "The desktop's settings."
+menu_about = "About %1"
+menu_services = "Services"
+menu_no_services = "No Services Apply"
+menu_hide = "Hide %1"
+menu_hide_others = "Hide Others"
+menu_show_all_programs = "Show All"
+menu_help = "Help"
+menu_help_page = "%1 Help"
+menu_edit = "Edit"
+menu_undo = "Undo"
+menu_redo = "Redo"
+menu_cut = "Cut"
+menu_copy = "Copy"
+menu_paste = "Paste"
+menu_clear = "Clear"
+menu_select_all = "Select All"
 menu_back = "Back"
 menu_forward = "Forward"
 menu_show_all = "All Settings"
+menu_customize = "Customize…"
+menu_organize_categories = "Organize by Categories"
+menu_organize_alphabetically = "Organize Alphabetically"
 menu_search = "Search"
 menu_window = "Window"
 menu_minimize = "Minimize"
@@ -1049,6 +1224,37 @@ windows_double_click = "A double click on a title bar:"
 windows_double_click_none = "does nothing"
 windows_double_click_minimize = "minimises the window"
 windows_double_click_maximize = "enlarges the window"
+general_title = "General"
+general_appearance = "Appearance:"
+general_blue = "Blue"
+general_graphite = "Graphite"
+general_appearance_note = "For Buttons, Menus, and Windows"
+general_highlight = "Highlight color:"
+general_silver = "Silver"
+general_gold = "Gold"
+general_red = "Red"
+general_orange = "Orange"
+general_green = "Green"
+general_purple = "Purple"
+general_other = "Other…"
+general_sidebar = "Sidebar icon size:"
+general_sidebar_small = "Small"
+general_sidebar_medium = "Medium"
+general_sidebar_large = "Large"
+general_scroll_bars = "Show scroll bars:"
+general_scroll_bars_automatic = "Automatically based on mouse or trackpad"
+general_scroll_bars_scrolling = "When scrolling"
+general_scroll_bars_always = "Always"
+general_scroll_click = "Click in the scroll bar to:"
+general_scroll_click_page = "Jump to the next page"
+general_scroll_click_spot = "Jump to the spot that’s clicked"
+general_ask_changes = "Ask to keep changes when closing documents"
+general_close_windows = "Close windows when quitting an application"
+general_close_windows_note = "When selected, open documents and windows will not be restored when you re-open an application."
+general_recent = "Recent items:"
+general_recent_none = "None"
+general_recent_note = "Documents, Apps, and Servers"
+general_smoothing = "Use LCD font smoothing when available"
 theme_title = "Theme"
 theme_choice = "Theme:"
 theme_more = "Get more themes…"
