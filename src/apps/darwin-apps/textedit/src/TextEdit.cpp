@@ -1,5 +1,6 @@
 #include "TextEdit.h"
 #include "AquaFileDialog.h"
+#include "RecentDocuments.h"
 #include "Panels.h"
 #include "Ruler.h"
 #include <QTextLayout>
@@ -565,6 +566,7 @@ static void addRecent(const QString &path)
     while (r.size() > 10)
         r.removeLast();
     s.setValue(QStringLiteral("Recent"), r);
+    RecentDocuments::add(path);
 }
 
 DocWindow *DocWindow::openFile(const QString &path, QWidget *alertParent)
@@ -1027,7 +1029,7 @@ void DocWindow::buildMenus()
         for (const QString &p : r)
             recent->addAction(QFileInfo(p).fileName(), this, [this, p] { openFile(p, this); });
         recent->addSeparator();
-        recent->addAction(tr("Clear Menu"), this, [] { QSettings().remove(QStringLiteral("Recent")); })->setEnabled(!r.isEmpty());
+        recent->addAction(tr("Clear Menu"), this, [] { QSettings().remove(QStringLiteral("Recent")); RecentDocuments::clear(); })->setEnabled(!r.isEmpty());
     });
     file->addSeparator();
     act(file, QStringLiteral("close"), tr("Close"), QKeySequence::Close, [this] { close(); });

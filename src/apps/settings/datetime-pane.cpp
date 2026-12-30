@@ -59,6 +59,17 @@ DateTimePane::DateTimePane(Choices& choices, QWidget* parent) : QWidget(parent),
     show_day = new QCheckBox(QStringLiteral("Show day of the week"));
     show_seconds = new QCheckBox(QStringLiteral("Show seconds"));
 
+    analog = new QCheckBox(QStringLiteral("Show an analog clock"));
+    flash = new QCheckBox(QStringLiteral("Flash the time separators"));
+    analog->setChecked(choices.value(QStringLiteral("panel"), QStringLiteral("clock_analog")).toBool());
+    flash->setChecked(choices.value(QStringLiteral("panel"), QStringLiteral("clock_flash")).toBool());
+    connect(analog, &QCheckBox::toggled, this, [this](bool on) {
+        this->choices.set(QStringLiteral("panel"), QStringLiteral("clock_analog"), on);
+        showWhatApplies();
+    });
+    connect(flash, &QCheckBox::toggled, this,
+            [this](bool on) { this->choices.set(QStringLiteral("panel"), QStringLiteral("clock_flash"), on); });
+
     const QString fmt = choices.value(QStringLiteral("panel"), QStringLiteral("clock_format")).toString();
     use_24h->setChecked(fmt.contains(QLatin1String("HH")) || !fmt.contains(QLatin1String("AP")));
     show_day->setChecked(fmt.contains(QLatin1String("ddd")));
@@ -118,9 +129,12 @@ DateTimePane::DateTimePane(Choices& choices, QWidget* parent) : QWidget(parent),
     form->addRow(QStringLiteral("Current time:"), current_time);
     form->addRow(QString(), auto_time);
     form->addRow(QStringLiteral("Time zone:"), timezone_box);
-    form->addRow(QStringLiteral("Menu bar clock:"), use_24h);
+    form->addRow(QStringLiteral("Menu bar clock:"), analog);
+    form->addRow(QString(), use_24h);
     form->addRow(QString(), show_day);
     form->addRow(QString(), show_seconds);
+    form->addRow(QString(), flash);
+    showWhatApplies();
     form->addRow(QString(), error_label);
 
     auto* tick = new QTimer(this);
@@ -131,6 +145,13 @@ DateTimePane::DateTimePane(Choices& choices, QWidget* parent) : QWidget(parent),
     tick->start();
 
     refreshState();
+}
+
+// An analog clock has none of the text's options.
+void DateTimePane::showWhatApplies()
+{
+    for (QCheckBox* option : {use_24h, show_day, show_seconds, flash})
+        option->setEnabled(!analog->isChecked());
 }
 
 void DateTimePane::showEvent(QShowEvent* event)

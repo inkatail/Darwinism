@@ -1,0 +1,83 @@
+#!/usr/bin/env python3
+"""The people who use this computer, for the menu bar's user menu.
+
+    darwinism-switch-user list            JSON: [{name, full_name, picture, current, logged_in}]
+    darwinism-switch-user to NAME         shows NAME's session, or the login window if there is none
+    darwinism-switch-user login-window    shows the login window; this session goes on
+"""
+import json
+import os
+import pwd
+import subprocess
+import sys
+from pathlib import Path
+
+LOGIN_DEFS = Path(os.environ.get("DARWINISM_LOGIN_DEFS", "/etc/login.defs"))
+ICONS = Path("/var/lib/AccountsService/icons")
+SEAT = "/org/freedesktop/DisplayManager/Seat0"
+
+
+def user_ids():
+    """The first and last user ID given to people."""
+    limits = {"UID_MIN": 1000, "UID_MAX": 60000}
+    if LOGIN_DEFS.is_file():
+        for line in LOGIN_DEFS.read_text().splitlines():
+            words = line.split()
+            if len(words) >= 2 and words[0] in limits and words[1].isdigit():
+                limits[words[0]] = int(words[1])
+    return limits["UID_MIN"], limits["UID_MAX"]
+
+
+def sessions():
+    """{user name: session ID} of the sessions with a screen."""
+    listed = subprocess.run(["loginctl", "list-sessions", "--json=short"], capture_output=True, text=True, check=False)
+    if listed.returncode != 0:
+        return {}
+    found = {}
+    for session in json.loads(listed.stdout or "[]"):
+        if session.get("seat") and session.get("class", "user") == "user":
+            found.setdefault(session["user"], str(session["session"]))
+    return found
+
+
+def people():
+    first, last = user_ids()
+    logged_in = sessions()
+    result = []
+    for account in pwd.getpwall():
+        if not first <= account.pw_uid <= last or account.pw_shell.endswith(("/nologin", "/false")):
+            continue
+        picture = ICONS / account.pw_name
+        result.append({
+            "name": account.pw_name,
+            "full_name": account.pw_gecos.split(",")[0] or account.pw_name,
+            "picture": str(picture) if picture.is_file() else "",
+            "current": account.pw_uid == os.getuid(),
+            "logged_in": account.pw_name in logged_in,
+        })
+    return sorted(result, key=lambda person: person["full_name"].casefold())
+
+
+def login_window():
+    return subprocess.run(["busctl", "--system", "call", "org.freedesktop.DisplayManager", SEAT,
+                           "org.freedesktop.DisplayManager.Seat", "SwitchToGreeter"], check=False).returncode
+
+
+def main():
+    match sys.argv[1:]:
+        case ["list"]:
+            print(json.dumps(people()))
+            return 0
+        case ["to", name]:
+            session = sessions().get(name)
+            if session is None:
+                return login_window()
+            return subprocess.run(["loginctl", "activate", session], check=False).returncode
+        case ["login-window"]:
+            return login_window()
+    print(__doc__, file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

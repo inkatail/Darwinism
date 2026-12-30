@@ -21,14 +21,17 @@ class DateTimePane : public QWidget
 
   private:
     void refreshState();
+    void showWhatApplies();
 
     Choices& choices;
     QCheckBox* auto_time = nullptr;
     QComboBox* timezone_box = nullptr;
     QLabel* current_time = nullptr;
     QLabel* error_label = nullptr;
+    QCheckBox* analog = nullptr;
     QCheckBox* use_24h = nullptr;
     QCheckBox* show_day = nullptr;
     QCheckBox* show_seconds = nullptr;
+    QCheckBox* flash = nullptr;
     bool loading = false;
 };

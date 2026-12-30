@@ -7,8 +7,11 @@ Item {
     height: 248
 
     property var widgetConfig: ({})
-    property bool isSeaLion: false
     property string themeDir: ""
+    property string fontFamily: ""
+    property int flipMs: 700
+    property bool hovered: false
+    readonly property var closeInset: [9, 5]
     signal configChanged(var cfg)
 
     property string display: "0"
@@ -18,6 +21,29 @@ Item {
     property double memory: 0
 
     readonly property string assetBase: themeDir !== "" ? ("file://" + themeDir + "/images/dashboard/calculator/") : ""
+
+    // The display lights up while the calculator has the keyboard.
+    function takeKeys() {
+        forceActiveFocus()
+    }
+    Keys.onPressed: event => {
+        const names = { "*": "×", "x": "×", "/": "÷", "-": "−", ",": ".", "C": "c" }
+        const typed = names[event.text] ?? event.text
+        if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+            press("=")
+        } else if (event.key === Qt.Key_Escape || event.key === Qt.Key_Delete || event.key === Qt.Key_Clear) {
+            press("c")
+        } else if (event.key === Qt.Key_Backspace) {
+            if (!clearNext) {
+                display = display.length > 1 ? display.slice(0, -1) : "0"
+            }
+        } else if (typed.length === 1 && "0123456789.+−×÷=c".includes(typed)) {
+            press(typed)
+        } else {
+            return
+        }
+        event.accepted = true
+    }
 
     function press(key) {
         if (key >= "0" && key <= "9") {
@@ -89,23 +115,22 @@ Item {
         Image {
             x: 13
             y: 8
-            width: 145
-            height: 35
+            visible: root.activeFocus
             source: root.assetBase !== "" ? root.assetBase + "lcd-backlight.png" : ""
             asynchronous: false
         }
 
-        Text {
+        DashboardText {
             x: 22
-            y: 13
+            y: 18
             width: 128
-            height: 26
+            height: 18
             horizontalAlignment: Text.AlignRight
             verticalAlignment: Text.AlignVCenter
             text: root.display
-            color: "#1a4b68"
-            font.pixelSize: 22
-            font.weight: Font.Medium
+            color: root.activeFocus ? "#20638b" : "#1a4b68"
+            font.family: root.fontFamily
+            font.pixelSize: 20
             elide: Text.ElideLeft
         }
 
@@ -151,7 +176,6 @@ Item {
                 MouseArea {
                     id: btnMouse
                     anchors.fill: parent
-                    cursorShape: Qt.PointingHandCursor
                     onClicked: root.press(modelData.key)
                 }
             }
@@ -260,8 +284,7 @@ Item {
                             MouseArea {
                                 id: fbMouse
                                 anchors.fill: parent
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: root.press(modelData)
+                                            onClicked: root.press(modelData)
                             }
                         }
                     }

@@ -1,5 +1,6 @@
 #include "PreviewWindow.h"
 #include "AquaFileDialog.h"
+#include "RecentDocuments.h"
 #include "Converter.h"
 
 #include "AquaArt.h"
@@ -279,6 +280,7 @@ PreviewWindow *PreviewWindow::open(const QStringList &paths, QWidget *alertParen
         for (const QString &f : files) {
             recent.removeAll(f);
             recent.prepend(f);
+            RecentDocuments::add(f);
         }
         while (recent.size() > 10)
             recent.removeLast();
@@ -945,7 +947,7 @@ void PreviewWindow::buildMenus()
         for (const QString &p : QSettings().value(QStringLiteral("Recent")).toStringList())
             recent->addAction(QFileInfo(p).fileName(), this, [this, p] { open({p}, this); });
         recent->addSeparator();
-        recent->addAction(tr("Clear Menu"), this, [] { QSettings().remove(QStringLiteral("Recent")); });
+        recent->addAction(tr("Clear Menu"), this, [] { QSettings().remove(QStringLiteral("Recent")); RecentDocuments::clear(); });
     });
     file->addSeparator();
     act(file, QString(), tr("Close"), QKeySequence::Close, [this] { close(); });

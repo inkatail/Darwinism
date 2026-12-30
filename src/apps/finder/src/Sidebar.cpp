@@ -1,9 +1,15 @@
 #include "Sidebar.h"
 
+#include "Alert.h"
 #include "FileOps.h"
 #include "FileUtil.h"
+#include "OptionMenu.h"
+#include "Panels.h"
+#include "Dialogs.h"
 #include "Glyphs.h"
+#include "Servers.h"
 #include "SmartFolders.h"
+#include "TagActions.h"
 #include "Theme.h"
 #include "Views.h"
 #include "Volumes.h"
@@ -13,11 +19,13 @@
 #include <QDir>
 #include <QDrag>
 #include <QDragMoveEvent>
+#include <QLineEdit>
 #include <QMenu>
 #include <QMimeData>
 #include <QPainter>
 #include <QPointer>
 #include <QProcess>
+#include <QRegularExpression>
 #include <QSettings>
 #include <QScrollBar>
 #include <QStandardItemModel>
@@ -57,6 +65,26 @@ class SidebarDelegate : public QStyledItemDelegate {
 public:
     using QStyledItemDelegate::QStyledItemDelegate;
 
+    // "Hide" or "Show" at a heading's right end, while the pointer is over it
+    // (NSOutlineView's NSOutlineViewShowHideButtonKey: bold 11, to the right).
+    static void paintButton(QPainter *p, const QStyleOptionViewItem &opt, const QModelIndex &index)
+    {
+        const auto *bar = qobject_cast<const Sidebar *>(opt.widget);
+        const FinderColors &c = Theme::c();
+        if (!bar || c.snowLeopard || !bar->headerHovered(index))
+            return;
+        const bool collapsed = bar->isCollapsed(index.data(Sidebar::SectionRole).toString());
+        const QString text = collapsed ? QApplication::translate("Finder", "Show") : QApplication::translate("Finder", "Hide");
+        const QRect box = bar->headerButton(index);
+        p->setFont(Theme::font(11, true));
+        if (!c.dark) {
+            p->setPen(QColor(255, 255, 255, 140));
+            p->drawText(box.translated(0, 1), Qt::AlignRight | Qt::AlignVCenter, text);
+        }
+        p->setPen(c.sidebarHeader);
+        p->drawText(box, Qt::AlignRight | Qt::AlignVCenter, text);
+    }
+
     QSize sizeHint(const QStyleOptionViewItem &, const QModelIndex &index) const override
     {
         if (index.data(Sidebar::KindRole).toInt() == Sidebar::Header)
@@ -81,7 +109,11 @@ public:
                 p->setPen(Qt::NoPen);
                 p->setBrush(c.sidebarHeader);
                 const QPointF t(12.5, tr.center().y() + 1);
-                p->drawPolygon(QPolygonF({t + QPointF(-3.5, -2.5), t + QPointF(3.5, -2.5), t + QPointF(0, 2.5)}));
+                const auto *bar = qobject_cast<const Sidebar *>(opt.widget);
+                if (bar && bar->isCollapsed(index.data(Sidebar::SectionRole).toString()))
+                    p->drawPolygon(QPolygonF({t + QPointF(-2.5, -3.5), t + QPointF(2.5, 0), t + QPointF(-2.5, 3.5)}));
+                else
+                    p->drawPolygon(QPolygonF({t + QPointF(-3.5, -2.5), t + QPointF(3.5, -2.5), t + QPointF(0, 2.5)}));
                 tr.setLeft(20);
             }
             if (!c.dark) {
@@ -90,6 +122,7 @@ public:
             }
             p->setPen(c.sidebarHeader);
             p->drawText(tr, Qt::AlignLeft | Qt::AlignVCenter, index.data().toString());
+            paintButton(p, opt, index);
             p->restore();
             return;
         }
@@ -166,6 +199,8 @@ Glyph::Id glyphFor(const QString &path)
 {
     if (path == QLatin1String(Sidebar::RecentsToken))
         return Glyph::SbRecents;
+    if (path == QLatin1String(Sidebar::AirDropToken))
+        return Glyph::SbAirDrop;
     if (path.endsWith(QLatin1String(".savedSearch")))
         return Glyph::SbSmartFolder;
     if (path == QDir::homePath())
@@ -293,6 +328,7 @@ Sidebar::Sidebar(QWidget *parent)
     connect(&Volumes::instance(), &Volumes::changed, this, &Sidebar::rebuild);
     m_devicePoll.setInterval(3000);
     connect(&m_devicePoll, &QTimer::timeout, this, &Sidebar::rebuildDevices);
+    connect(&Neighbors::instance(), &Neighbors::changed, this, &Sidebar::rebuild);
     m_devicePoll.start();
     m_spring.setSingleShot(true);
     connect(&m_spring, &QTimer::timeout, this, [this] {
@@ -314,7 +350,7 @@ void Sidebar::springAt(const QModelIndex &index)
     const int k = index.data(KindRole).toInt();
     const QString path = index.data(PathRole).toString();
     const bool springs = index.isValid() && (k == Place || k == Device) && !path.isEmpty() &&
-                         path != QLatin1String(RecentsToken) && FileUtil::prefs().springLoading;
+                         !isToken(path) && FileUtil::prefs().springLoading;
     if (springs && QPersistentModelIndex(index) == m_springIndex)
         return;
     m_springIndex = springs ? QPersistentModelIndex(index) : QPersistentModelIndex();
@@ -342,6 +378,10 @@ void Sidebar::applyTheme()
 static QStringList usualFavorites()
 {
     QStringList def = {QString::fromLatin1(Sidebar::RecentsToken)};
+#ifdef HAVE_AIRDROP
+    if (Theme::mavericks())
+        def << QString::fromLatin1(Sidebar::AirDropToken);
+#endif
     auto add = [&](const QString &p) {
         if (!p.isEmpty() && QFileInfo(p).isDir() && !def.contains(p))
             def << p;
@@ -411,9 +451,54 @@ void Sidebar::removeFavorite(const QString &path)
         saveFavorites(f);
 }
 
-QStandardItem *Sidebar::header(const QString &title, bool first)
+QRect Sidebar::headerButton(const QModelIndex &index) const
+{
+    const QRect row = visualRect(index);
+    return QRect(row.right() - 59, row.bottom() - 16, 50, 16);
+}
+
+// Each window's sidebar shows and hides the same sections, also next time.
+void Sidebar::toggleSection(const QString &section)
+{
+    QStringList collapsed = m_collapsed;
+    if (!collapsed.removeOne(section))
+        collapsed << section;
+    QSettings().setValue(QStringLiteral("Sidebar/Collapsed"), collapsed);
+    for (Sidebar *s : instances())
+        s->applyCollapsed();
+}
+
+void Sidebar::applyCollapsed()
+{
+    m_collapsed = QSettings().value(QStringLiteral("Sidebar/Collapsed")).toStringList();
+    bool hidden = false;
+    for (int r = 0; r < m_model->rowCount(); ++r) {
+        const QModelIndex i = m_model->index(r, 0);
+        const bool heading = i.data(KindRole).toInt() == Header;
+        if (heading)
+            hidden = m_collapsed.contains(i.data(SectionRole).toString());
+        setRowHidden(r, hidden && !heading);
+    }
+    viewport()->update();
+}
+
+bool Sidebar::viewportEvent(QEvent *e)
+{
+    if (e->type() == QEvent::MouseMove || e->type() == QEvent::Leave) {
+        const QModelIndex over = e->type() == QEvent::Leave ? QModelIndex() : indexAt(static_cast<QMouseEvent *>(e)->pos());
+        const QPersistentModelIndex now(over.data(KindRole).toInt() == Header ? over : QModelIndex());
+        if (now != m_hoveredHeader) {
+            m_hoveredHeader = now;
+            viewport()->update();
+        }
+    }
+    return QListView::viewportEvent(e);
+}
+
+QStandardItem *Sidebar::header(const QString &section, const QString &title, bool first)
 {
     auto *it = new QStandardItem(Theme::mojave() ? title : title.toUpper());
+    it->setData(section, SectionRole);
     it->setData(Header, KindRole);
     it->setData(first, FirstRole);
     it->setFlags(Qt::ItemIsEnabled);
@@ -471,6 +556,12 @@ static QStringList snowLeopardSearches()
     return out;
 }
 
+void Sidebar::setAirDropShown(bool on)
+{
+    m_airDropShown = on;
+    rebuild();
+}
+
 void Sidebar::rebuildSnowLeopard()
 {
     QSettings s;
@@ -490,7 +581,7 @@ void Sidebar::rebuildSnowLeopard()
 
     const QList<Volume> volumes = showExternal ? Volumes::instance().list() : QList<Volume>();
     if (showRoot || !volumes.isEmpty())
-        m_model->appendRow(header(tr("Devices"), true));
+        m_model->appendRow(header(QStringLiteral("Devices"), tr("Devices"), true));
     if (showRoot)
         place(QStringLiteral("/"), Device, Glyph::SbDrive, FileUtil::rootDiskName());
     for (const Volume &v : volumes) {
@@ -501,15 +592,15 @@ void Sidebar::rebuildSnowLeopard()
 
     const QStringList servers = showServers ? serverMounts() : QStringList();
     if (!servers.isEmpty())
-        m_model->appendRow(header(tr("Shared"), false));
+        m_model->appendRow(header(QStringLiteral("Shared"), tr("Shared"), false));
     for (const QString &mount : servers) {
         place(mount, Device, Glyph::SbNetwork, serverName(mount))->setData(true, EjectRole);
         m_deviceSignature << mount;
     }
 
-    m_model->appendRow(header(tr("Places"), m_model->rowCount() == 0));
+    m_model->appendRow(header(QStringLiteral("Places"), tr("Places"), m_model->rowCount() == 0));
     for (const QString &p : favorites()) {
-        if (p == QLatin1String(RecentsToken))
+        if (isToken(p))
             continue;
         const bool smart = SmartQuery::isSmartFolder(p);
         if (!smart && !QFileInfo(p).isDir())
@@ -520,7 +611,7 @@ void Sidebar::rebuildSnowLeopard()
         place(p, Place, glyphFor(p), name);
     }
 
-    m_model->appendRow(header(tr("Search For"), false));
+    m_model->appendRow(header(QStringLiteral("Search For"), tr("Search For"), false));
     for (const QString &p : snowLeopardSearches())
         place(p, Place, glyphFor(p), SmartQuery::load(p).name);
 }
@@ -533,18 +624,29 @@ void Sidebar::rebuild()
     m_builtIconSize = iconSize();
     if (Theme::snowLeopard()) {
         rebuildSnowLeopard();
+        applyCollapsed();
         restoreSelection();
         return;
     }
-    m_model->appendRow(header(tr("Favorites"), true));
+    m_model->appendRow(header(QStringLiteral("Favorites"), tr("Favorites"), true));
     for (const QString &p : favorites()) {
         const bool recents = p == QLatin1String(RecentsToken);
         const bool smart = SmartQuery::isSmartFolder(p);
-        if (!recents && !smart && !QFileInfo(p).isDir())
+        const bool airDrop = p == QLatin1String(AirDropToken);
+#ifdef HAVE_AIRDROP
+        if (airDrop && !m_airDropShown)
+            continue;
+#else
+        if (airDrop)
+            continue;
+#endif
+        if (!recents && !airDrop && !smart && !QFileInfo(p).isDir())
             continue;
         QString name = recents ? (Theme::mojave() ? tr("Recents") : tr("All My Files")) : smart ? SmartQuery::load(p).name : FileUtil::displayName(QFileInfo(p));
         if (p == FileUtil::applicationsPath())
             name = tr("Applications");
+        if (airDrop)
+            name = tr("AirDrop");
         auto *it = new QStandardItem(name);
         it->setData(Place, KindRole);
         it->setData(p, PathRole);
@@ -571,7 +673,7 @@ void Sidebar::rebuild()
             if (!(volumes[i].isRemovableMedia() ? showMedia : volumes[i].isExternalDisk() ? showExternal : showRoot))
                 volumes.removeAt(i);
     if (showComputer || showRoot || !volumes.isEmpty())
-        m_model->appendRow(header(tr("Devices"), false));
+        m_model->appendRow(header(QStringLiteral("Devices"), tr("Devices"), false));
     if (showComputer) {
         auto *computer = new QStandardItem(QSysInfo::machineHostName());
         computer->setData(Device, KindRole);
@@ -602,8 +704,19 @@ void Sidebar::rebuild()
     }
 
     const QStringList servers = showServers ? serverMounts() : QStringList();
-    if (!servers.isEmpty())
-        m_model->appendRow(header(tr("Shared"), false));
+    QList<Neighbor> neighbors;
+    if (mavericks && s.value(QStringLiteral("Sidebar/ShowBonjour"), true).toBool())
+        neighbors = Neighbors::instance().list();
+    if (!servers.isEmpty() || !neighbors.isEmpty())
+        m_model->appendRow(header(QStringLiteral("Shared"), tr("Shared"), false));
+    for (const Neighbor &n : neighbors) {
+        auto *it = new QStandardItem(n.name);
+        it->setData(Computer, KindRole);
+        it->setData(n.address, PathRole);
+        it->setData(int(n.portable ? Glyph::SbLaptop : n.address.startsWith(QLatin1String("afp:")) ? Glyph::SbComputer : Glyph::SbPc), GlyphRole);
+        it->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable);
+        m_model->appendRow(it);
+    }
     for (const QString &mount : servers) {
         auto *it = new QStandardItem(serverName(mount));
         it->setData(Device, KindRole);
@@ -628,7 +741,7 @@ void Sidebar::rebuild()
         tags = FileUtil::tagDefs();
     }
     if (!tags.isEmpty())
-        m_model->appendRow(header(tr("Tags"), false));
+        m_model->appendRow(header(QStringLiteral("Tags"), tr("Tags"), false));
     for (const FileUtil::TagDef &t : tags) {
         auto *it = new QStandardItem(QApplication::translate("Finder", t.name.toUtf8().constData()));
         it->setData(Tag, KindRole);
@@ -644,6 +757,7 @@ void Sidebar::rebuild()
         m_model->appendRow(all);
     }
 
+    applyCollapsed();
     restoreSelection();
 }
 
@@ -673,6 +787,8 @@ void Sidebar::selectPath(const QString &path)
 {
     selectionModel()->clearSelection();
     m_selectedKey.clear();
+    if (path.isEmpty()) // a disk that is not mounted has no path either
+        return;
     for (int r = 0; r < m_model->rowCount(); ++r) {
         const QModelIndex i = m_model->index(r, 0);
         const int k = i.data(KindRole).toInt();
@@ -802,6 +918,75 @@ void Sidebar::activate(const QModelIndex &index)
         emit placeActivated(path);
     else if (k == Device)
         withFolder(index, [this](const QString &where) { emit placeActivated(where); });
+    else if (k == Computer && !m_connecting.isValid()) {
+        m_connecting = index;
+        setCursor(Qt::BusyCursor);
+        QPointer<Sidebar> self(this);
+        const auto over = [self] {
+            if (self) {
+                self->m_connecting = QPersistentModelIndex();
+                self->unsetCursor();
+            }
+        };
+        Servers::connectTo(window(), path, [self, over](const QString &mount) {
+            over();
+            if (self && !mount.isEmpty())
+                emit self->placeActivated(mount);
+        }, over);
+    }
+}
+
+// A name typed over a row: a tag's, everywhere, or a folder's own.
+void Sidebar::startRename(const QModelIndex &index)
+{
+    const bool tag = index.data(KindRole).toInt() == Tag;
+    const QString old = index.data(PathRole).toString();
+    auto *field = new QLineEdit(viewport());
+    field->setFont(Theme::font(usesMavericksSidebar() && iconSize() <= 16 ? 11 : 13));
+    field->setStyleSheet(Alerts::fieldStyle());
+    field->setText(tag ? old : QFileInfo(old).fileName());
+    const QRect row = visualRect(index);
+    const int left = 18 + iconSize() + 2;
+    field->setGeometry(left, row.y() + (row.height() - 20) / 2, row.width() - left - 6, 20);
+    field->selectAll();
+    field->show();
+    field->setFocus();
+    auto finish = [this, field, tag, old](bool keep) {
+        if (field->property("over").toBool())
+            return;
+        field->setProperty("over", true);
+        QString name = field->text().trimmed();
+        field->deleteLater();
+        if (tag)
+            name.remove(QLatin1Char(','));
+        if (!keep || name.isEmpty() || name == (tag ? old : QFileInfo(old).fileName()))
+            return;
+        // Once the field is gone: this may put up an alert.
+        QTimer::singleShot(0, this, [this, tag, old, name] {
+            if (tag) {
+                if (TagActions::rename(this, old, name) && m_selectedKey == QString::number(Tag) + QLatin1Char(':') + old)
+                    emit tagActivated(name);
+                return;
+            }
+            const QString to = QFileInfo(old).absoluteDir().filePath(name);
+            if (name.contains(QLatin1Char('/')) || QFileInfo::exists(to) || !QFile::rename(old, to)) {
+                Alerts::warning(this, tr("The name “%1” can’t be used.").arg(name),
+                                QFileInfo::exists(to) ? tr("The name “%1” is already taken. Please choose a different name.").arg(name) : QString());
+                return;
+            }
+            FileOps::recordModelRename(old, to);
+            QStringList f = favorites();
+            f.replaceInStrings(QRegularExpression(QLatin1Char('^') + QRegularExpression::escape(old) + QLatin1Char('$')), to);
+            QSettings().setValue(QStringLiteral("Sidebar/Favorites"), f);
+            refreshAll();
+        });
+    };
+    connect(field, &QLineEdit::editingFinished, this, [finish] { finish(true); });
+    auto *escape = new QAction(field);
+    escape->setShortcut(Qt::Key_Escape);
+    escape->setShortcutContext(Qt::WidgetShortcut);
+    field->addAction(escape);
+    connect(escape, &QAction::triggered, this, [finish] { finish(false); });
 }
 
 static const char kFavoriteMime[] = "application/x-darwinism-favorite";
@@ -874,7 +1059,13 @@ void Sidebar::mousePressEvent(QMouseEvent *e)
         m_pressed = QModelIndex();
         return;
     }
-    if (!i.isValid() || i.data(KindRole).toInt() == Header)
+    if (i.data(KindRole).toInt() == Header) {
+        if (e->button() == Qt::LeftButton && (Theme::snowLeopard() || headerButton(i).contains(e->pos())))
+            toggleSection(i.data(SectionRole).toString());
+        m_pressed = QModelIndex();
+        return;
+    }
+    if (!i.isValid())
         return;
     if (e->button() == Qt::LeftButton) {
         selectionModel()->select(i, QItemSelectionModel::ClearAndSelect);
@@ -887,8 +1078,8 @@ void Sidebar::mouseReleaseEvent(QMouseEvent *e)
     const QModelIndex i = indexAt(e->pos());
     if (e->button() == Qt::LeftButton && i.isValid() && i == m_pressed)
         activate(i);
-    else if (e->button() == Qt::MiddleButton && i.isValid() && i == m_pressed && i.data(KindRole).toInt() != Tag &&
-             i.data(PathRole).toString() != QLatin1String(RecentsToken))
+    else if (e->button() == Qt::MiddleButton && i.isValid() && i == m_pressed && i.data(KindRole).toInt() != Tag && i.data(KindRole).toInt() != Computer &&
+             !isToken(i.data(PathRole).toString()))
         withFolder(i, [this](const QString &where) { emit openInNewTab(where); });
     m_pressed = QModelIndex();
 }
@@ -907,7 +1098,33 @@ void Sidebar::contextMenuEvent(QContextMenuEvent *e)
             menu.addAction(tr("Mount “%1”").arg(i.data().toString()), this, [this, pi] {
                 withFolder(pi, [](const QString &) {});
             });
-        if (path != QLatin1String(RecentsToken))
+        if (!isToken(path) && Theme::mavericks()) {
+            const bool tabs = QSettings().value(QStringLiteral("General/OpenInTabs"), true).toBool();
+            auto inTab = [this, pi] { withFolder(pi, [this](const QString &where) { emit openInNewTab(where); }); };
+            auto inWindow = [this, pi] { withFolder(pi, [this](const QString &where) { emit openInNewWindow(where); }); };
+            QAction *first = tabs ? menu.addAction(tr("Open in New Tab"), this, inTab)
+                                  : menu.addAction(tr("Open in New Window"), this, inWindow);
+            auto *other = new QAction(tabs ? tr("Open in New Window") : tr("Open in New Tab"), &menu);
+            if (tabs)
+                connect(other, &QAction::triggered, this, inWindow);
+            else
+                connect(other, &QAction::triggered, this, inTab);
+            OptionMenu::setAlternate(first, other);
+            if (k == Place)
+                menu.addAction(tr("Show in Enclosing Folder"), this, [this, path] { emit showEnclosing(path); });
+            menu.addSeparator();
+            if (i.data(EjectRole).toBool())
+                menu.addAction(tr("Eject “%1”").arg(i.data().toString()), this, [this, pi] { eject(pi); });
+            if (!path.isEmpty())
+                menu.addAction(tr("Get Info"), this, [this, path] { (new InfoDialog(path, window()))->show(); });
+            menu.addSeparator();
+            const QFileInfo info(path);
+            if (k == Place && !SmartQuery::isSmartFolder(path) && glyphFor(path) == Glyph::SbFolder && QFileInfo(info.absolutePath()).isWritable())
+                menu.addAction(tr("Rename “%1”").arg(i.data().toString()), this, [this, pi] {
+                    if (pi.isValid())
+                        startRename(pi);
+                });
+        } else if (!isToken(path))
             menu.addAction(tr("Open in New Tab"), this, [this, pi] {
                 withFolder(pi, [this](const QString &where) { emit openInNewTab(where); });
             });
@@ -921,9 +1138,48 @@ void Sidebar::contextMenuEvent(QContextMenuEvent *e)
             });
         if (k == Place)
             menu.addAction(tr("Remove from Sidebar"), this, [this, path] { removeFavorite(path); });
-        if (i.data(EjectRole).toBool())
+        if (Theme::mavericks() && !isToken(path) && !path.isEmpty() && k == Place)
+            menu.addAction(tr("Add to Dock"), this, [this, path] { emit addedToDock({path}); });
+        if (i.data(EjectRole).toBool() && !Theme::mavericks())
             menu.addAction(tr("Eject “%1”").arg(i.data().toString()), this, [this, pi] { eject(pi); });
     }
+    if (k == Computer) {
+        const QPersistentModelIndex pi(i);
+        menu.addAction(tr("Open"), this, [this, pi] {
+            if (pi.isValid())
+                activate(pi);
+        });
+    }
+    if (k == Tag && path != QLatin1String(AllTagsToken) && Theme::mavericks()) {
+        // TContextMenu's sidebar entries for a tag, then its colours.
+        const QPersistentModelIndex pi(i);
+        const QString shown = i.data().toString();
+        const QString token = QLatin1String(TagToken) + path;
+        const bool tabs = QSettings().value(QStringLiteral("General/OpenInTabs"), true).toBool();
+        auto inTab = [this, token] { emit openInNewTab(token); };
+        auto inWindow = [this, token] { emit openInNewWindow(token); };
+        QAction *first = tabs ? menu.addAction(tr("Open in New Tab"), this, inTab) : menu.addAction(tr("Open in New Window"), this, inWindow);
+        auto *other = new QAction(tabs ? tr("Open in New Window") : tr("Open in New Tab"), &menu);
+        if (tabs)
+            connect(other, &QAction::triggered, this, inWindow);
+        else
+            connect(other, &QAction::triggered, this, inTab);
+        OptionMenu::setAlternate(first, other);
+        menu.addSeparator();
+        menu.addAction(tr("Rename “%1”").arg(shown), this, [this, pi] {
+            if (pi.isValid())
+                startRename(pi);
+        });
+        menu.addAction(tr("Remove from Sidebar"), this, [path] {
+            FileUtil::setTagInSidebar(path, FileUtil::TagInSidebar::Hidden);
+            refreshAll();
+            PrefsNotifier::instance().notify();
+        });
+        menu.addAction(tr("Delete Tag “%1”…").arg(shown), this, [this, path] { TagActions::askToDelete(this, path); });
+        menu.addSeparator();
+        TagActions::addColours(&menu, path);
+    }
+    OptionMenu::follow(&menu);
     if (!menu.isEmpty())
         menu.exec(e->globalPos());
 }
@@ -989,15 +1245,21 @@ void Sidebar::dragMoveEvent(QDragMoveEvent *e)
     const int k = i.data(KindRole).toInt();
     const QString path = i.data(PathRole).toString();
     QString target;
-    if (i.isValid() && (k == Place || k == Device) && path != QLatin1String(RecentsToken) && QFileInfo(path).isDir() &&
+    if (i.isValid() && (k == Place || k == Device) && !isToken(path) && QFileInfo(path).isDir() &&
         QFileInfo(path).isWritable())
+        target = key(i);
+    const bool onTag = k == Tag && path != QLatin1String(AllTagsToken) && !dragged.isEmpty();
+    if (onTag)
         target = key(i);
     if (property("finderDropTarget").toString() != target) {
         setProperty("finderDropTarget", target);
         viewport()->update();
     }
     const bool folders = !localPaths(e->mimeData()).isEmpty() && QFileInfo(localPaths(e->mimeData()).first()).isDir();
-    if (!target.isEmpty()) {
+    if (onTag) {
+        e->setDropAction(Qt::LinkAction);
+        e->accept();
+    } else if (!target.isEmpty()) {
         e->setDropAction(FileOps::sameDevice(localPaths(e->mimeData()).first(), path) ? Qt::MoveAction : Qt::CopyAction);
         e->accept();
     } else if (folders && (!i.isValid() || k == Header || k == Place)) {
@@ -1047,6 +1309,12 @@ void Sidebar::dropEvent(QDropEvent *e)
         return;
     if (!target.isEmpty()) {
         const QString dir = target.mid(target.indexOf(QLatin1Char(':')) + 1);
+        if (target.section(QLatin1Char(':'), 0, 0).toInt() == Tag) {
+            e->setDropAction(Qt::LinkAction);
+            e->accept();
+            emit tagDropped(paths, dir);
+            return;
+        }
         const bool move = FileOps::sameDevice(paths.first(), dir);
         e->setDropAction(move ? Qt::MoveAction : Qt::CopyAction);
         e->accept();

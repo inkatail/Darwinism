@@ -15,6 +15,7 @@
 #include <QVariantMap>
 
 class Choices;
+class DockMenu;
 class Overview;
 class QAbstractButton;
 class QAction;
@@ -43,7 +44,15 @@ class SettingsWindow : public QMainWindow
     void showPane(const QString& name);
     void showOverview();
 
+    // The panes not hidden, by title: { name, title } each, as the View menu
+    // and the Dock's menu list them.
+    static QList<QPair<QString, QString>> shownPanes(const Choices& choices);
+    // The icon name of the pane called `name`; empty for one there isn't.
+    static QString paneIcon(const QString& name);
+
   protected:
+    // Tells a Dock started since then of the menu for it.
+    void changeEvent(QEvent* event) override;
     // A pane that grows or shrinks while shown (a row appearing later) refits the window.
     bool eventFilter(QObject* watched, QEvent* event) override;
     void paintEvent(QPaintEvent* event) override;
@@ -97,6 +106,8 @@ class SettingsWindow : public QMainWindow
     // As Show All, which also ends a search.
     void showAll();
     void updateNavigation();
+    // Ticks the open pane in the menus.
+    void markPane();
 
     // Lights the panes the search field's words find, and lists them under it.
     void runSearch();
@@ -134,6 +145,8 @@ class SettingsWindow : public QMainWindow
     QAction* categories_action = nullptr;
     QAction* alphabetical_action = nullptr;
     QAction* search_action = nullptr;
+    QMap<QString, QAction*> pane_actions;
+    DockMenu* dock_menu = nullptr;
     // Each with the slot of a text field it stands for.
     QList<QPair<QAction*, const char*>> edit_actions;
     bool customizing = false;

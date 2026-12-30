@@ -90,11 +90,24 @@ disabled = { image = "images/close-utility-disabled.png" }
 
 [window.buttons.minimize_utility]    # optional: utility-window minimize button
 normal   = { image = "images/minimize-utility-normal.png" }
-# ... (same states as close_utility)
+hover    = { image = "images/minimize-utility-hover.png" }
+pressed  = { image = "images/minimize-utility-pressed.png" }
+inactive = { image = "images/minimize-utility-inactive.png" }
+disabled = { image = "images/minimize-utility-disabled.png" }
 
 [window.buttons.maximize_utility]    # optional: utility-window maximize button
 normal   = { image = "images/maximize-utility-normal.png" }
-# ... (same states as close_utility)
+hover    = { image = "images/maximize-utility-hover.png" }
+pressed  = { image = "images/maximize-utility-pressed.png" }
+inactive = { image = "images/maximize-utility-inactive.png" }
+disabled = { image = "images/maximize-utility-disabled.png" }
+
+[window.buttons.fullscreen]           # optional: the button for full screen at the far end of the title bar, as on OS X 10.7-10.9
+normal   = { image = "images/fullscreen-normal.png" }
+hover    = { image = "images/fullscreen-hover.png" }
+pressed  = { image = "images/fullscreen-pressed.png" }
+inactive = { image = "images/fullscreen-inactive.png" }
+disabled = { image = "images/fullscreen-disabled.png" }
 
 [window.frame]
 border_width = 1                    # line around the window; 0 for none
@@ -163,4 +176,5 @@ Windows listed in the desktop config's `utility_panel_apps` (written as
 when the theme provides them. The classic About This Mac panel
 (`darwinism-about --classic`) is the primary example — on 10.9.5 it is an
 NSPanel with styleMask 147 (Titled | Closable | Utility | NonactivatingPanel),
-with only the close button enabled.
+with only the close button enabled. Such windows stay above ordinary ones and
+cannot be minimized.

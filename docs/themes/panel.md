@@ -25,6 +25,14 @@ item_spacing = 12                     # gap between neighbouring items
 edge_padding = 10                     # gap between the screen edge and the first item
 logo = "images/logo.png"              # optional picture for the "logo" item
 logo_spacing = 8                      # optional: gap after the logo, if it should differ from item_spacing
+
+[panel.clock_face]                    # optional: the clock while it's shown as an analog one
+image = "images/clock.png"            # only its shape counts, like a status icon's; a plain ring without it
+ring_size = 15                        # the ring's size
+size = 22                             # the room it takes
+hour_hand = [4, 1]                    # each hand's length and width
+minute_hand = [5.5, 0.75]
+center_shift = [0, 0]                 # where the hands meet, right of and below the face's middle
 ```
 
 If the fill's opacity is below 1 (a translucent picture, say), the desktop shows through the panel.
@@ -52,7 +60,7 @@ A status item asks for its icon by the name Linux desktops use for it (freedeskt
 
 Either way, only the picture's shape counts. It's painted in `text_color`, and in `title_highlight_text_color` while the item's menu is open. So make the pictures here one-colour drawings on a clear background. That way, a status item this table doesn't know about still fits your theme.
 
-The names the built-in items ask for: `audio-volume-muted`, `-low`, `-medium`, `-high`; `network-wired`, `network-offline`, `network-wireless-offline`, `network-wireless-signal-none`, `-weak`, `-ok`, `-good`, `-excellent`; `bluetooth-active`, `bluetooth-disabled`; `battery-level-0` to `battery-level-100` in tens, `battery-good-charging`, `battery-full-charged`, `battery-missing`.
+The names the built-in items ask for: `audio-volume-muted`, `-low`, `-medium`, `-high`; `network-wired`, `network-offline`, `network-wireless-offline`, `network-wireless-signal-none`, `-weak`, `-ok`, `-good`, `-excellent`; `bluetooth-active`, `bluetooth-connected` (a device is connected; `bluetooth-active` without a picture for it), `bluetooth-disabled`; `system-users` (the user menu shown as an icon); `preferences-system-notifications-quiet` (Do Not Disturb is on; drawn in its own colours); `battery-level-0` to `battery-level-100` in tens, `battery-good-charging`, `battery-full-charged`, `battery-missing`.
 
 Background blur is configured by the desktop's `[blur]` table (see
 `docs/configuration.md`). A theme can provide the same optional defaults:

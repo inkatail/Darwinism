@@ -10,6 +10,7 @@ import Shell.Native
 import "ApplicationEntry.js" as ApplicationEntry
 import "ApplicationName.js" as ApplicationName
 import "StartProgram.js" as StartProgram
+import "WindowTitle.js" as WindowTitle
 
 Item {
     id: tile
@@ -28,6 +29,18 @@ Item {
     // For a running program that has no desktop entry: its windows' app ID.
     property string appId: ""
     property int badgeCount: 0
+    // Where the program's own menu for its icon is, { service, path }, and
+    // that menu's items (application-menu.hpp).
+    property var menuAddress: ({})
+    readonly property var programMenu: ownMenu.items
+    function chooseFromProgram(id) {
+        ownMenu.activate(id)
+    }
+    ApplicationMenu {
+        id: ownMenu
+        service: tile.menuAddress.service ?? ""
+        path: tile.menuAddress.path ?? ""
+    }
     property real restingIconSize: 0
     property real maxIconSize: 0
     property var minimizedWindow: null
@@ -110,6 +123,9 @@ Item {
     }
     readonly property real iconSize: width - 2 * margin
     readonly property real iconX: x + margin
+    readonly property real iconY: y + height - iconSize - (sideways ? margin : 0)
+    // In a dock at the screen's left or right side.
+    property bool sideways: false
 
     readonly property var windows: {
         if (entry !== null) {
@@ -122,11 +138,9 @@ Item {
         return []
     }
     readonly property bool running: minimizedWindow === null && windows.length > 0
-    readonly property bool alwaysRunning: (entry?.id ?? "").replace(/\.desktop$/, "") === "darwinism-finder"
-                                          || (entry?.id ?? "").replace(/\.desktop$/, "") === "darwinism-finder"
-                                          || appId === "darwinism-finder"
-                                          || appId === "darwinism-finder"
-                                          || (entry?.name ?? name) === "Finder"
+    readonly property bool alwaysRunning: minimizedWindow === null
+        && ((entry?.id ?? "").replace(/\.desktop$/, "") === "darwinism-finder"
+            || appId === "darwinism-finder" || (entry?.name ?? name) === "Finder")
     // The program's window in front as the pointer came onto the icon; a
     // press on the dock takes the focus from it before the press is handled.
     property var frontWindow: null
@@ -148,10 +162,12 @@ Item {
     // program no longer asks or bounce.longest_ms has passed (X11 programs
     // may ask for hours, and an endless bounce never lets the screen rest).
     property bool wantsAttention: false
-    readonly property bool bouncesForAttention: wantsAttention && !attentionTired.done
+    // The theme's [dock.attention_bounce], if it has hops of its own for it.
+    property var attentionBounce: undefined
+    readonly property bool bouncesForAttention: wantsAttention && attentionBounce === undefined && !attentionTired.done
     onWantsAttentionChanged: {
         attentionTired.done = false
-        if (wantsAttention) {
+        if (wantsAttention && attentionBounce === undefined) {
             attentionTired.restart()
             bounceAnimation.start()
         }
@@ -161,6 +177,17 @@ Item {
         property bool done: false
         interval: tile.bounce.longest_ms
         onTriggered: done = true
+    }
+    AttentionBounce {
+        looks: tile.attentionBounce
+        size: tile.height
+        // Not while the icon bounces for its launch.
+        wanted: tile.wantsAttention && !bounceAnimation.running
+        onLiftChanged: {
+            if (!bounceAnimation.running) {
+                tile.lift = lift
+            }
+        }
     }
     onRunningChanged: {
         if (running) {
@@ -222,7 +249,7 @@ Item {
         smooth: true
 
         // Mixing with black by (1 - pressedDarken) multiplies by pressedDarken.
-        layer.enabled: press.pressed
+        layer.enabled: tile.darkened
         layer.effect: MultiEffect {
             colorization: 1 - tile.pressedDarken
             colorizationColor: "black"
@@ -249,7 +276,7 @@ Item {
         smooth: true
         mipmap: true
 
-        layer.enabled: press.pressed
+        layer.enabled: tile.darkened
         layer.effect: MultiEffect {
             colorization: 1 - tile.pressedDarken
             colorizationColor: "black"
@@ -297,18 +324,21 @@ Item {
         drawnWidth: tile.drawnIconSize > 0 ? tile.drawnIconSize : icon.restSide
         scale: tile.smallestAppearScale + (1 - tile.smallestAppearScale) * tile.appeared
         opacity: tile.shownShare
-        pressed: press.pressed
+        pressed: tile.darkened
         pressedDarken: tile.pressedDarken
     }
 
     readonly property string labelText: {
+        if (minimizedWindow !== null) {
+            return titleOf(minimizedWindow)
+        }
         if (name !== "") {
             return name
         }
-        if (minimizedWindow !== null) {
-            return minimizedWindow.title
-        }
         return ApplicationName.of(entry, choices, appId) ?? appId
+    }
+    function titleOf(window) {
+        return WindowTitle.of(window.title, [name, ApplicationName.of(entry, choices, appId), entry?.name, appId])
     }
     // Set by the dock, which tracks the pointer across all tiles for
     // magnification; a hover handler here would hide it from the dock.
@@ -336,6 +366,32 @@ Item {
     }
 
     signal menuWanted()
+    // A press began; the dock finds out which modifier keys are held
+    // (`heldModifiers`, Qt.KeyboardModifiers bits), as the shell itself does
+    // not hear keys then.
+    signal pressBegan()
+    // Clicked; the dock calls click() once it knows the keys.
+    signal clickWanted()
+    function click() {
+        if (!clickedWithKeys()) {
+            activate()
+        }
+    }
+    property int heldModifiers: 0
+    signal revealWanted()
+    signal folderOpenWanted()
+    // Hides programs: this one ("self"), the one in front ("front") or all
+    // but this one ("others").
+    signal hideWanted(string which)
+    // Hidden from the dock; a click brings its windows back (showWanted).
+    property bool hiddenAway: false
+    signal showWanted()
+    signal minimizedSiblingsWanted()
+    // Restored onto the desktop shown, wherever it was.
+    signal minimizedWindowWantedHere(var window)
+    // Something is held over the tile that it would take.
+    property bool dropSelected: false
+    readonly property bool darkened: press.pressed || dropSelected
     // A press held this long opens the menu too, as on a Mac (on 10.9, about
     // half a second).
     readonly property int holdForMenuMs: 500
@@ -355,6 +411,52 @@ Item {
     signal minimizedWindowWanted(var window)
     signal dragMoved(real windowX, real windowY)
     readonly property real shownShare: lifted ? 0 : appeared
+
+    // A click with modifier keys, as on the original: Command shows the item
+    // in the file manager; Option also hides the program that was in front;
+    // Option and Command hides all the others. Whether it was one of these.
+    function clickedWithKeys() {
+        const command = (heldModifiers & Qt.MetaModifier) !== 0
+        const option = (heldModifiers & Qt.AltModifier) !== 0
+        if (!command && !option) {
+            return false
+        }
+        if (minimizedWindow !== null) {
+            if (option) {
+                minimizedSiblingsWanted()
+            } else {
+                minimizedWindowWantedHere(minimizedWindow)
+            }
+            return true
+        }
+        // The trash and the like: nothing to show or hide.
+        if (entry === null && appId === "" && (custom ?? null) === null) {
+            return false
+        }
+        if (opensFolder) {
+            if (command && option) {
+                folderOpenWanted()
+            } else if (command) {
+                revealWanted()
+            }
+            return command
+        }
+        if (command && !option) {
+            revealWanted()
+            return true
+        }
+        if (entry === null && appId === "") {
+            return false
+        }
+        if (!command && frontWindow !== null) {
+            hideWanted("self")
+            return true
+        }
+        // Hidden first, so the program clicked ends up in front.
+        hideWanted(command ? "others" : "front")
+        activate()
+        return true
+    }
 
     function activate() {
         if (opensFolder) {
@@ -380,6 +482,11 @@ Item {
             if (frontWindow !== null && !frontWindow.minimized && windows.includes(frontWindow)
                     && (choices?.value("dock", "click_minimizes") ?? false)) {
                 frontWindow.minimized = true
+                return
+            }
+            if (hiddenAway) {
+                frontWindow = windows[0]
+                showWanted()
                 return
             }
             const inView = windows.find(window => !window.minimized)
@@ -435,6 +542,7 @@ Item {
             pressedY = mouse.y
             dragging = false
             heldForMenu = false
+            tile.pressBegan()
         }
         onPressAndHold: mouse => {
             if (dragging || mouse.button !== Qt.LeftButton) {
@@ -454,7 +562,9 @@ Item {
         onPositionChanged: mouse => {
             // Held until the menu opened, then moved along the dock rather
             // than up to the menu: the icon is being moved after all.
-            const alongDock = mouse.y >= 0 && Math.abs(mouse.x - pressedX) >= 2 * dragStartDistance
+            const overDock = tile.sideways ? mouse.x >= 0 && mouse.x <= tile.width : mouse.y >= 0
+            const moved = tile.sideways ? mouse.y - pressedY : mouse.x - pressedX
+            const alongDock = overDock && Math.abs(moved) >= 2 * dragStartDistance
             if (heldForMenu && tile.draggable && alongDock) {
                 heldForMenu = false
                 tile.menuGivenUp()
@@ -483,7 +593,7 @@ Item {
             if (mouse.button === Qt.RightButton) {
                 tile.menuWanted()
             } else {
-                tile.activate()
+                tile.clickWanted()
             }
         }
     }

@@ -2,9 +2,12 @@
 // "scale" with Wayfire's animate plugin, which runs them (and reverses them
 // for restoring). animate's `minimize_animation` option picks one.
 
+#include <wayfire/core.hpp>
+#include <wayfire/nonstd/wlroots-full.hpp>
 #include <wayfire/plugin.hpp>
 #include <wayfire/plugins/animate/animate.hpp>
 #include <wayfire/plugins/common/shared-core-data.hpp>
+#include <wayfire/seat.hpp>
 #include <wayfire/toplevel-view.hpp>
 
 #include "warp-transformer.hpp"
@@ -12,6 +15,8 @@
 namespace themed_minimize
 {
 const std::string TRANSFORMER_NAME = "themed-minimize-warp";
+// With Shift held as it starts, an effect takes this many times as long.
+constexpr int SHIFT_SLOWS_BY = 10;
 
 /** One run of an effect on one window, in the form the animate plugin wants. */
 class warp_animation_t : public wf::animate::animation_base_t
@@ -32,6 +37,11 @@ class warp_animation_t : public wf::animate::animation_base_t
         if (auto toplevel = wf::toplevel_cast(view))
         {
             icon = wf::from_integer_box(toplevel->get_minimize_hint());
+        }
+
+        if (wf::get_core().seat->get_keyboard_modifiers() & WLR_MODIFIER_SHIFT)
+        {
+            duration.length_ms *= SHIFT_SLOWS_BY;
         }
 
         auto warp = std::make_shared<warp_transformer_t>(view, effect, duration, icon);

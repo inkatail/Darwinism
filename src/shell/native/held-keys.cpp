@@ -68,6 +68,28 @@ void HeldKeys::setWatching(bool watching)
     }
 }
 
+void HeldKeys::tell()
+{
+    if (!compositor.isConnected())
+    {
+        emit told(int(QGuiApplication::queryKeyboardModifiers()));
+        return;
+    }
+    compositor.request("held-modifiers/get", {}, [this](const QJsonObject& answer) {
+        if (answer.contains("error"))
+        {
+            emit told(int(QGuiApplication::queryKeyboardModifiers()));
+            return;
+        }
+        Qt::KeyboardModifiers held;
+        held.setFlag(Qt::MetaModifier, answer.value("super").toBool());
+        held.setFlag(Qt::AltModifier, answer.value("alt").toBool());
+        held.setFlag(Qt::ControlModifier, answer.value("ctrl").toBool());
+        held.setFlag(Qt::ShiftModifier, answer.value("shift").toBool());
+        emit told(int(held));
+    });
+}
+
 void HeldKeys::ask()
 {
     if (!isWatching || letGoSent || waitingForAnswer)

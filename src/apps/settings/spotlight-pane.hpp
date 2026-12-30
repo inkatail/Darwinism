@@ -1,11 +1,12 @@
-// The Spotlight pane: search categories and excluded folders.
+// The Spotlight pane: the kinds of results, their order, and the folders
+// left out. Kept in the user's [search] table as `hidden`, `order` and
+// `exclude`.
 
 #pragma once
 
 #include <QWidget>
 
 class Choices;
-class QCheckBox;
 class QListWidget;
 
 class SpotlightPane : public QWidget
@@ -20,7 +21,7 @@ class SpotlightPane : public QWidget
     void saveExcludes();
 
     Choices& choices;
-    QList<QCheckBox*> cat_boxes;
+    // One item for each kind of result; its id is the item's Qt::UserRole.
+    QListWidget* category_list = nullptr;
     QListWidget* exclude_list = nullptr;
-    bool loading = false;
 };

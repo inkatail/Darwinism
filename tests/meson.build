@@ -7,6 +7,16 @@ test_sources = '..' / 'src'
 cairo = dependency('cairo')
 
 tests = {
+    'minimize-geometry': {
+        'sources': [test_sources / 'compositor/minimize/warp-geometry.cpp'],
+        'include': test_sources / 'compositor/minimize',
+        'dependencies': [],
+    },
+    'recent-documents': {
+        'sources': [test_sources / 'apps/darwin-apps/aqua/src/RecentDocuments.cpp'],
+        'include': test_sources / 'apps/darwin-apps/aqua/src',
+        'dependencies': [qt_widgets],
+    },
     'snap-keys': {
         'sources': [test_sources / 'compositor/snap-keys/snap-steps.cpp'],
         'include': test_sources / 'compositor/snap-keys',
@@ -55,6 +65,29 @@ tests = {
     },
 }
 
+# The menu bar's battery and keyboard helpers of the shell's native module.
+panel_services_headers = files(
+    test_sources / 'shell/native/compositor-socket.hpp',
+    test_sources / 'shell/native/energy-use.hpp',
+    test_sources / 'shell/native/keyboard-layouts.hpp',
+    test_sources / 'shell/native/window-programs.hpp',
+)
+qt_network = dependency('qt6', modules: ['Core', 'Network'])
+test('panel-services', executable(
+    'test-panel-services',
+    [
+        'test-panel-services.cpp',
+        test_sources / 'shell/native/compositor-socket.cpp',
+        test_sources / 'shell/native/energy-use.cpp',
+        test_sources / 'shell/native/keyboard-layouts.cpp',
+        test_sources / 'shell/native/window-programs.cpp',
+        qt.compile_moc(headers: panel_services_headers, sources: 'test-panel-services.cpp',
+            dependencies: [qt_test, qt_network]),
+    ],
+    include_directories: include_directories(test_sources / 'shell/native'),
+    dependencies: [qt_test, qt_network],
+))
+
 foreach name, test_parts : tests
     test_file = 'test-' + name + '.cpp'
     executable_file = executable(
@@ -90,6 +123,12 @@ test(
         'ABOUT_THEME_BACKEND_DIR': meson.project_source_root() / 'src' / 'apps' / 'theme-installer' / 'backend',
     },
 )
+
+# Written for pytest.
+pytest = import('python').find_installation('python3', modules: ['pytest'], required: false)
+if pytest.found()
+    test('today-events', pytest, args: ['-m', 'pytest', '-q', '-p', 'no:cacheprovider', files('test_today_events.py')])
+endif
 
 test(
     'app-store',
@@ -140,3 +179,54 @@ test(
     },
     timeout: 120,
 )
+
+qmltestrunner = find_program('qmltestrunner', '/usr/lib/qt6/bin/qmltestrunner', required: false)
+if qmltestrunner.found()
+    # The dock's menus, their Option and Command forms, and its label.
+    test(
+        'dock-menus',
+        qmltestrunner,
+        args: ['-input', files('tst_dock_menus.qml')],
+        env: {'QT_QPA_PLATFORM': 'offscreen'},
+        timeout: 120,
+    )
+    # The search's top hit, its sums, and how the kinds share the room.
+    test(
+        'search',
+        qmltestrunner,
+        args: ['-input', files('tst_search.qml')],
+        env: {'QT_QPA_PLATFORM': 'offscreen'},
+        timeout: 120,
+    )
+    # The one Quit in the application's menu.
+    test(
+        'quit-item',
+        qmltestrunner,
+        args: ['-input', files('tst_quit_item.qml')],
+        env: {'QT_QPA_PLATFORM': 'offscreen'},
+        timeout: 120,
+    )
+    # The sums, maps and cards of the Dashboard's widgets.
+    test(
+        'dashboard-widgets',
+        qmltestrunner,
+        args: ['-input', files('tst_dashboard_widgets.qml')],
+        env: {'QT_QPA_PLATFORM': 'offscreen'},
+        timeout: 120,
+    )
+    test(
+        'entry-names',
+        qmltestrunner,
+        args: ['-input', files('tst_entry_names.qml')],
+        env: {'QT_QPA_PLATFORM': 'offscreen'},
+        timeout: 120,
+    )
+    # How a notification's age is worded.
+    test(
+        'notification-times',
+        qmltestrunner,
+        args: ['-input', files('tst_notification_times.qml')],
+        env: {'QT_QPA_PLATFORM': 'offscreen'},
+        timeout: 120,
+    )
+endif

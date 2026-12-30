@@ -44,7 +44,6 @@
 
 #include <cmath>
 #include <sys/types.h>
-#include <sys/xattr.h>
 #include <unistd.h>
 
 static const int kTitleHeight = 22;
@@ -854,26 +853,6 @@ void QuickLook::mouseReleaseEvent(QMouseEvent *e)
     }
 }
 
-static const char kCommentAttr[] = "user.xdg.comment";
-
-static QString readComment(const QString &path)
-{
-    char buf[4096];
-    const ssize_t n = getxattr(QFile::encodeName(path).constData(), kCommentAttr, buf, sizeof(buf) - 1);
-    return n > 0 ? QString::fromUtf8(buf, int(n)) : QString();
-}
-
-static void writeComment(const QString &path, const QString &text)
-{
-    const QByteArray p = QFile::encodeName(path);
-    if (text.isEmpty()) {
-        removexattr(p.constData(), kCommentAttr);
-        return;
-    }
-    const QByteArray v = text.toUtf8();
-    setxattr(p.constData(), kCommentAttr, v.constData(), size_t(v.size()), 0);
-}
-
 namespace {
 class InfoHeading : public QWidget {
 public:
@@ -1012,16 +991,20 @@ InfoDialog::InfoDialog(const QString &path, QWidget *parent)
     v->setSpacing(3);
 
     auto *top = new QGridLayout;
-    auto *icon = new QLabel(this);
+    auto *icon = new QLabel(body());
     icon->setPixmap(FileUtil::icon(fi).pixmap(32, 32));
     top->addWidget(icon, 0, 0, 2, 1);
-    auto *title = new QLabel(FileUtil::displayName(fi), this);
+    auto *title = new QLabel(FileUtil::displayName(fi), body());
     title->setFont(Theme::font(13, true));
     top->addWidget(title, 0, 1);
-    auto *sizeTop = new QLabel(isDir ? QString() : FileUtil::sizeString(fi.size()), this);
+    auto *sizeTop = new QLabel(isDir ? QString() : FileUtil::sizeString(fi.size()), body());
     sizeTop->setFont(Theme::font(12));
     top->addWidget(sizeTop, 0, 2, Qt::AlignRight);
-    top->addWidget(grayLabel(tr("Modified: %1").arg(FileUtil::dateString(fi.lastModified())), this), 1, 1, 1, 2);
+    top->addWidget(grayLabel(tr("Modified: %1").arg(FileUtil::dateString(fi.lastModified())), body()), 1, 1, 1, 2);
+    // A dark desktop style would give these its own light text.
+    for (int one = 0; one < top->count(); ++one)
+        if (QWidget *label = top->itemAt(one)->widget())
+            label->setStyleSheet(QStringLiteral("color:%1;").arg(body()->palette().color(QPalette::WindowText).name()));
     top->setColumnStretch(1, 1);
     v->addLayout(top);
 
@@ -1093,7 +1076,7 @@ InfoDialog::InfoDialog(const QString &path, QWidget *parent)
     nl->addWidget(m_name);
     addSection(v, this, tr("Name & Extension:"), nameBox, true);
 
-    auto *comments = new QPlainTextEdit(readComment(path), this);
+    auto *comments = new QPlainTextEdit(FileUtil::comment(path), this);
     comments->setFixedHeight(60);
     comments->setFont(Theme::font(11));
     comments->setStyleSheet(Alerts::fieldStyle().replace(QStringLiteral("QLineEdit"), QStringLiteral("QPlainTextEdit")));
@@ -1101,7 +1084,7 @@ InfoDialog::InfoDialog(const QString &path, QWidget *parent)
     auto *cl = new QVBoxLayout(commentBox);
     cl->setContentsMargins(18, 0, 0, 4);
     cl->addWidget(comments);
-    connect(comments, &QPlainTextEdit::textChanged, this, [this, comments] { writeComment(m_path, comments->toPlainText()); });
+    connect(comments, &QPlainTextEdit::textChanged, this, [this, comments] { FileUtil::setComment(m_path, comments->toPlainText()); });
     addSection(v, this, tr("Comments:"), commentBox, false);
 
     if (!isDir) {

@@ -2,10 +2,10 @@
 
 > Scope: clean-room interoperability and behavioral/visual parity with the
 > Finder shipped in OS X 10.9.5. This is a living evidence ledger, not a claim
-> that the port is already 1:1. The Finder executable is encrypted at rest; no
-> decryption or guessed private code paths are used here. Evidence comes from
-> the unencrypted application resources, AppKit/CoreUI where explicitly cited,
-> and the read-only Mavericks reference captures.
+> that the port is already 1:1. Sections 1 to 11 were written from
+> the application's resources, AppKit/CoreUI where explicitly cited, and the
+> read-only Mavericks reference captures. Section 12 was read from the Finder
+> executable itself and **wins wherever the two differ**.
 
 ## 1. Evidence roots and integrity
 
@@ -72,7 +72,7 @@ by the original controller at runtime.
 | Open/Save panels | `BrowserWindow.nib`, `Nav*.nib`, `FFK*`; no dedicated reference capture assessed | `FilePanel.cpp`, portal integration | Three views, panel search and Save-tags behavior are port-specific until compared with the original panel controller/resources. |
 | Copy/conflict/delete UI | Copy, Copy-Replace, Empty Trash, Eject Warning captures; 17 `Progress*.nib` files | `CopyProgress.cpp`, `FileOps.cpp`, `Alert.cpp` | Only the captured variants have visual evidence. Other progress/conflict/password states remain open. |
 | Finder Preferences | `PreferencesWindow.nib`; captures of the General and Tags panes | `Preferences.cpp` (Mavericks), `PreferencesDialog` in `Panels.cpp` (other looks) | Four original panes; see `RE_SPEC_FinderPreferences.md` for what is measured, inferred and unknown |
-| View Options | `ViewOptionsWindow.nib`; no reference capture | `ViewOptions` in `Panels.cpp` | Original nib has seven menu/resource groups and 40 titled items; current panel lacks several original controls. Do not treat the current panel as authoritative. |
+| View Options | `ViewOptionsWindow.nib`; no reference capture | `ViewOptions::buildMavericks` in `Preferences.cpp` (Mavericks), `Panels.cpp` (other looks) | **[VERIFIED]** frames, titles and order are the nib's. Label position, Background, Version, Comments, Show icons and Show preview column are drawn but off: the port has nothing behind them. How far the original shortens its window for the column view is **[UNKNOWN]**. |
 | Desktop integration | Desktop and adjacent captures; Finder resources | `DesktopMenu.cpp`, D-Bus/portal/Wayland integration | Linux desktop integration is necessarily an interoperability layer. It must not be used as evidence of Finder.app behavior. |
 
 ## 4. Global menu facts recovered from `MenuBar.nib`
@@ -101,8 +101,8 @@ Quit Finder.
 
 This directly resolves two earlier audit statements:
 
-- **Quit Finder is present in the original 10.9 nib** (`q`, Command mask). It
-  must not be removed on the assumption that Finder cannot quit.
+- **Quit Finder is present in the original 10.9 nib, but `configureMenuBar`
+  removes it at launch (section 12).** In the nib it is `q`, Command mask.
 - **Hide Others and Show All are present** and are currently missing from the
   port's Finder menu.
 
@@ -120,7 +120,8 @@ Notable verified key equivalents include New Smart Folder = Command+Option+N,
 New Folder with Selection = Command+Control+N (archived hidden/alternate), Make
 Alias = Command+L, QuickLook = Command+Y, Show Original = Command+R, Add to
 Sidebar = Command+Control+T, Move to Trash = Command+Delete, Eject = Command+E,
-Find = Command+F, and Connect to Server (Go menu) = Command+Option+K.
+Find = Command+F, and Connect to Server (Go menu) = Command+K (mask 0x100000;
+an earlier revision of this file wrongly said Command+Option+K).
 
 ### Edit menu
 
@@ -236,7 +237,7 @@ in §3:
   Ctrl+Alt+K; Toolbar is Ctrl+Alt+T; Add to Sidebar is Ctrl+Meta+T. The harness
   checks these cited shortcut pairs and their distinctness; a complete audit of
   every action remains open.
-- **[VERIFIED nib structure]** Quit Finder remains present and now invokes
+- (Superseded by section 12: the Mavericks look has no Quit Finder.) Quit Finder invokes
   `QApplication::quit()` rather than only closing windows. Hide Others, Show
   All, Return to Simple Finder, Secure Empty Trash, New Burn Folder, Print,
   Close Tab, Burn Disc, Show Clipboard, Customize Toolbar, Enter Full Screen,
@@ -664,3 +665,246 @@ refresh, live-session restart or commit was performed. Next evidence slices are
 native control backgrounds, final normal/disabled/selected compositing and the
 state-dependent layout algorithm; they must not be inferred from this glyph-only
 pass.
+
+## 12. The executable itself (IDA, December 2026)
+
+The Finder binary (sha256 `929d1b20…a96492`) is now read in IDA, protected
+segments included. Addresses are of its x86_64 slice. This section replaces
+the older statements above where they differ. Everything is **[VERIFIED]**
+unless marked.
+
+### Menu bar at run time
+
+- `configureMenuBar` (0x10001EB36) takes **Quit Finder and the line above it
+  out** unless a default is set ([INFERRED] `QuitMenuItem`), and Return to
+  Simple Finder in the normal mode. The nib has both; the running menu, and the
+  reference capture, have neither.
+- Empty Trash and Secure Empty Trash end in "…" while Finder is set to warn
+  first, and have none otherwise. Both are off while the Trash is empty.
+- Option turns: Close Window into Close All, Get Info into Show Inspector, Quick
+  Look into Slideshow, Paste into Move Items Here, Select All into Deselect All,
+  Open With into Always Open With, Arrange By into Sort By, Move to Trash into
+  the silent form, Clean Up into Clean Up Selection. Library is in the Go menu
+  only while Option is held.
+- Titles follow the selection: "New Folder with Selection (^0 Items)" for two or
+  more, else plain and off; Copy “x” / Copy ^0 Items; Paste Item / Paste ^0
+  Items; Move Item Here / Move ^0 Items Here; Compress “x”; Quick Look “x”. In
+  search results Show Original reads Show in Enclosing Folder.
+- The Go menu's places have 16 px icons (`configureGoMenuIcons`).
+
+### `ArrangeByMenu.nib`
+
+| Arrange By | key | Sort By (Option) | key |
+|---|---|---|---|
+| Name, Kind | ⌃⌘1, 2 | None, line, Snap to Grid, line | ⌃⌥⌘0 |
+| Application, Application Category | | Name, Kind | ⌃⌥⌘1, 2 |
+| Date Last Opened, Added, Modified | ⌃⌘3, 4, 5 | Date Last Opened, Added, Modified | ⌃⌥⌘3, 4, 5 |
+| Date Created, Size, Tags | —, ⌃⌘6, 7 | Date Created, Size, Tags | —, ⌃⌥⌘6, 7 |
+| line, None | ⌃⌘0 | | |
+
+`-[TNodeViewSettings groupBy]` (0x10001DD2D): None by default, **Kind for All My
+Files**. `sortBy` (0x10001E3DF): Date Last Opened if nothing is stored.
+[INFERRED] Application Category is only shown for applications.
+
+### Groups
+
+Kinds come from `GroupByKind.plist` (type to group): Folders, Images, PDF
+Documents, Music, Movies, Presentations, Spreadsheets, Applications, Documents,
+Source code, Fonts, Contacts, Mail Messages, System Preferences, Other
+Documents; Other for the rest. Dates: Today, Yesterday, Previous 7 Days,
+Previous 30 Days, Earlier, No Date. No Tags for untagged files.
+
+### Context menus
+
+`+[TContextMenu buildContextMenu…]` (0x10010973F) holds one table; each entry has
+a mask of the places it is for (1 items, 2 background, 4 the Action button, 8
+sidebar, 16/32 [INFERRED] smart folders and path bar, 64 tabs, 128 all tags).
+Entries that do not apply are **left out**, not greyed. In order (mask):
+
+New Folder with Selection (5), New Folder (2, 4), line, Open (61), Open With
+(45), Show Original (5), Show in Enclosing Folder (40), Show Package Contents
+(13), line, Move to Trash (5), line, Empty Trash (7), line, Eject (47), line, Get
+Info (63), Compress (5), Burn (5), Duplicate (5), Make Alias (5), Quick Look (5),
+Share (1), line, Copy (5), Cut (7), Paste (7), line, Change Desktop Background…
+(14), View (2), Clean Up Selection / Clean Up, Clean Up By and Arrange By (2, 4),
+Show View Options (7), line, search criteria (30), Save Search (4), sidebar name
+(8), Remove from Sidebar (24), Add to Dock (24), line, Tags… (5), colours (141),
+line, New Tab, Close Tab, Close Other Tabs, Move Tab to New Window (64).
+
+There is no Rename. A folder's second entry is Open in New Tab, or Open in New
+Window with the tabs preference off; Option swaps them.
+
+### Status bar (`TStatusTextFldController`)
+
+"0 items", "1 item", "^0 items"; "1 of 1 selected", "1 of ^0 selected", "^0 of ^1
+selected"; ", ^1 available"; "More than ^0 items" and "^0 selected; more than ^1
+found" when a search stopped at its limit; "Searching “scope”…" with nothing
+found yet.
+
+### Search
+
+`default_smart.plist`: Kind is Any, This Mac, `SearchNameOnly` false: names **and
+contents**. The window's title is "Searching “scope”" (FF31).
+
+### View defaults
+
+Icon view: icons 48 (16 to 512), grid spacing 100, text 12, labels below, icon
+preview on (0x10002B7A6). List view: icons 16, text 12, sorted by name, relative
+dates on, folder sizes off, icon preview on (0x10002DCD8). Sidebar 192 wide
+(0x100078FD7). The status bar is off until it is switched on (0x10009E1E1), as is
+the tab bar (0x10009A937). Tool bar: Back, flexible, view, arrange, Action, Share,
+Tags, flexible, search (0x10007117D).
+
+### Grouped views
+
+- Arranging by Name makes a single group titled "Name" (`sub_100114088`, strings
+  N220 to N227). A heading is 23 points high, its text has a white shadow one
+  point below. The titles of the size groups are "Under ^0", "From ^0 to ^1" and
+  "---"; their limits are under "Size groups" below.
+- Cut is off for files unless a hidden preference (register 57) allows it:
+  `validateCut:` (0x10010FA5F). The port's is `Advanced/AllowCut`.
+- Clean Up is off while the view is grouped (0x100148201).
+
+### Clipboard window (`TClipboardController`)
+
+Title "Clipboard"; status "Clipboard contents: ^0" (CW1) with none, unknown,
+picture, text, styled text, sound (CW3 to CW8) or "^0 / items" for files (CW9).
+
+### The Go menu's pictures
+
+[INFERRED] from the reference capture, by comparing it with CoreTypes'
+pictures: `ToolbarDocumentsFolderIcon`, `ToolbarDesktopFolderIcon`,
+`ToolbarDownloadsFolderIcon`, `ToolbarAppsFolderIcon`,
+`ToolbarUtilitiesFolderIcon`, `HomeFolderIcon`, `AirDrop`, and `allMyFiles.icns`
+of `myDocuments.cannedSearch`; `ToolbarLibraryFolderIcon` for Library by analogy.
+Rows with a picture are 21 points apart, those without 19 [VERIFIED capture].
+
+### How the port does it
+
+- `OptionMenu` holds what Option turns an entry into. For the shell's menu bar
+  `DBusMenuExporter` adds these properties to `com.canonical.dbusmenu`:
+  `x-darwinism-option` (id, label, enabled, shortcut), `x-darwinism-when`
+  ("option", "no-option") and `x-darwinism-no-quit` on the Finder menu.
+- A grouped folder is listed by `ResultsModel`, fed from the folder's model;
+  columns are grouped by `FinderModel` itself, which knows every open folder.
+- "This Mac" searches the home folder and other mounted disks, not the system's
+  files. Names are looked up on the disk each time; contents come from Baloo's
+  index if it is on, else from small text files. A search stops at 4000 items.
+- Not there: Back to My Mac.
+
+### Size groups (`TSizeGroupManager`, 0x100326382)
+
+**[VERIFIED]** The limits are powers of one hundred: 0, 100, 10 000, 1 000 000,
+100 000 000 bytes and so on, largest group first. The first is "Under ^0"
+(GV10), the others "From ^0 to ^1" (GV11). What has no size (a folder that has
+not been measured) is in the last group, "---" (GV9).
+
+### Path bar (`TBottomBarController`)
+
+**[VERIFIED]** It shows the path of what is selected, the folder's own with
+nothing selected (`updateSelection:forceUpdate:`, 0x1001D6624), and opens a
+component on a **double** click (`setDoubleAction:`, 0x1001D6239). Its context
+menu is the common one: the entries of the table above whose mask has 32, so
+Open, Open With, Show in Enclosing Folder, Eject and Get Info.
+
+### Tool bar items (`TToolbarController`)
+
+**[VERIFIED]** Allowed, in the order of the Customize sheet (0x1001F4235): Back,
+Path, Arrange, View, Action, Eject, Burn, Customize, Separator, Space, Flexible
+Space, New Folder, Delete, Connect, Get Info, Search, Quick Look, Share, Edit
+Tags. Default (0x10007117D): Back, flexible, View, Arrange, Action, Share, Edit
+Tags, flexible, flexible, Search. Labels are TL8 to TL33, help tags TL_HELP_*.
+
+### Grouping in columns
+
+**[VERIFIED]** `setGlobalGroupingForAllColumns:` (0x1000FDB7F): every column is
+grouped at once, down to `lastContainerColumn`.
+
+### Burning (`TBurnController`, `Burn.nib`, `PBFNewMediaWindow.nib`)
+
+**[VERIFIED]** File > "Burn “x” to Disc…" (BN50); a burn folder is burned from
+its own banner ("Burn Folder", BN20, with a Burn button, BN7). With no disc in
+the drive the panel "Burn Disc" says "To begin, insert a blank disc." and which
+capacity is needed (BN30). Then the sheet: "Are you sure you want to burn the
+contents of “^0” to a disc?" (BN21), BN22 below it, Disc Name, Burn Speed
+(Maximum Possible first), Eject, Cancel, Burn; 488 by 274 points. An empty
+folder asks BN33/BN34 first.
+
+### AirDrop (`TAirDropLayoutController`)
+
+**[VERIFIED]** Circles around "me" at the bottom, a third of the first radius
+apart, twenty of them, fading in over the second 34 points (0x1001403E2). The
+first radius is between 175 and 400 (0x100140830, 0x10014083E). Up to 5 people
+stand on circles, more in rows. A person appears over 0.6 s through the scales
+2.5, 1, 1.3, 1, 1.05, 1 at 0, 0.5, 0.6, 0.75, 0.85 and 1 (0x100144554). The words
+are MR3, MR8, MR100, MR202 and MR203.
+
+### How the port does these
+
+- **Version** is the version of the package a program's `.desktop` file belongs
+  to, asked of pacman, rpm or dpkg in the background, or what an AppImage says.
+- **Tool bar pictures:** eject, delete and Get Info are SArtFile 157, 150 and
+  153, told apart by what they show, **[INFERRED]**; burn and connect are
+  Finder's own PDFs. The sheet's own size and spacing are AppKit's in 10.9 and
+  were not read, **[UNKNOWN]**; the port's are its own.
+- **Burning** is xorriso's work. A disc that is not blank is refused, so
+  nothing on one can be lost. The strip above a burn folder is 26 points high,
+  **[INFERRED]**.
+- **AirDrop** speaks LocalSend's protocol, version 2, as Apple's needs its
+  hardware and certificates. A peer is only talked to if its certificate is the
+  one it announced; names of received files are reduced to a path below
+  Downloads, and nothing there is written over. The shade of the circles is the
+  port's, **[INFERRED]**: the colour is set outside `drawCircles`.
+
+## Sidebar tags, services, servers (December 2026)
+
+### Shortcut menus of the sidebar
+
+**[VERIFIED]** `+[TContextMenu buildContextMenu…]` (0x10010973F) goes through one
+table; bit 8 of an entry is the sidebar, 0x80 the column of all tags. Order in
+the sidebar: Open, Open in New Tab (Open in New Window with Option), Show in
+Enclosing Folder, Eject, Get Info, Rename “^0” (N169.6), Remove from Sidebar,
+Delete Tag “^0”…, Add to Dock, the tag colours. The colours follow the table at
+0x100391180: 0, 6, 7, 5, 2, 4, 3, 1 (No Color, Red, Orange, Yellow, Green, Blue,
+Purple, Gray), drawn 17 points large. Deleting asks with TG13 to TG15; a name
+already taken is PW38.
+
+### Hiding a section
+
+**[VERIFIED]** The headers are `NSOutlineView`'s text outline cells
+(`_makeTextOutlineCell`): "Hide" or "Show" in the bold small system font, seen
+while the pointer is over the header's row (`_addOutlineCellTrackingAreas`,
+AppKit 0x16B8F1). Finder remembers `SidebarPlaces/Devices/Shared…DisclosedState`
+and, spelled so, `SidebarTagsSctionDisclosedState`. The gap at its right is the
+port's, **[INFERRED]**.
+
+### Services
+
+**[VERIFIED]** With nothing that fits: "No Services Apply", then "Services
+Preferences…", which opens the services of the Keyboard pane
+(`-[NSServicesMenuHandler _configureServicesMenu:]`, AppKit 0x7C83A4). In a
+shortcut menu up to four services stand by themselves; from five on they are in
+a submenu. Services for files in a new system: Set Desktop Picture (images),
+Encode Selected Audio Files, Encode Selected Video Files, Folder Actions Setup
+(AppleScript, not in the port).
+
+### Connect to Server (`ConnectToWindow.nib`, `TConnectToWindowController`)
+
+**[VERIFIED]** 501 by 267, not below 353 by 217, no zoom. From the top left:
+label "Server Address:" in 11 points, a field of 376 by 22 at 20, the + button
+and a pull-down of 45 with the recent-items picture; "Favorite Servers:", a
+table of 461 by 132; help, Remove, Browse, Connect. The pull-down has "Recent
+Servers", the servers and "Clear Recent Servers…", which asks MN3/MN4 unless
+Option is held (0x1002CC7E0). + and Connect need a text (0x1001FF73F). Browse
+opens Network. Something that is no address gives MN20/MN21; vnc goes to Screen
+Sharing (0x1001FF837).
+
+### How the port does these
+
+- **Computers of the network** come from `avahi-browse` (`_smb._tcp`,
+  `_afpovertcp._tcp`, `_sftp-ssh._tcp`, `_device-info._tcp`); it needs the avahi
+  daemon. A click connects at once and asks for the volumes, where Mavericks
+  first shows the computer in the window with "Connect As…".
+- **Back to My Mac** stays greyed: the service no longer exists.
+- **Add to Dock** starts `darwinism-keep-in-dock`, which tells the shell.
+- **Encode** asks for the format in a panel and uses ffmpeg.

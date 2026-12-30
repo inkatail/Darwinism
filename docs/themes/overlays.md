@@ -49,9 +49,31 @@ title_color = "#202020"
 text_color = "#404040"
 
 [animation.banner]
-kind = "fade"                  # "fade", "slide" (sideways, from and to the screen's side), "drop" (down from above and back up) or "none"
+kind = "fade"                  # "fade", "slide" (sideways, from and to the screen's side), "drop" (down from above and back up), "swing" (arriving only: turning into place about a bar `radius` in front of it, from `angle` degrees and `lower` pixels, seen from `eye_distance`) or "none"
 duration_ms = 150
 curve = "ease-out"             # optional
+```
+
+Optional, for banners that behave as on OS X 10.9:
+
+```toml
+[notifications.banner]
+one_at_a_time = true           # a new banner takes the place of the one shown; another of the same program waits its turn
+turn_ms = 1000                 # the least time each of them is shown
+hover_wait_ms = 2000           # a banner stays under the pointer, and this long after it left
+small_icon_size = 16           # the program's icon beside a picture that came with the notification
+
+[notifications.banner.alert]   # a notification that waits for an answer, with its buttons at the end
+height = 66
+button_width = 56              # at least; a longer label makes them wider,
+button_padding = 8             # with this much at each end
+button_height = 22
+button_top = 8
+button_right = 8
+button_gap = 6
+button_text_baseline_row = 15
+button = { color = "#ffffff", radius = 4 }          # any fill
+button_pressed = { color = "#d0d0d0", radius = 4 }
 ```
 
 Arriving and leaving can also be different. Describe each one like the table above:
@@ -60,6 +82,7 @@ Arriving and leaving can also be different. Describe each one like the table abo
 [animation.banner]
 arrive = { kind = "drop", duration_ms = 400, curve = "ease-out" }
 leave = { kind = "slide", fade = true, duration_ms = 570, curve = "ease-in" }
+replaced = { kind = "fade", duration_ms = 250, curve = "ease-in-out" }   # optional: how one leaves that is closed or makes way for the next
 ```
 
 How long a banner stays is behaviour, so it's in the desktop config (`[notifications] banner_seconds`).
@@ -69,7 +92,7 @@ How long a banner stays is behaviour, so it's in the desktop config (`[notificat
 Once a banner has gone, its notification lands in a list. That's a panel at the screen's far side, sorted program by program. Its fonts are `[fonts].notification_list` (titles, in bold, and texts), `notification_list_heading` (the heading and the programs' names) and `notification_list_time`. `[animation.notification_list]` sets how it comes in (`kind`, `duration_ms`, `curve`):
 
 - `"slide"`: the list slides in over the desktop.
-- `"push"`: the list lies still at the screen's edge, and the desktop (its picture, icons and windows) slides aside to uncover it, while the panel and dock stay where they are. The list's `edge_shadow` runs along the desktop's edge as it goes. A click on the desktop while it's aside brings it back, and reaches no window. This needs the compositor's `desktop-aside` plugin, which the session loads.
+- `"push"`: the list lies still at the screen's edge, and the desktop (its picture, icons and windows) slides aside to uncover it, while the panel and dock stay where they are. The compositor keeps the list under the desktop, so that the slide alone uncovers it. The list's `edge_shadow` moves along with the desktop's edge. A click on the desktop while it's aside brings it back, and reaches no window. This needs the compositor's `desktop-aside` plugin, which the session loads.
 - `"none"`: it's there at once.
 
 ```toml
@@ -96,6 +119,33 @@ close_right = 6                          #   its distance from the entry's end,
 unread_image = "images/unread.png"       # and the mark before an unread entry
 unread_left = 12
 unread_top = 9
+```
+
+`layout = "sections"` draws the list as OS X 10.9 does: each program's name stays at the top while its entries scroll, and entries mark themselves under the pointer and by key. It also reads:
+
+```toml
+[notifications.list]
+layout = "sections"
+top = 0                                  # where the list starts, from the panel's edge
+section_floating_color = "#e4e4e4"       # a name's strip while entries scroll under it
+text_shadow_color = "#00000040"
+divider_image = "images/divider.png"     # instead of divider_color
+picture_size = 64                        # the most a picture that came along takes
+settings_image = "images/settings.png"   # a button in the corner; runs [notifications] settings_command of the desktop config
+least_room_below = 40                    # kept free under the list
+
+[notifications.list.quiet]               # optional: a Do Not Disturb switch above the list, reached by scrolling up
+height = 60
+switch_width = 64
+switch_height = 21
+switch_right = 10
+words_width = 102                        # the picture that slides: ON at its left, OFF at its right
+words_image = "images/switch-words.png"
+shape_image = "images/switch-shape.png"  # what of it shows
+shade_image = "images/switch-shade.png"  # drawn over it
+knob_image = "images/switch-knob.png"
+knob_pressed_image = "images/switch-knob-pressed.png"
+slide_ms = 250                           # optional
 ```
 
 ## Volume display
@@ -143,7 +193,8 @@ A wrong password can set off `[animation.lock_wrong]`. Its `kind` is "shake" or 
 [animation.lock_wrong]
 kind = "shake"
 swing_ms = 67
-swings = [-14, 14, -14, 8, -8, 6]   # or:
+edge_ms = 33                      # optional: the first swing from rest and the last back to it
+swings = [14, -14, 14, -9, 8, -7]  # or:
 distance = 12
 times = 3
 ```
@@ -362,6 +413,14 @@ row_height = 24
 row_gap = 0                              # between rows of one kind
 kind_gap = 8                             # before a new kind
 results_padding = 6                      # above the first row and under the last
+results_padding_below = 4                # optional: under the last, if different
+text_row_height = 16                     # optional: a line without an icon (Show All, Preferences),
+text_row_gap_above = 8                   #   and the room around it
+text_row_gap_below = 6
+name_right = 20                          # optional: from a name's end to the box's edge
+most_height_share = 0.9                  # optional: the most of the screen's height the box takes,
+most_screen_height = 1050                #   counting no more of the screen than this
+busy_sign = { size = 16, inset = 10, spokes = 12, color = "#404040", turn_ms = 1000 }   # optional: turns at the strip's start while searching
 highlight = { color = "#3a6ea5" }        # optional: the marked row; without it, the menus' highlight
 highlight_text_color = "#ffffff"         # optional, likewise
 icon_size = 16
@@ -376,8 +435,52 @@ cross_color = "#ffffff"
 cross_length = 7
 cross_thickness = 1.5
 
+[search.preview]                         # optional: a look at the marked file beside the box, once it was marked for a moment
+size = 320                               # the most a picture takes, either way
+padding = 8
+corner_radius = 5
+pointer_height = 12                      # half the height of the point towards the box
+delay_ms = 500
+background = "#ffffff"
+border_color = "#00000040"               # optional
+text_color = "#202020"
+shadow_color = "#00000080"
+
 [search.box]                             # optional, any key of [menu]: what differs from a menu's box, key by key
 background = "#f6f6f6f7"
 ```
 
+How the box goes is optional too:
+
+```toml
+[animation.search]
+close_duration_ms = 160   # how long the box takes to fade away
+blink_ms = 50             # how long a chosen row goes unmarked, and is marked again, before it opens
+```
+
 The panel item that opens the search asks for the icon `edit-find`. While the search is open, the item is drawn like an item with its menu open.
+
+## Dashboard
+
+The Dashboard is a space of its own left of the desktops. Without a `[dashboard]` table it shows the desktop's picture, blurred.
+
+```toml
+[dashboard]
+background = ["#5b5b5b", "#323232"]          # a glow: its middle and its edge
+picker_background = ["#51525b", "#2d2d32"]   # optional: the same behind the widgets to choose from
+background_from = [0.5, 0.4]                 # the glow's middle, in parts of the screen
+background_to = [1.2, -0.5]                  # its far corner
+grid = "images/dashboard/dbgrid.png"         # optional: repeated over it
+exit_arrow = "images/dashboard/exitarrow.png"
+covers_screen = true                         # neither the panel nor the dock are on it
+flip_ms = 700                                # how long a widget takes to turn over
+
+[dashboard.ripple]                           # optional: water around a widget that was just added; without it none
+duration_ms = 3000
+travel = 450                                 # how far the first ring would come in that time
+reach = 175                                  # how far from the widget rings are seen
+strength = 14                                # the most they bend what is under them
+bob = [0.2, 6, 25]                           # optional: how the widget itself swings: how much, how soon it dies down, how fast
+```
+
+The widgets' own pictures are looked for in `images/dashboard/`: a folder for each widget (`calculator`, `calendar`, `clock`, `contacts`, `dictionary`, `espn`, `flights`, `movies`, `ski`, `stickies`, `stocks`, `tiles`, `translation`, `units`, `weather`, `webclip`), `shared/` for the buttons on their backs and `icons/` for the page to choose from. Without them the widgets are plain shapes. `[fonts].dashboard` is the widgets' typeface. A few use one more if it is installed: Baskerville (Dictionary), Arial Rounded MT Bold (Ski Report), UC LCD (Unit Converter) and Matrix Ticker (ESPN).

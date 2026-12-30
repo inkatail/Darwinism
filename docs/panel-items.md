@@ -11,13 +11,17 @@ right = ["tray", "bluetooth", "volume", "network", "battery", "clock"]
 |---|---|---|
 | `tray` | the icons other programs put on the panel | nothing; programs announce their icons themselves |
 | `bluetooth` | whether Bluetooth is on or off. The menu switches it, and lists the paired devices, each with a submenu that shows its charge and connects or disconnects it. While the menu is open, it looks for devices nearby and pairs the one you choose | BlueZ |
-| `volume` | how loud the sound output is. The scroll wheel changes it. The menu has a slider for it, the output and input devices to choose from, Mute, and the sound settings | PipeWire |
+| `volume` | how loud the sound output is. The scroll wheel changes it, on the icon too unless `wheel = false` under `[status.volume]`. The menu has a slider for it, the output and input devices to choose from, Mute, and the sound settings | PipeWire |
 | `network` | a cable, or the strength of the wireless signal. The menu turns Wi-Fi on and off and lists the networks in reach, with a lock on those that need a password and their signal strength; choosing one joins it, asking for the password if needed. A network program's tray icon (`tray_program` under `[status.network]`, NetworkManager's applet by default) is left out; with `menu = "program"` the menu is that program's whole menu instead | NetworkManager |
+| `user` | who is logged in, once more than one person uses the computer; in bold with `bold = true` under `[status.user]`. The menu shows another person's session or the login window | systemd-logind, the login manager |
+| `input` | the keyboard layout, once there is more than one. The menu changes it | Wayfire |
 | `battery` | the charge, optionally with the percentage as text. The menu says how long it will last and what's powering the machine | UPower |
 | `notifications` | opens and closes the list of past notifications | nothing |
 | `search` | opens and closes the search for applications and files | nothing |
 
-The clock isn't a status item, but it has a menu too. It shows the date, in the format set by `clock_menu_date_format` under `[panel]`.
+An icon dragged with Command (Super) held moves to another place, and off the panel it is removed. That order is the user's own (`order` and `hidden` under `[panel]` in their choices), and Settings can reset it.
+
+The clock isn't a status item, but it has a menu too. It shows the date, in the format set by `clock_menu_date_format` under `[panel]`; see [Configuration](configuration.md#the-panels-items) for its other entries.
 
 If an item's service isn't running, or it has nothing to show (say, there's no battery), it takes up no room.
 

@@ -6,10 +6,12 @@
 #include <QFileInfo>
 #include <QFileSystemWatcher>
 #include <QFormLayout>
+#include <QButtonGroup>
 #include <QGridLayout>
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QRadioButton>
 #include <QRegularExpression>
 #include <QScreen>
 #include <QSignalBlocker>
@@ -18,6 +20,11 @@
 
 #include "choices.hpp"
 #include "pane-parts.hpp"
+
+namespace
+{
+const QStringList POSITIONS{QStringLiteral("left"), QStringLiteral("bottom"), QStringLiteral("right")};
+}
 
 DockPane::DockPane(Choices& choices, QWidget* parent) : QWidget(parent), choices(choices)
 {
@@ -68,6 +75,30 @@ DockPane::DockPane(Choices& choices, QWidget* parent) : QWidget(parent), choices
         with_end_words(size, word("dock_size_small", "Small"), word("dock_size_large", "Large")));
     form->addRow(magnification,
         with_end_words(magnified_size, word("dock_magnification_min", "Min"), word("dock_magnification_max", "Max")));
+
+    // Left, bottom or right; a theme with a slab for a shelf has to say how the
+    // dock looks at the sides ([dock.side]).
+    position = new QButtonGroup(this);
+    auto* position_row = new QWidget;
+    auto* position_layout = new QHBoxLayout(position_row);
+    position_layout->setContentsMargins(0, 0, 0, 0);
+    for (const QString& side : POSITIONS)
+    {
+        auto* button = new QRadioButton(side == QLatin1String("left") ? word("dock_position_left", "Left")
+                : side == QLatin1String("right") ? word("dock_position_right", "Right")
+                                                 : word("dock_position_bottom", "Bottom"));
+        position->addButton(button, int(POSITIONS.indexOf(side)));
+        position_layout->addWidget(button);
+    }
+    position_layout->addStretch();
+    position_row->setEnabled(dock_looks.contains(QStringLiteral("side")) ||
+        dock_looks.value(QStringLiteral("shelf")).toMap().value(QStringLiteral("shape")).toString() !=
+            QLatin1String("slab"));
+    connect(position, &QButtonGroup::idClicked, this, [this](int id) {
+        this->choices.set(QStringLiteral("dock"), QStringLiteral("position"), POSITIONS.at(id));
+    });
+    form->addRow(word("dock_position", "Position on screen:"), position_row);
+
     form->addRow(QString(), hides);
 
     if (classic_desktop::installed(choices))
@@ -274,6 +305,9 @@ void DockPane::showCurrent()
     {
         magnified_size->setValue(chosen_largest.toInt());
     }
+    const qsizetype place =
+        POSITIONS.indexOf(choices.current(QStringLiteral("dock"), QStringLiteral("position")).toString());
+    position->button(place < 0 ? int(POSITIONS.indexOf(QStringLiteral("bottom"))) : int(place))->setChecked(true);
     hides->setChecked(choices.current(QStringLiteral("dock"), QStringLiteral("autohide")).toBool());
     click_minimizes->setChecked(choices.current(QStringLiteral("dock"), QStringLiteral("click_minimizes")).toBool());
     const QVariant min_into_icon = choices.current(QStringLiteral("dock"), QStringLiteral("minimize_into_app_icon"));

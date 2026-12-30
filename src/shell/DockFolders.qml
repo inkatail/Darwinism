@@ -34,8 +34,8 @@ QtObject {
     property var listedFolder: null
 
     readonly property var orders: ["name", "added", "modified", "created", "kind"]
-    readonly property var displays: ["stack", "folder"]
-    readonly property var views: ["fan", "grid", "list"]
+    readonly property var displays: ["folder", "stack"]
+    readonly property var views: ["fan", "grid", "list", "auto"]
 
     function isProgramFolder(folder) {
         return folder?.programs === true
@@ -52,6 +52,18 @@ QtObject {
         const fallback = isProgramFolder(folder) ? "grid" : "list"
         const view = folder?.view ?? fallback
         return views.includes(view) ? view : fallback
+    }
+
+    // The view a folder opens in: "auto" is a fan while its entries fit one,
+    // counted as the original does (a 64th of the stage's height), else a grid.
+    function openViewOf(folder, entryCount, stageHeight) {
+        const view = viewOf(folder)
+        if (view !== "auto") {
+            return view
+        }
+        // A fan as long as it holds them all.
+        const fan = settings.theme.dock.folder?.fan ?? {}
+        return entryCount <= Math.floor((fan.stage_share ?? 1) * stageHeight / (fan.pitch ?? 64)) ? "fan" : "grid"
     }
 
     // What the listed folder holds.

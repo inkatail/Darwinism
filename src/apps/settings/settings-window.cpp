@@ -1,5 +1,7 @@
 #include "settings-window.hpp"
 
+#include "dock-menu.hpp"
+
 #include <QAbstractSpinBox>
 #include <QActionGroup>
 #include <QApplication>
@@ -375,6 +377,111 @@ static const KnownPane known_panes[] = {
     {"accessibility", "preferences-desktop-accessibility", "Accessibility", "accessibility transparency cursor shake"},
 };
 
+// The names of the panes the config wants, in its groups.
+static QList<QStringList> paneGroups(const QVariantMap& wishes)
+{
+    // [settings] groups, else one group of [settings] panes, else all known.
+    QList<QStringList> wanted_groups;
+    for (const QVariant& group : wishes.value(QStringLiteral("groups")).toList())
+    {
+        wanted_groups.append(group.toStringList());
+    }
+    if (wanted_groups.isEmpty())
+    {
+        QStringList wanted = wishes.value(QStringLiteral("panes")).toStringList();
+        if (wanted.isEmpty())
+        {
+            for (const KnownPane& pane : known_panes)
+            {
+                wanted << QLatin1String(pane.name);
+            }
+        }
+        wanted_groups.append(wanted);
+    }
+
+    auto ensurePane = [&wanted_groups](const QString& paneName, const QString& afterPane) {
+        for (const QStringList& group : wanted_groups)
+            if (group.contains(paneName))
+                return;
+        for (QStringList& group : wanted_groups)
+        {
+            const qsizetype pos = group.indexOf(afterPane);
+            if (pos >= 0)
+            {
+                group.insert(pos + 1, paneName);
+                return;
+            }
+        }
+        if (!wanted_groups.isEmpty())
+            wanted_groups.first().append(paneName);
+    };
+    ensurePane(QStringLiteral("notifications"), QStringLiteral("dock"));
+    ensurePane(QStringLiteral("printers"), QStringLiteral("bluetooth"));
+    ensurePane(QStringLiteral("locale"), QStringLiteral("desktops"));
+    ensurePane(QStringLiteral("security"), QStringLiteral("locale"));
+    ensurePane(QStringLiteral("spotlight"), QStringLiteral("security"));
+    ensurePane(QStringLiteral("update"), QStringLiteral("network"));
+    ensurePane(QStringLiteral("sharing"), QStringLiteral("extensions"));
+    ensurePane(QStringLiteral("users"), QStringLiteral("startup"));
+    ensurePane(QStringLiteral("datetime"), QStringLiteral("users"));
+    ensurePane(QStringLiteral("accessibility"), QStringLiteral("datetime"));
+    return wanted_groups;
+}
+
+// Null for a pane this program does not have.
+static const KnownPane* knownPane(const QString& name)
+{
+    for (const KnownPane& pane : known_panes)
+    {
+        if (name == QLatin1String(pane.name))
+        {
+            return &pane;
+        }
+    }
+    return nullptr;
+}
+
+// A pane's title on one line; the overview may break it in two.
+static QString paneTitle(const KnownPane& pane, const QVariantMap& words)
+{
+    const QString key = QLatin1String(pane.name) + QStringLiteral("_title");
+    return words.value(key, QLatin1String(pane.title)).toString().replace(QLatin1Char('\n'), QLatin1Char(' '));
+}
+
+static QStringList hiddenPanes(const Choices& choices)
+{
+    return choices.value(QStringLiteral("settings"), QStringLiteral("hidden_panes")).toStringList();
+}
+
+QString SettingsWindow::paneIcon(const QString& name)
+{
+    const KnownPane* pane = knownPane(name);
+    return pane != nullptr ? QString::fromLatin1(pane->icon) : QString();
+}
+
+QList<QPair<QString, QString>> SettingsWindow::shownPanes(const Choices& choices)
+{
+    const QVariantMap wishes = choices.configTable(QStringLiteral("settings"));
+    const QVariantMap words = wishes.value(QStringLiteral("words")).toMap();
+    const QStringList hidden = hiddenPanes(choices);
+    QList<QPair<QString, QString>> panes;
+    for (const QStringList& group : paneGroups(wishes))
+    {
+        for (const QString& name : group)
+        {
+            const KnownPane* pane = knownPane(name);
+            if (pane != nullptr && !hidden.contains(name))
+            {
+                panes.append({name, paneTitle(*pane, words)});
+            }
+        }
+    }
+    std::sort(panes.begin(), panes.end(), [](const auto& first, const auto& second) {
+        return first.second.localeAwareCompare(second.second) < 0;
+    });
+    return panes;
+}
+
 SettingsWindow::SettingsWindow(Choices& choices) : choices(choices)
 {
     const QVariantMap wishes = choices.configTable(QStringLiteral("settings"));
@@ -651,52 +758,7 @@ SettingsWindow::SettingsWindow(Choices& choices) : choices(choices)
     pages = new QStackedWidget;
     setCentralWidget(pages);
 
-    // [settings] groups, else one group of [settings] panes, else all known.
-    QList<QStringList> wanted_groups;
-    for (const QVariant& group : wishes.value(QStringLiteral("groups")).toList())
-    {
-        wanted_groups.append(group.toStringList());
-    }
-    if (wanted_groups.isEmpty())
-    {
-        QStringList wanted = wishes.value(QStringLiteral("panes")).toStringList();
-        if (wanted.isEmpty())
-        {
-            for (const KnownPane& pane : known_panes)
-            {
-                wanted << QLatin1String(pane.name);
-            }
-        }
-        wanted_groups.append(wanted);
-    }
-
-    auto ensurePane = [&wanted_groups](const QString& paneName, const QString& afterPane) {
-        for (const QStringList& group : wanted_groups)
-            if (group.contains(paneName))
-                return;
-        for (QStringList& group : wanted_groups)
-        {
-            const qsizetype pos = group.indexOf(afterPane);
-            if (pos >= 0)
-            {
-                group.insert(pos + 1, paneName);
-                return;
-            }
-        }
-        if (!wanted_groups.isEmpty())
-            wanted_groups.first().append(paneName);
-    };
-    ensurePane(QStringLiteral("notifications"), QStringLiteral("dock"));
-    ensurePane(QStringLiteral("printers"), QStringLiteral("bluetooth"));
-    ensurePane(QStringLiteral("locale"), QStringLiteral("desktops"));
-    ensurePane(QStringLiteral("security"), QStringLiteral("locale"));
-    ensurePane(QStringLiteral("spotlight"), QStringLiteral("security"));
-    ensurePane(QStringLiteral("update"), QStringLiteral("network"));
-    ensurePane(QStringLiteral("sharing"), QStringLiteral("extensions"));
-    ensurePane(QStringLiteral("users"), QStringLiteral("startup"));
-    ensurePane(QStringLiteral("datetime"), QStringLiteral("users"));
-    ensurePane(QStringLiteral("accessibility"), QStringLiteral("datetime"));
-
+    const QList<QStringList> wanted_groups = paneGroups(wishes);
     QList<QList<Overview::Entry>> groups;
     pages->addWidget(new QWidget);
     for (const QStringList& wanted : wanted_groups)
@@ -720,14 +782,7 @@ SettingsWindow::SettingsWindow(Choices& choices) : choices(choices)
             // form, not as wide as their longest choice.
             widen_fields(pane);
 
-            const KnownPane* known = nullptr;
-            for (const KnownPane& candidate : known_panes)
-            {
-                if (name == QLatin1String(candidate.name))
-                {
-                    known = &candidate;
-                }
-            }
+            const KnownPane* known = knownPane(name);
             const QString title = words.value(name + QStringLiteral("_title"), QLatin1String(known->title)).toString();
 
             auto* page = new QWidget;
@@ -747,7 +802,7 @@ SettingsWindow::SettingsWindow(Choices& choices) : choices(choices)
             pane_pages.insert(name, pages->addWidget(page));
             page->installEventFilter(this);
             // A title may be broken in two lines for the overview.
-            pane_titles.insert(name, QString(title).replace(QLatin1Char('\n'), QLatin1Char(' ')));
+            pane_titles.insert(name, paneTitle(*known, words));
             const QString keywords =
                 words.value(name + QStringLiteral("_keywords"), QLatin1String(known->keywords)).toString();
             // What is in the pane, by a title or the words it is labelled with there.
@@ -869,6 +924,15 @@ void SettingsWindow::openResult(const QString& name)
     }
     overview->mark(search->text().trimmed(), name);
     overview->blinkChosen([this, name]() { showPane(name); });
+}
+
+void SettingsWindow::changeEvent(QEvent* event)
+{
+    QMainWindow::changeEvent(event);
+    if (event->type() == QEvent::ActivationChange && isActiveWindow() && dock_menu != nullptr)
+    {
+        dock_menu->announce();
+    }
 }
 
 void SettingsWindow::hideProgram()
@@ -1045,6 +1109,9 @@ void SettingsWindow::makeMenus(const QVariantMap& words)
         search->selectAll();
     });
     view->addSeparator();
+    // The panes, here and in the Dock's menu, as NSPrefPanesManager's
+    // _populatePrefPaneMenu makes both.
+    auto* dock_panes = new QMenu(this);
     QStringList names = pane_titles.keys();
     std::sort(names.begin(), names.end(), [this](const QString& first, const QString& second) {
         return pane_titles.value(first).localeAwareCompare(pane_titles.value(second)) < 0;
@@ -1053,8 +1120,16 @@ void SettingsWindow::makeMenus(const QVariantMap& words)
     {
         // "&" would mark a shortcut letter, as in "Dock & Menu Bar".
         const QString title = QString(pane_titles.value(name)).replace(QLatin1Char('&'), QStringLiteral("&&"));
-        view->addAction(title, this, [this, name]() { showPane(name); });
+        QAction* action = view->addAction(title, this, [this, name]() {
+            showPane(name);
+            // Choosing the pane that is open took its tick away.
+            markPane();
+        });
+        action->setCheckable(true);
+        pane_actions.insert(name, action);
+        dock_panes->addAction(action);
     }
+    dock_menu = new DockMenu(QGuiApplication::desktopFileName(), dock_panes, this);
 
     QMenu* window = menuBar()->addMenu(word("menu_window", "Window"));
     window->addAction(word("menu_close", "Close"), QKeySequence::Close, this, &QWidget::close);
@@ -1277,7 +1352,11 @@ void SettingsWindow::arrangeOverview()
 {
     Overview::Arrangement wanted;
     wanted.alphabetical = alphabetical();
-    wanted.hidden = choices.value(QStringLiteral("settings"), QStringLiteral("hidden_panes")).toStringList();
+    wanted.hidden = hiddenPanes(choices);
+    for (auto pane = pane_actions.cbegin(); pane != pane_actions.cend(); ++pane)
+    {
+        pane.value()->setVisible(!wanted.hidden.contains(pane.key()));
+    }
     wanted.customizing = customizing;
 
     const bool animated = isVisible() && pages->currentIndex() == 0 &&
@@ -1429,8 +1508,18 @@ void SettingsWindow::showPlace()
     }
 }
 
+void SettingsWindow::markPane()
+{
+    const QString open = history.value(history_place);
+    for (auto pane = pane_actions.cbegin(); pane != pane_actions.cend(); ++pane)
+    {
+        pane.value()->setChecked(pane.key() == open);
+    }
+}
+
 void SettingsWindow::updateNavigation()
 {
+    markPane();
     const bool can_go_back = !customizing && history_place > 0;
     const bool can_go_forward = !customizing && history_place + 1 < history.size();
     if (history_pair)

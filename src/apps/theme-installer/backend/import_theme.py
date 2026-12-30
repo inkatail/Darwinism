@@ -427,7 +427,10 @@ def fingerprint(source, work):
     for part, files in installer_image.needed_files(look_dir).items():
         for path in files:
             resolved = root / path
-            if resolved.exists():
+            if "*" in path:
+                # A pattern has no checksum, but goes on being needed.
+                print(f"{part}\t*\t{path}")
+            elif resolved.exists():
                 print(f"{part}\t{installer_image.file_checksum(resolved)}\t{path}")
 
 

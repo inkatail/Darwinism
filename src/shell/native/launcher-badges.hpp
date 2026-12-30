@@ -1,5 +1,6 @@
 // Listens for com.canonical.Unity.LauncherEntry D-Bus updates so the Dock
-// can show red unread/notification badge bubbles on app icons.
+// can show red unread/notification badge bubbles on app icons, and the
+// menu a program has for its icon ("quicklist", a com.canonical.dbusmenu).
 
 #pragma once
 
@@ -7,6 +8,7 @@
 #include <QHash>
 #include <QObject>
 #include <QSet>
+#include <QVariantMap>
 
 class LauncherBadges : public QObject
 {
@@ -22,6 +24,9 @@ class LauncherBadges : public QObject
     // 0 when hidden/zero, or the positive badge count.
     Q_INVOKABLE int countFor(const QString& entryId, const QString& appId) const;
 
+    // Where the program's own menu is, { service, path }; empty without one.
+    Q_INVOKABLE QVariantMap menuFor(const QString& entryId, const QString& appId) const;
+
   signals:
     void changed();
 
@@ -34,6 +39,9 @@ class LauncherBadges : public QObject
     {
         qint64 count = 0;
         bool visible = false;
+        // Whether it has said anything about a count.
+        bool counts = false;
+        QString menuPath;
         QString sender;
     };
 

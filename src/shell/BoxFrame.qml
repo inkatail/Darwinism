@@ -19,7 +19,17 @@ Item {
     // The pointer tip's distance from the box's left edge; negative for no
     // pointer.
     property real pointerX: -1
-    readonly property bool hasPointer: pointerX >= 0 && looks.pointer !== undefined
+    // The edge with the pointer: "bottom", or "left" or "right", where its
+    // tip's place is pointerY, from the box's top edge.
+    property string pointerSide: "bottom"
+    property real pointerY: -1
+    readonly property bool hasPointer: (pointerSide === "bottom" ? pointerX : pointerY) >= 0 && looks.pointer !== undefined
+    component AtPointer: Item {
+        x: frame.pointerSide === "bottom" ? frame.pointerX : frame.pointerSide === "left" ? 0 : frame.width
+        y: frame.pointerSide === "bottom" ? frame.height : frame.pointerY
+        transformOrigin: Item.TopLeft
+        rotation: frame.pointerSide === "bottom" ? 0 : frame.pointerSide === "left" ? 90 : -90
+    }
 
     anchors.fill: parent
 
@@ -69,46 +79,48 @@ Item {
     }
 
     // Drawn over the rim, which so ends where the pointer begins.
-    Shape {
+    AtPointer {
         id: pointer
         visible: frame.hasPointer
         readonly property real halfWidth: (frame.looks.pointer?.width ?? 0) / 2
         readonly property real length: frame.looks.pointer?.height ?? 0
-        x: frame.pointerX
-        y: frame.height
-        preferredRendererType: Shape.CurveRenderer
+        Shape {
+            preferredRendererType: Shape.CurveRenderer
 
-        ShapePath {
-            fillColor: ThemeValues.color(frame.looks.background)
-            strokeColor: "transparent"
-            startX: -pointer.halfWidth
-            startY: 0
-            PathLine { x: pointer.halfWidth; y: 0 }
-            PathLine { x: 0; y: pointer.length }
-            PathLine { x: -pointer.halfWidth; y: 0 }
+            ShapePath {
+                fillColor: ThemeValues.color(frame.looks.background)
+                strokeColor: "transparent"
+                startX: -pointer.halfWidth
+                startY: 0
+                PathLine { x: pointer.halfWidth; y: 0 }
+                PathLine { x: 0; y: pointer.length }
+                PathLine { x: -pointer.halfWidth; y: 0 }
+            }
         }
     }
     // The rim's lines down the pointer's sides. One Shape per line, since a
     // Shape's paths cannot be made by a Repeater.
     Repeater {
         model: frame.hasPointer ? frame.rimColors : []
-        Shape {
+        AtPointer {
+            id: rimLine
             required property int index
             required property string modelData
-            x: frame.pointerX
-            // Half a pixel more puts the one-pixel line on whole pixels.
-            y: frame.height + index + 0.5
-            preferredRendererType: Shape.CurveRenderer
+            Shape {
+                // Half a pixel more puts the one-pixel line on whole pixels.
+                y: rimLine.index + 0.5
+                preferredRendererType: Shape.CurveRenderer
 
-            ShapePath {
-                fillColor: "transparent"
-                strokeColor: ThemeValues.color(modelData)
-                strokeWidth: 1
-                capStyle: ShapePath.FlatCap
-                startX: -pointer.halfWidth
-                startY: 0
-                PathLine { x: 0; y: pointer.length }
-                PathLine { x: pointer.halfWidth; y: 0 }
+                ShapePath {
+                    fillColor: "transparent"
+                    strokeColor: ThemeValues.color(rimLine.modelData)
+                    strokeWidth: 1
+                    capStyle: ShapePath.FlatCap
+                    startX: -pointer.halfWidth
+                    startY: 0
+                    PathLine { x: 0; y: pointer.length }
+                    PathLine { x: pointer.halfWidth; y: 0 }
+                }
             }
         }
     }

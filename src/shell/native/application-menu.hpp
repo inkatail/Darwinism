@@ -1,6 +1,7 @@
 // An application's menu, fetched over the session bus (com.canonical.dbusmenu)
 // and kept up to date. Each item reaches QML as
-//   { id, label, enabled, separator, checkable, checked, shortcut, children }
+//   { id, label, enabled, separator, checkable, checked, shortcut, children,
+//     raises }  (raises: choosing it brings the program to the front)
 // with `shortcut` a list of key names such as ["Control", "S"].
 // Items the application marks as invisible are left out.
 //

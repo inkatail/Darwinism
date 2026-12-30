@@ -124,8 +124,8 @@ FINDER_TAB_ADD_PDF = "AddTab.pdf"
 
 # Finder toolbar alpha masks verified against the 10.9.5 Home and Cover Flow
 # captures (docs/re/RE_SPEC_Finder.md, section 11). These are masks, not final
-# tinted artwork. Quick Look, Path and New Item stay procedural until their
-# visible placement and state coverage are established.
+# tinted artwork. The second group is only in the Customize sheet; its entries
+# were told apart by what they show. New Item stays procedural.
 FINDER_TOOLBAR_SARTFILE_ARTWORK: dict[str, int] = {
     "back": 134,
     "forward": 165,
@@ -137,8 +137,19 @@ FINDER_TOOLBAR_SARTFILE_ARTWORK: dict[str, int] = {
     "action": 169,
     "share": 298,
     "dropdown": 336,
+    "delete": 150,
+    "get-info": 153,
+    "eject": 157,
+    "quick-look": 178,
+    "new-folder": 188,
+    "path": 277,
 }
 FINDER_TOOLBAR_TAGS_PDF = "TagToolbarIconTemplate.pdf"
+FINDER_TOOLBAR_PDFS: dict[str, str] = {
+    "tags": FINDER_TOOLBAR_TAGS_PDF,
+    "burn": "ToolbarBurnTemplate.pdf",
+    "connect": "ToolbarConnectTemplate.pdf",
+}
 
 # Finder Preferences (docs/re/RE_SPEC_FinderPreferences.md). CoreUI resolves the
 # General, Sidebar and Advanced toolbar images to the icon codes gnrl, sdbp and
@@ -166,6 +177,20 @@ FINDER_PREFERENCES_ARTFILE_ARTWORK: dict[str, str] = {
     "checkbox-small-on-disabled": "checkbox-clear-disabled-onchecked-small",
     "checkbox-small-mixed": "checkbox-active-blue-mixed-small",
     "checkbox-small-mixed-pressed": "checkbox-blue-mixed-pressed-small",
+}
+
+# The Go menu's 16 pt pictures, in the order they were seen in the reference
+# capture of that menu; the rest of its places use the icon theme's.
+FINDER_MENU_ICNS: dict[str, str] = {
+    "all-my-files": f"{FINDER_RESOURCES}/MyLibraries/myDocuments.cannedSearch/Resources/allMyFiles.icns",
+    "documents": f"{CORETYPES_RESOURCES}/ToolbarDocumentsFolderIcon.icns",
+    "desktop": f"{CORETYPES_RESOURCES}/ToolbarDesktopFolderIcon.icns",
+    "downloads": f"{CORETYPES_RESOURCES}/ToolbarDownloadsFolderIcon.icns",
+    "home": f"{CORETYPES_RESOURCES}/HomeFolderIcon.icns",
+    "library": f"{CORETYPES_RESOURCES}/ToolbarLibraryFolderIcon.icns",
+    "airdrop": f"{CORETYPES_RESOURCES}/AirDrop.icns",
+    "applications": f"{CORETYPES_RESOURCES}/ToolbarAppsFolderIcon.icns",
+    "utilities": f"{CORETYPES_RESOURCES}/ToolbarUtilitiesFolderIcon.icns",
 }
 
 FOLDER_ICNS: dict[str, str] = {
@@ -219,6 +244,8 @@ SIDEBAR_ICNS: dict[str, str] = {
 MAVERICKS_SIDEBAR_ICNS: dict[str, str] = {
     **SIDEBAR_ICNS,
     "allmyfiles": "SidebarAllMyFiles.icns",
+    "laptop": "SidebarLaptop.icns",
+    "pc": "SidebarPC.icns",
     "phone": "SidebariPhone.icns",
     "removabledisk": "SidebarRemovableDisk.icns",
     "trash": "TrashIcon.icns",
@@ -553,7 +580,7 @@ def _extract_finder_toolbar(
     app_assets: Path,
     convert_pdf_fn: Callable[[Path, Path, int], None] | None = None,
 ) -> int:
-    """Copies verified Finder toolbar masks and rasterizes the Tags mask.
+    """Copies verified Finder toolbar masks and rasterizes those that are PDFs.
 
     Every SArtFile glyph requires both densities. A missing source writes no
     partial pair, and the corresponding production glyph keeps its procedural
@@ -574,11 +601,13 @@ def _extract_finder_toolbar(
             for source, suffix in sources:
                 shutil.copy2(source, dest / f"{output_stem}{suffix}.png")
                 count += 1
-    pdf = root / FINDER_RESOURCES / FINDER_TOOLBAR_TAGS_PDF
-    if convert_pdf_fn is not None and pdf.is_file():
+    for output_stem, name in FINDER_TOOLBAR_PDFS.items():
+        pdf = root / FINDER_RESOURCES / name
+        if convert_pdf_fn is None or not pdf.is_file():
+            continue
         dest.mkdir(parents=True, exist_ok=True)
         for density, suffix in ((1, ""), (2, "@2x")):
-            convert_pdf_fn(pdf, dest / f"tags{suffix}.png", density)
+            convert_pdf_fn(pdf, dest / f"{output_stem}{suffix}.png", density)
             count += 1
     return count
 
@@ -595,6 +624,24 @@ def _icns_32pt_pair(icns: Path, extract_icns_fn: Callable[[Path, int], Image.Ima
             return single.convert("RGBA"), double
     except (KeyError, OSError, SyntaxError, ValueError):
         return double.resize((32, 32), Image.LANCZOS), double
+
+
+def _extract_finder_menu(root: Path, app_assets: Path) -> int:
+    """Writes the Go menu's pictures, each at 16 pt and twice that."""
+    dest = app_assets / "finder" / "menu"
+    count = 0
+    for name, path in FINDER_MENU_ICNS.items():
+        try:
+            with (root / path).open("rb") as stream:
+                icns = IcnsImagePlugin.IcnsFile(stream)
+                pair = [icns.getimage((16, 16, scale)).convert("RGBA") for scale in (1, 2)]
+        except (KeyError, OSError, SyntaxError, ValueError):
+            continue
+        dest.mkdir(parents=True, exist_ok=True)
+        for image, suffix in zip(pair, ("", "@2x"), strict=True):
+            image.save(dest / f"{name}{suffix}.png", "PNG")
+            count += 1
+    return count
 
 
 def _extract_finder_preferences(
@@ -662,12 +709,16 @@ def _mirror_generated_app_art(images_dir: Path, app_assets: Path) -> int:
         count += 1
 
     # Subdirectories map to each app's expected Theme::assetPath() folder.
-    direct_subdirs = {"mail", "ical", "itunes"}
+    direct_subdirs = {"mail", "ical", "itunes", "calculator"}
     for subdir in sorted(p for p in apps_dir.iterdir() if p.is_dir()):
         if subdir.name in direct_subdirs:
             dest = app_assets / subdir.name
             dest.mkdir(parents=True, exist_ok=True)
             for src in sorted(subdir.glob("*.png")):
+                shutil.copy2(src, dest / src.name)
+                count += 1
+            # The Calculator's key font.
+            for src in sorted(subdir.glob("*.ttf")):
                 shutil.copy2(src, dest / src.name)
                 count += 1
             # iTunes Display.cpp loads "itunes/moj-<name>.png" and sets DPR=2,
@@ -764,6 +815,7 @@ def populate_app_assets(
         total += _extract_finder_tabs(root, app_assets, convert_pdf_fn)
         total += _extract_finder_toolbar(root, artwork_dir, app_assets, convert_pdf_fn)
         total += _extract_finder_preferences(root, artwork_dir, app_assets, extract_icns_fn)
+        total += _extract_finder_menu(root, app_assets)
     total += _mirror_generated_app_art(images_dir, app_assets)
     if design_prefix == "sl":
         total += _extract_classic_linen(root, images_dir, app_assets)

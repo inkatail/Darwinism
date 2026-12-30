@@ -15,6 +15,11 @@ class FileKind : public QObject
 
     // { icon, genericIcon }, e.g. "text-plain" and "text-x-generic".
     Q_INVOKABLE QVariantMap iconsFor(const QString& path) const;
+    // What the search files it under, by name alone: "documents", "folders"
+    // (a path ending with "/"), "presentations", "spreadsheets", "pdf",
+    // "mail", "contacts", "events", "images", "bookmarks", "music",
+    // "movies", "fonts", "source" or "other".
+    Q_INVOKABLE QString groupOf(const QString& path) const;
     // False for a path that does not exist.
     Q_INVOKABLE bool isFolder(const QString& path) const;
     // When the file was "added", "modified" or "created" (file-moment.hpp),

@@ -53,6 +53,9 @@ class Desktops : public QObject
     // Coordinates are relative to the desktop shown.
     Q_INVOKABLE void placeWindow(int id, qreal x, qreal y, qreal windowWidth, qreal windowHeight);
 
+    // Where the pointer is on the whole layout; answered by `pointerAt`.
+    Q_INVOKABLE void askPointer();
+
     // Asks the window to close, as its close button would.
     Q_INVOKABLE void closeWindow(int id);
 
@@ -60,6 +63,7 @@ class Desktops : public QObject
     void screenNameChanged();
     void changed();
     void gapClosed();
+    void pointerAt(qreal x, qreal y);
     void titlebarHoveredChanged();
     void swipeChanged();
 

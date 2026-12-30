@@ -2231,3 +2231,13 @@ keeps the baked #8c8c8c separator row). The App Store's 56-row toolbar top
 moved #d0d0d0→#d1d1d1 to match its own documented contract (starts at the
 joined title bar's last colour); its boundary already renders a clean step
 because its gradient is 56 rows tall.
+
+## The classic panel among windows [VERIFIED]
+
+`AboutThisMacController` in loginwindow: init @0x1000235bd, `showAboutWindow` @0x100023b64.
+
+- styleMask 147 has no Miniaturizable bit: it cannot be minimized.
+- It is a non-activating panel of a program without a Dock icon, so opening or clicking it leaves the front program as it is. The menu bar goes on showing that program: Finder if the desktop was in front, but any other just as well.
+- It is always on top of ordinary windows: `setLevel:CGWindowLevelForKey(kCGModalPanelWindowLevelKey)` in init, and it stays when its program is not active (`setHidesOnDeactivate:0`). The Dock, the menu bar and menus are above it.
+- Asked for again while it is open, it closes and comes up anew where it was (`showAboutWindow`); otherwise it is centred.
+- The window with tabs is System Information's, an ordinary program with a menu bar of its own.

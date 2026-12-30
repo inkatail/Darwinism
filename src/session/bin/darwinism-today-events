@@ -1,0 +1,163 @@
+#!/usr/bin/env python3
+"""Prints today's calendar events that are not over yet, as a JSON list of
+{"title", "all_day", "start"}; `start` is minutes after midnight.
+
+The calendars are Calendar's own files, ~/.local/share/Darwinism/iCal/*.ics.
+"""
+
+import json
+import os
+import sys
+from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+DAYS = ("MO", "TU", "WE", "TH", "FR", "SA", "SU")
+# An event that repeats is not looked for beyond this many repeats.
+MOST_REPEATS = 20000
+
+
+def unfolded(text):
+    """The file's lines, those broken in two put together again."""
+    lines = []
+    for line in text.splitlines():
+        if line[:1] in (" ", "\t") and lines:
+            lines[-1] += line[1:]
+        else:
+            lines.append(line)
+    return lines
+
+
+def moment(value, parameters):
+    """A date, or a local datetime without a zone."""
+    if len(value) == 8:
+        return datetime.strptime(value, "%Y%m%d").date()
+    if value.endswith("Z"):
+        there = datetime.strptime(value, "%Y%m%dT%H%M%SZ").replace(tzinfo=UTC)
+    else:
+        there = datetime.strptime(value, "%Y%m%dT%H%M%S")
+        try:
+            there = there.replace(tzinfo=ZoneInfo(parameters["TZID"]))
+        except KeyError, ValueError, OSError:
+            return there
+    return there.astimezone().replace(tzinfo=None)
+
+
+def read_events(text):
+    events = []
+    event = None
+    inner = 0
+    for line in unfolded(text):
+        name, _, value = line.partition(":")
+        name, *settings = name.split(";")
+        name = name.upper()
+        parameters = dict(setting.partition("=")[::2] for setting in settings)
+        if name == "BEGIN" and value == "VEVENT":
+            event, inner = {"skipped": set()}, 0
+        elif event is None:
+            continue
+        elif name == "BEGIN":
+            inner += 1
+        elif name == "END" and value == "VEVENT":
+            if "DTSTART" in event:
+                events.append(event)
+            event = None
+        elif name == "END":
+            inner -= 1
+        elif inner:
+            continue
+        elif name in ("DTSTART", "DTEND", "RECURRENCE-ID"):
+            event[name] = moment(value, parameters)
+        elif name == "EXDATE":
+            event["skipped"] |= {day_of(moment(one, parameters)) for one in value.split(",")}
+        elif name == "RRULE":
+            event[name] = dict(part.partition("=")[::2] for part in value.split(";"))
+        elif name in ("SUMMARY", "UID"):
+            event[name] = value
+    # A changed repeat is an event of its own in that one's place.
+    for changed in events:
+        if "RECURRENCE-ID" in changed:
+            for event in events:
+                if event is not changed and event.get("UID") == changed.get("UID"):
+                    event["skipped"].add(day_of(changed["RECURRENCE-ID"]))
+    return events
+
+
+def day_of(when):
+    return when.date() if isinstance(when, datetime) else when
+
+
+def starts(first, rule):
+    """The days an event begins on, in order."""
+    if not rule:
+        yield first
+        return
+    every = max(1, int(rule.get("INTERVAL", 1)))
+    kind = rule.get("FREQ", "").upper()
+    weekdays = sorted(DAYS.index(day[-2:]) for day in rule.get("BYDAY", "").split(",") if day[-2:] in DAYS)
+    left = int(rule.get("COUNT", 0)) or MOST_REPEATS
+    until = day_of(moment(rule["UNTIL"], {})) if "UNTIL" in rule else date.max
+    for step in range(MOST_REPEATS):
+        if kind == "DAILY":
+            days = [first + timedelta(days=step * every)]
+        elif kind == "WEEKLY":
+            monday = first - timedelta(days=first.weekday()) + timedelta(weeks=step * every)
+            days = [monday + timedelta(days=day) for day in weekdays or [first.weekday()]]
+        elif kind in ("MONTHLY", "YEARLY"):
+            months = first.year * 12 + first.month - 1 + step * every * (12 if kind == "YEARLY" else 1)
+            try:
+                days = [date(months // 12, months % 12 + 1, first.day)]
+            except ValueError:
+                days = []
+        else:
+            days = [first] if step == 0 else []
+        for day in days:
+            if day > until or left == 0:
+                return
+            if day >= first:
+                left -= 1
+                yield day
+
+
+def todays(events, now):
+    today = now.date()
+    found = []
+    for event in events:
+        start = event["DTSTART"]
+        all_day = not isinstance(start, datetime)
+        end = event.get("DTEND", start + timedelta(days=1) if all_day else start)
+        if isinstance(end, datetime) == all_day:
+            end = start
+        for day in starts(day_of(start), event.get("RRULE")):
+            if day > today:
+                break
+            if day in event["skipped"]:
+                continue
+            moved = day - day_of(start)
+            if all_day:
+                running = day <= today < max(end + moved, day + timedelta(days=1))
+            else:
+                running = end + moved > now
+            if running:
+                begins = 0 if all_day or day < today else start.hour * 60 + start.minute
+                title = event.get("SUMMARY", "")
+                for written, meant in (("\\n", " "), ("\\N", " "), ("\\,", ","), ("\\;", ";"), ("\\\\", "\\")):
+                    title = title.replace(written, meant)
+                found.append({"title": title, "all_day": all_day, "start": begins})
+                break
+    return sorted(found, key=lambda one: (not one["all_day"], one["start"], one["title"]))
+
+
+def main():
+    data = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
+    events = []
+    for path in sorted((data / "Darwinism/iCal").glob("*.ics")):
+        try:
+            events += read_events(path.read_text(encoding="utf-8", errors="replace"))
+        except (OSError, ValueError) as error:
+            print(f"{path}: {error}", file=sys.stderr)
+    print(json.dumps(todays(events, datetime.now())))
+
+
+if __name__ == "__main__":
+    main()

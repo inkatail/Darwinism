@@ -19,7 +19,9 @@ Item {
     property bool bold: false
     property string picture: ""
     property string openPicture: ""
-    // A full address used instead of `picture` (icon theme, tray icon).
+    // A full address used instead of `picture` (icon theme, tray icon), and one
+    // for while it is lit; with the latter neither is tinted.
+    property string litPictureSource: ""
     property string pictureSource: ""
     property real pictureHeight: 0
     // Use only the picture's shape, painted in the text colour.
@@ -41,6 +43,18 @@ Item {
     signal chosen(int id)
     // Value from 0 to 1.
     signal slid(int id, real value)
+    signal slideEnded(int id)
+    // The item's name in the config, if Command may drag it to another place;
+    // and how far it has been dragged.
+    property string moveName: ""
+    property real dragged: 0
+    // Far enough from the bar that letting go takes it away.
+    property bool draggedOff: false
+    opacity: draggedOff ? 0 : 1
+    transform: Translate { x: title.dragged }
+    z: dragged !== 0 ? 1 : 0
+    // The keys held at the last press.
+    property int pressModifiers: Qt.NoModifier
     // Pressed without a menu to open.
     signal activated()
     // Up is positive.
@@ -56,16 +70,42 @@ Item {
     // Each box reaches half a spacing beyond the title, so neighbours touch.
     property real boxOverhang: itemRow.spacing / 2
 
+    // Something drawn in place of a picture, as a component.
+    property Component drawing: null
+    // Characters of the text that keep their room but are not drawn.
+    property string hiddenPart: ""
+    readonly property string drawnText: {
+        if (hiddenPart === "") {
+            return text
+        }
+        const plain = text.replace(/&/g, "&amp;").replace(/</g, "&lt;")
+        return plain.split(hiddenPart).join("<font color=\"#00000000\">" + hiddenPart + "</font>")
+    }
+
     readonly property bool showsPicture: picture !== "" || pictureSource !== ""
     readonly property bool showsText: text !== ""
-    readonly property real textWidth: showsText ? label.implicitWidth : 0
-    readonly property real pictureWidth: showsPicture ? image.width : 0
+    // Whole pixels, so that every title after it stays on the pixel grid.
+    // By the glyphs' advance: Text's own width also counts what the last one
+    // sticks out past it.
+    readonly property real textWidth: showsText ? Math.ceil(labelMetrics.advanceWidth) : 0
+    TextMetrics {
+        id: labelMetrics
+        font: label.font
+        text: title.text
+    }
+    readonly property real pictureWidth: drawing !== null ? (drawn.item?.width ?? 0) : (showsPicture ? image.width : 0)
     width: textWidth + (showsText && showsPicture ? textGap : 0) + pictureWidth
     height: itemRow.height
 
-    readonly property color inkColor: ThemeValues.color(
-        lit ? (panel.looks.title_highlight_text_color ?? panel.looks.text_color)
-             : panel.looks.text_color)
+    // Colours other than the panel's text colour while it is not lit.
+    property var textInk: undefined
+    property var pictureInk: undefined
+    // How strong the light under a tinted picture is, half a point and a whole
+    // point down; undefined for none.
+    property var pictureEmboss: undefined
+    readonly property var litInk: panel.looks.title_highlight_text_color ?? panel.looks.text_color
+    readonly property color inkColor: ThemeValues.color(lit ? litInk : (textInk ?? panel.looks.text_color))
+    readonly property color pictureInkColor: ThemeValues.color(lit ? litInk : (pictureInk ?? panel.looks.text_color))
 
     Fill {
         visible: title.lit && title.panel.looks.title_highlight !== undefined
@@ -81,8 +121,9 @@ Item {
         id: labelEmboss
         visible: title.showsText && title.panel.looks.title_emboss_color !== undefined
         anchors.verticalCenter: parent.verticalCenter
-        anchors.verticalCenterOffset: 1
-        text: title.text
+        anchors.verticalCenterOffset: 1 + label.anchors.verticalCenterOffset
+        text: title.drawnText
+        textFormat: title.hiddenPart !== "" ? Text.StyledText : Text.PlainText
         color: ThemeValues.color(title.panel.looks.title_emboss_color ?? "#00000000")
         font.family: title.panel.font.family
         font.pixelSize: title.panel.font.size
@@ -95,7 +136,9 @@ Item {
         id: label
         visible: title.showsText
         anchors.verticalCenter: parent.verticalCenter
-        text: title.text
+        anchors.verticalCenterOffset: title.panel.looks.title_offset ?? 0
+        text: title.drawnText
+        textFormat: title.hiddenPart !== "" ? Text.StyledText : Text.PlainText
         color: title.inkColor
         font.family: title.panel.font.family
         font.pixelSize: title.panel.font.size
@@ -109,6 +152,13 @@ Item {
         font.hintingPreference: Font.PreferNoHinting
     }
 
+    Loader {
+        id: drawn
+        active: title.drawing !== null
+        sourceComponent: title.drawing
+        anchors.verticalCenter: parent.verticalCenter
+    }
+
     Image {
         id: image
         visible: title.showsPicture
@@ -116,7 +166,7 @@ Item {
         anchors.verticalCenter: parent.verticalCenter
         source: {
             if (title.pictureSource !== "") {
-                return title.pictureSource
+                return title.lit && title.litPictureSource !== "" ? title.litPictureSource : title.pictureSource
             }
             if (title.picture === "") {
                 return ""
@@ -136,12 +186,32 @@ Item {
 
         // Whitened, then colourised, so soft edges keep their alpha. (A mask would
         // make every pixel fully in or out and leave jagged edges.)
-        layer.enabled: title.pictureTinted
+        layer.enabled: title.pictureTinted && title.litPictureSource === ""
         layer.textureSize: Qt.size(Math.max(1, Math.ceil(width * dpr)), Math.max(1, Math.ceil(height * dpr)))
-        layer.effect: MultiEffect {
-            brightness: 1.0
-            colorization: 1.0
-            colorizationColor: title.inkColor
+        layer.effect: title.pictureEmboss !== undefined && !title.lit && !engravingFails ? engraved : tinted
+        property bool engravingFails: false
+        Component {
+            id: tinted
+            MultiEffect {
+                brightness: 1.0
+                colorization: 1.0
+                colorizationColor: title.pictureInkColor
+            }
+        }
+        Component {
+            id: engraved
+            ShaderEffect {
+                readonly property color ink: title.pictureInkColor
+                readonly property vector2d emboss: Qt.vector2d(title.pictureEmboss?.[0] ?? 0, title.pictureEmboss?.[1] ?? 0)
+                readonly property real point: 1 / Math.max(1, height)
+                fragmentShader: "shaders/panel-ink.frag.qsb"
+                // Built without Qt's shader compiler.
+                onStatusChanged: {
+                    if (status === ShaderEffect.Error) {
+                        Qt.callLater(() => image.engravingFails = true)
+                    }
+                }
+            }
         }
     }
 
@@ -153,25 +223,60 @@ Item {
         height: title.panel.height
         hoverEnabled: true
 
-        onPressed: {
-            if (title.opensMenu) {
-                title.panel.toggleMenu(title)
+        onPressed: mouse => {
+            title.pressModifiers = mouse.modifiers
+            pressedAt = mapToItem(title.itemRow, mouse.x, 0).x
+            moving = false
+            const act = () => {
+                if (title.moveName !== "" && (title.pressModifiers & Qt.MetaModifier) !== 0) {
+                    moving = pressed
+                } else if (title.opensMenu) {
+                    title.panel.toggleMenu(title)
+                } else {
+                    title.activated()
+                }
+            }
+            if (title.panel.pressWith !== undefined) {
+                title.panel.pressWith(title, act)
             } else {
-                title.activated()
+                act()
             }
         }
         onEntered: {
             if (title.panel.openTitle !== null && !title.open && title.opensMenu) {
+                title.pressModifiers = Qt.NoModifier
                 title.panel.openMenu(title)
             }
         }
         // The pointer stays here while pressed, even over the menu.
         onPositionChanged: mouse => {
-            if (pressed) {
+            if (moving) {
+                title.dragged = mapToItem(title.itemRow, mouse.x, 0).x - pressedAt
+                title.draggedOff = Math.abs(mouse.y - height / 2) > 1.5 * height
+            } else if (pressed) {
                 title.panel.dragTo?.(mapToItem(null, mouse.x, mouse.y))
             }
         }
-        onReleased: mouse => title.panel.releaseAt?.(mapToItem(null, mouse.x, mouse.y))
+        onReleased: mouse => {
+            if (moving) {
+                moving = false
+                if (title.draggedOff) {
+                    title.panel.removeItem?.(title)
+                } else {
+                    title.panel.dropItem?.(title)
+                }
+                title.draggedOff = false
+            } else {
+                title.panel.releaseAt?.(mapToItem(null, mouse.x, mouse.y))
+            }
+        }
+        onCanceled: {
+            moving = false
+            title.dragged = 0
+            title.draggedOff = false
+        }
+        property bool moving: false
+        property real pressedAt: 0
         // One notch of an ordinary wheel is 120 of Qt's units.
         onWheel: wheel => title.scrolled(wheel.angleDelta.y / 120)
     }

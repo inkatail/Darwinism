@@ -130,7 +130,15 @@ QMenu *addAppMenu(QMenuBar *bar, QWidget *window, const AppInfo &info)
 #endif
     m->addSeparator();
     m->addAction(QApplication::translate("Aqua", "Quit %1").arg(info.name), QKeySequence(QStringLiteral("Ctrl+Q")), qApp,
-                 [] { QApplication::closeAllWindows(); });
+                 // Asks every window to close first, and stays if one refuses.
+                 // The properties are set before quit() because quit() closes
+                 // the windows synchronously, and a window can then tell a
+                 // menu quit apart from a plain window close.
+                 [] {
+                     qApp->setProperty("darwinismMenuQuit", true);
+                     qApp->setProperty("darwinismQuitting", true);
+                     QApplication::quit();
+                 });
     return m;
 }
 

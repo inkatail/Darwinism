@@ -117,4 +117,82 @@ std::vector<row_t> scale_rows(const box_t& window, const box_t& icon, double pro
         {bottom, left, right, 1.0},
     };
 }
+
+side_t side_of(const box_t& icon, const box_t& screen)
+{
+    const double below = screen.height - (icon.y + icon.height);
+    const double left  = icon.x;
+    const double right = screen.width - (icon.x + icon.width);
+    if (below <= std::min(left, right))
+    {
+        return side_t::BELOW;
+    }
+
+    return left < right ? side_t::LEFT : side_t::RIGHT;
+}
+
+namespace
+{
+/** Turned so that a side's icon is below: x and y change places, and the way
+ * to the left counts downwards. */
+box_t turned(const box_t& box, side_t side)
+{
+    switch (side)
+    {
+      case side_t::LEFT:
+        return {box.y, -(box.x + box.width), box.height, box.width};
+
+      case side_t::RIGHT:
+        return {box.y, box.x, box.height, box.width};
+
+      default:
+        return box;
+    }
+}
+
+std::vector<cut_t> cuts_of(const std::vector<row_t>& rows, side_t side)
+{
+    std::vector<cut_t> cuts;
+    cuts.reserve(rows.size());
+    for (const row_t& row : rows)
+    {
+        switch (side)
+        {
+          case side_t::LEFT:
+            cuts.push_back({
+                {-row.y, row.left_x, 1.0 - row.picture_height, 0.0},
+                {-row.y, row.right_x, 1.0 - row.picture_height, 1.0},
+            });
+            break;
+
+          case side_t::RIGHT:
+            cuts.push_back({
+                {row.y, row.left_x, row.picture_height, 0.0},
+                {row.y, row.right_x, row.picture_height, 1.0},
+            });
+            break;
+
+          default:
+            cuts.push_back({
+                {row.left_x, row.y, 0.0, row.picture_height},
+                {row.right_x, row.y, 1.0, row.picture_height},
+            });
+            break;
+        }
+    }
+
+    return cuts;
+}
+}
+
+std::vector<cut_t> genie_cuts(const box_t& window, const box_t& icon, side_t side,
+    double progress, double step)
+{
+    return cuts_of(genie_rows(turned(window, side), turned(icon, side), progress, step), side);
+}
+
+std::vector<cut_t> scale_cuts(const box_t& window, const box_t& icon, double progress)
+{
+    return cuts_of(scale_rows(window, icon, progress), side_t::BELOW);
+}
 }

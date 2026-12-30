@@ -610,7 +610,9 @@ Item {
                     id: swing
                     target: box
                     property: "shakeOffset"
-                    duration: box.wrongMotion.swing_ms ?? 60
+                    // From rest and back to it is half a swing's way.
+                    duration: (box.swingNumber === 0 || box.swingNumber === box.swings.length
+                               ? box.wrongMotion.edge_ms : undefined) ?? box.wrongMotion.swing_ms ?? 60
                     easing.type: Easing.InOutSine
                     onFinished: {
                         if (box.swingNumber < box.swings.length) {

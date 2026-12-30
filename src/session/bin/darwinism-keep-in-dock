@@ -1,0 +1,8 @@
+#!/bin/sh
+# Keeps files, folders and programs (their desktop entries) in the dock:
+# darwinism-keep-in-dock PATH... The Finder's Add to Dock runs it.
+SHELL_DIR=/usr/share/darwinism/shell
+
+for path in "$@"; do
+    qs -p "$SHELL_DIR" ipc call dock keep "$path" || exit 1
+done

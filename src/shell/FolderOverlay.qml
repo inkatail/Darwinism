@@ -63,9 +63,14 @@ PanelWindow {
     onMoreLabelChanged: if (open && view === "fan") fanMoreLabel = moreLabel
     onFolderPathChanged: if (open && view === "grid") gridFolderPath = folderPath
 
-    // The middle of the folder tile's top edge, on the screen.
+    // The middle of the folder tile's edge away from the dock's, on the
+    // screen, and where the dock is: "bottom", "left" or "right".
+    property string dockSide: "bottom"
     property real anchorX: 0
     property real anchorY: 0
+    // Of the folder's tile, and the height above the dock.
+    property real tileSize: 0
+    property real stageHeight: 800
     // How much of the screen's height the dock takes while resting.
     property real dockThickness: 0
 
@@ -95,6 +100,9 @@ PanelWindow {
         }
         return view === "fan" ? Math.min(rawCloseDuration, 150) : Math.max(rawCloseDuration, 260)
     }
+    // Shift held as it opens or closes, for a good look at it.
+    property bool slowly: false
+    readonly property int slowDuration: motion.kind === "none" ? 0 : 5000
     property real shown: open ? 1 : 0
     onOpenChanged: {
         if (open) {
@@ -110,7 +118,7 @@ PanelWindow {
     }
     Behavior on shown {
         NumberAnimation {
-            duration: overlay.open ? overlay.openDuration : overlay.closeDuration
+            duration: overlay.slowly ? overlay.slowDuration : overlay.open ? overlay.openDuration : overlay.closeDuration
             easing.type: ThemeValues.easing(
                 overlay.open
                     ? (overlay.motion.curve ?? (overlay.view === "fan" ? "ease-out-quart" : "ease-out-cubic"))
@@ -192,6 +200,8 @@ PanelWindow {
         freeHeight: Math.max(200, overlay.anchorY - (overlay.settings.theme.panel?.height ?? 0) - 24)
         freeWidth: overlay.width
         anchorScreenX: overlay.anchorX
+        tileSize: overlay.tileSize
+        stageHeight: overlay.stageHeight
         x: overlay.anchorX
         y: overlay.anchorY
         shown: overlay.shown
@@ -235,15 +245,22 @@ PanelWindow {
         readonly property real pointerLength: boxLooks.pointer_height ?? boxLooks.pointer?.height ?? 0
         // Centred on the tip but kept off the screen's sides.
         readonly property real sideRoom: grid.looks.screen_margin ?? 16
-        readonly property real tipY: overlay.anchorY - (boxLooks.tile_gap ?? overlay.plainBoxLooks.tile_gap ?? 4)
-        readonly property real gridScreenX: Math.round(Math.max(sideRoom, Math.min(screenW - sideRoom - grid.width,
-                                                                                 overlay.anchorX - grid.width / 2)))
-        readonly property real gridScreenY: Math.round(tipY - pointerLength - grid.height)
+        readonly property real tileGap: boxLooks.tile_gap ?? overlay.plainBoxLooks.tile_gap ?? 4
+        readonly property bool sideways: overlay.dockSide !== "bottom"
+        readonly property real panelHeight: overlay.settings.theme.panel?.height ?? 0
+        readonly property real gridScreenX: Math.round(
+            overlay.dockSide === "left" ? overlay.anchorX + tileGap + pointerLength
+            : overlay.dockSide === "right" ? overlay.anchorX - tileGap - pointerLength - grid.width
+            : Math.max(sideRoom, Math.min(screenW - sideRoom - grid.width, overlay.anchorX - grid.width / 2)))
+        readonly property real gridScreenY: Math.round(
+            sideways ? Math.max(panelHeight + sideRoom, Math.min(screenH - sideRoom - grid.height,
+                                                                overlay.anchorY - grid.height / 2))
+                     : overlay.anchorY - tileGap - pointerLength - grid.height)
 
         margins.left: Math.max(0, gridScreenX - pad)
         margins.top: Math.max(0, gridScreenY - pad)
         implicitWidth: Math.min(screenW - margins.left,
-                                Math.max(1, Math.ceil(grid.width) + (gridScreenX - margins.left) + pad))
+                                Math.max(1, Math.ceil(grid.width + (sideways ? pointerLength : 0)) + (gridScreenX - margins.left) + pad))
         implicitHeight: Math.min(screenH - margins.top,
                                  Math.max(1, Math.ceil(grid.height + pointerLength) + (gridScreenY - margins.top) + pad))
 
@@ -287,14 +304,17 @@ PanelWindow {
 
             x: gridWindow.gridScreenX - gridWindow.margins.left
             y: gridWindow.gridScreenY - gridWindow.margins.top
-            freeWidth: gridWindow.screenW
-            freeHeight: gridWindow.screenH - overlay.dockThickness - (overlay.settings.theme.panel?.height ?? 0)
+            freeWidth: gridWindow.screenW - (gridWindow.sideways ? overlay.dockThickness : 0)
+            freeHeight: gridWindow.screenH - (gridWindow.sideways ? 0 : overlay.dockThickness) - gridWindow.panelHeight
             pointerX: overlay.anchorX - gridWindow.gridScreenX
+            pointerSide: overlay.dockSide
+            pointerY: overlay.anchorY - gridWindow.gridScreenY
 
             opacity: overlay.draggingOut ? 0 : overlay.shown
             transform: Scale {
-                origin.x: grid.pointerX
-                origin.y: grid.height + gridWindow.pointerLength
+                origin.x: overlay.dockSide === "left" ? -gridWindow.pointerLength
+                    : overlay.dockSide === "right" ? grid.width + gridWindow.pointerLength : grid.pointerX
+                origin.y: gridWindow.sideways ? grid.pointerY : grid.height + gridWindow.pointerLength
                 xScale: overlay.motion.kind === "grow" ? overlay.shown : 1
                 yScale: xScale
             }

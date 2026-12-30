@@ -1,12 +1,36 @@
-// Layout arithmetic for a dock at the bottom of the screen. Every number
-// comes from the theme's [dock] table. Positions along the dock are measured
-// from the screen's left edge, across it upwards from the bottom edge.
+// Layout arithmetic for the dock. Every number comes from the theme's [dock]
+// table. Positions along the dock are measured from the screen's left edge, or
+// from the top of its window for a dock at the side; across it, from the
+// screen's edge it stands on. "Left", "right" and "width" below are along it.
 
 .pragma library
 
-// A theme size written as [factor, offset]: factor * tileSize + offset.
+// A theme size written as [factor, offset]: factor * tileSize + offset, and
+// not more than a third number, if there is one.
 function sized(rule, tileSize) {
-    return Math.trunc(rule[0] * tileSize + rule[1])
+    const size = Math.trunc(rule[0] * tileSize + rule[1])
+    return rule[2] !== undefined ? Math.min(rule[2], size) : size
+}
+
+// The [dock] table for a dock at the side of the screen: what [dock.side] says
+// goes over the rest, table by table, and `false` there takes something away.
+function sideLooks(looks) {
+    const side = looks.side
+    if (side === undefined) {
+        return looks
+    }
+    const result = Object.assign({}, looks)
+    for (const key of Object.keys(side)) {
+        const value = side[key]
+        if (value === false) {
+            delete result[key]
+        } else if (key !== "shelf" && typeof value === "object" && !Array.isArray(value) && looks[key] !== undefined) {
+            result[key] = Object.assign({}, looks[key], value)
+        } else {
+            result[key] = value
+        }
+    }
+    return result
 }
 
 function iconSize(looks, config, screenHeight) {

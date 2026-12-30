@@ -181,8 +181,30 @@ Light / Dark), with `--light` or `--dark` for one run, or with
   Share, Quick Look, Tags, Cut/Copy/Paste and Open With). Linux-only additions
   such as Run / Run in Terminal, Extract, Convert, New Document, file Hide,
   New Terminal and Show Hidden Files are gated to non-Mavericks design modes;
-  they are not presented as original Finder behavior. Dynamic alternate items
-  and exact context-menu states are tracked in `docs/re/RE_SPEC_Finder.md`.
+  they are not presented as original Finder behavior. Holding Option (Alt)
+  turns entries into their other forms (Close All, Show Inspector, Move Items
+  Here, Sort By, Library in the Go menu), and Finder has no Quit, as in 10.9.
+  `docs/re/RE_SPEC_Finder.md` says where each entry was read from.
+- Arrange By puts the files of a folder, a search or All My Files into groups
+  (by kind, date, size and so on) in every view.
+- Search looks at names and at what is inside files, on this computer's disks or
+  in one folder, and the + button under the scopes narrows it by kind or date.
+  With KDE's file index (Baloo) off, only small text files are looked into;
+  `balooctl6 enable` turns it on.
+- Customize Toolbar (View menu, or right-click the tool bar) opens a sheet with
+  every item 10.9 has. Drag items to the tool bar, along it, or off it; show
+  icons, text or both. Outside the sheet, Super-drag moves an item.
+- AirDrop (Ctrl+Shift+R, the sidebar and the Share menu), by the
+  [LocalSend](https://localsend.org) protocol: Apple's own only talks to
+  Apple's devices. Phones and computers with the LocalSend app appear while an
+  AirDrop window is open. Drop files on one to send them; what others send is
+  saved in Downloads after you agree. Closed, nothing listens and nothing is
+  announced. Peers must have LocalSend's encryption on (its default), and a
+  firewall must let in TCP and UDP port 53317. It needs `openssl` once, for a
+  certificate, and Qt 6.4 or newer.
+- Burn to Disc, for a selection or a burn folder (File > New Burn Folder), which
+  holds aliases to what is to be burned. It uses `xorriso` (package
+  `libisoburn` on Arch Linux) and only ever writes to blank discs.
 - A toolbar button for New Folder, Text Document, Empty File and anything in
   your Templates folder.
 - Spring-loaded folders: while dragging, hold an item over a folder (or a
@@ -249,9 +271,15 @@ Light / Dark), with `--light` or `--dark` for one run, or with
   cover.jpg or folder.jpg beside them).
 - Cover Flow as in Mavericks: a black stage with a glossy floor, side covers
   turned in perspective, covers that glide into place, and a scroller to drag.
-- Connect to Server (Ctrl+Alt+K, the port's Command+Option+K mapping) for smb,
-  sftp, ftp and WebDAV, through gio.
-- View Options (Ctrl+J): text size, sort, columns, relative dates, Calculate
+- Connect to Server (Ctrl+K) for smb, sftp, ftp and WebDAV, through gio, with
+  favorite and recent servers.
+- The sidebar in the Mavericks look: Hide and Show at each section's header,
+  computers of the local network (with `avahi-browse` and its daemon), and tags
+  that can be renamed, coloured, deleted, or given to files dropped on them.
+- Services for the selected files: Set Desktop Picture, and Encode Selected
+  Audio or Video Files with ffmpeg.
+- View Options (Ctrl+J): text size, sort, columns (Version is that of a
+  program's package), a folder's background, labels beside icons, relative dates, Calculate
   all sizes (list view shows folder sizes, worked out in the background,
   instead of "--"), icon preview, folders on top.
 - Preferences (Ctrl+,): in the Mavericks look, its own General, Tags, Sidebar
@@ -259,7 +287,7 @@ Light / Dark), with `--light` or `--dark` for one run, or with
   names and colours of your own, up to seven favorite tags for the menus, a
   warning before an extension changes, and Empty Trash securely. That last one
   overwrites each file once; flash storage, Btrfs and snapshots may still keep
-  older copies. AirDrop, Back to My Mac and Bonjour computers are greyed out.
+  older copies. Back to My Mac is greyed out, as the service no longer exists.
   Other looks keep one window with the appearance, menu bar, terminal and
   startup disk options, which the Mavericks panes don't show; settings made
   there still apply (`docs/re/RE_SPEC_FinderPreferences.md`).

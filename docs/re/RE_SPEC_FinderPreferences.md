@@ -162,5 +162,5 @@ with another hard link alone. The Dock's own Empty Trash doesn't read this setti
 - `[UNKNOWN]` (protected code) the delay of each tick, the defaults, the animation
   between panes, and what `TSidebarPrefsBG` draws. The delays above are Darwinism's own;
   the three new desktop items start off for the same reason.
-- AirDrop, Back to My Mac and Bonjour computers are listed but greyed: nothing here
-  provides them.
+- Back to My Mac is listed but greyed: the service no longer exists. Bonjour
+  computers needs `avahi-browse`.

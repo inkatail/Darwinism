@@ -8,6 +8,7 @@ add_library(darwinism-aqua STATIC
     src/AquaPopUp.cpp
     src/AquaArt.cpp
     src/AquaFileDialog.cpp
+    src/RecentDocuments.cpp
 )
 target_include_directories(darwinism-aqua PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(darwinism-aqua PUBLIC Qt6::Widgets Qt6::Network)

@@ -1,7 +1,8 @@
-// Search: a field that drops from the panel, listing applications and home
-// folder files matching the name typed, then any web searches from the
-// config. `toggle()` opens and closes it. Theme: [search]; wording, folders
-// and web searches: the config's [search].
+// Search: a field that drops from the panel, listing applications, settings
+// panes and home folder files matching the name typed, by kind, then any web
+// searches from the config. `toggle()` opens and closes it. Theme: [search];
+// wording, kinds, folders and web searches: the config's [search]. What the
+// user leaves out in Settings, Spotlight: the choices' [search] table.
 //
 // Files are found with `find`, restarted shortly after each change, not
 // through an index.
@@ -14,6 +15,7 @@ import Quickshell.Wayland
 import Shell.Native
 import "ApplicationMatch.js" as ApplicationMatch
 import "ApplicationName.js" as ApplicationName
+import "SearchResults.js" as SearchResults
 import "StartProgram.js" as StartProgram
 import "ThemeValues.js" as ThemeValues
 
@@ -40,12 +42,28 @@ PanelWindow {
     function toggle() {
         open = !open
     }
+    // What was typed stays for a while, selected, so the box can be looked at
+    // again; without `keep_text_seconds` it goes at once.
+    readonly property int keepTextSeconds: wishes.keep_text_seconds ?? 0
     onOpenChanged: {
-        field.text = ""
-        marked = 0
+        chosenKey = ""
+        blink.stop()
+        markHidden = false
         if (open) {
+            forgetText.stop()
             field.forceActiveFocus()
+            field.selectAll()
+            settingsPanes.running = settingsPanes.command.length > 0
+        } else if (keepTextSeconds > 0) {
+            forgetText.restart()
+        } else {
+            field.text = ""
         }
+    }
+    Timer {
+        id: forgetText
+        interval: search.keepTextSeconds * 1000
+        onTriggered: field.text = ""
     }
 
     visible: open && keepShown.canShow
@@ -134,44 +152,116 @@ PanelWindow {
         interval: 250
         onTriggered: {
             finder.running = false
+            insideFinder.running = false
+            search.foundInside = []
             if (search.wanted.length >= search.fewestLettersForFiles) {
                 finder.running = true
             } else {
                 search.foundPaths = []
             }
+            insideFinder.running = search.wanted.length > search.fewestLettersForFiles
+                && (search.wishes.contents_command ?? []).length > 0
         }
     }
     onWantedChanged: {
-        marked = 0
+        chosenKey = ""
         afterTyping.restart()
+    }
+
+    // The settings program's panes: [{ label, command, icon }].
+    property var foundPanes: []
+    Process {
+        id: settingsPanes
+        command: search.wishes.settings_panes_command ?? []
+        stdout: StdioCollector {
+            onStreamFinished: {
+                try {
+                    search.foundPanes = JSON.parse(text)
+                } catch (problem) {
+                    console.warn(`search: ${settingsPanes.command.join(" ")} printed no panes: ${problem}`)
+                }
+            }
+        }
     }
 
     Process {
         id: finder
+        // The text as find's patterns take it literally.
+        function escaped(text) {
+            return text.replace(/[*?\[\]\\]/g, "\\$&")
+        }
         // Under the configured folders (home if none), skipping hidden ones, a few
-        // levels deep. Characters special to -iname are kept out of the pattern.
+        // levels deep, and .desktop files, which are applications or shortcuts.
         readonly property var folders: (search.wishes.folders ?? ["~"]).map(
             folder => folder.startsWith("~") ? Quickshell.env("HOME") + folder.substring(1) : folder)
-        readonly property string pattern: "*" + search.wanted.replace(/[*?\[\]\\]/g, "") + "*"
+        readonly property string pattern: "*" + escaped(search.wanted) + "*"
+        readonly property var leftOut: (search.choices?.value("search", "exclude") ?? []).reduce(
+            (tests, folder) => tests.concat(["-path", escaped(folder), "-prune", "-o"]), [])
         command: ["find"].concat(folders).concat([
             "-mindepth", "1", "-maxdepth", String(search.wishes.depth ?? 4),
-            "-name", ".*", "-prune", "-o",
-            "-iname", pattern,
+            "-name", ".*", "-prune", "-o"]).concat(leftOut).concat([
+            "-iname", pattern, "-not", "-name", "*.desktop",
             "(", "-type", "d", "-printf", "%p/\\n", "-o", "-type", "f", "-print", ")"])
         stdout: StdioCollector {
             onStreamFinished: search.foundPaths = text.split("\n").filter(line => line !== "")
         }
     }
 
+    // Files with the text inside them, after those with it in their name.
+    property var foundInside: []
+    Process {
+        id: insideFinder
+        command: (search.wishes.contents_command ?? []).concat([search.wanted]).concat(finder.folders)
+        stdout: StdioCollector {
+            onStreamFinished: search.foundInside = text.split("\n").filter(line => line !== "")
+        }
+    }
+    readonly property bool looking: finder.running || insideFinder.running
+
     function lastPart(path) {
         const trimmed = path.endsWith("/") ? path.slice(0, -1) : path
         return trimmed.substring(trimmed.lastIndexOf("/") + 1)
     }
 
-    function closestPaths(folders) {
-        const paths = foundPaths.filter(path => path.endsWith("/") === folders)
-        paths.sort((first, second) => closerMatchFirst(lastPart(first), lastPart(second)))
-        return paths.slice(0, mostOfAKind)
+    // [{ kind, label }] in the order shown. "other" takes the files of every
+    // kind the list leaves out.
+    readonly property var kinds: wishes.kinds ?? [
+        { kind: "applications", label: wishes.applications_label ?? "Applications" },
+        { kind: "other", label: wishes.files_label ?? "Files" },
+        { kind: "folders", label: wishes.folders_label ?? "Folders" }
+    ]
+    // The user's own order, and the kinds the user unticked.
+    readonly property var shownKinds: {
+        const order = choices?.value("search", "order") ?? []
+        const hidden = choices?.value("search", "hidden") ?? []
+        const rank = kind => order.includes(kind) ? order.indexOf(kind) : order.length
+        return kinds.map((entry, place) => ({ entry: entry, place: place }))
+            .sort((first, second) => rank(first.entry.kind) - rank(second.entry.kind) || first.place - second.place)
+            .map(ranked => ranked.entry)
+            .filter(entry => !hidden.includes(entry.kind))
+    }
+
+    // The paths found by kind, the closest first: { kind: [path] }.
+    readonly property var pathsByKind: {
+        const listed = kinds.map(entry => entry.kind)
+        const byKind = {}
+        for (const path of foundPaths) {
+            const group = fileKinds.groupOf(path)
+            const kind = listed.includes(group) ? group : "other"
+            byKind[kind] = (byKind[kind] ?? []).concat(path)
+        }
+        for (const kind of Object.keys(byKind)) {
+            byKind[kind].sort((first, second) => closerMatchFirst(lastPart(first), lastPart(second)))
+        }
+        const leftOut = choices?.value("search", "exclude") ?? []
+        for (const path of foundInside) {
+            const group = fileKinds.groupOf(path)
+            const kind = listed.includes(group) ? group : "other"
+            if (!foundPaths.includes(path) && !leftOut.some(folder => path.startsWith(folder + "/"))) {
+                byKind[kind] = (byKind[kind] ?? []).concat(path)
+            }
+        }
+        return byKind
     }
 
     FileKind {
@@ -189,56 +279,223 @@ PanelWindow {
         Quickshell.execDetached((wishes.open_command ?? ["gio", "open"]).concat([path]))
     }
 
-    // Rows { heading, name, icon, open() }; heading only on a kind's first row.
+    function run(command, text) {
+        Quickshell.execDetached(command.map(part => part.replace("%s", encodeURIComponent(text))))
+    }
+
+    // An application to work a sum out further with, if one is installed.
+    function calculatorEntry() {
+        return DesktopEntries.applications.values.find(
+            entry => !entry.noDisplay && Array.from(entry.categories ?? []).includes("Calculator")) ?? null
+    }
+
+    // The results of one kind: { name, icon, key, open(), reveal() }.
+    function entriesOf(kind) {
+        if (kind === "applications") {
+            return foundApplications.map(entry => ({
+                name: ApplicationName.of(entry, search.choices),
+                icon: themeIcons.forEntry(entry, "application-x-executable"),
+                key: "application " + entry.id,
+                open: () => StartProgram.start(Quickshell, entry, null)
+            }))
+        }
+        if (kind === "settings") {
+            return foundPanes.filter(pane => (" " + pane.label.toLowerCase()).includes(" " + wantedLowerCase))
+                .slice(0, mostOfAKind).map(pane => ({
+                    name: pane.label,
+                    icon: themeIcons.path(pane.icon ?? "preferences-system", "preferences-system"),
+                    key: "pane " + pane.label,
+                    open: () => Quickshell.execDetached(pane.command)
+                }))
+        }
+        return (pathsByKind[kind] ?? []).slice(0, mostOfAKind).map(path => ({
+            name: lastPart(path),
+            icon: kind === "folders" ? themeIcons.path("folder") : fileIcon(path),
+            key: "path " + path,
+            path: path,
+            open: () => search.openPath(path),
+            reveal: () => Quickshell.execDetached((search.wishes.reveal_command
+                ?? ["darwinism-file-action", "reveal"]).concat([path]))
+        }))
+    }
+
+    // Everything shown under the field, for at most `room` results.
+    function rowsWithin(groups, room) {
+        const typed = wanted
+        const shared = SearchResults.share(groups, room)
+        const result = []
+        const add = (heading, entries) => entries.forEach((entry, number) => {
+            result.push(Object.assign({}, entry, { heading: number === 0 ? heading : "", isText: false }))
+        })
+        const addText = (label, open) => result.push({ name: label, icon: "", key: "text " + label, heading: "",
+                                                       isText: true, open: open })
+
+        if (shared.length > 0 && (wishes.show_all_label ?? "") !== "") {
+            addText(wishes.show_all_label, () => search.run(search.wishes.show_all_command, typed))
+        }
+        // The top hit is repeated first if the config has a heading for it.
+        const best = (wishes.top_hit_label ?? "") !== "" ? SearchResults.topHit(shared, typed) : null
+        if (best !== null) {
+            add(wishes.top_hit_label, [Object.assign({}, best, { key: "top hit", isBest: true })])
+        }
+        const answer = (wishes.calculator_label ?? "") !== "" ? SearchResults.calculate(typed) : ""
+        if (answer !== "") {
+            const calculator = calculatorEntry()
+            add(wishes.calculator_label, [{
+                name: typed + " = " + answer,
+                icon: calculator !== null ? themeIcons.forEntry(calculator, "accessories-calculator")
+                                          : themeIcons.path("accessories-calculator", "applications-other"),
+                key: "sum",
+                copied: answer,
+                open: () => {
+                    Quickshell.clipboardText = answer
+                    if (calculator !== null) {
+                        StartProgram.start(Quickshell, calculator, null)
+                    }
+                }
+            }])
+        }
+        shared.forEach(group => add(group.label, group.entries))
+        // "%s" in a web search's label and address stands for the text typed.
+        add(wishes.web_label ?? "Web", (wishes.web ?? []).map(entry => ({
+            name: entry.label.replace("%s", () => typed),
+            icon: themeIcons.path(entry.icon ?? "applications-internet", "web-browser"),
+            key: "web " + entry.address,
+            open: () => search.openPath(entry.address.replace("%s", () => encodeURIComponent(typed)))
+        })))
+        if ((wishes.preferences_label ?? "") !== "") {
+            addText(wishes.preferences_label, () => search.run(search.wishes.preferences_command, typed))
+        }
+        return result
+    }
+
+    // Rows { heading, name, icon, key, isText, open(), reveal() }; heading only
+    // on a kind's first row, `isText` for a line without an icon.
     readonly property var rows: {
         if (wanted === "") {
             return []
         }
-
-        const result = []
-        const add = (heading, entries) => entries.forEach((entry, number) => {
-            result.push(Object.assign({}, entry, { heading: number === 0 ? heading : "" }))
-        })
-
-        add(wishes.applications_label ?? "Applications", foundApplications.map(entry => ({
-            name: ApplicationName.of(entry, search.choices),
-            icon: themeIcons.forEntry(entry, "application-x-executable"),
-            open: () => StartProgram.start(Quickshell, entry, null)
-        })))
-        add(wishes.files_label ?? "Files", closestPaths(false).map(path => ({
-            name: lastPart(path),
-            icon: fileIcon(path),
-            open: () => search.openPath(path)
-        })))
-        add(wishes.folders_label ?? "Folders", closestPaths(true).map(path => ({
-            name: lastPart(path),
-            icon: themeIcons.path("folder"),
-            open: () => search.openPath(path)
-        })))
-
-        // The top hit is repeated first if the config has a heading for it.
-        if (result.length > 0 && (wishes.top_hit_label ?? "") !== "") {
-            result.unshift(Object.assign({}, result[0], { heading: wishes.top_hit_label }))
+        const groups = shownKinds.map(entry => ({ kind: entry.kind, label: entry.label, entries: entriesOf(entry.kind) }))
+            .filter(group => group.entries.length > 0)
+        let room = groups.reduce((sum, group) => sum + group.entries.length, 0)
+        let result = rowsWithin(groups, room)
+        // As many as the screen has room for, less from the longest kinds first.
+        while (room > groups.length && heightOf(result) > mostHeight) {
+            const over = Math.ceil((heightOf(result) - mostHeight) / (rowHeight + rowGap))
+            room = Math.max(groups.length, room - over)
+            result = rowsWithin(groups, room)
         }
-
-        // "%s" in a web search's label and address stands for the text typed.
-        const typed = wanted
-        add(wishes.web_label ?? "Web", (wishes.web ?? []).map(entry => ({
-            name: entry.label.replace("%s", typed),
-            icon: themeIcons.path(entry.icon ?? "applications-internet", "text-html"),
-            open: () => search.openPath(entry.address.replace("%s", encodeURIComponent(typed)))
-        })))
         return result
     }
 
-    property int marked: 0
-
-    function openMarked() {
-        const row = rows[marked]
-        if (row !== undefined) {
-            row.open()
-            open = false
+    // The row the user moved to, by its key; empty while the box marks one
+    // itself: the best, else the first result.
+    property string chosenKey: ""
+    readonly property int marked: {
+        const chosen = chosenKey === "" ? -1 : rows.findIndex(row => row.key === chosenKey)
+        if (chosen >= 0) {
+            return chosen
         }
+        const best = rows.findIndex(row => row.isBest === true)
+        return best >= 0 ? best : rows.findIndex(row => !row.isText && !row.key.startsWith("web "))
+    }
+    function mark(index) {
+        if (blink.running || index < 0 || index >= rows.length) {
+            return
+        }
+        chosenKey = rows[index].key
+    }
+    // To the kind before or after the marked row's.
+    function markKind(step) {
+        for (let index = marked + step; index >= 0 && index < rows.length; index += step) {
+            if (rows[index].heading !== "") {
+                mark(index)
+                return
+            }
+        }
+    }
+    function markFirst(begins) {
+        mark(rows.findIndex(row => row.key.startsWith(begins)))
+    }
+
+    // Hidden for a moment and shown again before the row opens, as a menu's
+    // item is; then `then` runs and the box goes.
+    property bool markHidden: false
+    property var afterBlink: null
+    readonly property int blinkMs: theme.animation?.search?.blink_ms ?? 0
+    SequentialAnimation {
+        id: blink
+        PropertyAction { target: search; property: "markHidden"; value: true }
+        PauseAnimation { duration: search.blinkMs }
+        PropertyAction { target: search; property: "markHidden"; value: false }
+        PauseAnimation { duration: search.blinkMs }
+        ScriptAction {
+            script: {
+                const then = search.afterBlink
+                search.afterBlink = null
+                search.open = false
+                then()
+            }
+        }
+    }
+    function openMarked(reveal) {
+        const row = rows[marked]
+        if (row === undefined || blink.running) {
+            return
+        }
+        if (reveal && row.reveal === undefined && !row.isText) {
+            return
+        }
+        afterBlink = reveal && row.reveal !== undefined ? row.reveal : row.open
+        blink.start()
+    }
+
+    // The keys the box takes for itself; true if it was one of them.
+    function takeKey(event) {
+        const command = (event.modifiers & (Qt.ControlModifier | Qt.MetaModifier)) !== 0
+        const isReturn = event.key === Qt.Key_Return || event.key === Qt.Key_Enter
+        if (isReturn) {
+            openMarked(command)
+        } else if (event.key === Qt.Key_Escape) {
+            // Empties the field first, and closes the box the next time.
+            if (field.text !== "" && (wishes.escape_empties_first ?? false)) {
+                field.text = ""
+            } else {
+                open = false
+            }
+        } else if (event.key === Qt.Key_Down) {
+            command ? markKind(1) : mark(marked + 1)
+        } else if (event.key === Qt.Key_Up) {
+            command ? markKind(-1) : mark(Math.max(0, marked - 1))
+        } else if (event.key === Qt.Key_PageDown) {
+            mark(rows.length - 1)
+        } else if (event.key === Qt.Key_PageUp) {
+            mark(0)
+        } else if (!command) {
+            return false
+        } else if (event.key === Qt.Key_O) {
+            openMarked(false)
+        } else if (event.key === Qt.Key_R) {
+            openMarked(true)
+        } else if (event.key === Qt.Key_I && rows[marked]?.path !== undefined) {
+            Quickshell.execDetached((wishes.info_command ?? ["darwinism-file-action", "info"])
+                .concat([rows[marked].path]))
+            open = false
+        } else if (event.key === Qt.Key_T) {
+            markFirst("top hit")
+            openMarked(false)
+        } else if (event.key === Qt.Key_B && rows.some(row => row.key.startsWith("web "))) {
+            markFirst("web ")
+            openMarked(false)
+        } else if (event.key === Qt.Key_Comma && (wishes.preferences_command ?? []).length > 0) {
+            run(wishes.preferences_command, wanted)
+            open = false
+        } else if (event.key === Qt.Key_C && field.selectedText === "" && rows[marked]?.copied !== undefined) {
+            Quickshell.clipboardText = rows[marked].copied
+        } else {
+            return false
+        }
+        return true
     }
 
     // --- What is shown ----------------------------------------------------------
@@ -250,6 +507,8 @@ PanelWindow {
         font.pixelSize: face.size
         font.bold: face.bold ?? false
         elide: Text.ElideRight
+        renderType: Text.NativeRendering
+        font.hintingPreference: Font.PreferNoHinting
     }
 
     // placement "centered": a box in the upper middle of the screen, rounded
@@ -262,10 +521,131 @@ PanelWindow {
     readonly property real headingWidth: headingsAbove ? 0 : (looks.heading_width ?? 110)
     readonly property real rowHeight: looks.row_height ?? 22
     readonly property real iconSize: looks.icon_size ?? 16
+    readonly property real rowGap: looks.row_gap ?? 0
+    readonly property real kindGap: looks.kind_gap ?? 10
+    // Lines without an icon may be lower than the results, and stand apart.
+    readonly property real textRowHeight: looks.text_row_height ?? rowHeight
+    readonly property real paddingAbove: looks.results_padding ?? 6
+    readonly property real paddingBelow: looks.results_padding_below ?? paddingAbove
+    // No higher than this share of the screen under the panel.
+    readonly property real mostHeight: (looks.most_height_share ?? 0.9)
+        * Math.min(looks.most_screen_height ?? 100000, boxWindow.screenH - (theme.panel?.height ?? 0))
+
+    function gapAbove(shownRows, index) {
+        if (index === 0) {
+            return 0
+        }
+        const row = shownRows[index]
+        const before = shownRows[index - 1]
+        if (row.isText !== before.isText) {
+            return row.isText ? (looks.text_row_gap_above ?? kindGap) : (looks.text_row_gap_below ?? kindGap)
+        }
+        return row.heading !== "" ? kindGap : rowGap
+    }
+    function heightOf(shownRows) {
+        return shownRows.reduce((sum, row, index) => sum + gapAbove(shownRows, index)
+            + (row.isText ? textRowHeight : rowHeight)
+            + (headingsAbove && row.heading !== "" ? headingRowHeight : 0),
+            header.height + (shownRows.length > 0 ? paddingAbove + paddingBelow : 0))
+    }
+
+    // The middle of a row, from the results' top.
+    function rowMiddle(shownRows, index) {
+        if (shownRows[index] === undefined) {
+            return 0
+        }
+        const until = shownRows.slice(0, index + 1)
+        return heightOf(until) - header.height - paddingBelow
+            - (shownRows[index].isText ? textRowHeight : rowHeight) / 2
+    }
+
     // Drawn like a menu's marked item unless the theme gives its own colours.
     readonly property var markFill: looks.highlight ?? menuLooks.highlight
     readonly property color markTextColor: ThemeValues.color(
         looks.highlight_text_color ?? menuLooks.highlight_text_color)
+
+    // --- A look at the marked result ----------------------------------------------
+    //
+    // After a rest on it, or at once while going on within the same kind.
+    // Programs, settings, sums and web searches have none.
+    readonly property string previewWanted: open && !blink.running && looks.preview !== undefined
+        ? (rows[marked]?.path ?? "") : ""
+    readonly property int markedKind: {
+        let index = marked
+        while (index > 0 && rows[index]?.heading === "") {
+            index--
+        }
+        return index
+    }
+    property string previewPath: ""
+    property int previewKind: -1
+    onPreviewWantedChanged: {
+        previewSoon.stop()
+        if (previewWanted !== "" && previewPath !== "" && previewKind === markedKind) {
+            previewPath = previewWanted
+        } else {
+            previewPath = ""
+            if (previewWanted !== "") {
+                previewSoon.start()
+            }
+        }
+    }
+    Timer {
+        id: previewSoon
+        interval: search.looks.preview?.delay_ms ?? 500
+        onTriggered: {
+            search.previewKind = search.markedKind
+            search.previewPath = search.previewWanted
+        }
+    }
+    PanelWindow {
+        id: previewWindow
+        screen: search.screen
+        WlrLayershell.namespace: "desktop-search-preview"
+        WlrLayershell.layer: WlrLayer.Overlay
+        WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
+        exclusionMode: ExclusionMode.Ignore
+        color: "transparent"
+        visible: search.previewPath !== "" && previewKeepShown.canShow
+        KeepShown {
+            id: previewKeepShown
+            target: previewWindow
+        }
+        // Only to look at: presses go to what is under it.
+        mask: Region {}
+        anchors {
+            left: true
+            top: true
+        }
+        // Room for the shadow.
+        readonly property int pad: 24
+        // The middle of the marked row on the screen.
+        readonly property real rowMiddle: boxWindow.boxScreenY + results.y + search.rowMiddle(search.rows, search.marked)
+        readonly property real top: Math.max(boxWindow.boxScreenY,
+            Math.min(boxWindow.screenH - look.height - 8, rowMiddle - look.height / 2))
+        margins.left: Math.max(0, boxWindow.boxScreenX - look.width - pad)
+        margins.top: Math.max(0, top - pad)
+        implicitWidth: look.width + pad
+        implicitHeight: look.height + 2 * pad
+
+        SearchPreview {
+            id: look
+            x: previewWindow.pad
+            y: previewWindow.top - previewWindow.margins.top
+            looks: search.looks.preview ?? ({})
+            theme: search.theme
+            path: search.previewPath
+            icon: search.rows[search.marked]?.icon ?? ""
+            pointAt: previewWindow.rowMiddle - previewWindow.top
+            layer.enabled: true
+            layer.effect: MultiEffect {
+                shadowEnabled: true
+                shadowColor: ThemeValues.color(search.looks.preview?.shadow_color ?? "#00000080")
+                shadowBlur: 0.6
+                shadowVerticalOffset: 4
+            }
+        }
+    }
 
     PanelWindow {
         id: boxWindow
@@ -273,7 +653,7 @@ PanelWindow {
         WlrLayershell.namespace: "desktop-search"
         WlrLayershell.layer: WlrLayer.Overlay
         WlrLayershell.keyboardFocus: search.open ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
-        visible: search.open && boxKeepShown.canShow
+        visible: (search.open || box.opacity > 0) && boxKeepShown.canShow
         KeepShown {
             id: boxKeepShown
             target: boxWindow
@@ -322,6 +702,12 @@ PanelWindow {
             x: boxWindow.boxScreenX - boxWindow.margins.left
             y: boxWindow.boxScreenY - boxWindow.margins.top
             height: header.height + results.height
+            // Comes at once, and may fade as it goes.
+            opacity: search.open ? 1 : 0
+            Behavior on opacity {
+                enabled: !search.open
+                NumberAnimation { duration: search.theme.animation?.search?.close_duration_ms ?? 0 }
+            }
 
         // Keeps presses on the box from closing it.
         MouseArea {
@@ -367,6 +753,21 @@ PanelWindow {
                 width: parent.width
                 height: 1
                 color: ThemeValues.color(search.looks.header_line_color ?? "#00000000")
+            }
+            // While files are still being looked for; not for a quick search.
+            BusySign {
+                visible: search.looks.busy_sign !== undefined && busySoon.passed && search.looking
+                looks: search.looks.busy_sign ?? ({})
+                x: looks.inset ?? 10
+                anchors.verticalCenter: parent.verticalCenter
+            }
+            Timer {
+                id: busySoon
+                property bool passed: false
+                interval: 150
+                running: search.looking
+                onRunningChanged: passed = running ? false : passed
+                onTriggered: passed = true
             }
             // The label, with an optional shadow one row lower.
             SearchText {
@@ -448,11 +849,10 @@ PanelWindow {
                     readonly property var face: search.theme.fonts.search ?? search.theme.fonts.menu
                     font.family: face.family
                     font.pixelSize: search.looks.field_font_size ?? face.size
+                    font.hintingPreference: Font.PreferNoHinting
+                    renderType: Text.NativeRendering
 
-                    Keys.onEscapePressed: search.open = false
-                    Keys.onDownPressed: search.marked = Math.min(search.rows.length - 1, search.marked + 1)
-                    Keys.onUpPressed: search.marked = Math.max(0, search.marked - 1)
-                    onAccepted: search.openMarked()
+                    Keys.onPressed: event => event.accepted = search.takeKey(event)
                 }
 
                 // Empties the field; shown while there is text.
@@ -493,8 +893,8 @@ PanelWindow {
             id: results
             y: header.height
             width: parent.width
-            topPadding: search.rows.length > 0 ? (search.looks.results_padding ?? 6) : 0
-            bottomPadding: topPadding
+            topPadding: search.rows.length > 0 ? search.paddingAbove : 0
+            bottomPadding: search.rows.length > 0 ? search.paddingBelow : 0
 
             Repeater {
                 model: search.rows
@@ -503,18 +903,13 @@ PanelWindow {
                     id: row
                     required property int index
                     required property var modelData
-                    readonly property bool isMarked: index === search.marked
-                    readonly property real gapAbove: {
-                        if (index === 0) {
-                            return 0
-                        }
-                        return modelData.heading !== "" ? (search.looks.kind_gap ?? 10)
-                                                        : (search.looks.row_gap ?? 0)
-                    }
+                    readonly property bool isMarked: index === search.marked && !search.markHidden
+                    readonly property real gapAbove: search.gapAbove(search.rows, index)
+                    readonly property real ownHeight: modelData.isText ? search.textRowHeight : search.rowHeight
                     readonly property real headingAbove:
                         search.headingsAbove && modelData.heading !== "" ? search.headingRowHeight : 0
                     width: results.width
-                    height: search.rowHeight + gapAbove + headingAbove
+                    height: ownHeight + gapAbove + headingAbove
 
                     Rectangle {
                         visible: row.index > 0 && row.headingAbove > 0 && search.looks.header_line_color !== undefined
@@ -539,7 +934,7 @@ PanelWindow {
                     Item {
                         y: row.gapAbove + row.headingAbove
                         width: parent.width
-                        height: search.rowHeight
+                        height: row.ownHeight
 
                         Fill {
                             anchors.fill: parent
@@ -558,6 +953,7 @@ PanelWindow {
                                 : ThemeValues.color(search.looks.heading_color ?? "#808080")
                         }
                         Image {
+                            visible: !row.modelData.isText
                             x: search.headingWidth + (search.looks.icon_inset ?? 9)
                             anchors.verticalCenter: parent.verticalCenter
                             width: search.iconSize
@@ -566,7 +962,8 @@ PanelWindow {
                             source: row.modelData.icon
                         }
                         SearchText {
-                            x: search.headingWidth + (search.looks.name_inset ?? 33)
+                            x: search.headingWidth + (row.modelData.isText ? (search.looks.icon_inset ?? 9)
+                                                                           : (search.looks.name_inset ?? 33))
                             width: parent.width - x - (search.looks.name_right ?? 10)
                             anchors.verticalCenter: parent.verticalCenter
                             text: row.modelData.name
@@ -576,10 +973,10 @@ PanelWindow {
                         MouseArea {
                             anchors.fill: parent
                             hoverEnabled: true
-                            onPositionChanged: search.marked = row.index
-                            onClicked: {
-                                search.marked = row.index
-                                search.openMarked()
+                            onPositionChanged: search.mark(row.index)
+                            onClicked: mouse => {
+                                search.mark(row.index)
+                                search.openMarked((mouse.modifiers & (Qt.ControlModifier | Qt.MetaModifier)) !== 0)
                             }
                         }
                     }

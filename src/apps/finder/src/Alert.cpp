@@ -3,6 +3,7 @@
 #include "Chrome.h"
 #include "FilePanel.h"
 #include "FileUtil.h"
+#include "FinderWindow.h"
 #include "Glyphs.h"
 #include "Theme.h"
 
@@ -168,6 +169,8 @@ void MacDialog::changeEvent(QEvent *e)
 {
     QDialog::changeEvent(e);
     if (e->type() == QEvent::ActivationChange) {
+        if (isActiveWindow())
+            FinderWindow::lendMenus(this);
         update();
         for (QWidget *w : findChildren<QWidget *>())
             w->update();
@@ -184,6 +187,19 @@ const int kButtonGap = 10;
 const int kButtonMin = 82;
 
 QString fieldSheet();
+}
+QString Alerts::textStyle()
+{
+    return Theme::dark() ? QStringLiteral("color:#ececec;") : QStringLiteral("color:#000000;");
+}
+QString Alerts::listStyle()
+{
+    const FinderColors &c = Theme::c();
+    return QStringLiteral("QListWidget { background: %1; color: %2; border: 1px solid %3; outline: 0; }"
+                          "QListWidget::item { height: 18px; color: %2; }"
+                          "QListWidget::item:selected { background: %4; color: %5; }"
+                          "QListWidget::item:selected:!active { background: %6; color: %2; }")
+        .arg(c.listBase.name(), c.listText.name(), QStringLiteral("#a0a0a0"), c.listSel.name(), c.listSelText.name(), c.listSelInactive.name());
 }
 QString Alerts::fieldStyle()
 {
@@ -240,6 +256,7 @@ FinderAlert::FinderAlert(QWidget *parent)
         l->setWordWrap(true);
         l->setTextFormat(Qt::PlainText);
         l->setAlignment(Qt::AlignLeft | Qt::AlignTop);
+        l->setStyleSheet(Alerts::textStyle());
     }
     m_message->setFont(Theme::font(13));
     m_informative->setFont(Theme::font(11));
@@ -276,6 +293,7 @@ void FinderAlert::setCheckBox(const QString &text)
         m_check = new QCheckBox(body());
         m_check->setFont(Theme::font(12));
         m_check->setFocusPolicy(Qt::NoFocus);
+        m_check->setStyleSheet(Alerts::textStyle());
     }
     m_check->setText(text);
     relayout();

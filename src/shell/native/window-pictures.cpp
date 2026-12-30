@@ -350,7 +350,8 @@ void WindowPictures::takeOverview(int largestSide, const QString& appId)
     });
 }
 
-bool WindowPictures::bringBack(const QString& appId, const QString& title, int rank, int slideMs)
+bool WindowPictures::bringBack(const QString& appId, const QString& title, int rank, int slideMs,
+    bool toThisDesktop)
 {
     const int id = find(appId, title, rank);
     if (id == -1)
@@ -359,13 +360,13 @@ bool WindowPictures::bringBack(const QString& appId, const QString& title, int r
     }
 
     compositor.request(
-        "window-rules/view-info", QJsonObject{{"id", id}}, [this, id, slideMs](const QJsonObject& answer) {
+        "window-rules/view-info", QJsonObject{{"id", id}}, [this, id, slideMs, toThisDesktop](const QJsonObject& answer) {
         const QJsonObject window = answer.value("info").toObject();
         const QJsonObject place = window.value("geometry").toObject();
         const int screen = window.value("output-id").toInt(-1);
 
         compositor.request("window-rules/output-info", QJsonObject{{"id", screen}},
-            [this, id, slideMs, place, screen](const QJsonObject& output) {
+            [this, id, slideMs, toThisDesktop, place, screen](const QJsonObject& output) {
             const double screen_width = output.value("geometry").toObject().value("width").toDouble();
             const QJsonObject shown = output.value("workspace").toObject();
             const double middle = place.value("x").toDouble() + place.value("width").toDouble() / 2;
@@ -373,6 +374,15 @@ bool WindowPictures::bringBack(const QString& appId, const QString& title, int r
             if (desktops_away == 0)
             {
                 focusWindow(id);
+                return;
+            }
+
+            if (toThisDesktop)
+            {
+                QJsonObject here = place;
+                here["x"] = place.value("x").toDouble() - desktops_away * screen_width;
+                compositor.request("window-rules/configure-view", QJsonObject{{"id", id}, {"geometry", here}},
+                    [this, id](const QJsonObject&) { focusWindow(id); });
                 return;
             }
 

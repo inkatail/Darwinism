@@ -68,13 +68,16 @@ precision highp float;
 
 varying highp vec2 picture_position;
 
+// 1.0 where the icon is beside the window, which is then squeezed upright.
+uniform float sideways;
+
 const int PLACES_ACROSS = 12;
 const int PLACES_DOWN = 4;
 
 void main()
 {
-    vec2 across = dFdx(picture_position);
-    vec2 down = dFdy(picture_position);
+    vec2 across = mix(dFdx(picture_position), dFdy(picture_position), sideways);
+    vec2 down = mix(dFdy(picture_position), dFdx(picture_position), sideways);
 
     vec4 sum = vec4(0.0);
     for (int i = 0; i < PLACES_ACROSS; i++)
@@ -143,34 +146,31 @@ class warp_render_instance_t :
         // left out.
         const wf::geometry_t picture_area = self->get_children_bounding_box();
         const wf::geometry_t window = self->window_frame(picture_area);
-        const std::vector<warp::row_t> rows = self->current_rows(window);
-        if (rows.size() < 2)
+        const std::vector<warp::cut_t> cuts = self->current_cuts(window);
+        if (cuts.size() < 2)
         {
             return;
         }
 
-        const float frame_left  = (window.x - picture_area.x) / picture_area.width;
-        const float frame_right = (window.x + window.width - picture_area.x) / picture_area.width;
-        auto share_of_picture_height = [&] (double share_of_frame_height)
-        {
-            const double y = window.y + share_of_frame_height * window.height;
-            return (float)((y - picture_area.y) / picture_area.height);
-        };
-
-        // Two points per row, left and right end, drawn as a triangle strip.
+        // Two points per cut, one at each end, drawn as a triangle strip.
         std::vector<float> positions;
         std::vector<float> picture_positions;
-        for (const warp::row_t& row : rows)
+        auto add_point = [&] (const warp::point_t& point)
         {
+            const double x = window.x + point.picture_x * window.width;
+            const double y = window.y + point.picture_y * window.height;
+            positions.insert(positions.end(), {(float)point.x, (float)point.y});
             // In a texture, height 0 is the bottom edge; in the geometry
             // it is the top.
-            const float texture_height = 1.0f - share_of_picture_height(row.picture_height);
-
-            positions.insert(positions.end(), {(float)row.left_x, (float)row.y});
-            picture_positions.insert(picture_positions.end(), {frame_left, texture_height});
-
-            positions.insert(positions.end(), {(float)row.right_x, (float)row.y});
-            picture_positions.insert(picture_positions.end(), {frame_right, texture_height});
+            picture_positions.insert(picture_positions.end(), {
+                (float)((x - picture_area.x) / picture_area.width),
+                1.0f - (float)((y - picture_area.y) / picture_area.height),
+            });
+        };
+        for (const warp::cut_t& cut : cuts)
+        {
+            add_point(cut.from);
+            add_point(cut.to);
         }
 
         auto picture = wf::gles_texture_t{this->get_texture(data.target.scale)};
@@ -179,12 +179,13 @@ class warp_render_instance_t :
             self->program.use(wf::TEXTURE_TYPE_RGBA);
             self->program.uniformMatrix4f("matrix",
                 wf::gles::render_target_orthographic_projection(data.target));
+            self->program.uniform1f("sideways", self->side == warp::side_t::BELOW ? 0.0f : 1.0f);
             self->program.attrib_pointer("position", 2, 0, positions.data());
             self->program.attrib_pointer("picture_position_in", 2, 0, picture_positions.data());
             self->program.set_active_texture(picture);
             wf::gles::for_each_scissor_rect(data.target, data.damage, [&]
             {
-                GL_CALL(glDrawArrays(GL_TRIANGLE_STRIP, 0, 2 * rows.size()));
+                GL_CALL(glDrawArrays(GL_TRIANGLE_STRIP, 0, 2 * cuts.size()));
             });
         });
     }
@@ -209,6 +210,13 @@ warp_transformer_t::warp_transformer_t(wayfire_view view, effect_t effect,
                 FALLBACK_ICON_HEIGHT,
             };
         }
+    }
+
+    if (auto output = view->get_output())
+    {
+        const wf::geometry_t screen = output->get_relative_geometry();
+        side = warp::side_of({this->icon.x, this->icon.y, this->icon.width, this->icon.height},
+            {0, 0, screen.width, screen.height});
     }
 
     affected_area = union_of(view->get_transformed_node()->get_children_bounding_box(), this->icon);
@@ -264,7 +272,7 @@ wf::geometry_t warp_transformer_t::window_frame(wf::geometry_t picture_area)
     return picture_area;
 }
 
-std::vector<warp::row_t> warp_transformer_t::current_rows(wf::geometry_t window)
+std::vector<warp::cut_t> warp_transformer_t::current_cuts(wf::geometry_t window)
 {
     affected_area = union_of(window, icon);
 
@@ -273,10 +281,10 @@ std::vector<warp::row_t> warp_transformer_t::current_rows(wf::geometry_t window)
 
     if (effect == effect_t::SCALE)
     {
-        return warp::scale_rows(window_box, icon_box, progress);
+        return warp::scale_cuts(window_box, icon_box, progress);
     }
 
-    return warp::genie_rows(window_box, icon_box, progress, MESH_ROW_STEP);
+    return warp::genie_cuts(window_box, icon_box, side, progress, MESH_ROW_STEP);
 }
 
 wf::geometry_t warp_transformer_t::get_bounding_box()

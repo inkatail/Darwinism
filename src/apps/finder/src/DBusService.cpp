@@ -61,7 +61,7 @@ bool FileManagerService::forwardToRunning(const QStringList &paths)
         return false;
     QStringList folders, items;
     for (const QString &p : paths)
-        if (p == QLatin1String(Sidebar::RecentsToken))
+        if (Sidebar::isToken(p) || FileUtil::isSearchLocation(p))
             folders << p;
         else
             (QFileInfo(p).isDir() ? folders : items) << QUrl::fromLocalFile(p).toString();
@@ -77,8 +77,13 @@ bool FileManagerService::forwardToRunning(const QStringList &paths)
 
 void FileManagerService::ShowFolders(const QStringList &uris, const QString &)
 {
+    if (uris.contains(QLatin1String(Sidebar::AirDropToken)))
+        m_open({QString::fromLatin1(Sidebar::AirDropToken)}, false);
     if (uris.contains(QLatin1String(Sidebar::RecentsToken)))
         m_open({QString::fromLatin1(Sidebar::RecentsToken)}, false);
+    for (const QString &uri : uris)
+        if (FileUtil::isSearchLocation(uri))
+            m_open({uri}, false);
     for (const QString &p : localPaths(uris))
         m_open({p}, !QFileInfo(p).isDir());
 }

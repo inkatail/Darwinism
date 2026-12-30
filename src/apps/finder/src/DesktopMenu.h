@@ -36,6 +36,11 @@ private:
     QAction *m_hideOthers = nullptr;
     QAction *m_showAll = nullptr;
     QList<QAction *> m_extensionActions;
+    // What only Mavericks' menus have: everything a window would offer, greyed.
+    QList<QAction *> m_mavericksActions;
+    QAction *m_emptyTrash = nullptr;
+    QAction *m_secureEmptyTrash = nullptr;
+    QAction *m_paste = nullptr;
     QTimer m_poll;
     QString m_recentKey, m_windowsKey, m_templatesKey;
 };

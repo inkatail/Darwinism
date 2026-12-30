@@ -3,6 +3,7 @@
 #include "Alert.h"
 #include "Convert.h"
 #include "CopyProgress.h"
+#include "Burning.h"
 #include "FileUtil.h"
 
 #include <QApplication>
@@ -840,6 +841,11 @@ static bool mergeInto(const QString &src, const QString &dest)
 
 void transfer(QWidget *parent, const QStringList &sources, const QString &destDir, bool move)
 {
+    // A burn folder only holds aliases to what is to be burned.
+    if (Burning::isBurnFolder(destDir)) {
+        Burning::addToBurnFolder(parent, sources, destDir);
+        return;
+    }
     QVector<FileJob::Item> items;
     enum Policy { Ask, KeepBoth, Replace, Merge };
     Policy folderPolicy = Ask, filePolicy = Ask;

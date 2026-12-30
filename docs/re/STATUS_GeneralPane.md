@@ -64,7 +64,7 @@ As of 2026-12-28. For whoever goes on with it, person or assistant. The facts ab
 ## Pitfalls
 - A key removed from or renamed in `make_theme.py` can break `make_dark_theme.py`. `test_dark_theme_changes_only_keys_the_light_theme_has` catches the plain cases; only a whole import catches all.
 - A changed value needs both the template in `make_theme.py` (or `GRAPHITE_THEME_TEXT`) and a revision in `updates.toml`; the tests hold them to each other.
-- `build/` was set up for the old path `/home/inkatail/Darwinism` and doesn't rebuild. Use a fresh folder: `meson setup BUILD_DIR && meson compile -C BUILD_DIR && meson test -C BUILD_DIR`. The tests get their paths from Meson; run by hand they fail.
+- The tests get their paths from Meson; run by hand they fail.
 - Don't run `configure-desktop look` or `darwinism-reconfigure --look` to try things out: they change the live session.
 - A whole import without touching the user's themes: set `XDG_DATA_HOME`, `XDG_CACHE_HOME`, `XDG_STATE_HOME` and `XDG_CONFIG_HOME` to a folder outside the repository, make `WORK` and `STAGING` there, then `python3 import_theme.py build "INSTALLER.app" WORK STAGING looks/sea-lion` with absolute paths. It takes some minutes.
 

@@ -14,6 +14,21 @@
 
 #include <algorithm>
 
+namespace
+{
+// As many as the original lists.
+constexpr int LONGEST_LIST = 10;
+
+/** What a program may be known by: the name it gave, and its command's. */
+QStringList programNames(const QXmlStreamAttributes& application)
+{
+    QString command = application.value(QLatin1String("exec")).toString().trimmed();
+    command.remove(QLatin1Char('\''));
+    command = command.section(QLatin1Char(' '), 0, 0).section(QLatin1Char('/'), -1);
+    return {application.value(QLatin1String("name")).toString().toLower(), command.toLower()};
+}
+}
+
 RecentItems::RecentItems(QObject* parent) : QObject(parent)
 {
     const QString dataHome = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
@@ -40,6 +55,26 @@ QVariantList RecentItems::documents() const
     return recentDocs;
 }
 
+QVariantList RecentItems::documentsOf(const QStringList& programs) const
+{
+    QVariantList result;
+    for (const Used& one : used)
+    {
+        const bool theirs = std::any_of(programs.cbegin(), programs.cend(), [&one](const QString& program) {
+            return !program.isEmpty() && one.programs.contains(program.toLower());
+        });
+        if (theirs && !one.document.value(QStringLiteral("isFolder")).toBool())
+        {
+            result.append(one.document);
+            if (result.size() >= LONGEST_LIST)
+            {
+                break;
+            }
+        }
+    }
+    return result;
+}
+
 void RecentItems::watchTargets()
 {
     if (xbelPath.isEmpty())
@@ -64,6 +99,7 @@ void RecentItems::reload()
         QString path;
         QString name;
         QDateTime when;
+        QStringList programs;
     };
 
     QFile file(xbelPath);
@@ -71,10 +107,17 @@ void RecentItems::reload()
     if (!xbelPath.isEmpty() && file.open(QIODevice::ReadOnly))
     {
         QXmlStreamReader xml(&file);
+        bool inBookmark = false;
         while (!xml.atEnd())
         {
-            if (xml.readNext() == QXmlStreamReader::StartElement && xml.name() == QLatin1String("bookmark"))
+            const bool starts = xml.readNext() == QXmlStreamReader::StartElement;
+            if (starts && xml.name() == QLatin1String("application") && inBookmark)
             {
+                items.last().programs += programNames(xml.attributes());
+            }
+            if (starts && xml.name() == QLatin1String("bookmark"))
+            {
+                inBookmark = false;
                 const QXmlStreamAttributes attrs = xml.attributes();
                 const QUrl url(attrs.value(QLatin1String("href")).toString());
                 if (!url.isLocalFile())
@@ -96,7 +139,8 @@ void RecentItems::reload()
                     stamp = attrs.value(QLatin1String("added")).toString();
                 }
                 const QDateTime parsed = QDateTime::fromString(stamp, Qt::ISODateWithMs);
-                items.append({local, QFileInfo(local).fileName(), parsed.isValid() ? parsed : QDateTime::fromMSecsSinceEpoch(0)});
+                items.append({local, QFileInfo(local).fileName(), parsed.isValid() ? parsed : QDateTime::fromMSecsSinceEpoch(0), {}});
+                inBookmark = true;
             }
         }
     }
@@ -105,6 +149,7 @@ void RecentItems::reload()
 
     static const QMimeDatabase mimeDb;
     QVariantList result;
+    QList<Used> nowUsed;
     QSet<QString> seen;
     for (const Bookmark& item : items)
     {
@@ -116,20 +161,26 @@ void RecentItems::reload()
         const QFileInfo info(item.path);
         const bool isFolder = info.isDir();
         const QMimeType kind = mimeDb.mimeTypeForFile(info.fileName(), QMimeDatabase::MatchExtension);
-        result.append(QVariantMap{
+        const QVariantMap document{
             {QStringLiteral("name"), item.name.isEmpty() ? item.path : item.name},
             {QStringLiteral("path"), item.path},
             {QStringLiteral("icon"), isFolder ? QStringLiteral("folder") : kind.iconName()},
             {QStringLiteral("genericIcon"), isFolder ? QStringLiteral("folder") : kind.genericIconName()},
             {QStringLiteral("isFolder"), isFolder},
-        });
-        if (result.size() >= 10)
+        };
+        nowUsed.append({document, item.programs});
+        if (result.size() < LONGEST_LIST)
         {
-            break;
+            result.append(document);
         }
     }
 
-    if (result != recentDocs)
+    const bool sameUse = std::equal(nowUsed.cbegin(), nowUsed.cend(), used.cbegin(), used.cend(),
+        [](const Used& one, const Used& other) {
+        return one.document == other.document && one.programs == other.programs;
+    });
+    used = nowUsed;
+    if (result != recentDocs || !sameUse)
     {
         recentDocs = result;
         emit documentsChanged();
@@ -154,6 +205,7 @@ void RecentItems::clearDocuments()
                   "      xmlns:mime=\"http://www.freedesktop.org/standards/shared-mime-info\"/>\n");
         out.commit();
     }
+    used.clear();
     recentDocs.clear();
     emit documentsChanged();
 }

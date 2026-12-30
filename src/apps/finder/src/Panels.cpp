@@ -6,18 +6,30 @@
 #include "FilePanel.h"
 #include "FileUtil.h"
 #include "Glyphs.h"
+#include "Servers.h"
 #include "Sidebar.h"
 #include "Theme.h"
+#include "Views.h"
+#include "Models.h"
 
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDateTime>
 #include <QDir>
+#include <QClipboard>
+#include <QMimeData>
+#include <QUrl>
+#include <QImage>
 #include <QFormLayout>
+#include <QFrame>
 #include <QGroupBox>
 #include <QLabel>
 #include <QLineEdit>
+#include <QDesktopServices>
+#include <QCoreApplication>
+#include <QAbstractButton>
+#include <QFileInfo>
 #include <QListWidget>
 #include <QPointer>
 #include <QProcess>
@@ -457,12 +469,17 @@ PreferencesDialog::PreferencesDialog(QWidget *parent)
     tabs->setCurrent(0);
 }
 
-ViewOptions::ViewOptions(Mode mode, const QString &folderName, int sortColumn, int iconSize, QWidget *parent)
+ViewOptions::ViewOptions(Mode mode, const QString &folderName, int sortColumn, int iconSize, QWidget *parent,
+                         const QString &modeKey, GroupBy groupBy)
     : MacDialog(parent)
 {
     setAttribute(Qt::WA_DeleteOnClose);
     setWindowModality(Qt::NonModal);
     setWindowTitle(folderName);
+    if (Theme::mavericks()) {
+        buildMavericks(mode, sortColumn, iconSize, modeKey, groupBy);
+        return;
+    }
     auto *v = new QVBoxLayout(body());
     v->setContentsMargins(16, 10, 16, 14);
 
@@ -524,43 +541,107 @@ ViewOptions::ViewOptions(Mode mode, const QString &folderName, int sortColumn, i
     setMinimumWidth(240);
 }
 
+namespace {
+// The round button with a question mark in a dialog's corner.
+class HelpButton : public QAbstractButton {
+public:
+    explicit HelpButton(QWidget *parent)
+        : QAbstractButton(parent)
+    {
+        setFixedSize(22, 22);
+        setAccessibleName(QCoreApplication::translate("ConnectDialog", "Help"));
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        const bool dark = Theme::dark();
+        const QRectF r = QRectF(rect()).adjusted(1.5, 0.5, -1.5, -2.5);
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor(0, 0, 0, 22));
+        p.drawEllipse(r.translated(0, 1));
+        QLinearGradient g(r.topLeft(), r.bottomLeft());
+        const int top = dark ? 108 : 255, bottom = dark ? 86 : 240, down = isDown() ? 40 : 0;
+        g.setColorAt(0, QColor(top - down, top - down, top - down));
+        g.setColorAt(1, QColor(bottom - down, bottom - down, bottom - down));
+        p.setBrush(g);
+        p.setPen(QPen(dark ? QColor(0, 0, 0, 190) : QColor(0, 0, 0, 92), 1));
+        p.drawEllipse(r);
+        QFont font = Theme::font(14);
+        font.setBold(true);
+        p.setFont(font);
+        p.setPen(dark ? QColor(236, 236, 236) : QColor(64, 64, 64));
+        p.drawText(r, Qt::AlignCenter, QStringLiteral("?"));
+    }
+};
+}
+
+// The places of ConnectToWindow.nib: a 501 by 267 window that can grow, 20 pixels
+// free at the sides, small labels.
 ConnectDialog::ConnectDialog(QWidget *parent)
     : MacDialog(parent)
     , m_address(new QLineEdit(body()))
     , m_favorites(new QListWidget(body()))
+    , m_recent(new AquaPopup(body()))
+    , m_add(new AquaButton(QStringLiteral("+"), body()))
+    , m_remove(new AquaButton(tr("Remove"), body()))
+    , m_connect(new AquaButton(tr("Connect"), body()))
 {
     setAttribute(Qt::WA_DeleteOnClose);
     setWindowModality(Qt::NonModal);
     setLightsEnabled(true, true, false);
     setWindowTitle(tr("Connect to Server"));
+    auto label = [this](const QString &text) {
+        auto *l = new QLabel(text, body());
+        l->setFont(Theme::font(11));
+        l->setStyleSheet(Alerts::textStyle());
+        return l;
+    };
     m_address->setStyleSheet(Alerts::fieldStyle());
     m_address->setFont(Theme::font(13));
-    auto *v = new QVBoxLayout(body());
-    v->setContentsMargins(20, 14, 20, 16);
-    v->addWidget(new QLabel(tr("Server Address:"), this));
-    auto *row = new QHBoxLayout;
-    m_address->setPlaceholderText(QStringLiteral("smb://server/share"));
-    row->addWidget(m_address, 1);
-    auto *add = new AquaButton(QStringLiteral("+"), this);
-    add->setFixedWidth(30);
-    row->addWidget(add);
-    v->addLayout(row);
-    v->addWidget(new QLabel(tr("Favorite Servers:"), this));
+    m_address->setFixedHeight(22);
+    m_add->setFixedSize(30, 24);
+    m_recent->setFixedSize(45, 24);
+    m_recent->setPullsDown(true);
+    m_recent->setAccessibleName(tr("recent servers"));
+    m_remove->setFixedWidth(90);
+    m_connect->setFixedWidth(84);
+    m_connect->setDefault(true);
+    m_favorites->setFont(Theme::font(13));
+    m_favorites->setStyleSheet(Alerts::listStyle());
+    m_favorites->setSelectionMode(QAbstractItemView::ExtendedSelection);
     m_favorites->addItems(QSettings().value(QStringLiteral("Go/Servers")).toStringList());
-    v->addWidget(m_favorites);
-    v->addWidget(new QLabel(tr("smb://, sftp://, ftp://, dav://, davs:// and afp:// work."), this));
+    auto *help = new HelpButton(body());
+    auto *browse = new AquaButton(tr("Browse"), body());
+    browse->setFixedWidth(84);
+
+    auto *column = new QVBoxLayout(body());
+    column->setContentsMargins(20, 7, 20, 18);
+    column->setSpacing(0);
+    column->addWidget(label(tr("Server Address:")));
+    column->addSpacing(6);
+    auto *row = new QHBoxLayout;
+    row->setSpacing(6);
+    row->addWidget(m_address, 1);
+    row->addWidget(m_add);
+    row->addWidget(m_recent);
+    column->addLayout(row);
+    column->addSpacing(9);
+    column->addWidget(label(tr("Favorite Servers:")));
+    column->addSpacing(8);
+    column->addWidget(m_favorites, 1);
+    column->addSpacing(12);
     auto *buttons = new QHBoxLayout;
-    auto *remove = new AquaButton(QStringLiteral("−"), this);
-    remove->setFixedWidth(30);
-    remove->setToolTip(tr("Remove from Favorite Servers"));
-    auto *cancel = new AquaButton(tr("Cancel"), this);
-    auto *go = new AquaButton(tr("Connect"), this);
-    go->setDefault(true);
-    buttons->addWidget(remove);
+    buttons->setSpacing(9);
+    buttons->addWidget(help);
+    buttons->addWidget(m_remove);
     buttons->addStretch(1);
-    buttons->addWidget(cancel);
-    buttons->addWidget(go);
-    v->addLayout(buttons);
+    buttons->addWidget(browse);
+    buttons->addSpacing(3);
+    buttons->addWidget(m_connect);
+    column->addLayout(buttons);
 
     auto save = [this] {
         QStringList list;
@@ -568,22 +649,64 @@ ConnectDialog::ConnectDialog(QWidget *parent)
             list << m_favorites->item(i)->text();
         QSettings().setValue(QStringLiteral("Go/Servers"), list);
     };
-    connect(add, &QPushButton::clicked, this, [this, save] {
-        const QString a = m_address->text().trimmed();
-        if (!a.isEmpty() && m_favorites->findItems(a, Qt::MatchExactly).isEmpty()) {
-            m_favorites->addItem(a);
-            save();
-        }
-    });
-    connect(remove, &QPushButton::clicked, this, [this, save] {
-        delete m_favorites->currentItem();
+    auto refresh = [this] {
+        const bool any = !m_address->text().trimmed().isEmpty();
+        m_add->setEnabled(any);
+        m_connect->setEnabled(any);
+        m_remove->setEnabled(!m_favorites->selectedItems().isEmpty());
+    };
+    connect(m_address, &QLineEdit::textChanged, this, refresh);
+    connect(m_favorites, &QListWidget::itemSelectionChanged, this, refresh);
+    connect(m_add, &QPushButton::clicked, this, [this, save] {
+        const QString address = m_address->text().trimmed();
+        if (!m_favorites->findItems(address, Qt::MatchExactly).isEmpty())
+            return;
+        m_favorites->addItem(address);
         save();
     });
-    connect(m_favorites, &QListWidget::currentTextChanged, m_address, &QLineEdit::setText);
+    connect(m_remove, &QPushButton::clicked, this, [this, save] {
+        qDeleteAll(m_favorites->selectedItems());
+        save();
+    });
+    connect(m_favorites, &QListWidget::itemClicked, this, [this](QListWidgetItem *item) { m_address->setText(item->text()); });
     connect(m_favorites, &QListWidget::itemDoubleClicked, this, [this] { connectNow(); });
-    connect(cancel, &QPushButton::clicked, this, &QDialog::reject);
-    connect(go, &QPushButton::clicked, this, &ConnectDialog::connectNow);
-    resize(470, 360);
+    // The Network folder holds what gvfs has mounted.
+    browse->setEnabled(QFileInfo(QStringLiteral("/run/user/%1/gvfs").arg(getuid())).isDir());
+    connect(browse, &QPushButton::clicked, this, [this] { emit browsed(); });
+    connect(help, &QAbstractButton::clicked, this, [this] { Panels::showHelp(this); });
+    connect(m_connect, &QPushButton::clicked, this, &ConnectDialog::connectNow);
+    connect(m_recent, &AquaPopup::activated, this, [this](int index) {
+        const QString address = m_recent->item(index).data.toString();
+        if (!address.isEmpty()) {
+            m_address->setText(address);
+        } else if (index > 0) {
+            // Option clears without asking.
+            if (QApplication::keyboardModifiers() == Qt::AltModifier ||
+                Alerts::confirm(this, tr("Are you sure you want to clear the list of recent servers?"),
+                                tr("You can’t undo this action."), tr("OK")))
+                QSettings().remove(QStringLiteral("Go/Recent Servers"));
+            listRecent();
+        }
+    });
+    listRecent();
+    refresh();
+    m_address->setFocus();
+    body()->setMinimumSize(501, 267);
+    adjustSize();
+    body()->setMinimumSize(353, 217);
+}
+
+void ConnectDialog::listRecent()
+{
+    const QIcon clock = FileUtil::themeIcon(QStringLiteral("document-open-recent"), QStringLiteral("document-open"));
+    const QIcon server = FileUtil::themeIcon(QStringLiteral("network-server"), QStringLiteral("folder-remote"));
+    const QStringList recent = QSettings().value(QStringLiteral("Go/Recent Servers")).toStringList();
+    QVector<AquaPopup::Item> items{{clock, QString(), {}, false}, {{}, tr("Recent Servers"), {}, false, false}};
+    for (const QString &address : recent)
+        items.append({server, address, address, false});
+    items.append({{}, {}, {}, true});
+    items.append({{}, tr("Clear Recent Servers…"), {}, false, !recent.isEmpty()});
+    m_recent->setItems(items, 0);
 }
 
 void ConnectDialog::connectNow()
@@ -593,68 +716,35 @@ void ConnectDialog::connectNow()
         return;
     if (!address.contains(QLatin1String("://")))
         address.prepend(QStringLiteral("smb://"));
-    const QString gio = QStandardPaths::findExecutable(QStringLiteral("gio"));
-    if (gio.isEmpty()) {
-        Alerts::warning(this, tr("Connecting to servers needs gio (the gvfs tools)."));
+    const QUrl url(address);
+    static const QStringList known{QStringLiteral("smb"), QStringLiteral("afp"), QStringLiteral("nfs"), QStringLiteral("ftp"),
+                                   QStringLiteral("ftps"), QStringLiteral("sftp"), QStringLiteral("dav"), QStringLiteral("davs"),
+                                   QStringLiteral("http"), QStringLiteral("https"), QStringLiteral("vnc")};
+    if (!url.isValid() || url.host().isEmpty() || !known.contains(url.scheme())) {
+        Alerts::warning(this, tr("The text entered doesn’t appear to be a recognized URL format."),
+                        tr("URLs should begin with %1.").arg(QStringLiteral("smb://, afp://, nfs://, ftp://, sftp://, dav://")));
         return;
     }
-    const QString gvfs = QStringLiteral("/run/user/%1/gvfs").arg(getuid());
-    const QStringList before = QDir(gvfs).entryList(QDir::Dirs | QDir::NoDotAndDotDot);
-
-    auto *proc = new QProcess(this);
-    proc->setProcessChannelMode(QProcess::MergedChannels);
-    auto *log = new QString;
-    connect(proc, &QProcess::readyRead, this, [this, proc, log] {
-        const QString chunk = QString::fromLocal8Bit(proc->readAll());
-        *log += chunk;
-        const QString last = chunk.trimmed().section(QLatin1Char('\n'), -1);
-        bool ok = false;
-        QString answer;
-        if (last.startsWith(QLatin1String("User"))) {
-            answer = Alerts::getText(this, tr("Connect to Server"), tr("Name:"), qEnvironmentVariable("USER"), &ok);
-        } else if (last.startsWith(QLatin1String("Domain"))) {
-            answer = Alerts::getText(this, tr("Connect to Server"), tr("Domain:"), QStringLiteral("WORKGROUP"), &ok);
-        } else if (last.startsWith(QLatin1String("Password"))) {
-            answer = Alerts::getText(this, tr("Connect to Server"), tr("Password:"), QString(), &ok, true);
-        } else {
-            return;
-        }
-        if (!ok) {
-            proc->kill();
-            return;
-        }
-        proc->write((answer + QLatin1Char('\n')).toLocal8Bit());
-    });
-    connect(proc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
-            [this, proc, log, gvfs, before, address](int code, QProcess::ExitStatus) {
-                const QString out = *log;
-                delete log;
-                proc->deleteLater();
-                setEnabled(true);
-                if (code != 0 && !out.contains(QLatin1String("already mounted"), Qt::CaseInsensitive)) {
-                    Alerts::warning(this, tr("There was a problem connecting to the server “%1”.\n\n%2").arg(address, out.trimmed().right(400)));
-                    return;
-                }
-                QStringList list = QSettings().value(QStringLiteral("Go/Recent Servers")).toStringList();
-                list.removeAll(address);
-                list.prepend(address);
-                QSettings().setValue(QStringLiteral("Go/Recent Servers"), QStringList(list.mid(0, 10)));
-                QString mount;
-                QFileInfoList now = QDir(gvfs).entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Time);
-                for (const QFileInfo &fi : now)
-                    if (!before.contains(fi.fileName())) {
-                        mount = fi.absoluteFilePath();
-                        break;
-                    }
-                if (mount.isEmpty() && !now.isEmpty())
-                    mount = now.first().absoluteFilePath();
-                Sidebar::refreshAll();
-                if (!mount.isEmpty())
-                    emit connected(mount);
-                accept();
-            });
+    if (url.scheme() == QLatin1String("vnc")) { // Screen Sharing's
+        QDesktopServices::openUrl(url);
+        accept();
+        return;
+    }
+    if (url.scheme().startsWith(QLatin1String("http"))) // a WebDAV server
+        address.replace(0, 4, QStringLiteral("dav"));
     setEnabled(false);
-    proc->start(gio, {QStringLiteral("mount"), address});
+    QPointer<ConnectDialog> self(this);
+    Servers::connectTo(this, address, [self](const QString &mount) {
+        if (!self)
+            return;
+        self->setEnabled(true);
+        if (!mount.isEmpty())
+            emit self->connected(mount);
+        self->accept();
+    }, [self] {
+        if (self)
+            self->setEnabled(true);
+    });
 }
 
 namespace Panels {
@@ -688,6 +778,59 @@ void showAbout(QWidget *parent)
     blurb->setAlignment(Qt::AlignCenter);
     v->addWidget(blurb);
     about->show();
+}
+
+// TClipboardController: what is on the clipboard, and what that is.
+void showClipboard(QWidget *parent)
+{
+    static QPointer<MacDialog> shown;
+    if (shown) {
+        shown->raise();
+        shown->activateWindow();
+        return;
+    }
+    shown = new MacDialog(parent, true);
+    shown->setAttribute(Qt::WA_DeleteOnClose);
+    shown->setWindowTitle(QApplication::translate("Finder", "Clipboard"));
+    shown->resize(420, 260);
+    auto *v = new QVBoxLayout(shown->body());
+    v->setContentsMargins(10, 10, 10, 6);
+    auto *content = new QLabel(shown->body());
+    content->setTextFormat(Qt::PlainText);
+    content->setAlignment(Qt::AlignTop | Qt::AlignLeft);
+    content->setWordWrap(true);
+    content->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
+    auto *status = new QLabel(shown->body());
+    status->setFont(Theme::font(11));
+    status->setAlignment(Qt::AlignCenter);
+    v->addWidget(content, 1);
+    v->addWidget(status);
+    auto update = [content, status] {
+        const QMimeData *held = QApplication::clipboard()->mimeData();
+        QString type = QApplication::translate("Finder", "none");
+        content->clear();
+        if (held && held->hasUrls()) {
+            QStringList names;
+            for (const QUrl &url : held->urls())
+                names << (url.isLocalFile() ? FileUtil::displayName(QFileInfo(url.toLocalFile())) : url.toString());
+            content->setText(names.join(QLatin1Char('\n')));
+            type = QApplication::translate("Finder", "text / items");
+        } else if (held && held->hasImage()) {
+            const QImage image = qvariant_cast<QImage>(held->imageData());
+            if (!image.isNull())
+                content->setPixmap(QPixmap::fromImage(image.width() > 400 || image.height() > 200
+                                                          ? image.scaled(400, 200, Qt::KeepAspectRatio, Qt::SmoothTransformation)
+                                                          : image));
+            type = QApplication::translate("Finder", "picture");
+        } else if (held && held->hasText()) {
+            content->setText(held->text().left(20000));
+            type = QApplication::translate("Finder", "text");
+        }
+        status->setText(QApplication::translate("Finder", "Clipboard contents: %1").arg(type));
+    };
+    QObject::connect(QApplication::clipboard(), &QClipboard::dataChanged, shown.data(), update);
+    update();
+    shown->show();
 }
 
 void showHelp(QWidget *parent)

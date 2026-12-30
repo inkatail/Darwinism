@@ -1,7 +1,7 @@
-// The macOS Dashboard space on the far left (workspace 0):
-// - Sea Lion: classic dark perforated grid backdrop
-// - Mojave: blurred desktop wallpaper backdrop
-// Widgets are persisted to ~/.config/darwinism/dashboard.json.
+// The Dashboard, a space of its own on the far left (workspace 0). Its
+// backdrop is the theme's [dashboard]; without one it is the blurred desktop
+// picture. Widgets are kept in ~/.config/darwinism/dashboard.json.
+// Spec: docs/re/RE_SPEC_Dashboard.md.
 
 import QtQuick
 import QtQuick.Effects
@@ -24,16 +24,18 @@ PanelWindow {
 
     readonly property bool dashboardEnabled:
         choices?.value("desktops", "dashboard") ?? (settings.config.desktops?.dashboard ?? true)
-    readonly property bool isSeaLion:
-        settings.theme_directory.toLowerCase().includes("sea-lion")
+    // The theme's [dashboard], or null.
+    readonly property var looks: settings.theme.dashboard ?? null
+    readonly property var widgetFont: (settings.theme.fonts ?? ({})).dashboard ?? ({})
     readonly property bool isDark:
         settings.theme_directory.toLowerCase().includes("-dark")
         || (settings.theme.theme?.dark ?? false)
 
     readonly property bool active: dashboardEnabled && desktops.current === 0
-    readonly property int panelHeight: settings.theme.panel?.height ?? 24
+    // Neither the panel nor the dock are on it: [dashboard] covers_screen.
+    readonly property bool coversScreen: active && (looks?.covers_screen ?? false)
     property int lastDesktop: 1
-    property bool trayOpen: false
+    property bool picking: false
     property bool removeMode: false
     property bool initialJumpDone: false
 
@@ -108,72 +110,147 @@ PanelWindow {
     color: "transparent"
     visible: active
 
-    // --- Widget state & persistence ---------------------------------------------
+    // --- Widgets and the file they are kept in ----------------------------------
 
     readonly property string statePath:
         (Quickshell.env("XDG_CONFIG_HOME") || (Quickshell.env("HOME") + "/.config"))
         + "/darwinism/dashboard.json"
 
+    readonly property var kinds: [
+        { type: "calculator", name: "Calculator" },
+        { type: "calendar", name: "Calendar" },
+        { type: "contacts", name: "Contacts" },
+        { type: "dictionary", name: "Dictionary" },
+        { type: "espn", name: "ESPN" },
+        { type: "flights", name: "Flight Tracker" },
+        { type: "movies", name: "Movies" },
+        { type: "ski", name: "Ski Report" },
+        { type: "stickies", name: "Stickies" },
+        { type: "stocks", name: "Stocks" },
+        { type: "tiles", name: "Tile Game" },
+        { type: "translation", name: "Translation" },
+        { type: "units", name: "Unit Converter" },
+        { type: "weather", name: "Weather" },
+        { type: "webclip", name: "Web Clip" },
+        { type: "clock", name: "World Clock" }
+    ].concat(looks === null ? [{ type: "monitor", name: "System" }] : [])
+    readonly property var pickable: kinds.map(kind => ({
+        type: kind.type, name: kind.name,
+        icon: "file://" + settings.theme_directory + "/images/dashboard/icons/" + kind.type + ".png"
+    }))
+
+    // [{ id, type, x, y, config }]; the last one lies on top.
     property var widgets: []
     property int nextId: 1
+    property var widgetIds: []
+    onWidgetsChanged: {
+        const ids = widgets.map(entry => entry.id).sort((one, other) => one - other)
+        if (ids.join() !== widgetIds.join()) {
+            widgetIds = ids
+        }
+    }
+    // No file yet: the first widgets wait for the screen's size.
+    property bool wantsFirstWidgets: false
+    onWantsFirstWidgetsChanged: placeFirstWidgets()
+    // The window itself has its size only once it is shown.
+    readonly property real screenWidth: screen?.width ?? 0
+    readonly property real screenHeight: screen?.height ?? 0
+    onScreenWidthChanged: placeFirstWidgets()
+    onScreenHeightChanged: placeFirstWidgets()
 
-    function defaultWidgets() {
-        return [
-            { id: 1, type: "clock", x: 90, y: 70, config: { tzOffset: 0, city: "Local" } },
-            { id: 2, type: "weather", x: 310, y: 70, config: { city: "San Francisco", lat: 37.7749, lon: -122.4194 } },
-            { id: 3, type: "calendar", x: 580, y: 70, config: {} },
-            { id: 4, type: "calculator", x: 90, y: 290, config: {} },
-            { id: 5, type: "stickies", x: 310, y: 270, config: { text: "Welcome to Dashboard!", color: "#fef08a" } },
-            { id: 6, type: "monitor", x: 580, y: 290, config: {} }
+    function placeFirstWidgets() {
+        if (!wantsFirstWidgets || screenWidth <= 0 || screenHeight <= 0) {
+            return
+        }
+        const x = Math.trunc(screenWidth / 2 - 375)
+        const y = Math.trunc(screenHeight / 2 - 216.5)
+        widgets = [
+            { id: 1, type: "calculator", x: x, y: y + 65, config: {} },
+            { id: 2, type: "weather", x: x + 235, y: y + 14, config: {} },
+            { id: 3, type: "calendar", x: x + 210, y: y + 228, config: {} },
+            { id: 4, type: "clock", x: x + 579, y: y + 93, config: {} }
         ]
+        nextId = 5
+        wantsFirstWidgets = false
+        saveWidgets()
     }
 
     function saveWidgets() {
         widgetsFile.setText(JSON.stringify({ nextId: nextId, widgets: widgets }, null, 2))
     }
 
+    function widget(id) {
+        return widgets.find(entry => entry.id === id) ?? null
+    }
+
+    // Its place is the screen's middle, known once it is loaded.
     function addWidget(type) {
-        const id = nextId++
-        const offset = (widgets.length % 6) * 28
-        const defaults = {
-            clock: { tzOffset: 0, city: "Local" },
-            weather: { city: "San Francisco", lat: 37.7749, lon: -122.4194 },
-            calendar: {},
-            calculator: {},
-            stickies: { text: "", color: "#fef08a" },
-            monitor: {}
+        landing = nextId
+        widgets = widgets.concat([{ id: nextId++, type: type, x: null, y: null, config: {} }])
+        picking = false
+        removeMode = false
+    }
+
+    // --- The water around a widget that lands ---
+
+    // The one being added, until it has its place.
+    property int landing: -1
+    // The widget the water runs around, 0 to 1 the time it takes.
+    property var wet: null
+    property real rippled: 0
+    readonly property var ripple: looks?.ripple ?? null
+    NumberAnimation {
+        id: rippling
+        target: dashboard
+        property: "rippled"
+        from: 0
+        to: 1
+        onFinished: dashboard.wet = null
+    }
+    function drop(host) {
+        landing = -1
+        if (ripple === null) {
+            return
         }
-        const entry = {
-            id: id,
-            type: type,
-            x: 140 + offset,
-            y: 120 + offset,
-            config: defaults[type] ?? {}
+        rippling.stop()
+        wet = host
+        rippling.duration = (ripple.duration_ms ?? 3000) * (slowly ? 5 : 1)
+        rippling.start()
+    }
+    property bool slowly: false
+    onActiveChanged: {
+        picking = false
+        removeMode = false
+        if (!active) {
+            rippling.stop()
+            wet = null
         }
-        widgets = widgets.concat([entry])
-        saveWidgets()
     }
 
     function removeWidget(id) {
-        widgets = widgets.filter(w => w.id !== id)
+        widgets = widgets.filter(entry => entry.id !== id)
+        if (widgets.length === 0) {
+            removeMode = false
+        }
         saveWidgets()
     }
 
-    function updateWidgetPos(id, x, y) {
-        const updated = widgets.map(w => w.id === id ? Object.assign({}, w, { x: x, y: y }) : w)
-        widgets = updated
+    function changeWidget(id, change) {
+        widgets = widgets.map(entry => entry.id === id ? Object.assign({}, entry, change) : entry)
         saveWidgets()
     }
 
-    function updateWidgetConfig(id, cfg) {
-        const updated = widgets.map(w => w.id === id ? Object.assign({}, w, { config: cfg }) : w)
-        widgets = updated
-        saveWidgets()
+    function raise(id) {
+        if (widgets.length > 0 && widgets[widgets.length - 1].id !== id && widget(id) !== null) {
+            widgets = widgets.filter(entry => entry.id !== id).concat([widget(id)])
+            saveWidgets()
+        }
     }
 
     FileView {
         id: widgetsFile
         path: dashboard.statePath
+        printErrors: false
         onLoaded: {
             try {
                 const parsed = JSON.parse(text())
@@ -182,25 +259,67 @@ PanelWindow {
                     dashboard.nextId = parsed.nextId ?? (parsed.widgets.length + 1)
                     return
                 }
-            } catch (e) {}
-            dashboard.widgets = dashboard.defaultWidgets()
-            dashboard.nextId = 7
+            } catch (e) {
+                console.warn("Dashboard: cannot read " + path + ": " + e)
+            }
+            dashboard.wantsFirstWidgets = true
         }
-        onLoadFailed: {
-            dashboard.widgets = dashboard.defaultWidgets()
-            dashboard.nextId = 7
-            dashboard.saveWidgets()
-        }
+        onLoadFailed: dashboard.wantsFirstWidgets = true
     }
 
-    // --- Backdrop: Sea Lion grid vs Mojave wallpaper blur -----------------------
+    // --- Backdrop ---------------------------------------------------------------
 
-    // Mojave blurred wallpaper backdrop
-    Loader {
+    // What the water bends: the backdrop and the widgets.
+    Item {
+        id: pond
         anchors.fill: parent
-        active: dashboard.active && !dashboard.isSeaLion
-        sourceComponent: Item {
+        layer.enabled: dashboard.wet !== null
+        layer.effect: ShaderEffect {
+            // The widget as it bobs, without its shadow.
+            readonly property var shape: {
+                const host = dashboard.wet
+                if (host === null) {
+                    return Qt.vector4d(0, 0, 0, 0)
+                }
+                const wide = (host.width / 2 - 8) * host.scale
+                const tall = (host.height / 2 - 8) * host.scale
+                const x = host.x + host.width / 2
+                const y = host.y + host.height / 2
+                return Qt.vector4d(x - wide, y - tall, x + wide, y + tall)
+            }
+            readonly property size size: Qt.size(width, height)
+            readonly property real corner: 8
+            readonly property real phase: dashboard.rippled * (dashboard.ripple?.travel ?? 450)
+            readonly property real reach: dashboard.ripple?.reach ?? 175
+            readonly property real strength: dashboard.ripple?.strength ?? 14
+            fragmentShader: "shaders/ripple.frag.qsb"
+        }
+
+        Loader {
             anchors.fill: parent
+            active: dashboard.active
+            sourceComponent: dashboard.looks !== null ? ownBackdrop : blurredDesktop
+        }
+
+        // The empty Dashboard: ends removing, takes the keyboard from a widget.
+        MouseArea {
+            anchors.fill: parent
+            onPressed: {
+                dashboard.removeMode = false
+                keys.forceActiveFocus()
+            }
+        }
+    }
+    Component {
+        id: ownBackdrop
+        DashboardBackdrop {
+            looks: dashboard.looks
+            themeDirectory: dashboard.settings.theme_directory
+        }
+    }
+    Component {
+        id: blurredDesktop
+        Item {
             clip: true
             Fill {
                 anchors.fill: parent
@@ -225,294 +344,271 @@ PanelWindow {
         }
     }
 
-    // Sea Lion perforated grid backdrop
-    Rectangle {
-        visible: dashboard.active && dashboard.isSeaLion
-        anchors.fill: parent
-        color: "#1e1f22"
-
-        Canvas {
-            anchors.fill: parent
-            onPaint: {
-                const ctx = getContext("2d")
-                ctx.clearRect(0, 0, width, height)
-                const step = 18
-                for (let y = 9; y < height; y += step) {
-                    for (let x = 9; x < width; x += step) {
-                        ctx.fillStyle = "#121316"
-                        ctx.beginPath()
-                        ctx.arc(x, y, 2.2, 0, Math.PI * 2)
-                        ctx.fill()
-                        ctx.fillStyle = "#2b2d32"
-                        ctx.beginPath()
-                        ctx.arc(x, y + 1, 1.2, 0, Math.PI * 2)
-                        ctx.fill()
-                    }
-                }
-            }
-        }
+    Item {
+        id: keys
+        focus: true
+        Keys.onEscapePressed: dashboard.removeMode ? dashboard.removeMode = false : dashboard.toggle()
     }
 
-    // Click empty background to close widget tray / remove mode
-    MouseArea {
+    // --- Widgets ----------------------------------------------------------------
+
+    Item {
+        id: widgetLayer
+        parent: pond
         anchors.fill: parent
-        onClicked: {
-            dashboard.trayOpen = false
-            dashboard.removeMode = false
-        }
-    }
+        // Without a backdrop of its own the picker lies on the desktop's.
+        opacity: 1 - page.opacity
+        visible: opacity > 0
 
-    // --- Widgets layer ----------------------------------------------------------
-
-    Repeater {
-        model: dashboard.widgets
-
-        Item {
-            id: widgetHost
-            required property var modelData
-            x: modelData.x
-            y: modelData.y
-            width: loader.item ? loader.item.width : 180
-            height: loader.item ? loader.item.height : 180
-
-            // Drag handle across the widget surface
-            DragHandler {
-                id: dragger
-                target: widgetHost
-                onActiveChanged: {
-                    if (!active) {
-                        const nx = Math.max(8, Math.min(dashboard.width - widgetHost.width - 8, Math.round(widgetHost.x)))
-                        const ny = Math.max(dashboard.panelHeight + 8, Math.min(dashboard.height - widgetHost.height - 90, Math.round(widgetHost.y)))
-                        widgetHost.x = nx
-                        widgetHost.y = ny
-                        dashboard.updateWidgetPos(widgetHost.modelData.id, nx, ny)
-                    }
-                }
+        Repeater {
+            // The numbers only, so that a change to one keeps the others' state.
+            model: ScriptModel {
+                values: dashboard.widgetIds
             }
 
-            Loader {
-                id: loader
-                source: {
-                    switch (widgetHost.modelData.type) {
-                    case "clock": return "DashboardClock.qml"
-                    case "weather": return "DashboardWeather.qml"
-                    case "calendar": return "DashboardCalendar.qml"
-                    case "calculator": return "DashboardCalculator.qml"
-                    case "stickies": return "DashboardStickies.qml"
-                    case "monitor": return "DashboardMonitor.qml"
-                    default: return ""
-                    }
-                }
-                onLoaded: {
-                    if (item) {
-                        item.widgetConfig = widgetHost.modelData.config ?? ({})
-                        item.isSeaLion = Qt.binding(() => dashboard.isSeaLion)
-                        if (item.hasOwnProperty("themeDir")) {
-                            item.themeDir = Qt.binding(() => dashboard.settings.theme_directory)
-                        }
-                        item.configChanged.connect(function(cfg) {
-                            dashboard.updateWidgetConfig(widgetHost.modelData.id, cfg)
-                        })
-                    }
-                }
-            }
-
-            // Classic close badge when widget tray or remove mode is active
             Item {
-                visible: dashboard.trayOpen || dashboard.removeMode
-                x: -11
-                y: -11
-                width: 30
-                height: 30
-                z: 10
+                id: host
+                required property var modelData
+                readonly property var entry: dashboard.widget(modelData)
+                readonly property var item: loader.item
+                z: dashboard.widgets.findIndex(entry => entry.id === modelData)
+                width: item?.width ?? 0
+                height: item?.height ?? 0
+                // One that lands bobs on its own water.
+                readonly property var bob: dashboard.wet === host ? dashboard.ripple?.bob ?? null : null
+                scale: bob === null ? 1
+                    : 1 + bob[0] * Math.exp(-bob[1] * dashboard.rippled) * Math.sin(-bob[2] * dashboard.rippled)
 
-                Image {
-                    id: closeBoxImg
-                    anchors.fill: parent
-                    source: "file://" + dashboard.settings.theme_directory + "/images/dashboard/"
-                        + (closeMouse.pressed ? "closebox_pressed.png" : "closebox.png")
-                    asynchronous: false
-                }
-                Rectangle {
-                    visible: closeBoxImg.status !== Image.Ready
-                    anchors.centerIn: parent
-                    width: 22
-                    height: 22
-                    radius: 11
-                    color: "#1a1a1d"
-                    border.color: ThemeValues.color("#ffffffcc")
-                    border.width: 2
-
-                    Text {
-                        anchors.centerIn: parent
-                        text: "×"
-                        color: "#ffffff"
-                        font.pixelSize: 14
-                        font.bold: true
+                function takePlace() {
+                    if (dragger.active || entry === null || item === null) {
+                        return
+                    }
+                    if (entry.x === null || entry.y === null) {
+                        dashboard.changeWidget(modelData, {
+                            x: Math.round((dashboard.screenWidth - width) / 2),
+                            y: Math.round((dashboard.screenHeight - height) / 2)
+                        })
+                        return
+                    }
+                    x = entry.x
+                    y = entry.y
+                    if (dashboard.landing === modelData) {
+                        dashboard.drop(host)
                     }
                 }
+                onEntryChanged: takePlace()
+
+                HoverHandler {
+                    id: hover
+                }
+                DragHandler {
+                    id: dragger
+                    target: host
+                    onActiveChanged: {
+                        if (!active) {
+                            // At least a corner to take it by stays on the screen.
+                            dashboard.changeWidget(host.modelData, {
+                                x: Math.round(Math.max(40 - host.width, Math.min(dashboard.width - 40, host.x))),
+                                y: Math.round(Math.max(40 - host.height, Math.min(dashboard.height - 40, host.y)))
+                            })
+                        }
+                    }
+                }
+
+                Loader {
+                    id: loader
+                    source: ({
+                        clock: "DashboardClock.qml",
+                        weather: "DashboardWeather.qml",
+                        calendar: "DashboardCalendar.qml",
+                        calculator: "DashboardCalculator.qml",
+                        stickies: "DashboardStickies.qml",
+                        contacts: "DashboardContacts.qml",
+                        dictionary: "DashboardDictionary.qml",
+                        espn: "DashboardScores.qml",
+                        flights: "DashboardFlights.qml",
+                        movies: "DashboardMovies.qml",
+                        ski: "DashboardSki.qml",
+                        stocks: "DashboardStocks.qml",
+                        tiles: "DashboardTiles.qml",
+                        translation: "DashboardTranslation.qml",
+                        units: "DashboardUnits.qml",
+                        webclip: "DashboardWebClip.qml",
+                        monitor: "DashboardMonitor.qml"
+                    })[host.entry?.type] ?? ""
+                    onLoaded: {
+                        item.widgetConfig = Qt.binding(() => host.entry?.config ?? ({}))
+                        item.themeDir = Qt.binding(() => dashboard.settings.theme_directory)
+                        item.fontFamily = Qt.binding(() => dashboard.widgetFont.family ?? "")
+                        if (item.themeNoteFont !== undefined) {
+                            item.themeNoteFont = Qt.binding(() => (dashboard.settings.theme.fonts ?? ({})).dashboard_note ?? ({}))
+                        }
+                        if (item.shown !== undefined) {
+                            item.shown = Qt.binding(() => dashboard.active)
+                        }
+                        item.flipMs = Qt.binding(() => dashboard.looks?.flip_ms ?? 700)
+                        item.hovered = Qt.binding(() => hover.hovered)
+                        item.configChanged.connect(config => dashboard.changeWidget(host.modelData, { config: config }))
+                        host.takePlace()
+                    }
+                }
+
+                // Sees each press first and hands it on.
                 MouseArea {
-                    id: closeMouse
                     anchors.fill: parent
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: dashboard.removeWidget(widgetHost.modelData.id)
-                }
-            }
-        }
-    }
-
-    // --- Bottom-left '+' button & widget tray -----------------------------------
-
-    Rectangle {
-        id: trayBar
-        visible: dashboard.trayOpen
-        anchors.bottom: addButton.top
-        anchors.bottomMargin: 12
-        anchors.left: parent.left
-        anchors.leftMargin: 24
-        width: trayRow.width + 28
-        height: 82
-        radius: 14
-        color: ThemeValues.color("#18181cd9")
-        border.color: ThemeValues.color("#ffffff26")
-        border.width: 1
-
-        Row {
-            id: trayRow
-            anchors.centerIn: parent
-            spacing: 14
-
-            Repeater {
-                model: [
-                    { type: "clock", label: "Clock", icon: "🕒" },
-                    { type: "weather", label: "Weather", icon: "⛅" },
-                    { type: "calendar", label: "Calendar", icon: "📅" },
-                    { type: "calculator", label: "Calculator", icon: "🧮" },
-                    { type: "stickies", label: "Stickies", icon: "📝" },
-                    { type: "monitor", label: "System", icon: "📊" }
-                ]
-
-                Rectangle {
-                    required property var modelData
-                    width: 68
-                    height: 62
-                    radius: 10
-                    color: trayItemMouse.containsMouse ? ThemeValues.color("#ffffff24") : ThemeValues.color("#ffffff0c")
-
-                    Column {
-                        anchors.centerIn: parent
-                        spacing: 4
-                        Text {
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            text: modelData.icon
-                            font.pixelSize: 22
-                        }
-                        Text {
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            text: modelData.label
-                            color: "#f2f2f7"
-                            font.pixelSize: 11
-                        }
+                    onPressed: mouse => {
+                        dashboard.raise(host.modelData)
+                        host.item?.takeKeys?.()
+                        mouse.accepted = false
                     }
+                }
 
-                    MouseArea {
-                        id: trayItemMouse
+                Item {
+                    id: closeBox
+                    readonly property var inset: host.item?.closeInset ?? [0, 0]
+                    visible: dashboard.removeMode || (hover.hovered && dashboard.altHeld)
+                    x: inset[0] - 15
+                    y: inset[1] - 15
+                    width: 30
+                    height: 30
+
+                    Image {
+                        id: closePicture
                         anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: dashboard.addWidget(modelData.type)
+                        source: "file://" + dashboard.settings.theme_directory + "/images/dashboard/"
+                            + (closePress.pressed ? "closebox_pressed.png" : "closebox.png")
+                    }
+                    Rectangle {
+                        visible: closePicture.status !== Image.Ready
+                        anchors.centerIn: parent
+                        width: 22
+                        height: 22
+                        radius: 11
+                        color: "#1a1a1d"
+                        border.color: ThemeValues.color("#ffffffcc")
+                        border.width: 2
+                        Text {
+                            anchors.centerIn: parent
+                            text: "×"
+                            color: "#ffffff"
+                            font.pixelSize: 14
+                            font.bold: true
+                        }
+                    }
+                    MouseArea {
+                        id: closePress
+                        anchors.fill: parent
+                        onClicked: dashboard.removeWidget(host.modelData)
                     }
                 }
             }
         }
     }
 
-    Row {
-        id: addButton
-        anchors.left: parent.left
-        anchors.leftMargin: 24
-        anchors.bottom: parent.bottom
-        anchors.bottomMargin: 86
-        spacing: 10
+    // --- The page of widgets to choose from ---------------------------------------
 
-        Rectangle {
-            width: 32
-            height: 32
-            radius: 16
-            color: addMouse.containsMouse ? ThemeValues.color("#ffffff38") : ThemeValues.color("#18181c99")
-            border.color: ThemeValues.color("#ffffffb0")
-            border.width: 1.5
-
-            Text {
-                anchors.centerIn: parent
-                text: "+"
-                color: "#ffffff"
-                font.pixelSize: 20
-                font.weight: Font.Light
-            }
-
-            MouseArea {
-                id: addMouse
-                anchors.fill: parent
-                hoverEnabled: true
-                cursorShape: Qt.PointingHandCursor
-                onClicked: dashboard.trayOpen = !dashboard.trayOpen
-            }
+    Loader {
+        anchors.fill: parent
+        active: dashboard.active && dashboard.looks !== null
+        opacity: page.opacity
+        visible: opacity > 0
+        sourceComponent: DashboardBackdrop {
+            looks: Object.assign({}, dashboard.looks,
+                { background: dashboard.looks.picker_background ?? dashboard.looks.background })
+            themeDirectory: dashboard.settings.theme_directory
         }
-
-        Rectangle {
-            width: 32
-            height: 32
-            radius: 16
-            color: removeMouse.containsMouse || dashboard.removeMode
-                ? ThemeValues.color("#ffffff38")
-                : ThemeValues.color("#18181c99")
-            border.color: ThemeValues.color("#ffffffb0")
-            border.width: 1.5
-
-            Text {
-                anchors.centerIn: parent
-                text: "−"
-                color: "#ffffff"
-                font.pixelSize: 20
-                font.weight: Font.Light
-            }
-
-            MouseArea {
-                id: removeMouse
-                anchors.fill: parent
-                hoverEnabled: true
-                cursorShape: Qt.PointingHandCursor
-                onClicked: dashboard.removeMode = !dashboard.removeMode
-            }
+    }
+    DashboardPicker {
+        id: page
+        anchors.fill: parent
+        settings: dashboard.settings
+        widgets: dashboard.pickable
+        opacity: dashboard.picking ? 1 : 0
+        visible: opacity > 0
+        enabled: dashboard.picking
+        Behavior on opacity {
+            NumberAnimation { duration: 300 }
+        }
+        moreAddress: dashboard.settings.config.desktops?.more_widgets ?? ""
+        onChosen: (type, slowly) => {
+            dashboard.slowly = slowly
+            dashboard.addWidget(type)
+        }
+        onDismissed: dashboard.picking = false
+    }
+    onPickingChanged: {
+        if (picking) {
+            removeMode = false
+            page.takeKeys()
+        } else {
+            keys.forceActiveFocus()
         }
     }
 
-    Rectangle {
-        anchors.right: parent.right
-        anchors.rightMargin: 24
-        anchors.bottom: parent.bottom
-        anchors.bottomMargin: 86
-        width: 32
-        height: 32
-        radius: 16
-        color: exitMouse.containsMouse ? ThemeValues.color("#ffffff38") : ThemeValues.color("#18181c99")
-        border.color: ThemeValues.color("#ffffffb0")
-        border.width: 1.5
+    // Alt held over a widget shows that one's close box.
+    property bool altHeld: false
+    HeldKeys {
+        id: heldKeys
+        onTold: modifiers => dashboard.altHeld = (modifiers & Qt.AltModifier) !== 0
+    }
+    Timer {
+        running: dashboard.active && dashboard.widgets.length > 0
+        interval: 120
+        repeat: true
+        onTriggered: heldKeys.tell()
+    }
 
-        Text {
-            anchors.centerIn: parent
-            text: "›"
-            color: "#ffffff"
-            font.pixelSize: 22
-            font.weight: Font.Light
+    // --- Plus, minus and the way out ----------------------------------------------
+
+    DashboardRoundButton {
+        x: 28 - width / 2
+        y: parent.height - 27 - height / 2
+        plus: true
+        turned: dashboard.picking ? 1 : 0
+        Behavior on turned {
+            NumberAnimation { duration: 300; easing.type: Easing.InOutSine }
         }
+        onClicked: dashboard.picking = !dashboard.picking
+    }
+    DashboardRoundButton {
+        visible: !dashboard.picking
+        x: 73 - width / 2
+        y: parent.height - 27 - height / 2
+        onClicked: dashboard.removeMode = !dashboard.removeMode
+    }
 
-        MouseArea {
-            id: exitMouse
+    Item {
+        visible: !dashboard.picking
+        x: parent.width - 28 - width / 2
+        y: parent.height - 28 - height / 2
+        width: 36
+        height: 36
+
+        Image {
+            id: exitPicture
+            anchors.centerIn: parent
+            source: dashboard.looks?.exit_arrow
+                    ? "file://" + dashboard.settings.theme_directory + "/" + dashboard.looks.exit_arrow : ""
+            opacity: exitPress.pressed ? 0.6 : 1
+        }
+        Rectangle {
+            visible: exitPicture.status !== Image.Ready
             anchors.fill: parent
-            hoverEnabled: true
-            cursorShape: Qt.PointingHandCursor
+            anchors.margins: 1
+            radius: width / 2
+            color: ThemeValues.color("#00000080")
+            border.color: ThemeValues.color("#ffffffcc")
+            border.width: 2.5
+            Text {
+                anchors.centerIn: parent
+                text: "›"
+                color: "#ffffff"
+                font.pixelSize: 22
+            }
+        }
+        MouseArea {
+            id: exitPress
+            anchors.fill: parent
             onClicked: dashboard.toggle()
         }
     }

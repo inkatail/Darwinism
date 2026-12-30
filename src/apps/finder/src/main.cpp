@@ -136,6 +136,10 @@ int main(int argc, char *argv[])
 
     QStringList locations;
     for (const QString &arg : cli.positionalArguments()) {
+        if (FileUtil::isSearchLocation(arg)) {
+            locations << arg;
+            continue;
+        }
         const QString loc = FileUtil::pathForLocation(arg);
         if (!loc.isEmpty())
             locations << QDir::cleanPath(QDir::current().absoluteFilePath(loc));
@@ -167,13 +171,18 @@ int main(int argc, char *argv[])
     Theme::setTranslucentMenus(opts.shadow);
     FileUtil::loadPrefs();
 
-    auto open = [opts](const QStringList &paths, bool reveal) {
+    auto open = [opts](const QStringList &given, bool reveal) {
+        // A search shows in a window at the home folder, with its text typed.
+        const bool searches = FileUtil::isSearchLocation(given.first());
+        const QStringList paths = searches ? QStringList{QDir::homePath()} : given;
         const QList<FinderWindow *> existing = FinderWindow::windows();
         if (!existing.isEmpty() && QSettings().value(QStringLiteral("General/OpenInTabs"), true).toBool()) {
             FinderWindow *w = existing.last();
             w->addTab(reveal ? QFileInfo(paths.first()).absolutePath() : paths.first());
             if (reveal)
                 w->reveal(paths);
+            if (searches)
+                w->searchFor(FileUtil::searchLocationText(given.first()));
             w->showNormal();
             w->raise();
             w->activateWindow();
@@ -185,6 +194,8 @@ int main(int argc, char *argv[])
         w->activateWindow();
         if (reveal)
             w->reveal(paths);
+        if (searches)
+            w->searchFor(FileUtil::searchLocationText(given.first()));
         return w;
     };
 

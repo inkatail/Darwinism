@@ -8,6 +8,8 @@ import Quickshell.Io
 import Quickshell.Services.Mpris
 import Quickshell.Wayland
 import Shell.Native
+import "QuitItem.js" as QuitItem
+import "PanelWindows.js" as PanelWindows
 
 ShellRoot {
     id: shell
@@ -60,6 +62,8 @@ ShellRoot {
             concealed: dashboard.active
             // (Not named `userChoices` there, which would shadow this id.)
             choices: userChoices
+            dockPosition: dock.position
+            roomAtRight: dock.atRight && dock.screen === modelData ? dock.exclusiveZone : 0
             sounds: desktopVariants.rootSounds
         }
     }
@@ -87,14 +91,56 @@ ShellRoot {
         id: activeWindow
     }
 
+    // The window whose program the menu bar stands for: the active one, or
+    // null for the desktop. A panel of a faceless process ([window]
+    // panel_app_ids) takes the keyboard without making its program the active
+    // one, as a non-activating NSPanel does: the program that was in front
+    // before it keeps the menu bar.
+    readonly property var frontWindow: {
+        const active = ToplevelManager.activeToplevel
+        if (active === null || !PanelWindows.isPanel(settings.config, active.appId ?? "")) {
+            return active
+        }
+        return ToplevelManager.toplevels.values.includes(windowBeforePanel) ? windowBeforePanel : null
+    }
+    property var windowBeforePanel: null
+    property var menuBeforePanel: ({ service: "", path: "" })
+    readonly property bool panelIsActive: PanelWindows.isPanel(settings.config, activeWindow.appId)
+
+    function noteFront() {
+        const active = ToplevelManager.activeToplevel
+        if (!PanelWindows.isPanel(settings.config, active?.appId ?? "")) {
+            windowBeforePanel = active
+        }
+        if (!panelIsActive) {
+            menuBeforePanel = { service: activeWindow.menuService, path: activeWindow.menuPath }
+        }
+    }
+    Connections {
+        target: ToplevelManager
+        function onActiveToplevelChanged() {
+            shell.noteFront()
+        }
+    }
+    Connections {
+        target: activeWindow
+        function onChanged() {
+            shell.noteFront()
+        }
+    }
+
+    readonly property var frontMenu: panelIsActive
+        ? (frontWindow !== null ? menuBeforePanel : { service: "", path: "" })
+        : { service: activeWindow.menuService, path: activeWindow.menuPath }
+
     ApplicationMenu {
         id: applicationMenu
-        service: activeWindow.menuService !== ""
-            ? activeWindow.menuService
-            : (ToplevelManager.activeToplevel === null ? "org.darwinism.Finder" : "")
-        path: activeWindow.menuPath !== ""
-            ? activeWindow.menuPath
-            : (ToplevelManager.activeToplevel === null ? "/org/darwinism/Finder/DesktopMenu" : "")
+        service: shell.frontMenu.service !== ""
+            ? shell.frontMenu.service
+            : (shell.frontWindow === null ? "org.darwinism.Finder" : "")
+        path: shell.frontMenu.path !== ""
+            ? shell.frontMenu.path
+            : (shell.frontWindow === null ? "/org/darwinism/Finder/DesktopMenu" : "")
     }
 
     ConfirmDialog {
@@ -136,6 +182,7 @@ ShellRoot {
     }
 
     readonly property bool searchOpen: searchBox.open
+    readonly property var notificationBanners: banners
 
     WindowOverview {
         id: windowOverview
@@ -175,6 +222,11 @@ ShellRoot {
         banners: banners
         classic: classic
         choices: userChoices
+        roomBelow: (dock.sideways ? 0 : dock.exclusiveZone) + (shell.settings.theme.panel?.height ?? 0)
+    }
+
+    NotificationEdge {
+        list: notificationList
     }
 
     // Click outside the Notification Center sidebar to dismiss it.
@@ -312,6 +364,7 @@ ShellRoot {
             required property var modelData
             screen: modelData
             settings: panelVariants.rootShell.settings
+            desktopFill: panelVariants.rootShell.desktopFill
             applicationMenu: panelVariants.rootApplicationMenu
             confirmDialog: panelVariants.rootConfirmDialog
             outputVolume: panelVariants.rootOutputVolume
@@ -322,7 +375,8 @@ ShellRoot {
                 ? (modelData === panelVariants.rootShell.mainScreen)
                 : (modelData.name === panelVariants.rootShell.focusedScreenName)
             // Out of sight while a full-screen overlay covers the screen.
-            concealed: (modelData === panelVariants.rootShell.mainScreen) && (appGrid.open || windowOverview.showing)
+            concealed: (modelData === panelVariants.rootShell.mainScreen)
+                && (appGrid.open || windowOverview.showing || dashboard.coversScreen)
         }
     }
 
@@ -378,6 +432,11 @@ ShellRoot {
         if (action === "app_grid") {
             appGrid.warmUp()
         }
+    }
+
+    // The window overview with some programs' windows only.
+    function showWindowsOf(appIds) {
+        windowOverview.showOnly(appIds)
     }
 
     function run(action) {
@@ -448,6 +507,16 @@ ShellRoot {
         if (!active) {
             return
         }
+        // The program's own Quit, if its menus have one: it also ends one
+        // that goes on without windows, and asks about unsaved work once.
+        if (applicationMenu.items[0]?.noQuit ?? false) {
+            return
+        }
+        const own = QuitItem.own(applicationMenu.items[0]?.children ?? [], settings.config.panel?.quit_label ?? "Quit %1")
+        if (own !== null && own.enabled) {
+            applicationMenu.activate(own.id)
+            return
+        }
         for (const window of ToplevelManager.toplevels.values) {
             if (window !== active && window.appId !== "" && window.appId === active.appId) {
                 window.close()
@@ -466,6 +535,14 @@ ShellRoot {
         target: "shell"
         function run(action: string): void {
             shell.run(action)
+        }
+    }
+
+    // `darwinism-keep-in-dock PATH...` runs `qs ipc call dock keep PATH`.
+    IpcHandler {
+        target: "dock"
+        function keep(path: string): void {
+            dock.keepPath(path)
         }
     }
 
@@ -488,6 +565,7 @@ ShellRoot {
     }
 
     Component.onCompleted: {
+        noteFront()
         // Off unless [session] reload_shell_on_change: an update changes these
         // files under a running desktop, which should keep going until next login.
         Quickshell.watchFiles = (settings.config.session ?? ({})).reload_shell_on_change ?? false
@@ -497,7 +575,7 @@ ShellRoot {
 
     Dock {
         id: dock
-        screen: shell.dockScreen ?? shell.mainScreen
+        screen: shell.sideDockScreen ?? shell.dockScreen ?? shell.mainScreen
         settings: shell.settings
         shell: shell
         classic: classic
@@ -505,8 +583,18 @@ ShellRoot {
         sounds: sounds
         banners: banners
         confirmDialog: confirmDialog
+        concealed: dashboard.coversScreen && dock.screen === shell.mainScreen
         // In front of overlays that reach down behind it.
-        raised: appGrid.open || notificationList.showing || windowOverview.showing
+        raised: appGrid.open || (notificationList.showing && !notificationList.underDesktop) || windowOverview.showing
+    }
+
+    // At a side the dock is at the far end of all the screens, and does not move.
+    readonly property var sideDockScreen: {
+        if (!dock.sideways) {
+            return null
+        }
+        const across = Array.from(Quickshell.screens).sort((one, other) => one.x - other.x)
+        return (dock.atRight ? across[across.length - 1] : across[0]) ?? null
     }
 
     property var pendingDockScreen: null
@@ -527,7 +615,7 @@ ShellRoot {
         PanelWindow {
             required property var modelData
             screen: modelData
-            visible: Quickshell.screens.length > 1 && modelData !== (shell.dockScreen ?? shell.mainScreen)
+            visible: !dock.sideways && Quickshell.screens.length > 1 && modelData !== (shell.dockScreen ?? shell.mainScreen)
             anchors { left: true; right: true; bottom: true }
             implicitHeight: 2
             exclusionMode: ExclusionMode.Ignore

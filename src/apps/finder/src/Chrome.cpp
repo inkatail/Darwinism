@@ -1,8 +1,15 @@
 #include "Chrome.h"
+#include "FilePanel.h"
 
 #include "FileUtil.h"
+#include "Panels.h"
+#include "SmartFolders.h"
 #include "Theme.h"
+#include "Views.h"
 
+#include <QDragEnterEvent>
+#include <QHash>
+#include <QContextMenuEvent>
 #include <QApplication>
 #include <QDir>
 #include <QDrag>
@@ -13,6 +20,10 @@
 #include <QJsonObject>
 #include <QKeyEvent>
 #include <QLineEdit>
+#include <QAbstractButton>
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QVBoxLayout>
 #include <QMenu>
 #include <QMimeData>
 #include <QMouseEvent>
@@ -72,6 +83,8 @@ SegButton::SegButton(const QVector<Glyph::Id> &glyphs, int segWidth, QWidget *pa
 
 QSize SegButton::sizeHint() const
 {
+    if (!m_words.isEmpty())
+        return QSize(QFontMetrics(Theme::font(11)).horizontalAdvance(m_words) + 12, 23);
     const int gap = m_separated && m_glyphs.size() > 1 ? 1 : 0;
     return QSize(m_glyphs.size() * m_segWidth + (m_glyphs.size() - 1) * gap + 1, 23);
 }
@@ -111,8 +124,19 @@ void SegButton::setToolTips(const QStringList &tips)
     m_tips = tips;
 }
 
+void SegButton::setWords(const QString &words)
+{
+    if (words == m_words)
+        return;
+    m_words = words;
+    setFixedSize(sizeHint());
+    update();
+}
+
 int SegButton::segmentAt(int x) const
 {
+    if (!m_words.isEmpty())
+        return 0;
     const int step = m_segWidth + (m_separated ? 1 : 0);
     return qBound(0, x / qMax(1, step), m_glyphs.size() - 1);
 }
@@ -139,6 +163,17 @@ void SegButton::paintEvent(QPaintEvent *)
     const bool active = windowActive(this);
     const qreal radius = 3.5;
 
+    if (!m_words.isEmpty()) {
+        QColor ink = c.titleText;
+        if (!m_enabled.contains(true) || !active)
+            ink.setAlphaF(0.45);
+        if (m_pressed >= 0)
+            p.fillPath(roundedRect(QRectF(0, 1, W, H - 2), radius), QColor(0, 0, 0, 40));
+        p.setFont(Theme::font(11));
+        p.setPen(ink);
+        p.drawText(QRect(0, 0, W, H), Qt::AlignCenter, m_words);
+        return;
+    }
     const int n = m_glyphs.size();
     if (m_separated && n > 1) {
         const int gap = 1;
@@ -256,6 +291,22 @@ void SegButton::mousePressEvent(QMouseEvent *e)
     if (e->button() != Qt::LeftButton)
         return;
     const int seg = segmentAt(e->pos().x());
+    if (!m_words.isEmpty() && m_glyphs.size() > 1) {
+        // One word stands for several buttons: a menu tells them apart.
+        QMenu menu(this);
+        for (int i = 0; i < m_glyphs.size(); ++i) {
+            QAction *a = menu.addAction(m_tips.value(i), this, [this, i] {
+                if (m_exclusive)
+                    m_checked = i;
+                emit clicked(i);
+            });
+            a->setEnabled(m_enabled[i]);
+            a->setCheckable(m_exclusive);
+            a->setChecked(m_exclusive && m_checked == i);
+        }
+        menu.exec(mapToGlobal(QPoint(0, height() + 1)));
+        return;
+    }
     if (!m_enabled[seg])
         return;
     m_pressed = seg;
@@ -314,6 +365,12 @@ SearchField::SearchField(QWidget *parent)
 QString SearchField::text() const
 {
     return m_edit->text();
+}
+
+void SearchField::setText(const QString &text)
+{
+    m_edit->setText(text);
+    update();
 }
 
 void SearchField::clear()
@@ -455,8 +512,354 @@ TitleToolbar::TitleToolbar(QWidget *parent)
     newItem = new SegButton({Glyph::NewItem}, 39, this);
     action->setToolTips({tr("Action")});
     newItem->setToolTips({tr("New Folder or Document")});
+    auto single = [this, plainW](Glyph::Id glyph, const QString &tip) {
+        auto *b = new SegButton({glyph}, plainW, this);
+        b->setToolTips({tip});
+        b->hide();
+        return b;
+    };
+    path = new SegButton({Glyph::TbPath}, menuW, this);
+    path->setToolTips({tr("See the location of the current folder")});
+    path->hide();
+    eject = single(Glyph::TbEject, tr("Eject disks and unmount servers"));
+    burn = single(Glyph::TbBurn, tr("Burn files, folders, and burn folders to a disc"));
+    newFolder = single(Glyph::TbNewFolder, tr("Create a new folder in the current location"));
+    trash = single(Glyph::TbDelete, tr("Move the selected item to the Trash"));
+    connect_ = single(Glyph::TbConnect, tr("Connect to a server"));
+    info = single(Glyph::TbInfo, tr("See information about the selected files and folders"));
+    customize = single(Glyph::TbCustomize, tr("Change the items in the toolbar"));
     search = new SearchField(this);
+    m_items = defaultItems();
+    if (Theme::mavericks())
+        reloadItems();
+    for (const QString &id : allowedItems())
+        if (QWidget *w = widgetFor(id))
+            w->installEventFilter(this);
+    search->edit()->installEventFilter(this);
+    setAcceptDrops(Theme::mavericks());
     setTabsVisible(false);
+}
+
+QStringList TitleToolbar::allowedItems()
+{
+    return QStringLiteral("BACK PATH ARNG SWCH ACTN EJCT BURN CMTB sepa spac flxs NFLD TRSH CNCT INFO SRCH QUIK SHAR LABL")
+        .split(QLatin1Char(' '));
+}
+
+QStringList TitleToolbar::defaultItems()
+{
+    return QStringLiteral("BACK flxs SWCH ARNG ACTN SHAR LABL flxs flxs SRCH").split(QLatin1Char(' '));
+}
+
+QString TitleToolbar::itemLabel(const QString &id)
+{
+    static const QHash<QString, const char *> labels = {
+        {QStringLiteral("BACK"), QT_TR_NOOP("Back")},           {QStringLiteral("PATH"), QT_TR_NOOP("Path")},
+        {QStringLiteral("ARNG"), QT_TR_NOOP("Arrange")},        {QStringLiteral("SWCH"), QT_TR_NOOP("View")},
+        {QStringLiteral("ACTN"), QT_TR_NOOP("Action")},         {QStringLiteral("EJCT"), QT_TR_NOOP("Eject")},
+        {QStringLiteral("BURN"), QT_TR_NOOP("Burn")},           {QStringLiteral("CMTB"), QT_TR_NOOP("Customize")},
+        {QStringLiteral("sepa"), QT_TR_NOOP("Separator")},      {QStringLiteral("spac"), QT_TR_NOOP("Space")},
+        {QStringLiteral("flxs"), QT_TR_NOOP("Flexible Space")}, {QStringLiteral("NFLD"), QT_TR_NOOP("New Folder")},
+        {QStringLiteral("TRSH"), QT_TR_NOOP("Delete")},         {QStringLiteral("CNCT"), QT_TR_NOOP("Connect")},
+        {QStringLiteral("INFO"), QT_TR_NOOP("Get Info")},       {QStringLiteral("SRCH"), QT_TR_NOOP("Search")},
+        {QStringLiteral("QUIK"), QT_TR_NOOP("Quick Look")},     {QStringLiteral("SHAR"), QT_TR_NOOP("Share")},
+        {QStringLiteral("LABL"), QT_TR_NOOP("Edit Tags")}};
+    return labels.contains(id) ? tr(labels.value(id)) : QString();
+}
+
+QWidget *TitleToolbar::widgetFor(const QString &id) const
+{
+    const QHash<QString, QWidget *> all = {
+        {QStringLiteral("BACK"), nav},    {QStringLiteral("PATH"), path},      {QStringLiteral("ARNG"), arrange},
+        {QStringLiteral("SWCH"), view},   {QStringLiteral("ACTN"), action},    {QStringLiteral("EJCT"), eject},
+        {QStringLiteral("BURN"), burn},   {QStringLiteral("CMTB"), customize}, {QStringLiteral("NFLD"), newFolder},
+        {QStringLiteral("TRSH"), trash},  {QStringLiteral("CNCT"), connect_},  {QStringLiteral("INFO"), info},
+        {QStringLiteral("SRCH"), search}, {QStringLiteral("QUIK"), quickLook}, {QStringLiteral("SHAR"), share},
+        {QStringLiteral("LABL"), tags}};
+    return all.value(id);
+}
+
+void TitleToolbar::reloadItems()
+{
+    const QSettings s;
+    QStringList kept;
+    const QStringList known = allowedItems();
+    for (const QString &id : s.value(QStringLiteral("Toolbar/Items"), defaultItems()).toStringList())
+        // Spaces may come more than once, everything else only once.
+        if (known.contains(id) && (!widgetFor(id) || !kept.contains(id)))
+            kept << id;
+    m_items = kept;
+    setDisplay(Display(qBound(0, s.value(QStringLiteral("Toolbar/Display"), int(IconOnly)).toInt(), 2)));
+}
+
+void TitleToolbar::setItems(const QStringList &items)
+{
+    QSettings().setValue(QStringLiteral("Toolbar/Items"), items);
+    PrefsNotifier::instance().notify();
+}
+
+void TitleToolbar::setDisplay(Display display)
+{
+    m_display = display;
+    for (const QString &id : allowedItems())
+        if (auto *b = qobject_cast<SegButton *>(widgetFor(id)))
+            b->setWords(display == TextOnly ? itemLabel(id) : QString());
+    setTabsVisible(m_tabs);
+    relayout();
+    update();
+}
+
+int TitleToolbar::gradientHeight() const
+{
+    return m_titleHeight + (m_barHidden ? 0 : m_display == IconAndText ? 48 : 33);
+}
+
+void TitleToolbar::setCustomizing(bool on)
+{
+    m_customizing = on;
+    search->edit()->setReadOnly(on);
+    relayout();
+    update();
+}
+
+// The items from left to right. The search field takes what room there is up
+// to its greatest width, and flexible spaces share the rest; the first one
+// brings what follows it to where the files begin.
+void TitleToolbar::relayoutItems()
+{
+    constexpr int kGap = 8, kLeft = 7, kFilesLeft = 140, kLeastSearch = 120, kMostSearch = 329;
+    const int y = m_titleHeight + 2, right = width() - 5;
+    m_places.fill(QRect(), m_items.size());
+    for (const QString &id : allowedItems())
+        if (!m_items.contains(id) || m_barHidden)
+            if (QWidget *w = widgetFor(id))
+                w->hide();
+    if (m_barHidden)
+        return;
+    auto least = [this](const QString &id) {
+        if (id == QLatin1String("SRCH"))
+            return kLeastSearch;
+        if (id == QLatin1String("flxs"))
+            return m_customizing ? 20 : 0;
+        if (id == QLatin1String("spac"))
+            return 32;
+        if (id == QLatin1String("sepa"))
+            return 12;
+        const QWidget *w = widgetFor(id);
+        return qMax(w->width(), m_display == IconAndText ? QFontMetrics(Theme::font(11)).horizontalAdvance(itemLabel(id)) + 4 : 0);
+    };
+    QVector<bool> shown(m_items.size(), true);
+    auto needed = [&] {
+        int sum = 0;
+        for (int i = 0; i < m_items.size(); ++i)
+            if (shown[i])
+                sum += least(m_items[i]) + kGap;
+        return sum - kGap;
+    };
+    for (int i = int(m_items.size()) - 1; i >= 0 && needed() > right - kLeft; --i)
+        if (m_items[i] != QLatin1String("SRCH"))
+            shown[i] = false;
+    int spare = qMax(0, right - kLeft - needed());
+    const int first = int(m_items.indexOf(QStringLiteral("flxs")));
+    int flexes = 0, lead = 0, before = kLeft;
+    for (int i = 0; i < m_items.size(); ++i) {
+        if (shown[i] && m_items[i] == QLatin1String("flxs"))
+            ++flexes;
+        if (i < first && shown[i])
+            before += least(m_items[i]) + kGap;
+    }
+    if (first > 0 && flexes > 1 && shown[first])
+        lead = qBound(0, kFilesLeft - before - kGap - least(QStringLiteral("flxs")), spare);
+    spare -= lead;
+    int field = m_items.contains(QStringLiteral("SRCH")) ? qMin(spare, kMostSearch - kLeastSearch) : 0;
+    spare -= field;
+    const int sharing = lead > 0 ? flexes - 1 : flexes;
+    int x = kLeft;
+    for (int i = 0; i < m_items.size(); ++i) {
+        const QString &id = m_items[i];
+        QWidget *w = widgetFor(id);
+        if (!shown[i]) {
+            if (w)
+                w->hide();
+            continue;
+        }
+        int wide = least(id);
+        if (id == QLatin1String("flxs"))
+            wide += i == first && lead > 0 ? lead : sharing > 0 ? spare / sharing : 0;
+        else if (id == QLatin1String("SRCH"))
+            wide += field;
+        // Without anything flexible to its left, the field still ends at the right.
+        m_places[i] = QRect(x, m_titleHeight, wide, gradientHeight() - m_titleHeight);
+        if (id == QLatin1String("SRCH"))
+            search->setGeometry(x - 3, y - 3, wide + 6, 29);
+        else if (w)
+            w->move(x + (wide - w->width()) / 2, y);
+        if (w) {
+            w->show();
+        }
+        x += wide + kGap;
+    }
+}
+
+int TitleToolbar::itemAt(int x) const
+{
+    for (int i = 0; i < m_places.size(); ++i)
+        if (!m_places[i].isEmpty() && x >= m_places[i].left() - 4 && x <= m_places[i].right() + 4)
+            return i;
+    return -1;
+}
+
+int TitleToolbar::gapAt(int x) const
+{
+    int gap = 0;
+    for (int i = 0; i < m_places.size(); ++i)
+        if (!m_places[i].isEmpty() && x > m_places[i].center().x())
+            gap = i + 1;
+    return gap;
+}
+
+QPixmap TitleToolbar::itemPicture(const QString &id)
+{
+    QWidget *w = widgetFor(id);
+    const qreal dpr = devicePixelRatioF();
+    const QSize size = !w ? QSize(id == QLatin1String("flxs") ? 48 : 32, 24) : w == search ? QSize(112, 29) : w->size();
+    QPixmap out(size * dpr);
+    out.setDevicePixelRatio(dpr);
+    out.fill(Qt::transparent);
+    if (w) {
+        const QRect was = w->geometry();
+        if (w == search)
+            w->resize(size);
+        w->render(&out, QPoint(), QRegion(), QWidget::DrawChildren);
+        w->setGeometry(was);
+        return out;
+    }
+    QPainter p(&out);
+    if (id == QLatin1String("sepa")) {
+        for (int y = 3; y < 21; y += 3)
+            p.fillRect(QRect(15, y, 1, 1), QColor(90, 90, 90));
+        return out;
+    }
+    p.setPen(QColor(150, 150, 150));
+    p.drawRect(QRectF(0.5, 0.5, size.width() - 1, 22));
+    if (id == QLatin1String("flxs")) {
+        p.drawLine(QPointF(8, 11.5), QPointF(40, 11.5));
+        p.drawPolyline(QPolygonF({QPointF(12, 7.5), QPointF(8, 11.5), QPointF(12, 15.5)}));
+        p.drawPolyline(QPolygonF({QPointF(36, 7.5), QPointF(40, 11.5), QPointF(36, 15.5)}));
+    }
+    return out;
+}
+
+// Moves an item, or takes it away if it is let go of outside the bar.
+void TitleToolbar::dragItem(int item)
+{
+    if (item < 0 || item >= m_items.size())
+        return;
+    const QString id = m_items[item];
+    auto *drag = new QDrag(this);
+    auto *mime = new QMimeData;
+    mime->setData(QLatin1String(kItemMime), id.toLatin1());
+    drag->setMimeData(mime);
+    const QPixmap picture = itemPicture(id);
+    drag->setPixmap(picture);
+    drag->setHotSpot(QPoint(int(picture.width() / picture.devicePixelRatio()) / 2, 12));
+    QStringList left = m_items;
+    left.removeAt(item);
+    const QStringList before = m_items;
+    m_items = left;
+    relayout();
+    update();
+    if (drag->exec(Qt::MoveAction) == Qt::IgnoreAction)
+        setItems(left);
+    else if (m_items == left)
+        setItems(before);
+}
+
+bool TitleToolbar::eventFilter(QObject *o, QEvent *e)
+{
+    const auto type = e->type();
+    if (!Theme::mavericks() || (type != QEvent::MouseButtonPress && type != QEvent::MouseMove && type != QEvent::MouseButtonRelease &&
+                                type != QEvent::MouseButtonDblClick && type != QEvent::ContextMenu))
+        return QWidget::eventFilter(o, e);
+    auto *w = static_cast<QWidget *>(o);
+    if (type == QEvent::ContextMenu)
+        return w != search->edit();
+    auto *m = static_cast<QMouseEvent *>(e);
+    const QPoint here = w->mapTo(this, m->pos());
+    if (type == QEvent::MouseButtonPress && m->button() == Qt::RightButton && w != search->edit()) {
+        emit toolbarContextMenuRequested(m->globalPos(), itemAt(here.x()));
+        return true;
+    }
+    // Command moves an item at any time.
+    if (type == QEvent::MouseButtonPress && m->button() == Qt::LeftButton &&
+        (m_customizing || (m->modifiers() & Qt::MetaModifier))) {
+        m_armedItem = itemAt(here.x());
+        m_armedPos = here;
+        return true;
+    }
+    if (m_armedItem >= 0) {
+        if (type == QEvent::MouseMove && (here - m_armedPos).manhattanLength() >= QApplication::startDragDistance()) {
+            const int item = m_armedItem;
+            m_armedItem = -1;
+            dragItem(item);
+        } else if (type == QEvent::MouseButtonRelease) {
+            m_armedItem = -1;
+        }
+        return true;
+    }
+    return m_customizing ? true : QWidget::eventFilter(o, e);
+}
+
+void TitleToolbar::dragEnterEvent(QDragEnterEvent *e)
+{
+    if (e->mimeData()->hasFormat(QLatin1String(kItemMime)))
+        e->acceptProposedAction();
+}
+
+void TitleToolbar::dragMoveEvent(QDragMoveEvent *e)
+{
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    const QPoint at = e->position().toPoint();
+#else
+    const QPoint at = e->pos();
+#endif
+    const int gap = at.y() >= m_titleHeight ? gapAt(at.x()) : -1;
+    e->setAccepted(gap >= 0 && e->mimeData()->hasFormat(QLatin1String(kItemMime)));
+    if (gap != m_dropGap) {
+        m_dropGap = gap;
+        update();
+    }
+}
+
+void TitleToolbar::dragLeaveEvent(QDragLeaveEvent *)
+{
+    m_dropGap = -1;
+    update();
+}
+
+void TitleToolbar::dropEvent(QDropEvent *e)
+{
+    const QString id = QString::fromLatin1(e->mimeData()->data(QLatin1String(kItemMime)));
+    const int gap = m_dropGap;
+    m_dropGap = -1;
+    update();
+    if (id.isEmpty() || gap < 0)
+        return;
+    e->acceptProposedAction();
+    if (id == QLatin1String(kDefaultSet)) {
+        setItems(defaultItems());
+        return;
+    }
+    QStringList items = m_items;
+    int at = qMin(gap, int(items.size()));
+    const int had = widgetFor(id) ? int(items.indexOf(id)) : -1;
+    if (had >= 0) {
+        items.removeAt(had);
+        if (had < at)
+            --at;
+    }
+    items.insert(at, id);
+    setItems(items);
 }
 
 void TitleToolbar::setTitle(const QString &title, const QIcon &icon)
@@ -523,6 +926,13 @@ void TitleToolbar::relayout()
         search->setGeometry(right - w - 3, y - 3, w + 6, 29);
         return;
     }
+    // The usual items stand where they were measured.
+    if (Theme::mavericks() && (m_items != defaultItems() || m_display != IconOnly || m_customizing)) {
+        relayoutItems();
+        return;
+    }
+    for (SegButton *b : {path, eject, burn, newFolder, trash, connect_, info, customize})
+        b->hide();
     const bool moj = Theme::mojave();
     nav->move(7, y);
     view->move(moj ? 158 : 140, y);
@@ -551,6 +961,13 @@ void TitleToolbar::relayout()
     }
     const int w = qBound(minSearch, right - (lastRight + 24), maxSearch);
     search->setGeometry(right - w - 3, y - 3, w + 6, 29);
+    if (!Theme::mavericks())
+        return;
+    // For the pointer: where each of defaultItems() is.
+    m_places.fill(QRect(), m_items.size());
+    for (int i = 0; i < m_items.size(); ++i)
+        if (const QWidget *item = widgetFor(m_items[i]); item && !item->isHidden())
+            m_places[i] = QRect(item->x(), m_titleHeight, item->width(), 33);
 }
 
 int TitleToolbar::lightAt(const QPoint &p) const
@@ -600,6 +1017,34 @@ void TitleToolbar::paintEvent(QPaintEvent *)
         p.fillRect(QRect(0, gh, w, 1), active ? c.toolbarLine : c.toolbarLineInactive);
     p.restore();
 
+    if (Theme::mavericks() && !m_barHidden) {
+        p.setFont(Theme::font(11));
+        for (int i = 0; i < m_items.size() && i < m_places.size(); ++i) {
+            const QRect &place = m_places[i];
+            if (place.isEmpty())
+                continue;
+            if (m_items[i] == QLatin1String("sepa"))
+                for (int y = m_titleHeight + 4; y < m_titleHeight + 24; y += 3)
+                    p.fillRect(QRect(place.center().x(), y, 1, 1), QColor(0, 0, 0, 120));
+            else if (m_customizing && !widgetFor(m_items[i])) {
+                p.setPen(QColor(0, 0, 0, 70));
+                p.drawRect(QRectF(place.x() + 0.5, m_titleHeight + 2.5, place.width() - 1, 21));
+            }
+            if (m_display == IconAndText && widgetFor(m_items[i])) {
+                QColor ink = c.titleText;
+                ink.setAlphaF(active ? 1.0 : 0.5);
+                p.setPen(ink);
+                p.drawText(QRect(place.x() - 10, m_titleHeight + 27, place.width() + 20, 15), Qt::AlignCenter, itemLabel(m_items[i]));
+            }
+        }
+        if (m_dropGap >= 0) {
+            int x = 4;
+            for (int i = 0; i < m_dropGap && i < m_places.size(); ++i)
+                if (!m_places[i].isEmpty())
+                    x = m_places[i].right() + 4;
+            p.fillRect(QRect(x, m_titleHeight + 2, 2, 22), QColor(56, 117, 215));
+        }
+    }
     if (m_system)
         return;
     for (int i = 0; i < 3; ++i)
@@ -665,13 +1110,18 @@ void TitleToolbar::mousePressEvent(QMouseEvent *e)
             return;
         }
         if (e->button() == Qt::RightButton && lightAt(e->pos()) < 0) {
-            emit toolbarContextMenuRequested(mapToGlobal(e->pos()));
+            emit toolbarContextMenuRequested(mapToGlobal(e->pos()), e->pos().y() >= m_titleHeight ? itemAt(e->pos().x()) : -1);
             return;
         }
         return;
     }
     if (e->button() != Qt::LeftButton)
         return;
+    if (m_customizing && e->pos().y() >= m_titleHeight && itemAt(e->pos().x()) >= 0) {
+        m_armedItem = itemAt(e->pos().x()); // a space or the separator
+        m_armedPos = e->pos();
+        return;
+    }
     const int light = lightAt(e->pos());
     if (light >= 0) {
         m_pressedLight = light;
@@ -695,6 +1145,14 @@ void TitleToolbar::mouseMoveEvent(QMouseEvent *e)
         m_hoverLights = hover;
         update(QRect(0, 0, 80, 22));
     }
+    if (m_armedItem >= 0 && (e->buttons() & Qt::LeftButton)) {
+        if ((e->pos() - m_armedPos).manhattanLength() >= QApplication::startDragDistance()) {
+            const int item = m_armedItem;
+            m_armedItem = -1;
+            dragItem(item);
+        }
+        return;
+    }
     if (m_proxyDragArmed && (e->buttons() & Qt::LeftButton)
         && (e->pos() - m_pressPos).manhattanLength() >= QApplication::startDragDistance()) {
         m_proxyDragArmed = false;
@@ -714,6 +1172,7 @@ void TitleToolbar::mouseMoveEvent(QMouseEvent *e)
 void TitleToolbar::mouseReleaseEvent(QMouseEvent *e)
 {
     m_dragArmed = false;
+    m_armedItem = -1;
     m_proxyDragArmed = false;
     const int pressed = m_pressedLight;
     m_pressedLight = -1;
@@ -1094,11 +1553,31 @@ void PathBar::paintEvent(QPaintEvent *)
     }
 }
 
-void PathBar::mousePressEvent(QMouseEvent *e)
+QString PathBar::pathAt(const QPoint &pos) const
 {
     for (const Crumb &c : m_crumbs)
-        if (c.rect.contains(e->pos()) && !c.path.isEmpty())
-            emit pathClicked(c.path);
+        if (c.rect.contains(pos))
+            return c.path;
+    return QString();
+}
+
+void PathBar::mousePressEvent(QMouseEvent *e)
+{
+    // OS X opens a folder of the path with two clicks.
+    if (!Theme::mavericks() && e->button() == Qt::LeftButton && !pathAt(e->pos()).isEmpty())
+        emit pathClicked(pathAt(e->pos()));
+}
+
+void PathBar::mouseDoubleClickEvent(QMouseEvent *e)
+{
+    if (Theme::mavericks() && e->button() == Qt::LeftButton && !pathAt(e->pos()).isEmpty())
+        emit pathClicked(pathAt(e->pos()));
+}
+
+void PathBar::contextMenuEvent(QContextMenuEvent *e)
+{
+    if (!pathAt(e->pos()).isEmpty())
+        emit menuRequested(pathAt(e->pos()), e->globalPos());
 }
 
 StatusBar::StatusBar(QWidget *parent)
@@ -1199,7 +1678,7 @@ void StatusBar::paintEvent(QPaintEvent *)
         p.drawLine(QPointF(t.x() + 4, ty), QPointF(t.right() - 4, ty));
         p.setPen(QPen(c.dark ? QColor(90, 90, 90) : QColor(200, 200, 200), 1.5, Qt::SolidLine, Qt::RoundCap));
         p.drawLine(QPointF(t.x() + 4, ty + 0.5), QPointF(t.right() - 4, ty + 0.5));
-        const qreal f = (m_value - 16) / qreal(256 - 16);
+        const qreal f = (m_value - 16) / qreal(kMostIconPixels - 16);
         const QPointF knob(t.x() + 5 + f * (t.width() - 10), ty);
         QLinearGradient kg(knob.x(), knob.y() - 5.5, knob.x(), knob.y() + 5.5);
         kg.setColorAt(0, c.dark ? QColor(200, 200, 200) : Qt::white);
@@ -1214,7 +1693,7 @@ void StatusBar::setFromX(int x)
 {
     const QRect t = trackRect();
     const qreal f = qBound(0.0, (x - t.x() - 5) / qreal(t.width() - 10), 1.0);
-    const int v = int(16 + f * (256 - 16));
+    const int v = int(16 + f * (kMostIconPixels - 16));
     const int snapped = v < 24 ? 16 : v;
     if (snapped != m_value) {
         m_value = snapped;
@@ -1254,6 +1733,8 @@ void StatusBar::mouseReleaseEvent(QMouseEvent *e)
     m_dragArmed = false;
 }
 
+static void paintRound(QPainter &p, const QRectF &r, bool plus);
+
 ScopeBar::ScopeBar(QWidget *parent)
     : QWidget(parent)
 {
@@ -1285,15 +1766,16 @@ void ScopeBar::paintEvent(QPaintEvent *)
     m_rects.clear();
     p.setRenderHint(QPainter::Antialiasing, true);
     for (int i = 0; i < m_scopes.size(); ++i) {
-        const QFontMetrics fm(Theme::font(12, i == m_current));
+        const bool bold = i == m_current || Theme::mavericks();
+        const QFontMetrics fm(Theme::font(12, bold));
         const QRect r(x, 4, fm.horizontalAdvance(m_scopes[i]) + 18, 17);
         m_rects << r;
         if (i == m_current) {
             p.setPen(Qt::NoPen);
-            p.setBrush(c.dark ? QColor(255, 255, 255, 40) : QColor(0, 0, 0, 52));
+            p.setBrush(c.dark ? QColor(255, 255, 255, 40) : Theme::mavericks() ? QColor(0, 0, 0, 82) : QColor(0, 0, 0, 52));
             p.drawRoundedRect(QRectF(r), 8.5, 8.5);
         }
-        p.setFont(Theme::font(12, i == m_current));
+        p.setFont(Theme::font(12, bold));
         p.setPen(i == m_current && !c.dark ? Qt::white : c.scopeText);
         p.drawText(r, Qt::AlignCenter, m_scopes[i]);
         x = r.right() + 8;
@@ -1310,16 +1792,193 @@ void ScopeBar::paintEvent(QPaintEvent *)
     }
     p.setPen(QPen(c.dark ? QColor(20, 20, 20) : QColor(0, 0, 0, 80), 1));
     p.setBrush(bg);
-    p.drawRoundedRect(b, 4, 4);
+    const qreal round = Theme::mavericks() ? b.height() / 2 : 4;
+    p.drawRoundedRect(b, round, round);
     p.setFont(Theme::font(11));
     p.setPen(c.dark ? QColor(230, 230, 230) : QColor(30, 30, 30));
     p.drawText(saveRect(), Qt::AlignCenter, tr("Save"));
+    if (Theme::mavericks())
+        paintRound(p, criteriaRect(), !m_criteria);
 }
 
 QRect ScopeBar::saveRect() const
 {
     const int w = QFontMetrics(Theme::font(11)).horizontalAdvance(tr("Save")) + 22;
-    return QRect(width() - w - 10, 4, w, 17);
+    return QRect(width() - w - (Theme::mavericks() ? 32 : 10), 4, w, 17);
+}
+
+QRect ScopeBar::criteriaRect() const
+{
+    return Theme::mavericks() ? QRect(width() - 28, 4, 17, 17) : QRect();
+}
+
+void ScopeBar::setCriteriaShown(bool shown)
+{
+    m_criteria = shown;
+    update();
+}
+
+// The small round buttons of a search's bars.
+static void paintRound(QPainter &p, const QRectF &r, bool plus)
+{
+    const FinderColors &c = Theme::c();
+    p.save();
+    p.setRenderHint(QPainter::Antialiasing, true);
+    QLinearGradient shade(r.topLeft(), r.bottomLeft());
+    shade.setColorAt(0, c.dark ? QColor(92, 92, 94) : QColor(255, 255, 255));
+    shade.setColorAt(1, c.dark ? QColor(74, 74, 76) : QColor(236, 236, 236));
+    p.setPen(QPen(c.dark ? QColor(20, 20, 20) : QColor(0, 0, 0, 110), 1));
+    p.setBrush(shade);
+    p.drawEllipse(r.adjusted(0.5, 0.5, -0.5, -0.5));
+    p.setPen(QPen(c.dark ? QColor(230, 230, 230) : QColor(90, 90, 90), 1.6));
+    const QPointF m = r.center();
+    p.drawLine(QPointF(m.x() - 3.5, m.y()), QPointF(m.x() + 3.5, m.y()));
+    if (plus)
+        p.drawLine(QPointF(m.x(), m.y() - 3.5), QPointF(m.x(), m.y() + 3.5));
+    p.restore();
+}
+
+namespace {
+class RoundButton : public QAbstractButton {
+public:
+    RoundButton(bool plus, QWidget *parent)
+        : QAbstractButton(parent)
+        , m_plus(plus)
+    {
+        setFixedSize(17, 17);
+        setFocusPolicy(Qt::NoFocus);
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter p(this);
+        if (!isEnabled())
+            p.setOpacity(0.4);
+        else if (isDown())
+            p.setOpacity(0.7);
+        paintRound(p, rect(), m_plus);
+    }
+
+private:
+    bool m_plus;
+};
+}
+
+CriteriaBar::CriteriaBar(QWidget *parent)
+    : QWidget(parent)
+    , m_layout(new QVBoxLayout(this))
+{
+    m_layout->setContentsMargins(0, 0, 0, 0);
+    m_layout->setSpacing(0);
+    addRow(Kind);
+}
+
+void CriteriaBar::addRow(What what)
+{
+    Row row;
+    row.box = new QWidget(this);
+    row.box->setFixedHeight(26);
+    auto *h = new QHBoxLayout(row.box);
+    h->setContentsMargins(8, 0, 11, 1);
+    h->setSpacing(6);
+    row.what = new AquaPopup(row.box);
+    row.what->setItems({{QIcon(), tr("Kind"), Kind}, {QIcon(), tr("Last modified date"), Modified}}, what);
+    row.value = new AquaPopup(row.box);
+    auto *verb = new QLabel(row.box);
+    for (QWidget *w : {static_cast<QWidget *>(row.what), static_cast<QWidget *>(row.value), static_cast<QWidget *>(verb)})
+        w->setFont(Theme::font(11));
+    verb->setText(tr("is"));
+    verb->setStyleSheet(QStringLiteral("color:%1;").arg(Theme::c().listText.name()));
+    auto *less = new RoundButton(false, row.box);
+    auto *more = new RoundButton(true, row.box);
+    less->setAccessibleName(tr("Remove search criteria"));
+    more->setAccessibleName(tr("Add search criteria"));
+    h->addWidget(row.what);
+    h->addWidget(verb);
+    h->addWidget(row.value);
+    h->addStretch(1);
+    h->addWidget(less);
+    h->addWidget(more);
+    fillValues(row);
+    QWidget *box = row.box;
+    connect(row.what, &AquaPopup::activated, this, [this, row] {
+        fillValues(row);
+        tell();
+    });
+    connect(row.value, &AquaPopup::activated, this, [this] { tell(); });
+    connect(less, &QAbstractButton::clicked, this, [this, box] {
+        if (m_rows.size() == 1) {
+            setCriteria(QString(), 0);
+            emit lastRowRemoved();
+            return;
+        }
+        for (int i = 0; i < m_rows.size(); ++i)
+            if (m_rows[i].box == box)
+                m_rows.removeAt(i);
+        box->hide();
+        box->deleteLater();
+        tell();
+    });
+    connect(more, &QAbstractButton::clicked, this, [this] {
+        // One of each is all that is told apart.
+        if (m_rows.size() < 2)
+            addRow(m_rows.first().what->current() == Kind ? Modified : Kind);
+    });
+    m_layout->addWidget(row.box);
+    m_rows << row;
+}
+
+void CriteriaBar::fillValues(const Row &row)
+{
+    QVector<AquaPopup::Item> items;
+    if (row.what->current() == Kind) {
+        for (const auto &kind : SmartQuery::kinds())
+            items.append({QIcon(), kind.second, kind.first});
+    } else {
+        items = {{QIcon(), tr("Any time"), 0}, {QIcon(), tr("Today"), 1}, {QIcon(), tr("Within the last week"), 7},
+                 {QIcon(), tr("Within the last month"), 30}, {QIcon(), tr("Within the last year"), 365}};
+    }
+    row.value->setItems(items, 0);
+}
+
+void CriteriaBar::setCriteria(const QString &kind, int days)
+{
+    for (const Row &row : std::as_const(m_rows)) {
+        const QVariant wanted = row.what->current() == Kind ? QVariant(kind) : QVariant(days);
+        const int before = row.value->current();
+        for (int i = 0;; ++i) {
+            row.value->setCurrent(i);
+            if (row.value->current() != i || row.value->currentData() == wanted)
+                break;
+            if (!row.value->currentData().isValid()) {
+                row.value->setCurrent(before);
+                break;
+            }
+        }
+    }
+}
+
+void CriteriaBar::tell()
+{
+    QString kind;
+    int days = 0;
+    for (const Row &row : std::as_const(m_rows)) {
+        if (row.what->current() == Kind)
+            kind = row.value->currentData().toString();
+        else
+            days = row.value->currentData().toInt();
+    }
+    emit changed(kind, days);
+}
+
+void CriteriaBar::paintEvent(QPaintEvent *)
+{
+    QPainter p(this);
+    const FinderColors &c = Theme::c();
+    p.fillRect(rect(), c.dark ? c.scopeBottom : QColor(237, 237, 237));
+    for (int y = 25; y < height(); y += 26)
+        p.fillRect(QRect(0, y, width(), 1), c.scopeLine);
 }
 
 void ScopeBar::mouseReleaseEvent(QMouseEvent *e)
@@ -1333,6 +1992,11 @@ void ScopeBar::mouseReleaseEvent(QMouseEvent *e)
 
 void ScopeBar::mousePressEvent(QMouseEvent *e)
 {
+    if (criteriaRect().contains(e->pos())) {
+        setCriteriaShown(!m_criteria);
+        emit criteriaToggled(m_criteria);
+        return;
+    }
     if (saveRect().contains(e->pos())) {
         m_savePressed = true;
         update();

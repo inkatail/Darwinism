@@ -23,13 +23,18 @@ Item {
         objects: volume.output !== null ? [volume.output] : []
     }
 
+    // The sound of a change made without one, once it is over.
+    function playFeedback() {
+        if (sounds !== null && playsFeedback) {
+            sounds.play("audio-volume-change")
+        }
+    }
+
     // The loudness was changed through this object, not by another program.
     signal changedHere()
 
     function feedback() {
-        if (sounds !== null && playsFeedback) {
-            sounds.play("audio-volume-change")
-        }
+        playFeedback()
         changedHere()
     }
 

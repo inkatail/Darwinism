@@ -11,9 +11,10 @@ enum Id {
     Back, Forward, ViewIcons, ViewList, ViewColumns, ViewCoverFlow, Arrange, Share, Tags,
     QuickLook, Action, Search, Dropdown, Fullscreen, Plus, Close, Eject, Disclosure, DisclosureOpen,
     PathArrow, ClearField, NewItem,
+    TbPath, TbEject, TbBurn, TbNewFolder, TbDelete, TbConnect, TbInfo, TbCustomize,
     SbRecents, SbDesktop, SbHome, SbApplications, SbDocuments, SbDownloads, SbMovies, SbMusic,
     SbPictures, SbFolder, SbDrive, SbRemovable, SbNetwork, SbTrash, SbDiskImage, SbSmartFolder, SbPhone,
-    SbComputer, SbAirDrop,
+    SbComputer, SbLaptop, SbPc, SbAirDrop,
 };
 
 void paint(QPainter &p, Id id, const QRectF &box, const QColor &color);

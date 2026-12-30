@@ -4,5 +4,10 @@
 		<_short>Fullscreen Spaces</_short>
 		<_long>A window that goes full screen moves to a desktop of its own after the last one, and comes back to the desktop it left when it stops being full screen or closes.</_long>
 		<category>Desktop</category>
+		<option name="zoom" type="animation">
+			<_short>Zoom</_short>
+			<_long>How long the window takes to grow to full screen and back, and along which curve. The desktops slide alike.</_long>
+			<default>760ms cubic-bezier 0.3 0.525 0.25 1.0</default>
+		</option>
 	</plugin>
 </wayfire>

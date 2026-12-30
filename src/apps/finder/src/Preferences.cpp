@@ -7,17 +7,24 @@
 #include "FilePanel.h"
 #include "FileUtil.h"
 #include "Glyphs.h"
+#include "Models.h"
 #include "Panels.h"
+#include "Servers.h"
 #include "Sidebar.h"
+#include "TagActions.h"
 #include "Theme.h"
 #include "Views.h"
 
+#include <QColorDialog>
+#include <QDragEnterEvent>
+#include <QImageReader>
 #include <QAbstractSlider>
 #include <QApplication>
 #include <QDir>
 #include <QDrag>
 #include <QFile>
 #include <QHash>
+#include <QLabel>
 #include <QLayout>
 #include <QLineEdit>
 #include <QListWidget>
@@ -28,6 +35,7 @@
 #include <QPainterPath>
 #include <QPointer>
 #include <QSettings>
+#include <QSlider>
 #include <QStandardPaths>
 #include <QStyledItemDelegate>
 #include <QSysInfo>
@@ -202,16 +210,16 @@ protected:
             return;
         }
         p.setRenderHint(QPainter::SmoothPixmapTransform, true);
-        drawSliced(p, QRect(0, 1, width(), 25), image, QMargins(6, 5, 16, 7));
+        drawSliced(p, QRect(0, 1, width(), height() - 1), image, QMargins(6, 5, 16, 7));
         const Item item = currentItem();
         int x = 12;
         if (!item.icon.isNull()) {
-            item.icon.paint(&p, QRect(x - 1, 5, 16, 16));
+            item.icon.paint(&p, QRect(x - 1, (height() - 16) / 2, 16, 16));
             x += 19;
         }
         p.setFont(font());
         p.setPen(ink(isEnabled()));
-        const QRect text(x, 0, width() - x - 22, 26);
+        const QRect text(x, 0, width() - x - 22, height());
         p.drawText(text, Qt::AlignLeft | Qt::AlignVCenter, p.fontMetrics().elidedText(item.text, Qt::ElideMiddle, text.width()));
     }
 };
@@ -293,6 +301,159 @@ protected:
         p.setBrush(isSliderDown() ? QColor(215, 215, 215) : QColor(250, 250, 250));
         const qreal cx = thumb.center().x() + 0.5;
         p.drawPolygon(QPolygonF({QPointF(cx - 6, 3), QPointF(cx + 6, 3), QPointF(cx + 6, 13), QPointF(cx, 20), QPointF(cx - 6, 13)}));
+    }
+};
+
+// A small radio button that shows what is in force.
+class Radio : public QWidget {
+public:
+    Radio(const QString &text, bool on, QWidget *parent)
+        : QWidget(parent)
+        , m_text(text)
+        , m_on(on)
+    {
+        setAccessibleName(text);
+    }
+    void setOn(bool on)
+    {
+        m_on = on;
+        update();
+    }
+    std::function<void()> chosen;
+
+protected:
+    void mousePressEvent(QMouseEvent *) override
+    {
+        if (isEnabled() && chosen)
+            chosen();
+    }
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter p(this);
+        p.setRenderHints(QPainter::SmoothPixmapTransform | QPainter::Antialiasing, true);
+        const QString name = m_on ? QStringLiteral("radio-on") : QStringLiteral("radio-off");
+        QImage image = controlArt(isEnabled() ? name : name + QStringLiteral("-disabled"), p);
+        if (!image.isNull()) {
+            p.drawImage(QRect(1, 2, 14, 14), image);
+        } else {
+            p.setPen(QColor(150, 150, 150));
+            p.drawEllipse(QRectF(2.5, 3.5, 11, 11));
+            if (m_on)
+                p.fillRect(QRectF(6, 7, 4, 4), isEnabled() ? QColor(40, 40, 40) : QColor(120, 120, 120));
+        }
+        p.setFont(Theme::font(11));
+        p.setPen(ink(isEnabled()));
+        p.drawText(QRect(19, 0, width() - 19, height()), Qt::AlignLeft | Qt::AlignVCenter, m_text);
+    }
+
+private:
+    QString m_text;
+    bool m_on;
+};
+
+// The frame a colour or a picture is chosen in: by a click, or a file dropped on it.
+class Well : public QWidget {
+public:
+    explicit Well(QWidget *parent)
+        : QWidget(parent)
+    {
+        setAcceptDrops(true);
+    }
+    void show(const QColor &color, const QPixmap &picture)
+    {
+        m_color = color;
+        m_picture = picture;
+        update();
+    }
+    std::function<void()> clicked;
+    std::function<void(const QString &path)> dropped;
+
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter p(this);
+        p.fillRect(rect(), QColor(150, 150, 150));
+        p.fillRect(rect().adjusted(1, 1, -1, -1), Qt::white);
+        const QRect in = rect().adjusted(3, 3, -3, -3);
+        if (m_color.isValid())
+            p.fillRect(in, m_color);
+        if (!m_picture.isNull()) {
+            p.setRenderHint(QPainter::SmoothPixmapTransform, true);
+            const QSize s = m_picture.size().scaled(in.size(), Qt::KeepAspectRatio);
+            p.drawPixmap(QRect(in.center() - QPoint(s.width() / 2, s.height() / 2), s), m_picture);
+        }
+    }
+    void mousePressEvent(QMouseEvent *) override
+    {
+        if (clicked)
+            clicked();
+    }
+    void dragEnterEvent(QDragEnterEvent *e) override
+    {
+        if (dropped && e->mimeData()->hasUrls())
+            e->acceptProposedAction();
+    }
+    void dropEvent(QDropEvent *e) override
+    {
+        const QList<QUrl> urls = e->mimeData()->urls();
+        if (dropped && !urls.isEmpty() && urls.first().isLocalFile())
+            dropped(urls.first().toLocalFile());
+    }
+
+private:
+    QColor m_color;
+    QPixmap m_picture;
+};
+
+// The small slider without ticks.
+class Slider : public QSlider {
+public:
+    explicit Slider(QWidget *parent)
+        : QSlider(Qt::Horizontal, parent)
+    {
+        setFocusPolicy(Qt::TabFocus);
+    }
+
+protected:
+    void setFromX(int x) { setValue(minimum() + qRound((x - 9.0) * (maximum() - minimum()) / (width() - 18.0))); }
+    void mousePressEvent(QMouseEvent *e) override
+    {
+        if (e->button() != Qt::LeftButton)
+            return;
+        setSliderDown(true);
+        setFromX(e->pos().x());
+        update();
+    }
+    void mouseMoveEvent(QMouseEvent *e) override
+    {
+        if (isSliderDown())
+            setFromX(e->pos().x());
+    }
+    void mouseReleaseEvent(QMouseEvent *) override
+    {
+        setSliderDown(false);
+        update();
+    }
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter p(this);
+        p.setRenderHints(QPainter::SmoothPixmapTransform | QPainter::Antialiasing, true);
+        const int middle = height() / 2;
+        const QImage track = controlArt(QStringLiteral("slider-track"), p);
+        if (!track.isNull())
+            drawSliced(p, QRect(2, middle - 2, width() - 4, 5), track, QMargins(3, 2, 3, 2));
+        else
+            p.fillRect(QRect(2, middle - 1, width() - 4, 3), QColor(180, 180, 180));
+        const qreal x = 9 + (value() - minimum()) * (width() - 18.0) / qMax(1, maximum() - minimum());
+        const QImage thumb = controlArt(isSliderDown() ? QStringLiteral("slider-thumb-pressed") : QStringLiteral("slider-thumb"), p);
+        if (!thumb.isNull()) {
+            const QSizeF size = QSizeF(thumb.size()) / thumb.devicePixelRatio() * 15.0 / qMax(15.0, thumb.height() / thumb.devicePixelRatio());
+            p.drawImage(QRectF(QPointF(x - size.width() / 2, middle + 0.5 - size.height() / 2), size), thumb);
+            return;
+        }
+        p.setPen(QColor(110, 110, 110));
+        p.setBrush(isSliderDown() ? QColor(215, 215, 215) : QColor(250, 250, 250));
+        p.drawEllipse(QPointF(x, middle + 0.5), 6, 6);
     }
 };
 
@@ -421,31 +582,6 @@ private:
     int m_current = 0, m_pressed = -1;
 };
 
-// Tags as Mavericks' Preferences paint them: fill, inner edge, edge.
-void drawTagWell(QPainter &p, const QPointF &centre, qreal radius, int colour)
-{
-    struct Look {
-        QRgb fill, edge;
-    };
-    static const Look looks[] = {{0x00000000, 0xffaeaeae}, {0xfffa8a8c, 0xffd57273}, {0xfffcc551, 0xfffa9f3d}, {0xfffeed4c, 0xffe7d243},
-                                 {0xffc2ec49, 0xffa9ce46}, {0xff9ad4fc, 0xff76a8ce}, {0xffe8b7fc, 0xffd580fa}, {0xffc8c8c8, 0xffa6a6a6}};
-    const Look &look = looks[qBound(0, colour, 7)];
-    p.save();
-    p.setRenderHint(QPainter::Antialiasing, true);
-    p.setPen(QPen(QColor::fromRgba(look.edge), 1));
-    p.setBrush(QColor::fromRgba(look.fill));
-    p.drawEllipse(centre, radius, radius);
-    p.restore();
-}
-
-int colourOf(const QString &tag)
-{
-    for (const FileUtil::TagDef &d : FileUtil::tagDefs())
-        if (d.name == tag)
-            return d.colour;
-    return 0;
-}
-
 void tagsChanged()
 {
     Sidebar::refreshAll();
@@ -469,7 +605,7 @@ public:
         p->save();
         if (selected)
             p->fillRect(o.rect, active ? Theme::c().listSel : Theme::c().listSelInactive);
-        drawTagWell(*p, QRectF(wellRect(o.rect)).center() - QPointF(0, 0), 5.5, colourOf(tag));
+        TagActions::drawWell(*p, QRectF(wellRect(o.rect)).center() - QPointF(0, 0), 5.5, TagActions::colourOf(tag));
         p->setFont(Theme::font(13));
         p->setPen(selected && active ? QColor(Qt::white) : ink(true));
         const QRect text = o.rect.adjusted(28, 0, -34, 0);
@@ -529,7 +665,7 @@ public:
         setPalette(clear);
         ViewKit::styleScrollBars(this);
         m_delegate->rename = [self = QPointer<TagTable>(this)](const QString &from, const QString &to) {
-            return self && self->rename(from, to);
+            return self && TagActions::rename(self, from, to);
         };
         connect(&PrefsNotifier::instance(), &PrefsNotifier::changed, this, [this] { reload(); });
         reload();
@@ -557,81 +693,6 @@ protected:
         }
         viewport()->update();
     }
-    bool rename(const QString &from, const QString &to)
-    {
-        for (const FileUtil::TagDef &d : FileUtil::tagDefs())
-            if (d.name != from && d.name.compare(to, Qt::CaseInsensitive) == 0) {
-                Alerts::warning(this, tr("The name “%1” is already taken. Please choose a different name.").arg(to));
-                return false;
-            }
-        FileUtil::renameTag(from, to);
-        tagsChanged();
-        QThreadPool::globalInstance()->start([from, to] { retag(FileUtil::filesTagged(QDir::homePath(), from), from, to); });
-        return true;
-    }
-    static void retag(const QStringList &files, const QString &from, const QString &to)
-    {
-        for (const QString &file : files) {
-            QStringList tags;
-            for (const QString &tag : FileUtil::tags(file)) {
-                const QString now = tag.compare(from, Qt::CaseInsensitive) == 0 ? to : tag;
-                if (!now.isEmpty() && !tags.contains(now, Qt::CaseInsensitive))
-                    tags << now;
-            }
-            FileUtil::setTags(file, tags);
-        }
-        QMetaObject::invokeMethod(qApp, [] { PrefsNotifier::instance().notify(); }, Qt::QueuedConnection);
-    }
-    void askToDelete(const QString &tag)
-    {
-        // The question says how many items have the tag, so they are found first.
-        QPointer<TagTable> self(this);
-        QThreadPool::globalInstance()->start([self, tag] {
-            const QStringList files = FileUtil::filesTagged(QDir::homePath(), tag);
-            QMetaObject::invokeMethod(qApp, [self, tag, files] {
-                if (!self)
-                    return;
-                const QString question =
-                    files.isEmpty()     ? tr("Do you want to delete tag “%1”?").arg(tag)
-                    : files.size() == 1 ? tr("Do you want to delete tag “%1” and remove it from 1 item?").arg(tag)
-                                        : tr("Do you want to delete tag “%1” and remove it from %2 items?").arg(tag).arg(files.size());
-                if (!Alerts::confirm(self, question, tr("You can’t undo this action."), tr("Delete Tag")))
-                    return;
-                FileUtil::removeTag(tag);
-                tagsChanged();
-                QThreadPool::globalInstance()->start([files, tag] { retag(files, tag, QString()); });
-            }, Qt::QueuedConnection);
-        });
-    }
-    void setColour(const QString &tag, int colour)
-    {
-        QVector<FileUtil::TagDef> defs = FileUtil::tagDefs();
-        for (FileUtil::TagDef &d : defs)
-            if (d.name == tag) {
-                d.colour = colour;
-                d.color = FileUtil::tagPaletteColor(colour);
-            }
-        const QStringList favorites = FileUtil::favoriteTags();
-        FileUtil::setTagDefs(defs);
-        FileUtil::setFavoriteTags(favorites);
-        tagsChanged();
-    }
-    void addColours(QMenu *menu, const QString &tag)
-    {
-        const int now = colourOf(tag);
-        for (int i = 0; i <= 7; ++i) {
-            QPixmap dot(QSize(16, 16) * devicePixelRatioF());
-            dot.setDevicePixelRatio(devicePixelRatioF());
-            dot.fill(Qt::transparent);
-            QPainter p(&dot);
-            drawTagWell(p, QPointF(8, 8), 5.5, i);
-            p.end();
-            QAction *a = menu->addAction(QIcon(dot), i == 0 ? tr("No Color") : tr(FileUtil::tagPaletteName(i).toUtf8().constData()));
-            a->setCheckable(true);
-            a->setChecked(i == now);
-            connect(a, &QAction::triggered, this, [this, tag, i] { setColour(tag, i); });
-        }
-    }
     void mousePressEvent(QMouseEvent *e) override
     {
         QListWidgetItem *it = itemAt(e->pos());
@@ -652,7 +713,7 @@ protected:
                 m_toggled = true;
                 setCurrentItem(it);
                 QMenu menu(this);
-                addColours(&menu, tag);
+                TagActions::addColours(&menu, tag);
                 menu.exec(viewport()->mapToGlobal(QPoint(row.x() + 4, row.bottom())));
                 return;
             }
@@ -689,12 +750,12 @@ protected:
         QAction *rename = menu.addAction(tr("Rename “%1”").arg(shown));
         QAction *remove = menu.addAction(tr("Delete Tag “%1”…").arg(shown));
         menu.addSeparator();
-        addColours(&menu, tag);
+        TagActions::addColours(&menu, tag);
         QAction *chosen = menu.exec(e->globalPos());
         if (chosen == rename)
             editItem(it);
         else if (chosen == remove)
-            askToDelete(tag);
+            TagActions::askToDelete(this, tag);
     }
     void startDrag(Qt::DropActions) override
     {
@@ -707,7 +768,7 @@ protected:
         dot.setDevicePixelRatio(devicePixelRatioF());
         dot.fill(Qt::transparent);
         QPainter p(&dot);
-        drawTagWell(p, QPointF(8, 8), 6.5, colourOf(tag));
+        TagActions::drawWell(p, QPointF(8, 8), 6.5, TagActions::colourOf(tag));
         p.end();
         auto *drag = new QDrag(this);
         drag->setMimeData(data);
@@ -824,7 +885,7 @@ protected:
         const QStringList tags = FileUtil::favoriteTags();
         for (int i = 0; i < tags.size(); ++i)
             if (i != m_dragged)
-                drawTagWell(p, centre(i), 6.5, colourOf(tags[i]));
+                TagActions::drawWell(p, centre(i), 6.5, TagActions::colourOf(tags[i]));
     }
     bool event(QEvent *e) override
     {
@@ -850,7 +911,7 @@ protected:
         dot.setDevicePixelRatio(devicePixelRatioF());
         dot.fill(Qt::transparent);
         QPainter p(&dot);
-        drawTagWell(p, QPointF(8, 8), 6.5, colourOf(tag));
+        TagActions::drawWell(p, QPointF(8, 8), 6.5, TagActions::colourOf(tag));
         p.end();
         m_dragged = m_armed;
         m_armed = -1;
@@ -963,6 +1024,12 @@ public:
         setAttribute(Qt::WA_TransparentForMouseEvents);
         setAccessibleName(text);
     }
+    void setText(const QString &text)
+    {
+        m_text = text;
+        setAccessibleName(text);
+        update();
+    }
     void setColor(const QColor &color)
     {
         m_color = color;
@@ -988,10 +1055,10 @@ private:
 // A pane that places its controls by the nib's frames, counted from the bottom.
 class Pane : public QWidget {
 public:
-    Pane(int height, QWidget *parent)
+    Pane(int height, QWidget *parent, int width = kPaneWidth)
         : QWidget(parent)
     {
-        setFixedSize(kPaneWidth, height);
+        setFixedSize(width, height);
     }
 
 protected:
@@ -1167,7 +1234,11 @@ QWidget *sidebarPane(QWidget *parent)
 
     heading(tr("Favorites"), 449);
     place(tr("All My Files"), Glyph::SbRecents, QString::fromLatin1(Sidebar::RecentsToken), 429);
+#ifdef HAVE_AIRDROP
+    place(tr("AirDrop"), Glyph::SbAirDrop, QString::fromLatin1(Sidebar::AirDropToken), 409);
+#else
     missing(tr("AirDrop"), Glyph::SbAirDrop, 409);
+#endif
     place(tr("Applications"), Glyph::SbApplications, FileUtil::applicationsPath(), 389);
     place(tr("Desktop"), Glyph::SbDesktop, standard(QStandardPaths::DesktopLocation), 369);
     place(tr("Documents"), Glyph::SbDocuments, standard(QStandardPaths::DocumentsLocation), 349);
@@ -1180,7 +1251,10 @@ QWidget *sidebarPane(QWidget *parent)
     heading(tr("Shared"), 222);
     missing(tr("Back to My Mac"), Glyph::SbNetwork, 202);
     setting(tr("Connected servers"), Glyph::SbNetwork, "ShowServers", true, 182);
-    missing(tr("Bonjour computers"), Glyph::SbNetwork, 162);
+    if (Neighbors::available())
+        setting(tr("Bonjour computers"), Glyph::SbNetwork, "ShowBonjour", true, 162);
+    else
+        missing(tr("Bonjour computers"), Glyph::SbNetwork, 162);
 
     heading(tr("Devices"), 135);
     setting(QSysInfo::machineHostName(), Glyph::SbComputer, "ShowComputer", false, 115);
@@ -1236,4 +1310,206 @@ void PreferencesDialog::buildMavericks()
         QSettings().setValue(QStringLiteral("Preferences/Pane"), index);
     };
     bar->chosen(qBound(0, QSettings().value(QStringLiteral("Preferences/Pane"), 0).toInt(), int(panes.size()) - 1));
+}
+
+// ViewOptionsWindow.nib: every frame below is that window's, counted from the
+// bottom of its 201 by 543 points.
+void ViewOptions::buildMavericks(Mode mode, int sortColumn, int iconSize, const QString &modeKey, GroupBy groupBy)
+{
+    constexpr int kWidth = 201, kTab = 46;
+    // The second box at the top is only there for some folders, and the column
+    // view's page is mostly empty: the window is that much shorter.
+    const int below = mode == Columns ? 268 : 0;
+    const int height = 525 - below;
+    setLightsEnabled(true, false, false);
+    auto *pane = new Pane(height, body(), kWidth);
+    pane->move(0, 0);
+    body()->setFixedSize(kWidth, height);
+    const QMargins m = layout()->contentsMargins();
+    setFixedSize(kWidth + m.left() + m.right(), height + m.top() + m.bottom());
+
+    auto line = [pane, below](int x, int y, int w) {
+        auto *l = Pane::put(new QWidget(pane), x, y - below + 2, w, 1);
+        QPalette grey;
+        grey.setColor(QPalette::Window, QColor(0, 0, 0, 60));
+        l->setPalette(grey);
+        l->setAutoFillBackground(true);
+    };
+    auto text = [pane, below](const QString &what, int x, int y, int w) {
+        return Pane::label(pane, what, x, y - below, w, 14, 11);
+    };
+    const std::function<void()> tell = [] { PrefsNotifier::instance().notify(); };
+    auto box = [pane, below, tell](const QString &what, const QString &key, bool on, int x, int y) {
+        return Pane::check(pane, what, key, on, x, y - below, 170, tell, true);
+    };
+    auto choice = [pane](const QString &what, bool on, int x, int y) { return Pane::put(new Radio(what, on, pane), x, y, 72, 18); };
+    auto popup = [pane, below](int x, int y, int w, const QVector<AquaPopup::Item> &items, int current) {
+        auto *made = Pane::put(new Popup(pane), x, y - below, w, 22);
+        made->setFont(Theme::font(11));
+        made->setItems(items, qMax(0, current));
+        return made;
+    };
+
+    const QString always[] = {tr("Always open in icon view"), tr("Always open in list view"), tr("Always open in column view"),
+                              tr("Always open in Cover Flow")};
+    auto *keep = Pane::put(new CheckBox(always[mode], true, pane), 16, 502 - below, 180, 18);
+    keep->setChecked(QSettings().contains(modeKey));
+    connect(keep, &QAbstractButton::toggled, this, [modeKey, mode](bool on) {
+        if (on)
+            QSettings().setValue(modeKey, int(mode));
+        else
+            QSettings().remove(modeKey);
+    });
+    line(0, 494, kWidth);
+
+    AquaPopup::Item gap;
+    gap.separator = true;
+    const QVector<QPair<GroupBy, int>> kinds = {
+        {GroupBy::Name, Col::Name}, {GroupBy::Kind, Col::Kind}, {GroupBy::Application, -1}, {GroupBy::LastOpened, Col::LastOpened},
+        {GroupBy::Added, Col::Added}, {GroupBy::Modified, Col::Date}, {GroupBy::Created, Col::Created}, {GroupBy::Size, Col::Size},
+        {GroupBy::Tags, Col::Tags}};
+    QVector<AquaPopup::Item> groups, columns;
+    int group = 0, column = 0;
+    for (const auto &one : kinds) {
+        const QString title = one.second < 0 ? tr("Application") : columnTitle(one.second);
+        if (one.first == groupBy)
+            group = groups.size();
+        groups.append({QIcon(), title, int(one.first)});
+        if (one.second < 0)
+            continue;
+        if (one.second == sortColumn)
+            column = columns.size();
+        columns.append({QIcon(), title, one.second});
+    }
+    groups.append(gap);
+    if (groupBy == GroupBy::None)
+        group = groups.size();
+    groups.append({QIcon(), tr("None"), int(GroupBy::None)});
+    text(tr("Arrange By:"), 17, 472, 66);
+    auto *arrange = popup(85, 467, 99, groups, group);
+    connect(arrange, &AquaPopup::activated, this, [this, arrange] { emit groupChanged(GroupBy(arrange->currentData().toInt())); });
+    text(tr("Sort By:"), 17, 448, 57);
+    auto *sort = popup(85, 443, 99, columns, column);
+    connect(sort, &AquaPopup::activated, this, [this, sort] {
+        const int by = sort->currentData().toInt();
+        emit sortChanged(by, sortsDescending(by) ? Qt::DescendingOrder : Qt::AscendingOrder);
+    });
+    line(0, 435, kWidth);
+
+    auto textSize = [&](int labelX, int labelY, int x, int y) {
+        QVector<AquaPopup::Item> sizes;
+        for (int px = 10; px <= 16; ++px)
+            sizes.append({QIcon(), QString::number(px), px});
+        text(tr("Text size:"), labelX, labelY + kTab, 57);
+        auto *size = popup(x, y + kTab, 70, sizes, Theme::listTextPx() - 10);
+        connect(size, &AquaPopup::activated, size, [size, tell] {
+            Theme::setListTextPx(size->currentData().toInt());
+            tell();
+        });
+    };
+    const QString preview = QStringLiteral("View/IconPreview");
+    if (mode == Icons) {
+        text(tr("Icon size:"), 18, 365 + kTab, 55);
+        auto pixels = [](int px) { return tr("%1 × %1").arg(px); };
+        auto *shown = text(pixels(iconSize), 75, 365 + kTab, 93);
+        auto *size = Pane::put(new Slider(pane), 38, 343 + kTab, 128, 17);
+        size->setRange(16, kMostIconPixels);
+        size->setValue(iconSize);
+        connect(size, &QSlider::valueChanged, this, [this, shown, pixels](int px) {
+            shown->setText(pixels(px));
+            emit iconSizeChanged(px);
+        });
+        text(tr("Grid spacing:"), 18, 322 + kTab, 75);
+        auto *grid = Pane::put(new Slider(pane), 38, 300 + kTab, 128, 17);
+        grid->setRange(0, 100);
+        grid->setValue(FileUtil::prefs().gridSpacing);
+        connect(grid, &QSlider::valueChanged, this, [tell](int share) {
+            QSettings().setValue(QStringLiteral("View/GridSpacing"), share);
+            FileUtil::loadPrefs();
+            tell();
+        });
+        line(14, 289 + kTab, 176);
+        textSize(18, 266, 77, 261);
+        text(tr("Label position:"), 18, 244 + kTab, 83);
+        const bool beside = FileUtil::prefs().labelRight;
+        Radio *bottom = choice(tr("Bottom"), !beside, 22, 223 + kTab), *right = choice(tr("Right"), beside, 97, 223 + kTab);
+        auto place = [bottom, right, tell](bool on) {
+            bottom->setOn(!on);
+            right->setOn(on);
+            QSettings().setValue(QStringLiteral("View/LabelRight"), on);
+            FileUtil::loadPrefs();
+            tell();
+        };
+        bottom->chosen = [place] { place(false); };
+        right->chosen = [place] { place(true); };
+        line(14, 213 + kTab, 176);
+        box(tr("Show item info"), QStringLiteral("View/ItemInfo"), false, 19, 191 + kTab);
+        box(tr("Show icon preview"), preview, true, 19, 174 + kTab);
+        line(14, 147 + kTab, 176);
+        text(tr("Background:"), 18, 129 + kTab, 83);
+        // Each folder has its own, so it is kept next to the folder's view mode.
+        const QString key = modeKey.left(modeKey.lastIndexOf(QLatin1Char('/')) + 1);
+        Radio *kinds[] = {choice(tr("White"), false, 22, 108 + kTab), choice(tr("Color"), false, 22, 90 + kTab),
+                          choice(tr("Picture"), false, 22, 72 + kTab)};
+        auto *color = Pane::put(new Well(pane), 121, 86 + kTab, 36, 36);
+        auto *picture = Pane::put(new Well(pane), 115, 86 + kTab, 48, 48);
+        auto *hint = Pane::label(pane, tr("Drag image here"), 100, 75 + kTab, 80, 11, 9);
+        auto show = [this, key, kinds, color, picture, hint] {
+            const QSettings s;
+            const int kind = qBound(0, s.value(key + QStringLiteral("Background"), 0).toInt(), 2);
+            for (int i = 0; i < 3; ++i)
+                kinds[i]->setOn(i == kind);
+            color->setVisible(kind == 1);
+            picture->setVisible(kind == 2);
+            hint->setVisible(kind == 2);
+            color->show(QColor(s.value(key + QStringLiteral("BackgroundColor"), QStringLiteral("#ffffff")).toString()), QPixmap());
+            picture->show(QColor(), QPixmap(s.value(key + QStringLiteral("BackgroundPicture")).toString()));
+            emit backgroundChanged();
+        };
+        for (int i = 0; i < 3; ++i)
+            kinds[i]->chosen = [key, i, show] {
+                QSettings().setValue(key + QStringLiteral("Background"), i);
+                show();
+            };
+        color->clicked = [this, key, show] {
+            const QString at = key + QStringLiteral("BackgroundColor");
+            const QColor picked = QColorDialog::getColor(QColor(QSettings().value(at, QStringLiteral("#ffffff")).toString()), this);
+            if (picked.isValid())
+                QSettings().setValue(at, picked.name());
+            show();
+        };
+        picture->dropped = [key, show](const QString &path) {
+            if (!QImageReader(path).canRead())
+                return;
+            QSettings().setValue(key + QStringLiteral("BackgroundPicture"), path);
+            show();
+        };
+        picture->clicked = [this, picture] {
+            const QString path = FilePanel::getOpenFileName(this, tr("Choose a Picture"), QStandardPaths::writableLocation(QStandardPaths::PicturesLocation));
+            if (!path.isEmpty())
+                picture->dropped(path);
+        };
+        show();
+    } else if (mode == Columns) {
+        textSize(19, 363, 78, 358);
+        box(tr("Show icons"), QStringLiteral("View/ColumnIcons"), true, 19, 332 + kTab);
+        box(tr("Show icon preview"), preview, true, 19, 315 + kTab);
+        box(tr("Show preview column"), QStringLiteral("View/PreviewColumn"), true, 19, 298 + kTab);
+    } else {
+        textSize(19, 297, 78, 292);
+        text(tr("Show Columns:"), 19, 268 + kTab, 87);
+        const QPair<int, int> places[] = {{Col::Date, 245}, {Col::Created, 227}, {Col::LastOpened, 209}, {Col::Added, 191},
+                                          {Col::Size, 173}, {Col::Kind, 155}, {Col::Version, 137},
+                                          {Col::Comments, 119}, {Col::Tags, 101}};
+        for (const auto &one : places)
+            box(columnTitle(one.first), columnKey(one.first), columnShown(one.first), 19, one.second + kTab);
+        line(20, 92 + kTab, 161);
+        box(tr("Use relative dates"), QStringLiteral("View/RelativeDates"), true, 19, 67 + kTab);
+        box(tr("Calculate all sizes"), QStringLiteral("View/CalculateSizes"), false, 19, 50 + kTab);
+        box(tr("Show icon preview"), preview, true, 19, 33 + kTab);
+        line(20, 5 + kTab, 161);
+    }
+    auto *defaults = Pane::put(new AquaButton(tr("Use as Defaults"), pane), 31, 14, 139, 24);
+    defaults->setFont(Theme::font(11));
+    connect(defaults, &QPushButton::clicked, this, [this] { emit useAsDefaultsRequested(); });
 }

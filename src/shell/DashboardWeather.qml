@@ -1,123 +1,140 @@
+// Weather: now, and with a click the next six days. The back has the city,
+// the unit and whether to show lows. The forecast is Open-Meteo's.
+
 import QtQuick
 import "ThemeValues.js" as ThemeValues
 
 Item {
     id: root
     width: 284
-    height: 170
 
-    property var widgetConfig: ({ city: "Cupertino", lat: 37.323, lon: -122.032 })
-    property bool isSeaLion: false
+    // { city, lat, lon, fahrenheit, lows, folded }
+    property var widgetConfig: ({})
     property string themeDir: ""
+    property string fontFamily: ""
+    property int flipMs: 700
+    property bool hovered: false
+    readonly property var closeInset: [13, 10]
     signal configChanged(var cfg)
 
     property bool flipped: false
-    property string tempText: "--°"
-    property string rangeText: ""
-    property int currentCode: 2
-    property string iconText: "⛅"
-    property var forecastDays: []
+    readonly property bool folded: widgetConfig.folded ?? false
+    readonly property bool lows: widgetConfig.lows ?? false
+    readonly property bool fahrenheit: widgetConfig.fahrenheit
+        ?? Qt.locale().measurementSystem === Locale.ImperialUSSystem
+    readonly property string city: widgetConfig.city ?? "Cupertino"
 
-    readonly property string assetBase: themeDir !== "" ? ("file://" + themeDir + "/images/dashboard/weather/") : ""
-    readonly property bool isNight: {
-        const h = (new Date()).getHours()
-        return h < 6 || h >= 18
+    readonly property int fullHeight: lows ? 182 : 162
+    height: flipped ? 162 : folded ? 71 : fullHeight
+    property bool settled: false
+    Component.onCompleted: Qt.callLater(() => settled = true)
+    property int unfoldMs: 250
+    Behavior on height {
+        enabled: root.settled
+        NumberAnimation { duration: root.unfoldMs; easing.type: Easing.InOutSine }
     }
 
-    function weatherIcon(code) {
-        if (code === 0) return "☀️"
-        if (code <= 3) return "⛅"
-        if (code <= 48) return "🌫️"
-        if (code <= 67) return "🌧️"
-        if (code <= 77) return "❄️"
-        if (code <= 82) return "🌦️"
-        return "⛈️"
+    readonly property string pictures: themeDir !== "" ? "file://" + themeDir + "/images/dashboard/weather/" : ""
+    readonly property string shared: themeDir !== "" ? "file://" + themeDir + "/images/dashboard/shared/" : ""
+
+    function change(what) {
+        configChanged(Object.assign({}, widgetConfig, what))
     }
 
-    function mainWeatherPng(code) {
-        if (code === 0) return "sun.png"
-        if (code <= 2) return "partlycloudy.png"
-        if (code === 3) return "cloudy.png"
-        if (code <= 48) return "fog.png"
-        if (code <= 67) return "rain.png"
-        if (code <= 77) return "snow.png"
-        if (code <= 82) return "rain&sun.png"
-        return "lightening.png"
+    // --- The weather ---
+
+    // Open-Meteo's answer: { current, daily }, in degrees Celsius; null until
+    // it came.
+    property var weather: null
+    readonly property bool night: weather !== null && weather.current.is_day === 0
+    onCityChanged: Qt.callLater(fetchWeather)
+
+    function degrees(celsius) {
+        return Math.round(fahrenheit ? celsius * 9 / 5 + 32 : celsius) + "º"
     }
 
-    function miniWeatherPng(code) {
-        if (code === 0) return "sun.png"
-        if (code <= 2) return "sun-cloud.png"
-        if (code === 3) return "clouds.png"
-        if (code <= 48) return "fog.png"
-        if (code <= 67) return "rain.png"
-        if (code <= 77) return "snow.png"
-        if (code <= 82) return "sun-rain.png"
-        return "lightning.png"
+    // The World Meteorological Organization's codes as the pictures' names:
+    // [large, small].
+    function look(code, atNight) {
+        if (code === 0) return [atNight ? "moon" : "sun", "sun"]
+        if (code <= 2) return [atNight ? "moon-clouds" : "partlycloudy", "sun-cloud"]
+        if (code === 3) return ["cloudy", "clouds"]
+        if (code <= 48) return ["fog", "fog"]
+        if (code === 56 || code === 57 || code === 66 || code === 67) return ["ice", "ice"]
+        if (code <= 65) return ["rain", "rain"]
+        if (code === 77 || code === 85) return ["flurries", "flurries"]
+        if (code <= 75 || code === 86) return ["snow", "snow"]
+        if (code <= 82) return [atNight ? "rain" : "rain&sun", atNight ? "rain" : "sun-rain"]
+        if (code >= 96) return ["hail", "hail"]
+        return ["lightening", "lightning"]
+    }
+    // Each large picture's size, and how far its top is above the widget's
+    // and its left from it.
+    readonly property var largePictures: ({
+        "sun": [135, 135, 41, 76], "partlycloudy": [201, 135, 41, 46], "cloudy": [138, 82, 14, 75],
+        "rain": [115, 151, 6, 86], "lightening": [151, 110, 28, 69], "snow": [264, 139, 84, 11],
+        "hail": [264, 166, 146, 15], "moon": [65, 68, 0, 110], "flurries": [227, 155, 78, 30],
+        "fog": [352, 87, 1, -31], "ice": [126, 72, 5, 77], "partlycomboclouds": [201, 57, 4, 50],
+        "rain&sun": [134, 168, 37, 76]
+    })
+    readonly property string large: weather !== null ? look(weather.current.weather_code, night)[0] : ""
+    readonly property string moonPicture: {
+        // Of 24, the 13th is the full moon.
+        const age = ((Date.now() / 86400000 - 10962.76) % 29.530588 + 29.530588) % 29.530588
+        return "moonphases/moon-" + (Math.round(age / 29.530588 * 24) % 24 + 1)
     }
 
-    function dayShort(iso) {
-        const parts = iso.split("-")
-        if (parts.length !== 3) return ""
-        const d = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]))
-        return Qt.formatDate(d, "ddd").toUpperCase()
+    function ask(address, answered) {
+        const request = new XMLHttpRequest()
+        request.onreadystatechange = () => {
+            if (request.readyState !== XMLHttpRequest.DONE) {
+                return
+            }
+            let answer = null
+            try {
+                answer = request.status === 200 ? JSON.parse(request.responseText) : null
+            } catch (e) {
+                console.warn("Weather: " + e)
+            }
+            answered(answer)
+        }
+        request.open("GET", address)
+        request.send()
     }
 
     function fetchWeather() {
-        const lat = widgetConfig.lat ?? 37.323
-        const lon = widgetConfig.lon ?? -122.032
-        const xhr = new XMLHttpRequest()
-        xhr.onreadystatechange = function() {
-            if (xhr.readyState === XMLHttpRequest.DONE && xhr.status === 200) {
-                try {
-                    const data = JSON.parse(xhr.responseText)
-                    const cur = data.current
-                    const daily = data.daily
-                    if (cur) {
-                        tempText = Math.round(cur.temperature_2m) + "°"
-                        currentCode = cur.weather_code
-                        iconText = weatherIcon(cur.weather_code)
-                    }
-                    if (daily && daily.temperature_2m_max && daily.temperature_2m_min) {
-                        rangeText = "H: " + Math.round(daily.temperature_2m_max[0]) + "°   L: " + Math.round(daily.temperature_2m_min[0]) + "°"
-                        const list = []
-                        const n = Math.min(6, daily.time.length)
-                        for (let i = 0; i < n; i++) {
-                            list.push({
-                                day: dayShort(daily.time[i]),
-                                code: daily.weather_code[i],
-                                icon: weatherIcon(daily.weather_code[i]),
-                                hi: Math.round(daily.temperature_2m_max[i]) + "°"
-                            })
-                        }
-                        forecastDays = list
-                    }
-                } catch (e) {}
+        ask("https://api.open-meteo.com/v1/forecast?latitude=" + (widgetConfig.lat ?? 37.323)
+            + "&longitude=" + (widgetConfig.lon ?? -122.032)
+            + "&current=temperature_2m,weather_code,is_day"
+            + "&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto", answer => {
+            if (answer?.current && answer?.daily) {
+                root.weather = answer
             }
-        }
-        xhr.open("GET", "https://api.open-meteo.com/v1/forecast?latitude=" + lat + "&longitude=" + lon
-                 + "&current=temperature_2m,weather_code&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto")
-        xhr.send()
+        })
     }
 
-    function searchCity(name) {
-        if (!name || name.trim() === "") return
-        const xhr = new XMLHttpRequest()
-        xhr.onreadystatechange = function() {
-            if (xhr.readyState === XMLHttpRequest.DONE && xhr.status === 200) {
-                try {
-                    const data = JSON.parse(xhr.responseText)
-                    if (data.results && data.results.length > 0) {
-                        const hit = data.results[0]
-                        root.configChanged({ city: hit.name, lat: hit.latitude, lon: hit.longitude })
-                        root.flipped = false
-                        Qt.callLater(root.fetchWeather)
-                    }
-                } catch (e) {}
-            }
+    property string searchState: ""
+    function findCity(name) {
+        const wanted = name.trim()
+        if (wanted === "" || wanted === city) {
+            flipped = false
+            return
         }
-        xhr.open("GET", "https://geocoding-api.open-meteo.com/v1/search?name=" + encodeURIComponent(name.trim()) + "&count=1")
-        xhr.send()
+        searchState = "Validating…"
+        // "City, State" is looked up as the city, then narrowed down.
+        const [place, region] = wanted.split(",").map(part => part.trim())
+        ask("https://geocoding-api.open-meteo.com/v1/search?count=10&name=" + encodeURIComponent(place), answer => {
+            const found = answer?.results ?? []
+            const near = found.find(one => region && [one.admin1, one.country, one.country_code]
+                .some(part => (part ?? "").toLowerCase().startsWith(region.toLowerCase()))) ?? found[0]
+            if (!near) {
+                root.searchState = "No cities found."
+                return
+            }
+            root.searchState = ""
+            root.change({ city: near.name, lat: near.latitude, lon: near.longitude })
+            root.flipped = false
+        })
     }
 
     Timer {
@@ -128,264 +145,296 @@ Item {
         onTriggered: root.fetchWeather()
     }
 
-    Item {
+    component Words: DashboardText {
+        font.family: root.fontFamily
+        font.bold: true
+    }
+
+    DashboardFlip {
         anchors.fill: parent
+        flipped: root.flipped
+        duration: root.flipMs
 
-        // Authentic Apple Weather.wdgt sliced backdrop (284w)
-        Column {
-            visible: !root.flipped && weatherTopImg.status === Image.Ready
-            anchors.fill: parent
-            spacing: 0
-
-            readonly property string mode: root.isNight ? "night" : "day"
-
-            Image {
-                id: weatherTopImg
-                width: 284; height: 30
-                source: root.assetBase !== "" ? root.assetBase + "weather_" + parent.mode + "_top.png" : ""
-                asynchronous: false
-            }
-            Image {
-                width: 284; height: root.height - 56
-                source: root.assetBase !== "" ? root.assetBase + "weather_" + parent.mode + "_middle.png" : ""
-                asynchronous: false
-            }
-            Image {
-                width: 284; height: 26
-                source: root.assetBase !== "" ? root.assetBase + "weather_" + parent.mode + "_bottom.png" : ""
-                asynchronous: false
-            }
-        }
-
-        Image {
-            id: weatherBackImg
-            visible: root.flipped
-            anchors.fill: parent
-            source: root.assetBase !== "" ? root.assetBase + "weather_backside.png" : ""
-            asynchronous: false
-        }
-
-        // Fallback card if theme lacks extracted Weather art
-        Rectangle {
-            visible: (!root.flipped && weatherTopImg.status !== Image.Ready) || (root.flipped && weatherBackImg.status !== Image.Ready)
-            anchors.fill: parent
-            radius: 12
-            gradient: Gradient {
-                GradientStop { position: 0.0; color: "#2d60a8" }
-                GradientStop { position: 0.55; color: "#1d4177" }
-                GradientStop { position: 1.0; color: "#152b4f" }
-            }
-            border.color: ThemeValues.color("#ffffff40")
-            border.width: 1
-        }
-
-        // Front: current conditions + 6-day forecast strip
         Item {
             anchors.fill: parent
-            visible: !root.flipped
-
-            Text {
-                x: 22
-                y: 12
-                text: widgetConfig.city || "Cupertino"
-                color: "#ffffff"
-                font.pixelSize: 13
-                font.bold: true
-            }
-
-            Text {
-                x: 22
-                y: 30
-                text: root.rangeText
-                color: ThemeValues.color("#ffffffc8")
-                font.pixelSize: 10
-            }
+            readonly property string half: root.pictures === "" ? ""
+                : root.pictures + "weather_" + (root.night ? "night_" : "day_")
 
             Image {
-                id: mainIconImg
-                x: 86
-                y: -6
-                width: 110
-                height: 82
-                smooth: true
-                mipmap: true
-                fillMode: Image.PreserveAspectFit
-                source: root.assetBase !== "" ? root.assetBase + "Icons/" + root.mainWeatherPng(root.currentCode) : ""
-                asynchronous: false
+                id: topPart
+                width: 284
+                height: 30
+                source: parent.half !== "" ? parent.half + "top.png" : ""
             }
-            Text {
-                visible: mainIconImg.status !== Image.Ready
-                x: 112
-                y: 8
-                text: root.iconText
-                font.pixelSize: 34
+            Image {
+                y: 30
+                width: 284
+                height: parent.height - 56
+                source: parent.half !== "" ? parent.half + "middle.png" : ""
             }
+            Image {
+                y: parent.height - 26
+                width: 284
+                height: 26
+                source: parent.half !== "" ? parent.half + "bottom.png" : ""
+            }
+            Rectangle {
+                visible: topPart.status !== Image.Ready
+                anchors.fill: parent
+                anchors.margins: 8
+                radius: 6
+                color: "#3d5a80"
+            }
+        }
 
-            Text {
-                anchors.right: parent.right
-                anchors.rightMargin: 20
-                y: 8
-                text: root.tempText
-                color: "#ffffff"
-                font.pixelSize: 34
-                font.weight: Font.Light
+        Repeater {
+            model: root.large === "" ? []
+                : root.large === "moon-clouds" ? ["moon", "partlycomboclouds"] : [root.large]
+            Image {
+                required property string modelData
+                readonly property var place: root.largePictures[modelData]
+                x: place[3]
+                y: -place[2]
+                width: place[0]
+                height: place[1]
+                source: root.pictures !== "" ? root.pictures + "Icons/"
+                    + encodeURIComponent(modelData === "moon" ? root.moonPicture : modelData)
+                        .replace("%2F", "/") + ".png" : ""
             }
+        }
 
-            // 6-day forecast band + grid
-            Item {
+        Words {
+            x: 19
+            width: 90
+            y: 10
+            horizontalAlignment: Text.AlignHCenter
+            visible: root.weather !== null
+            text: root.weather !== null ? "H: " + root.degrees(root.weather.daily.temperature_2m_max[0]) : ""
+            color: ThemeValues.color("#ffffffb3")
+            font.pixelSize: 10
+        }
+        Words {
+            x: 19
+            width: 90
+            y: 22
+            horizontalAlignment: Text.AlignHCenter
+            text: root.city
+            elide: Text.ElideRight
+            font.pixelSize: 13
+            font.letterSpacing: -0.4
+        }
+        Words {
+            x: 19
+            width: 90
+            y: 37
+            horizontalAlignment: Text.AlignHCenter
+            visible: root.weather !== null
+            text: root.weather !== null ? "L: " + root.degrees(root.weather.daily.temperature_2m_min[0]) : ""
+            color: ThemeValues.color("#ffffffb3")
+            font.pixelSize: 10
+        }
+        DashboardText {
+            anchors.right: parent.right
+            anchors.rightMargin: 27
+            y: Math.round(31 - height / 2)
+            visible: root.weather !== null
+            text: root.weather !== null ? root.degrees(root.weather.current.temperature_2m).replace("º", "") : ""
+            font.family: root.fontFamily
+            font.weight: Font.Light
+            font.pixelSize: 49
+        }
+        Image {
+            x: 256
+            y: 12
+            visible: root.weather !== null
+            source: root.pictures !== "" ? root.pictures + "degree.png" : ""
+        }
+
+        Item {
+            y: 60
+            width: parent.width
+            height: Math.max(0, parent.height - 60 - 10)
+            clip: true
+            visible: height > 2
+
+            Image {
+                x: 14
+                y: 1
+                width: 256
+                height: 21
+                source: root.pictures !== "" ? root.pictures + "forecast_dayband" + (root.night ? "_night" : "") + ".png" : ""
+            }
+            Image {
                 x: 13
-                y: 52
                 width: 259
-                height: 102
-
-                Image {
-                    visible: weatherTopImg.status === Image.Ready
-                    x: 1; y: 0; width: 256; height: 21
-                    source: root.assetBase !== "" ? root.assetBase + (root.isNight ? "forecast_dayband_night.png" : "forecast_dayband.png") : ""
-                    asynchronous: false
-                }
-                Image {
-                    visible: weatherTopImg.status === Image.Ready
-                    x: 0; y: 18; width: 259; height: 84
-                    source: root.assetBase !== "" ? root.assetBase + "forecast_grid.png" : ""
-                    asynchronous: false
-                }
-
-                Row {
-                    anchors.fill: parent
-                    spacing: 0
-
-                    Repeater {
-                        model: root.forecastDays
-                        Item {
-                            required property var modelData
-                            width: parent.width / Math.max(1, root.forecastDays.length)
-                            height: parent.height
-
-                            Text {
-                                y: 4
-                                anchors.horizontalCenter: parent.horizontalCenter
-                                text: modelData.day
-                                color: ThemeValues.color("#ffffffe0")
-                                font.pixelSize: 9
-                                font.bold: true
-                            }
-                            Image {
-                                id: miniIcon
-                                y: 26
-                                anchors.horizontalCenter: parent.horizontalCenter
-                                width: 32
-                                height: 28
-                                smooth: true
-                                mipmap: true
-                                fillMode: Image.PreserveAspectFit
-                                source: root.assetBase !== "" ? root.assetBase + "Minis/" + root.miniWeatherPng(modelData.code) : ""
-                                asynchronous: false
-                            }
-                            Text {
-                                visible: miniIcon.status !== Image.Ready
-                                y: 26
-                                anchors.horizontalCenter: parent.horizontalCenter
-                                text: modelData.icon
-                                font.pixelSize: 15
-                            }
-                            Text {
-                                y: 64
-                                anchors.horizontalCenter: parent.horizontalCenter
-                                text: modelData.hi
-                                color: "#ffffff"
-                                font.pixelSize: 10
-                                font.bold: true
-                            }
-                        }
+                height: 84 + (root.fullHeight - 162)
+                source: root.pictures !== "" ? root.pictures + "forecast_grid.png" : ""
+            }
+            Repeater {
+                model: root.weather !== null ? Math.min(6, root.weather.daily.time.length) : 0
+                Item {
+                    id: day
+                    required property int index
+                    readonly property var daily: root.weather.daily
+                    x: [15, 58, 100, 141, 182, 227][index]
+                    width: 42
+                    Words {
+                        width: parent.width
+                        y: 4
+                        horizontalAlignment: Text.AlignHCenter
+                        text: Qt.locale("en_US").dayName(new Date(day.daily.time[day.index] + "T12:00").getDay(),
+                                                  Locale.ShortFormat).toUpperCase()
+                        font.pixelSize: 12
+                    }
+                    Image {
+                        x: 1
+                        y: 23
+                        width: 40
+                        fillMode: Image.PreserveAspectFit
+                        source: root.pictures !== "" ? root.pictures + "Minis/"
+                            + root.look(day.daily.weather_code[day.index], false)[1] + ".png" : ""
+                    }
+                    Words {
+                        width: parent.width
+                        y: 54
+                        horizontalAlignment: Text.AlignHCenter
+                        text: root.degrees(day.daily.temperature_2m_max[day.index])
+                        font.pixelSize: 18
+                        font.letterSpacing: -0.5
+                    }
+                    Words {
+                        visible: root.lows
+                        width: parent.width
+                        y: 77
+                        horizontalAlignment: Text.AlignHCenter
+                        text: root.degrees(day.daily.temperature_2m_min[day.index])
+                        color: root.night ? "#58525a" : "#7696c1"
+                        font.pixelSize: 14
                     }
                 }
             }
+        }
 
+        MouseArea {
+            anchors.fill: parent
+            onClicked: mouse => {
+                root.unfoldMs = mouse.modifiers & Qt.ShiftModifier ? 2500 : 250
+                root.change({ folded: !root.folded })
+            }
+        }
+        DashboardInfoButton {
+            x: 258
+            y: parent.height - 27
+            pictures: root.shared
+            widgetHovered: root.hovered
+            onClicked: {
+                cityField.text = root.city
+                root.searchState = ""
+                root.flipped = true
+                cityField.forceActiveFocus()
+                cityField.selectAll()
+            }
+        }
+
+        back: [
+            Image {
+                id: backPicture
+                anchors.fill: parent
+                source: root.pictures !== "" ? root.pictures + "weather_backside.png" : ""
+            },
             Rectangle {
-                anchors.right: parent.right
-                anchors.bottom: parent.bottom
-                anchors.rightMargin: 18
-                anchors.bottomMargin: 22
-                width: 14
+                visible: backPicture.status !== Image.Ready
+                anchors.fill: parent
+                anchors.margins: 8
+                radius: 6
+                color: "#2c2c30"
+            },
+            Words {
+                x: 22
+                y: 11
+                text: "City, State, or ZIP Code:"
+                font.pixelSize: 10
+            },
+            Rectangle {
+                x: 22
+                y: 25
+                width: 160
+                height: 19
+                color: "#ffffff"
+                border.color: "#808080"
+                TextInput {
+                    id: cityField
+                    anchors.fill: parent
+                    anchors.leftMargin: 4
+                    anchors.rightMargin: 4
+                    verticalAlignment: TextInput.AlignVCenter
+                    clip: true
+                    font.family: root.fontFamily
+                    font.pixelSize: 11
+                    renderType: TextInput.NativeRendering
+                    selectByMouse: true
+                    onAccepted: root.findCity(text)
+                }
+            },
+            Words {
+                x: 22
+                y: 50
+                text: root.searchState
+                font.pixelSize: 10
+            },
+            Words {
+                x: 192
+                y: 11
+                text: "Degrees:"
+                font.pixelSize: 10
+            },
+            Item {
+                x: 23
+                y: 131
+                width: 140
                 height: 14
-                radius: 7
-                color: flipHover.containsMouse ? ThemeValues.color("#ffffff35") : "transparent"
-
-                Text {
-                    anchors.centerIn: parent
-                    text: "i"
-                    color: ThemeValues.color("#ffffffcc")
+                Rectangle {
+                    y: 1
+                    width: 12
+                    height: 12
+                    radius: 2
+                    color: "#f4f4f4"
+                    border.color: "#707070"
+                    Text {
+                        anchors.centerIn: parent
+                        visible: root.lows
+                        text: "✓"
+                        font.pixelSize: 11
+                        font.bold: true
+                    }
+                }
+                Words {
+                    x: 17
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: "Include lows in 6-day forecast"
                     font.pixelSize: 10
-                    font.italic: true
-                    font.bold: true
                 }
                 MouseArea {
-                    id: flipHover
                     anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: root.flipped = true
+                    onClicked: root.change({ lows: !root.lows })
                 }
+            },
+            DashboardDoneButton {
+                x: parent.width - 25 - width
+                y: 128
+                pictures: root.shared
+                fontFamily: root.fontFamily
+                onClicked: root.findCity(cityField.text)
+            },
+            DashboardPopup {
+                x: 192
+                y: 25
+                width: 50
+                fontFamily: root.fontFamily
+                entries: [{ text: "°F", value: true }, { text: "°C", value: false }]
+                value: root.fahrenheit
+                onChosen: value => root.change({ fahrenheit: value })
             }
-        }
-
-        // Back: city search
-        Column {
-            visible: root.flipped
-            anchors.centerIn: parent
-            width: parent.width - 40
-            spacing: 10
-
-            Text {
-                anchors.horizontalCenter: parent.horizontalCenter
-                text: "Enter City Name"
-                color: "#ffffff"
-                font.pixelSize: 12
-                font.bold: true
-            }
-
-            Rectangle {
-                width: parent.width
-                height: 28
-                radius: 6
-                color: ThemeValues.color("#00000040")
-                border.color: ThemeValues.color("#ffffff50")
-                border.width: 1
-
-                TextInput {
-                    id: cityInput
-                    anchors.fill: parent
-                    anchors.margins: 6
-                    verticalAlignment: TextInput.AlignVCenter
-                    color: "#ffffff"
-                    font.pixelSize: 12
-                    text: widgetConfig.city || "Cupertino"
-                    onAccepted: root.searchCity(text)
-                }
-            }
-
-            Row {
-                anchors.horizontalCenter: parent.horizontalCenter
-                spacing: 10
-
-                Rectangle {
-                    width: 66
-                    height: 24
-                    radius: 5
-                    color: ThemeValues.color("#ffffff28")
-                    Text { anchors.centerIn: parent; text: "Cancel"; color: "#ffffff"; font.pixelSize: 11 }
-                    MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: root.flipped = false }
-                }
-                Rectangle {
-                    width: 66
-                    height: 24
-                    radius: 5
-                    color: "#0a84ff"
-                    Text { anchors.centerIn: parent; text: "Done"; color: "#ffffff"; font.pixelSize: 11; font.bold: true }
-                    MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: root.searchCity(cityInput.text) }
-                }
-            }
-        }
+        ]
     }
 }

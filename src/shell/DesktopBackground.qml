@@ -17,6 +17,9 @@ PanelWindow {
     property var choices: null
     property var sounds: null
     property bool concealed: false
+    // Where the dock is, and how much of this screen's right side it takes.
+    property string dockPosition: "bottom"
+    property real roomAtRight: 0
 
     WlrLayershell.layer: WlrLayer.Background
     exclusionMode: ExclusionMode.Ignore
@@ -56,6 +59,8 @@ PanelWindow {
             userChoices: background.choices
             screen: background.screen
             sounds: background.sounds
+            dockPosition: background.dockPosition
+            roomAtRight: background.roomAtRight
         }
     }
 }

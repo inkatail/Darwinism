@@ -1,9 +1,11 @@
 #include "DesktopMenu.h"
 #include "Alert.h"
 
+#include "Burning.h"
 #include "FileOps.h"
 #include "FileUtil.h"
 #include "FinderWindow.h"
+#include "OptionMenu.h"
 #include "Panels.h"
 #include "Sidebar.h"
 #include "Theme.h"
@@ -12,11 +14,14 @@
 #include <QAction>
 #include <QActionGroup>
 #include <QApplication>
+#include <QClipboard>
 #include <QDir>
+#include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
 #include <QMap>
 #include <QMenu>
+#include <QMimeData>
 #include <QPointer>
 #include <QSettings>
 #include <QStandardPaths>
@@ -45,16 +50,26 @@ DesktopMenu::DesktopMenu(WindowOpener openWindow, QObject *parent)
         return a;
     };
     using K = QKeySequence;
+    // Finder keeps its whole menu bar without a window; what needs one is grey.
+    auto grey = [this, add](QMenu *m, const QString &text, const char *shortcut = "") {
+        QAction *a = add(m, text, QKeySequence(QString::fromLatin1(shortcut)), {});
+        a->setEnabled(false);
+        m_mavericksActions.append(a);
+        return a;
+    };
+    auto line = [this](QMenu *m) { m_mavericksActions.append(m->addSeparator()); };
     auto key = [](const char *k) { return QKeySequence(QString::fromLatin1(k)); };
 
     QMenu *finder = menu(tr("Finder"));
     add(finder, tr("About Finder"), K(), [] { Panels::showAbout(nullptr); });
-    add(finder, tr("Return to Simple Finder"), K(), {})->setEnabled(false);
+    QAction *simple = add(finder, tr("Return to Simple Finder"), K(), {});
+    simple->setEnabled(false);
+    m_extensionActions.append(simple);
     finder->addSeparator();
     add(finder, tr("Preferences…"), key("Ctrl+,"), [] { PreferencesDialog::showFor(nullptr); });
     finder->addSeparator();
-    add(finder, tr("Empty Trash"), key("Ctrl+Shift+Backspace"), [] { FileOps::emptyTrash(nullptr); });
-    add(finder, tr("Secure Empty Trash…"), K(), [] { FileOps::secureEmptyTrash(nullptr); });
+    m_emptyTrash = add(finder, tr("Empty Trash"), key("Ctrl+Shift+Backspace"), [] { FileOps::emptyTrash(nullptr); });
+    m_secureEmptyTrash = add(finder, tr("Secure Empty Trash…"), K(), [] { FileOps::secureEmptyTrash(nullptr); });
     finder->addSeparator();
     finder->addMenu(tr("Services"));
     finder->addSeparator();
@@ -63,23 +78,48 @@ DesktopMenu::DesktopMenu(WindowOpener openWindow, QObject *parent)
     m_hideOthers->setEnabled(FinderWindow::canHideOtherApplications());
     m_showAll = add(finder, tr("Show All"), K(), [] { FinderWindow::showAllApplications(); });
     m_showAll->setEnabled(FinderWindow::canShowAllApplications());
-    finder->addSeparator();
-    add(finder, tr("Quit Finder"), key("Ctrl+Q"), [] { QApplication::quit(); });
+    // Finder cannot be quit in Mavericks (configureMenuBar).
+    m_extensionActions.append(finder->addSeparator());
+    m_extensionActions.append(add(finder, tr("Quit Finder"), key("Ctrl+Q"), [] { QApplication::quit(); }));
 
     QMenu *file = menu(tr("File"));
     add(file, tr("New Finder Window"), key("Ctrl+N"), [this] { m_open(FileUtil::newWindowLocation()); });
     add(file, tr("New Folder"), key("Ctrl+Shift+N"), [] { FileOps::newFolder(nullptr, desktopDir()); });
+    grey(file, tr("New Folder with Selection"), "Ctrl+Meta+N");
     add(file, tr("New Smart Folder"), key("Ctrl+Alt+N"), [this] {
         if (FinderWindow *w = m_open(QDir::homePath()))
             w->newSmartFolder();
     });
     m_newDocument = file->addMenu(tr("New Document"));
     m_extensionActions.append(m_newDocument->menuAction());
+    add(file, tr("New Burn Folder"), QKeySequence(), [] { Burning::newBurnFolder(nullptr, desktopDir()); });
+    grey(file, tr("New Tab"), "Ctrl+T");
+    grey(file, tr("Open"), "Ctrl+O");
+    grey(file, tr("Open With"));
+    grey(file, tr("Print"), "Ctrl+P");
+    grey(file, tr("Close Window"), "Ctrl+W");
+    grey(file, tr("Close Tab"));
+    line(file);
+    grey(file, tr("Get Info"), "Ctrl+I");
+    line(file);
+    grey(file, tr("Compress"));
+    line(file);
+    grey(file, tr("Duplicate"), "Ctrl+D");
+    grey(file, tr("Make Alias"), "Ctrl+L");
+    grey(file, tr("Quick Look"), "Ctrl+Y");
+    grey(file, tr("Show Original"), "Ctrl+R");
+    grey(file, tr("Add to Sidebar"), "Ctrl+Meta+T");
+    line(file);
+    grey(file, tr("Move to Trash"), "Ctrl+Backspace");
+    grey(file, tr("Eject"), "Ctrl+E");
+    grey(file, tr("Burn to Disc…"));
     file->addSeparator();
     add(file, tr("Find"), key("Ctrl+F"), [this] {
         if (FinderWindow *w = m_open(QDir::homePath()))
             w->focusSearch();
     });
+    line(file);
+    grey(file, tr("Tags…"));
 
     QMenu *edit = menu(tr("Edit"));
     m_undo = add(edit, tr("Undo"), key("Ctrl+Z"), [this] {
@@ -91,9 +131,34 @@ DesktopMenu::DesktopMenu(WindowOpener openWindow, QObject *parent)
         refreshDynamic();
     });
     edit->addSeparator();
-    add(edit, tr("Paste Item"), key("Ctrl+V"), [] { FileOps::paste(nullptr, desktopDir()); });
+    grey(edit, tr("Cut"), "Ctrl+X");
+    grey(edit, tr("Copy"), "Ctrl+C");
+    m_paste = add(edit, tr("Paste Item"), key("Ctrl+V"), [] { FileOps::paste(nullptr, desktopDir()); });
+    grey(edit, tr("Select All"), "Ctrl+A");
+    line(edit);
+    m_mavericksActions.append(add(edit, tr("Show Clipboard"), K(), [] { Panels::showClipboard(nullptr); }));
 
     QMenu *view = menu(tr("View"));
+    grey(view, tr("as Icons"), "Ctrl+1");
+    grey(view, tr("as List"), "Ctrl+2");
+    grey(view, tr("as Columns"), "Ctrl+3");
+    grey(view, tr("as Cover Flow"), "Ctrl+4");
+    line(view);
+    grey(view, tr("Clean Up"));
+    grey(view, tr("Clean Up By"));
+    grey(view, tr("Arrange By"));
+    line(view);
+    grey(view, tr("Show Tab Bar"), "Ctrl+Shift+T");
+    grey(view, tr("Show Path Bar"), "Ctrl+Alt+P");
+    grey(view, tr("Show Status Bar"), "Ctrl+/");
+    grey(view, tr("Hide Sidebar"), "Ctrl+Alt+S");
+    line(view);
+    grey(view, tr("Hide Toolbar"), "Ctrl+Alt+T");
+    grey(view, tr("Customize Toolbar…"));
+    line(view);
+    grey(view, tr("Show View Options"), "Ctrl+J");
+    line(view);
+    grey(view, tr("Enter Full Screen"), "Ctrl+Meta+F");
     QMenu *look = view->addMenu(tr("Appearance"));
     auto *group = new QActionGroup(look);
     const QPair<Theme::Mode, QString> looks[] = {{Theme::Auto, tr("Automatic")}, {Theme::Light, tr("Light")},
@@ -109,6 +174,10 @@ DesktopMenu::DesktopMenu(WindowOpener openWindow, QObject *parent)
     m_extensionActions.append(look->menuAction());
 
     QMenu *go = menu(tr("Go"));
+    grey(go, tr("Back"), "Ctrl+[");
+    grey(go, tr("Forward"), "Ctrl+]");
+    grey(go, tr("Enclosing Folder"), "Ctrl+Up");
+    line(go);
     add(go, (Theme::mojave() ? tr("Recents") : tr("All My Files")), key("Ctrl+Shift+F"), [this] {
         if (FinderWindow *w = m_open(QDir::homePath()))
             w->navigate({FinderWindow::Location::Recents, QString(), QString(), 1});
@@ -117,8 +186,15 @@ DesktopMenu::DesktopMenu(WindowOpener openWindow, QObject *parent)
     add(go, tr("Desktop"), key("Ctrl+Shift+D"), openLocation(QStandardPaths::DesktopLocation));
     add(go, tr("Downloads"), key("Ctrl+Alt+L"), openLocation(QStandardPaths::DownloadLocation));
     add(go, tr("Home"), key("Ctrl+Shift+H"), open(QDir::homePath()));
+    QAction *library = add(go, tr("Library"), K(), openLocation(QStandardPaths::GenericDataLocation));
+    OptionMenu::setWhen(library, OptionMenu::When::With);
+    m_mavericksActions.append(library);
     add(go, tr("Computer"), key("Ctrl+Shift+C"), open(QStringLiteral("/")));
+#ifdef HAVE_AIRDROP
+    add(go, tr("AirDrop"), key("Ctrl+Shift+R"), open(QString::fromLatin1(Sidebar::AirDropToken)));
+#else
     add(go, tr("AirDrop"), key("Ctrl+Shift+R"), {})->setEnabled(false);
+#endif
     add(go, tr("Network"), key("Ctrl+Shift+K"), open(QStringLiteral("/run/user/%1/gvfs").arg(getuid())));
     add(go, tr("Applications"), key("Ctrl+Shift+A"), [this] { m_open(FileUtil::applicationsPath()); });
     add(go, tr("Utilities"), key("Ctrl+Shift+U"), {})->setEnabled(false);
@@ -144,13 +220,29 @@ DesktopMenu::DesktopMenu(WindowOpener openWindow, QObject *parent)
         else
             Alerts::warning(nullptr, tr("The folder can’t be found."));
     });
-    add(go, tr("Connect to Server…"), key("Ctrl+Alt+K"), [this] {
+    add(go, tr("Connect to Server…"), key("Ctrl+K"), [this] {
         auto *dlg = new ConnectDialog(nullptr);
         connect(dlg, &ConnectDialog::connected, this, [this](const QString &mount) { m_open(mount); });
+        connect(dlg, &ConnectDialog::browsed, this, [this] { m_open(QStringLiteral("/run/user/%1/gvfs").arg(getuid())); });
         dlg->show();
     });
 
+    // The Go menu shows each place's picture in Mavericks.
+    const QPair<QString, const char *> pictures[] = {
+        {tr("All My Files"), "all-my-files"}, {tr("Documents"), "documents"}, {tr("Desktop"), "desktop"},
+        {tr("Downloads"), "downloads"}, {tr("Home"), "home"}, {tr("Library"), "library"}, {tr("Computer"), "computer"},
+        {tr("AirDrop"), "airdrop"}, {tr("Network"), "network"}, {tr("Applications"), "applications"},
+        {tr("Utilities"), "utilities"}};
+    if (Theme::mavericks())
+        for (const auto &one : pictures)
+            for (QAction *a : go->actions())
+                if (a->text() == one.first)
+                    a->setIcon(FileUtil::goMenuIcon(QString::fromLatin1(one.second)));
+
     QMenu *window = menu(tr("Window"));
+    grey(window, tr("Minimize"), "Ctrl+M");
+    grey(window, tr("Zoom"));
+    line(window);
     add(window, tr("Bring All to Front"), K(), [] {
         for (FinderWindow *w : FinderWindow::windows()) {
             w->showNormal();
@@ -188,6 +280,9 @@ void DesktopMenu::applyDesignGate()
     for (QAction *action : m_extensionActions)
         if (action)
             action->setVisible(visible);
+    for (QAction *action : m_mavericksActions)
+        action->setVisible(!visible);
+    m_menus.first()->menuAction()->setProperty("finderNoQuit", !visible);
 }
 
 QMenu *DesktopMenu::menu(const QString &title)
@@ -208,6 +303,20 @@ void DesktopMenu::refreshDynamic()
     if (m_redo) {
         m_redo->setEnabled(!redo.isEmpty());
         m_redo->setText(redo.isEmpty() ? tr("Redo") : redo);
+    }
+    if (Theme::mavericks()) {
+        const QString dots =
+            QSettings().value(QStringLiteral("Advanced/WarnEmptyTrash"), true).toBool() ? QStringLiteral("…") : QString();
+        const bool full = QDirIterator(FileUtil::trashFilesPath(), QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden |
+                                                                       QDir::System).hasNext();
+        m_emptyTrash->setText(tr("Empty Trash") + dots);
+        m_emptyTrash->setEnabled(full);
+        m_secureEmptyTrash->setText(tr("Secure Empty Trash") + dots);
+        m_secureEmptyTrash->setEnabled(full);
+        const QMimeData *held = QApplication::clipboard()->mimeData();
+        const int files = held && held->hasUrls() ? held->urls().size() : 0;
+        m_paste->setText(files == 0 ? tr("Paste") : files == 1 ? tr("Paste Item") : tr("Paste %1 Items").arg(files));
+        m_paste->setEnabled(files > 0);
     }
     if (m_hideOthers)
         m_hideOthers->setEnabled(FinderWindow::canHideOtherApplications());

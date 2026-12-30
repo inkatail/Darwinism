@@ -322,6 +322,9 @@ still = ["dock", "panel"]
 swipe_fingers = 3
 # Fixed Dashboard space on the far left.
 dashboard = true
+# A page with further widgets, opened by "More Widgets…" where a widget is
+# chosen. Left out: no such button.
+# more_widgets = "https://example.org/widgets"
 
 [gestures]
 # Three- and four-finger swipes and pinches ("in", "out"): an action named
@@ -342,6 +345,29 @@ folders_label = "Folders"
 folders = ["~"]
 depth = 4
 most_of_a_kind = 5
+# Optional: other kinds, in the order shown, instead of the three above. The
+# kinds are "applications", "settings", "documents", "folders",
+# "presentations", "spreadsheets", "pdf", "mail", "contacts", "events",
+# "images", "bookmarks", "music", "movies", "fonts" and "source"; "other"
+# takes the files of every kind left out.
+# kinds = [{ kind = "applications", label = "Applications" }, { kind = "other", label = "Files" }]
+# The program that lists the settings panes, for the kind "settings".
+settings_panes_command = ["darwinism-settings", "--dock-menu"]
+# Shows a file in its folder: Return or a click with Ctrl or Super held.
+reveal_command = ["darwinism-file-action", "reveal"]
+# Optional lines before and after the results ("%s" is the query), a heading
+# for the answer to a sum, how long the text stays after closing, and
+# whether Escape empties the field before it closes the box.
+# show_all_label = "Show All in the File Manager"
+# show_all_command = ["darwinism-finder", "search:%s"]
+# preferences_label = "Search Settings…"
+# preferences_command = ["darwinism-settings", "spotlight"]
+# calculator_label = "Calculator"
+# keep_text_seconds = 480
+# Finds files by their text too; run with the text and the folders.
+# contents_command = ["darwinism-search-contents"]
+# info_command = ["darwinism-file-action", "info"]   # Ctrl or Super with I
+# escape_empties_first = true
 # Web searches offered after the results; "%s" is the query. Optional
 # `top_hit_label` repeats the best result first under that heading.
 web_label = "Web"
@@ -368,6 +394,26 @@ none_label = "No notifications"
 time_now = "now"
 time_minutes = "%1 min ago"
 time_hours = "%1 h ago"
+# With time_today, an hour-old notification shows its time of day instead, one
+# from yesterday time_yesterday (%1 is that time), up to six days time_days,
+# and an older one its date (time_date).
+# time_today = "h:mm AP"
+# time_yesterday = "Yesterday, %1"
+# time_days = "%1 days ago"
+# time_date = "M/d/yy"
+# How many of one program's notifications the list shows; 0 is all.
+most_of_a_program = 0
+# Do Not Disturb in the list, for themes that have the switch
+# ([notifications.list.quiet]). It ends at midnight.
+quiet_label = "Do Not Disturb"
+quiet_until = "Will turn off tomorrow"
+# The list's settings button runs this.
+settings_command = ["darwinism-settings", "notifications"]
+# An alert (a notification its sender marks critical, or one that never runs
+# out) stays until answered, with these buttons; close_label stands alone if
+# the sender offers no action.
+close_label = "Close"
+show_label = "Show"
 # "rounded" (Mojave cards) or "square" (Yosemite edge-to-edge rows).
 sidebar_style = "rounded"
 
@@ -413,15 +459,40 @@ settings_command = ["darwinism-settings", "dock"]
 trash = true
 trash_label = "Wastebasket"
 trash_command = ["gio", "open", "trash:///"]
+
+# Where it is: "bottom", "left" or "right".
+position = "bottom"
+
+# A tile dragged this many times the dock's thickness away from it leaves the
+# dock when let go, but not this soon after the drag began.
+remove_drag_distance = 1
+remove_drag_ms = 500
+
+# Files held still over a tile this long open it: a folder, a program's
+# windows, the trash. 0 for never.
+spring_ms = 668
+
 # Run with the paths of files dropped onto the trash.
 trash_drop_command = ["gio", "trash"]
 
-# Initial view of a folder dropped onto the dock: "fan", "grid" or "list".
+# Initial view of a folder dropped onto the dock: "fan", "grid", "list" or
+# "auto" (a fan while its contents fit one, else a grid).
 new_folder_view = "list"
 
 # A program's own menu entries (such as "New Window") also while it is not
 # running, to start it straight into one.
 actions_when_closed = true
+
+# The dock's own menu (on the divider) also offers to reset its size, to
+# minimize windows into their application's icon, and to add folders.
+menu_extras = true
+
+# Given a file to show in the file manager; a desktop entry and the files to
+# open with it; "on" or "off" and a desktop entry to open at login. A command
+# left out takes the menu entry or the dropping away.
+reveal_command = ["darwinism-file-action", "reveal"]
+open_with_command = ["darwinism-file-action", "open-with"]
+login_command = ["darwinism-login-program"]
 
 # A click on the icon of the program in front minimizes its front window.
 click_minimizes = false
@@ -430,9 +501,20 @@ click_minimizes = false
 # a separate tile next to the trash. Off by default, as on macOS.
 minimize_into_app_icon = false
 
+# What a closed program's menu lists, by desktop entry: each command prints
+# [{ "label", "command" }] as JSON. A running program gives its own menu.
+[dock.closed_menus]
+darwinism-settings = ["darwinism-settings", "--dock-menu"]
+
 [dock.trash_empty]
 command = ["gio", "trash", "--empty"]
 confirm = { title = "Delete everything in the wastebasket for good?", text = "This cannot be undone.", button = "Delete", cancel = "Cancel", icon = "user-trash-full" }
+
+# The same with the files overwritten first: the trash's menu offers it while
+# the Super (Command) key is held.
+[dock.trash_empty_securely]
+command = ["darwinism-file-action", "empty-trash-securely"]
+confirm = { title = "Overwrite and delete everything in the wastebasket?", text = "The files cannot be recovered.", button = "Delete", cancel = "Cancel", icon = "user-trash-full" }
 
 # Wording of the dock's menus; %1 is a window's title.
 [dock.words]
@@ -442,7 +524,33 @@ remove = "Remove from dock"
 open = "Open"
 open_named = "Show “%1”"
 quit = "Quit"
+force_quit = "Force quit"
+relaunch = "Start again"
+open_at_login = "Open at login"
+assign_to = "Assign to"
+assign_everywhere = "All desktops"
+assign_here = "This desktop"
+assign_other = "Desktop %1"
+assign_display = "Desktop on display %1"
+assign_other_display = "Desktop %1 on display %2"
+assign_none = "None"
+not_responding = "Not responding"
+show_in_file_manager = "Show in file manager"
+show_all_windows = "Show all windows"
+hide = "Hide"
+hide_others = "Hide others"
+show = "Show"
 empty_trash = "Empty wastebasket"
+secure_empty_trash = "Overwrite and empty wastebasket"
+hiding_on = "Hide the dock"
+hiding_off = "Keep the dock in view"
+position = "Position on screen"
+position_left = "Left"
+position_bottom = "Bottom"
+position_right = "Right"
+minimize_using = "Minimize using"
+minimize_genie = "Funnel"
+minimize_scale = "Shrink"
 magnification_on = "Enlarge icons under the pointer"
 magnification_off = "Do not enlarge icons"
 original_size = "Reset to Original Size"
@@ -458,6 +566,7 @@ view_as = "Show contents as"
 view_fan = "Column"
 view_grid = "Grid"
 view_list = "List"
+view_auto = "Automatic"
 open_in_file_manager = "Open folder"
 more_in_file_manager = "%1 more"
 # The folder of all programs: its name when dragged in, and its last entry.
@@ -991,6 +1100,7 @@ dock = [
     { title = "Dock magnification", index = "zoom icons larger" },
     { word = "dock_autohide", index = "hidden" },
     { word = "dock_minimize_into_app_icon", index = "" },
+    { word = "dock_position", index = "" },
     { word = "dock_window_reflections", index = "glass mirror" },
     { word = "dock_blur", index = "transparency" },
     { title = "Clock with 24 hours", index = "clock" },
@@ -1213,6 +1323,10 @@ dock_magnification = "Enlarge under the pointer:"
 dock_autohide = "Hide the dock until the pointer is at the screen's edge"
 dock_click_minimizes = "Click the front program's icon to minimize its window"
 dock_minimize_into_app_icon = "Minimize windows into application icon"
+dock_position = "Position on screen:"
+dock_position_left = "Left"
+dock_position_bottom = "Bottom"
+dock_position_right = "Right"
 dock_window_reflections = "Reflect windows in the Dock's glass"
 dock_reflection_strength = "Reflections:"
 dock_reflection_faint = "Faint"

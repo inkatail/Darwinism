@@ -26,7 +26,8 @@ highlight_text_color = "#ffffff"
 shortcut_end_inset = 11   # from the end of a shortcut (or submenu arrow) to the menu's edge
 shortcut_gap = 20         # the least space between an item's text and its shortcut
 
-# Optional: items with an icon (a folder's list in the dock, say) show it
+# Optional: items with an icon (a folder's list in the dock, the places in
+# Finder's Go menu) show it
 # before their name; a menu taller than the room it has scrolls.
 icon_size = 16            # the icon, at the text inset
 icon_gap = 4              # between the icon and the name
@@ -36,6 +37,10 @@ scroll_speed = 100        # how fast the menu scrolls while the pointer rests on
 scroll_arrow_up = "▲"     # the arrows, and their size (else six tenths of the menu's text)
 scroll_arrow_down = "▼"
 scroll_arrow_size = 8
+
+submenu_delay_ms = 133    # optional: how long the pointer rests on an item before its submenu opens (at once without it)
+upright_slider_row = [30, 104]     # optional: width and height of an item that is an upright slider,
+upright_slider = [4, 2, 21, 100]   # and the slider in it: left, top, width, height
 
 # Optional: the shadow a menu casts, and a thin rim just outside its edge.
 # The rim can also be a list of colours. That gives several lines, each one
@@ -63,6 +68,7 @@ kind = "fade"             # "fade" or "none"
 duration_ms = 130
 curve = "linear"          # optional
 blink_ms = 60             # optional: a chosen item's highlight goes out this long before the fade
+blink_back_ms = 50        # optional: and is back this long, between the blink and the fade
 ```
 
 A menu closed by a choice blinks first, if `blink_ms` is given. A menu closed any other way (a press elsewhere, Escape) just fades. While it fades, its title in the panel stays lit, and presses and keys already reach whatever is underneath. Without the table, a menu disappears at once.

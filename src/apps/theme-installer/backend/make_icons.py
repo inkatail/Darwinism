@@ -49,8 +49,11 @@ ICONS = {
     "folder-videos": ("places", "MovieFolderIcon.icns"),
     "folder-publicshare": ("places", "PublicFolderIcon.icns"),
     "folder-saved-search": ("places", "SmartFolderIcon.icns"),
+    "folder-burn": ("places", "BurnableFolderIcon.icns"),
     "folder-remote": ("places", "GenericFileServerIcon.icns"),
     "network-workgroup": ("places", "GenericNetworkIcon.icns"),
+    # The globe of Spotlight's web searches (NSImageNameToolbarBookmarks).
+    "applications-internet": ("categories", "BookmarkIcon.icns"),
     "network-server": ("places", "GenericFileServerIcon.icns"),
     "user-trash": ("places", "TrashIcon.icns"),
     "user-trash-full": ("places", "FullTrashIcon.icns"),
@@ -76,6 +79,7 @@ ICONS = {
     "computer": ("devices", "com.apple.macbookpro-15-unibody.icns"),
     "video-display": ("devices", "com.apple.led-cinema-display-27.icns"),
     "media-optical": ("devices", "CDAudioVolumeIcon.icns"),
+    "media-optical-recordable": ("devices", "BurningIcon.icns"),
     "drive-removable-media": ("devices", "GenericAirDiskIcon.icns"),
 
     "text-x-generic": ("mimetypes", "GenericDocumentIcon.icns"),
@@ -716,7 +720,7 @@ def index_text(contexts_by_size, theme_name=ICON_THEME_NAME):
         for context in sorted(contexts_by_size[(size, scale)]):
             directory = f"{folder_name(size, scale)}/{context}"
             directories.append(directory)
-            context_name = {"apps": "Applications", "places": "Places", "devices": "Devices",
+            context_name = {"apps": "Applications", "categories": "Categories", "places": "Places", "devices": "Devices",
                             "mimetypes": "MimeTypes", "status": "Status"}[context]
             lines = [f"[{directory}]", f"Size={size}", f"Context={context_name}"]
             if scale != 1:

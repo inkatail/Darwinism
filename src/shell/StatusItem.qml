@@ -22,6 +22,9 @@ PanelTitle {
     // The icon's name; empty for an item that is text only.
     property string iconName: ""
 
+    // The menu was opened with Option (Alt) held: some menus then say more.
+    readonly property bool withOption: (pressModifiers & Qt.AltModifier) !== 0
+
     readonly property var statusLooks: panel.looks.status ?? ({})
     readonly property var themePicture: (statusLooks.icons ?? ({}))[iconName]
 
@@ -29,6 +32,13 @@ PanelTitle {
     readonly property var gapBefore: (statusLooks.gaps ?? ({}))[iconName]
 
     pictureTinted: true
+    pictureInk: statusLooks.icon_color
+    pictureEmboss: statusLooks.icon_emboss
+    // A picture of its own while its menu is open: then both keep their colours.
+    litPictureSource: {
+        const own = (statusLooks.lit_icons ?? ({}))[iconName]
+        return own !== undefined && themePicture !== undefined ? "file://" + panel.themeDirectory + "/" + own : ""
+    }
     pictureSource: {
         if (iconName === "") {
             return ""

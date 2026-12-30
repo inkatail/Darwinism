@@ -1,8 +1,11 @@
 #include "DBusMenuExporter.h"
 
+#include "OptionMenu.h"
+
 #include <QAction>
 #include <QActionEvent>
 #include <QActionGroup>
+#include <QBuffer>
 #include <QDBusConnection>
 #include <QDBusMetaType>
 #include <QEvent>
@@ -255,6 +258,29 @@ QVariantMap DBusMenuExporter::properties(QAction *a) const
         p.insert(QStringLiteral("children-display"), QStringLiteral("submenu"));
     if (!a->shortcut().isEmpty())
         p.insert(QStringLiteral("shortcut"), QVariant::fromValue(dbusShortcut(a->shortcut())));
+    if (!a->icon().isNull() && a->isIconVisibleInMenu()) {
+        QByteArray png;
+        QBuffer file(&png);
+        file.open(QIODevice::WriteOnly);
+        // Drawn at 16; twice that stays sharp on a scaled display.
+        a->icon().pixmap(QSize(32, 32), 1.0).save(&file, "PNG");
+        p.insert(QStringLiteral("icon-data"), png);
+    }
+    // Darwinism's own: what the entry is while Option is held, whether it is
+    // only there then, and that a program's menu has no Quit.
+    if (QAction *other = OptionMenu::alternateOf(a)) {
+        QVariantMap held{{QStringLiteral("id"), const_cast<DBusMenuExporter *>(this)->idFor(other)},
+                         {QStringLiteral("label"), dbusLabel(other->text())},
+                         {QStringLiteral("enabled"), other->isEnabled()}};
+        if (!other->shortcut().isEmpty())
+            held.insert(QStringLiteral("shortcut"), QVariant::fromValue(dbusShortcut(other->shortcut())));
+        p.insert(QStringLiteral("x-darwinism-option"), held);
+    }
+    if (const auto when = OptionMenu::whenOf(a); when != OptionMenu::When::Always)
+        p.insert(QStringLiteral("x-darwinism-when"),
+                 when == OptionMenu::When::With ? QStringLiteral("option") : QStringLiteral("no-option"));
+    if (a->property("finderNoQuit").toBool())
+        p.insert(QStringLiteral("x-darwinism-no-quit"), true);
     return p;
 }
 

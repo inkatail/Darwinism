@@ -102,6 +102,12 @@ NAMES = {
     "zoomout": ["zoom-out", "zoom_out"],
 }
 
+# What the arrow looks like while a tile is held away from the dock and would
+# go: a picture the dock draws itself (dock.remove_pointer), as programs cannot
+# ask for it by a name.
+REMOVE_POINTER = "poof"
+REMOVE_POINTER_PICTURE = "dock-remove-pointer"
+
 # Xcursor's file format (Xcursor(3)): a header, a table of contents, and an
 # image chunk per picture, its pixels premultiplied ARGB in native order.
 XCURSOR_MAGIC = b"Xcur"
@@ -351,6 +357,15 @@ def main():
                 if link.is_symlink() or link.exists():
                     link.unlink()
                 link.symlink_to(names[0])
+
+        if (drawings / REMOVE_POINTER / "cursor.pdf").is_file():
+            images = arguments.theme / "images"
+            images.mkdir(exist_ok=True)
+            for factor, density in ((1, ""), (2, "@2x")):
+                frame = frames_from_drawing(drawings / REMOVE_POINTER, factor, Path(scratch))[0]
+                frame.picture.convert("RGBA").save(images / f"{REMOVE_POINTER_PICTURE}{density}.png")
+        elif not arguments.allow_missing:
+            fail(f"{drawings / REMOVE_POINTER}/cursor.pdf is missing; has the installer image been unpacked?")
 
 
 if __name__ == "__main__":

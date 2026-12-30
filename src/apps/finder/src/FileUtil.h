@@ -47,6 +47,9 @@ QString trashFilesPath();
 QString trashInfoPath();
 bool isInTrash(const QString &path);
 QString pathForLocation(const QString &location);
+// "search:TEXT", TEXT percent-encoded: a window searching for it.
+bool isSearchLocation(const QString &location);
+QString searchLocationText(const QString &location);
 
 bool launch(const QString &desktopPath, const QStringList &files = {});
 bool isProgram(const QFileInfo &fi);
@@ -65,12 +68,23 @@ struct Prefs {
     bool foldersFirst = false;
     bool iconPreview = true;
     bool calculateSizes = false;
+    bool itemInfo = false;
+    bool labelRight = false; // icon view: names beside the icons
+    bool columnIcons = true;
+    bool previewColumn = true;
+    int gridSpacing = 50; // 0 to 100, how far apart icons are
     bool springLoading = true;
     int springDelay = 650;
 };
 Prefs &prefs();
 void loadPrefs();
+// The comment Get Info shows and changes.
+QString comment(const QString &path);
+void setComment(const QString &path, const QString &text);
 void open(const QString &path);
+// The picture the Go menu shows for a place: all-my-files, documents, desktop,
+// downloads, home, library, computer, airdrop, network, applications, utilities.
+QIcon goMenuIcon(const QString &place);
 
 struct App {
     QString desktopPath, name;

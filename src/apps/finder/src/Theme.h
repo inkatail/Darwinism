@@ -2,6 +2,7 @@
 
 #include <QColor>
 #include <QFont>
+#include <QIcon>
 #include <QObject>
 #include <QString>
 
@@ -69,6 +70,10 @@ public:
     // the strict Mavericks menu.
     static bool mavericks() { return design() == 1 && !mountainLion() && !snowLeopard() && !mojave(); }
     static bool plain();
+    // Scroll bars that only show under the pointer.
+    static bool transientScrollBars();
+    // One of the Go menu's 16 pt pictures; null if the theme has none.
+    static QIcon menuPicture(const QString &name);
     static QString themeDirectory();
     static QString assetPath(const QString &relative);
     static QString appDisplayName(const QString &appId, const QString &plainFallback);

@@ -1,4 +1,8 @@
+// World Clock (docs/re/RE_SPEC_Dashboard.md): a day and an evening face,
+// hands that wobble with each second and spin to another city's time.
+
 import QtQuick
+import Quickshell.Io
 import "ThemeValues.js" as ThemeValues
 
 Item {
@@ -6,242 +10,313 @@ Item {
     width: 172
     height: 172
 
-    property var widgetConfig: ({ tzOffset: 0, city: "Local" })
-    property bool isSeaLion: false
+    // { zone: "Europe/Paris" }; none is this computer's own zone. Files from
+    // earlier versions have { city, tzOffset } instead.
+    property var widgetConfig: ({})
     property string themeDir: ""
+    property string fontFamily: ""
+    property int flipMs: 700
+    property bool hovered: false
+    readonly property var closeInset: [14, 14]
     signal configChanged(var cfg)
 
     property bool flipped: false
-    property date now: new Date()
+    readonly property string pictures: themeDir !== "" ? "file://" + themeDir + "/images/dashboard/clock/" : ""
+    readonly property string shared: themeDir !== "" ? "file://" + themeDir + "/images/dashboard/shared/" : ""
 
-    readonly property string assetBase: themeDir !== "" ? ("file://" + themeDir + "/images/dashboard/clock/") : ""
+    // --- Time ---
 
-    readonly property var cities: [
-        { city: "Local", tzOffset: 0, local: true },
-        { city: "Cupertino", tzOffset: -8, local: false },
-        { city: "New York", tzOffset: -5, local: false },
-        { city: "London", tzOffset: 0, local: false },
-        { city: "Paris", tzOffset: 1, local: false },
-        { city: "Yerevan", tzOffset: 4, local: false },
-        { city: "Tokyo", tzOffset: 9, local: false }
-    ]
+    property string localZone: ""
+    property var zones: []        // "Continent/City", as the system names them
+    readonly property bool isOldChoice: widgetConfig.zone === undefined && widgetConfig.tzOffset !== undefined
+        && widgetConfig.city !== undefined && widgetConfig.city !== "Local"
+    readonly property string zone: widgetConfig.zone ?? localZone
+    readonly property string city: isOldChoice ? widgetConfig.city : cityOf(zone)
 
-    function cityDate() {
-        const d = root.now
-        if (widgetConfig.city === "Local" || widgetConfig.city === undefined) {
-            return d
+    // Minutes from UTC, of the clock's place and of what the hands show now.
+    property real offset: -(new Date()).getTimezoneOffset()
+    property real shownOffset: offset
+    property bool spins: false
+    onOffsetChanged: {
+        spin.stop()
+        if (spins) {
+            spin.start()
+        } else {
+            shownOffset = offset
         }
-        const utcMs = d.getTime() + d.getTimezoneOffset() * 60000
-        return new Date(utcMs + (widgetConfig.tzOffset ?? 0) * 3600000)
+    }
+    SequentialAnimation {
+        id: spin
+        PauseAnimation { duration: 800 }
+        NumberAnimation {
+            target: root
+            property: "shownOffset"
+            to: root.offset
+            // Six minutes in each 15 ms, plus getting there and slowing down.
+            duration: 700 + Math.abs(root.offset - root.shownOffset) / 6 * 15
+            easing.type: Easing.InOutQuad
+        }
+        ScriptAction { script: root.spins = false }
     }
 
+    property real now: Date.now()
+    readonly property date shownTime: {
+        const utc = new Date(now + shownOffset * 60000)
+        return new Date(utc.getUTCFullYear(), utc.getUTCMonth(), utc.getUTCDate(),
+                        utc.getUTCHours(), utc.getUTCMinutes(), utc.getUTCSeconds())
+    }
+    readonly property bool evening: shownTime.getHours() < 6 || shownTime.getHours() > 17
+
     Timer {
-        interval: 1000
+        interval: 1000 - Date.now() % 1000
         running: root.visible
         repeat: true
         triggeredOnStart: true
         onTriggered: {
-            root.now = new Date()
-            face.requestPaint()
+            root.now = Date.now()
+            interval = 1000 - root.now % 1000 + 2
+            wobble.restart()
+            if (root.shownTime.getSeconds() === 0) {
+                root.askOffset()
+            }
         }
     }
 
-    Item {
+    function cityOf(name) {
+        return name.slice(name.lastIndexOf("/") + 1).replace(/_/g, " ")
+    }
+    function continentOf(name) {
+        return name.slice(0, name.indexOf("/"))
+    }
+
+    function askOffset() {
+        if (isOldChoice) {
+            offset = widgetConfig.tzOffset * 60
+        } else if (zone !== "" && !offsetOf.running) {
+            offsetOf.command = ["env", "TZ=" + zone, "date", "+%z"]
+            offsetOf.running = true
+        }
+    }
+    onZoneChanged: askOffset()
+    onIsOldChoiceChanged: askOffset()
+    Component.onCompleted: askOffset()
+
+    Process {
+        id: offsetOf
+        stdout: StdioCollector {
+            onStreamFinished: {
+                const parts = text.trim().match(/^([+-])(\d\d)(\d\d)$/)
+                if (parts) {
+                    root.offset = (parts[1] === "-" ? -1 : 1) * (Number(parts[2]) * 60 + Number(parts[3]))
+                }
+            }
+        }
+    }
+    Process {
+        running: true
+        command: ["sh", "-c", "readlink -f /etc/localtime; grep -v '^#' /usr/share/zoneinfo/zone.tab | cut -f3"]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                const lines = text.trim().split("\n")
+                root.localZone = (lines[0].match(/zoneinfo\/(.+)$/) ?? ["", ""])[1]
+                root.zones = lines.slice(1).filter(name => name.includes("/")).sort()
+            }
+        }
+    }
+
+    // --- Looks ---
+
+    component Hand: Image {
+        property real turn: 0
+        property bool night: false
+        property string stem: ""
+        property real offX: 0
+        property real offY: 0
+        x: 30 + 56 + offX
+        y: 26 + 55 + offY
+        source: root.pictures !== "" ? root.pictures + (night ? "pm" : "") + stem + ".png" : ""
+        smooth: true
+        transform: Rotation {
+            origin.x: -offX
+            origin.y: -offY
+            angle: turn
+        }
+    }
+    component PlainHand: Rectangle {
+        property real turn: 0
+        property real reach: 40
+        x: 86 - width / 2
+        y: 81 - reach
+        height: reach + 6
+        antialiasing: true
+        transform: Rotation {
+            origin.x: width / 2
+            origin.y: reach
+            angle: turn
+        }
+    }
+
+    readonly property real hourTurn: (shownTime.getHours() % 12 + shownTime.getMinutes() / 60) * 30
+    readonly property real minuteTurn: (shownTime.getMinutes() + shownTime.getSeconds() / 60) * 6
+    property real overshoot: 0
+    readonly property real secondTurn: (shownTime.getSeconds() + overshoot) * 6
+
+    SequentialAnimation {
+        id: wobble
+        // In seconds: how far the hand is off after each 35 ms.
+        PropertyAction { target: root; property: "overshoot"; value: -0.3 }
+        PauseAnimation { duration: 35 }
+        PropertyAction { target: root; property: "overshoot"; value: 0.225 }
+        PauseAnimation { duration: 35 }
+        PropertyAction { target: root; property: "overshoot"; value: -0.15 }
+        PauseAnimation { duration: 35 }
+        PropertyAction { target: root; property: "overshoot"; value: 0.1125 }
+        PauseAnimation { duration: 35 }
+        PropertyAction { target: root; property: "overshoot"; value: -0.075 }
+        PauseAnimation { duration: 35 }
+        PropertyAction { target: root; property: "overshoot"; value: 0.0375 }
+        PauseAnimation { duration: 35 }
+        PropertyAction { target: root; property: "overshoot"; value: 0 }
+    }
+
+    DashboardFlip {
         anchors.fill: parent
+        flipped: root.flipped
+        duration: root.flipMs
 
-        Image {
-            id: pmbaseImg
-            visible: !root.flipped
-            anchors.fill: parent
-            source: root.assetBase !== "" ? root.assetBase + "pmbase.png" : ""
-            asynchronous: false
-        }
-        Image {
-            id: bkclockImg
-            visible: root.flipped
-            anchors.fill: parent
-            source: root.assetBase !== "" ? root.assetBase + "bkclock.png" : ""
-            asynchronous: false
-        }
-
-        // Fallback housing if theme lacks extracted clock art
         Rectangle {
-            visible: (!root.flipped && pmbaseImg.status !== Image.Ready) || (root.flipped && bkclockImg.status !== Image.Ready)
+            visible: eveningFace.status !== Image.Ready
             anchors.fill: parent
-            radius: 12
-            gradient: Gradient {
-                GradientStop { position: 0.0; color: "#323438" }
-                GradientStop { position: 0.45; color: "#191a1d" }
-                GradientStop { position: 1.0; color: "#0b0b0d" }
-            }
-            border.color: ThemeValues.color("#ffffff35")
-            border.width: 1
-        }
-
-        Item {
-            anchors.fill: parent
-            visible: !root.flipped
-
-            Text {
-                y: 14
-                anchors.horizontalCenter: parent.horizontalCenter
-                text: root.cityDate().getHours() >= 12 ? "PM" : "AM"
-                color: "#d1d5db"
-                font.pixelSize: 8
-                font.bold: true
-            }
-
-            Canvas {
-                id: face
-                x: 30
-                y: 26
+            anchors.margins: 13
+            radius: 10
+            color: "#1b1b1d"
+            Rectangle {
+                x: 17
+                y: 12
                 width: 112
                 height: 112
-
-                onPaint: {
-                    const ctx = getContext("2d")
-                    const w = width, h = height, r = w / 2 - 2
-                    const cx = w / 2, cy = h / 2
-                    ctx.clearRect(0, 0, w, h)
-
-                    const d = root.cityDate()
-                    const hr = d.getHours()
-                    const isNight = hr < 6 || hr >= 18
-
-                    ctx.beginPath()
-                    ctx.arc(cx, cy, r, 0, Math.PI * 2)
-                    ctx.fillStyle = isNight ? "#1a1b1f" : "#f5f5f7"
-                    ctx.fill()
-                    ctx.lineWidth = 2
-                    ctx.strokeStyle = "#8e8e93"
-                    ctx.stroke()
-
-                    ctx.font = "bold 10px sans-serif"
-                    ctx.textAlign = "center"
-                    ctx.textBaseline = "middle"
-                    ctx.fillStyle = isNight ? "#f2f2f7" : "#1d1d1f"
-                    for (let i = 1; i <= 12; i++) {
-                        const a = (i * Math.PI) / 6
-                        const nr = r - 12
-                        ctx.fillText(String(i), cx + Math.sin(a) * nr, cy - Math.cos(a) * nr)
-                    }
-
-                    const sec = d.getSeconds()
-                    const min = d.getMinutes() + sec / 60
-                    const hour = (hr % 12) + min / 60
-
-                    const ha = (hour * Math.PI) / 6
-                    ctx.beginPath()
-                    ctx.moveTo(cx, cy)
-                    ctx.lineTo(cx + Math.sin(ha) * (r * 0.48), cy - Math.cos(ha) * (r * 0.48))
-                    ctx.lineWidth = 3.2
-                    ctx.lineCap = "round"
-                    ctx.strokeStyle = isNight ? "#ffffff" : "#1d1d1f"
-                    ctx.stroke()
-
-                    const ma = (min * Math.PI) / 30
-                    ctx.beginPath()
-                    ctx.moveTo(cx, cy)
-                    ctx.lineTo(cx + Math.sin(ma) * (r * 0.72), cy - Math.cos(ma) * (r * 0.72))
-                    ctx.lineWidth = 2.2
-                    ctx.lineCap = "round"
-                    ctx.strokeStyle = isNight ? "#ffffff" : "#1d1d1f"
-                    ctx.stroke()
-
-                    const sa = (sec * Math.PI) / 30
-                    ctx.beginPath()
-                    ctx.moveTo(cx, cy)
-                    ctx.lineTo(cx + Math.sin(sa) * (r * 0.8), cy - Math.cos(sa) * (r * 0.8))
-                    ctx.lineWidth = 1.2
-                    ctx.strokeStyle = "#ff3b30"
-                    ctx.stroke()
-
-                    ctx.beginPath()
-                    ctx.arc(cx, cy, 3, 0, Math.PI * 2)
-                    ctx.fillStyle = "#ff3b30"
-                    ctx.fill()
-                }
+                radius: 56
+                color: root.evening ? "#3a3a3d" : "#f2f2f2"
             }
-
-            Text {
-                x: 31
-                y: 140
-                width: 111
-                horizontalAlignment: Text.AlignHCenter
-                text: (widgetConfig.city || "Local").toUpperCase()
-                color: "#f2f2f7"
-                font.pixelSize: 9
-                font.bold: true
-                font.letterSpacing: 0.7
-            }
-
-            Rectangle {
-                x: 142
-                y: 140
-                width: 15
-                height: 15
-                radius: 7.5
-                color: flipHover.containsMouse ? ThemeValues.color("#ffffff35") : "transparent"
-
-                Text {
-                    anchors.centerIn: parent
-                    text: "i"
-                    color: "#d1d5db"
-                    font.pixelSize: 10
-                    font.italic: true
-                    font.bold: true
-                }
-
-                MouseArea {
-                    id: flipHover
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: root.flipped = true
-                }
+        }
+        Image {
+            id: eveningFace
+            source: root.pictures !== "" ? root.pictures + "pmbase.png" : ""
+        }
+        Image {
+            source: root.pictures !== "" ? root.pictures + "ambase.png" : ""
+            opacity: root.evening ? 0 : 1
+            Behavior on opacity {
+                NumberAnimation { duration: 450; easing.type: Easing.InOutSine }
             }
         }
 
-        Column {
-            visible: root.flipped
-            anchors.centerIn: parent
-            spacing: 4
+        DashboardText {
+            anchors.horizontalCenter: parent.horizontalCenter
+            y: 13
+            text: Qt.locale("en_US").toString(root.shownTime, "AP")
+            color: Qt.rgba(7 / 255, 7 / 255, 7 / 255, 0.8)
+            style: Text.Raised
+            styleColor: ThemeValues.color("#ffffff40")
+            font.family: root.fontFamily
+            font.pixelSize: 10
+            font.bold: true
+        }
 
-            Text {
-                anchors.horizontalCenter: parent.horizontalCenter
-                text: "City"
-                color: "#9ca3af"
+        Hand { id: hourHand; stem: "hour"; night: root.evening; offX: -7; offY: -28.5; turn: root.hourTurn }
+        Hand { stem: "mins"; night: root.evening; offX: -8.5; offY: -44; turn: root.minuteTurn }
+        Hand { stem: "secs"; offX: -3.5; offY: -50.5; turn: root.secondTurn }
+        // Themes imported before the hands were part of them.
+        PlainHand { visible: hourHand.status !== Image.Ready; width: 5; reach: 28; radius: 2; turn: root.hourTurn; color: root.evening ? "#f0f0f0" : "#202020" }
+        PlainHand { visible: hourHand.status !== Image.Ready; width: 4; reach: 43; radius: 2; turn: root.minuteTurn; color: root.evening ? "#f0f0f0" : "#202020" }
+        PlainHand { visible: hourHand.status !== Image.Ready; width: 1.5; reach: 48; turn: root.secondTurn; color: "#e0302a" }
+
+        DashboardText {
+            x: 31
+            y: 140
+            width: 111
+            horizontalAlignment: Text.AlignHCenter
+            text: root.city.toUpperCase()
+            color: "#c3c3c3"
+            font.family: root.fontFamily
+            font.pixelSize: 11
+            font.bold: true
+            elide: Text.ElideRight
+        }
+        DashboardInfoButton {
+            x: 142
+            y: 140
+            pictures: root.shared
+            widgetHovered: root.hovered
+            onClicked: root.flipped = true
+        }
+
+        back: [
+            Rectangle {
+                visible: backFace.status !== Image.Ready
+                anchors.fill: parent
+                anchors.margins: 13
+                radius: 10
+                color: "#1b1b1d"
+            },
+            Image {
+                id: backFace
+                source: root.pictures !== "" ? root.pictures + "bkclock.png" : ""
+            },
+            DashboardText {
+                x: 20
+                y: 28
+                text: "Continent:"
+                font.family: root.fontFamily
                 font.pixelSize: 10
                 font.bold: true
-            }
-
-            Repeater {
-                model: root.cities
-                Rectangle {
-                    required property var modelData
-                    width: 120
-                    height: 17
-                    radius: 4
-                    color: (widgetConfig.city || "Local") === modelData.city ? "#0a84ff" : (cityMouse.containsMouse ? ThemeValues.color("#ffffff18") : "transparent")
-                    Text {
-                        anchors.centerIn: parent
-                        text: modelData.city
-                        color: "#ffffff"
-                        font.pixelSize: 10
-                    }
-                    MouseArea {
-                        id: cityMouse
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: {
-                            root.configChanged({ city: modelData.city, tzOffset: modelData.tzOffset })
-                            root.flipped = false
-                            face.requestPaint()
-                        }
+            },
+            DashboardPopup {
+                x: 19
+                y: 40
+                width: 132
+                fontFamily: root.fontFamily
+                value: root.continentOf(root.zone)
+                entries: [...new Set(root.zones.map(root.continentOf))].map(name => ({ text: name, value: name }))
+                onChosen: value => {
+                    const first = root.zones.find(name => root.continentOf(name) === value)
+                    if (first && value !== root.continentOf(root.zone)) {
+                        root.spins = true
+                        root.configChanged({ zone: first })
                     }
                 }
+                z: open ? 100 : 2
+            },
+            DashboardText {
+                x: 20
+                y: 73
+                text: "City:"
+                font.family: root.fontFamily
+                font.pixelSize: 10
+                font.bold: true
+            },
+            DashboardPopup {
+                x: 19
+                y: 85
+                width: 132
+                fontFamily: root.fontFamily
+                value: root.zone
+                entries: root.zones.filter(name => root.continentOf(name) === root.continentOf(root.zone))
+                    .map(name => ({ text: root.cityOf(name), value: name }))
+                    .sort((one, other) => one.text.localeCompare(other.text))
+                onChosen: value => {
+                    root.spins = true
+                    root.configChanged({ zone: value })
+                }
+            },
+            DashboardDoneButton {
+                anchors.right: parent.right
+                anchors.rightMargin: 18
+                y: 127
+                pictures: root.shared
+                fontFamily: root.fontFamily
+                onClicked: root.flipped = false
             }
-        }
+        ]
     }
 }

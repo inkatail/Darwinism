@@ -2,6 +2,7 @@
 #include <wayfire/output.hpp>
 #include <wayfire/per-output-plugin.hpp>
 #include <wayfire/plugin.hpp>
+#include <wayfire/plugins/wm-actions-signals.hpp>
 #include <wayfire/plugins/common/shared-core-data.hpp>
 #include <wayfire/plugins/ipc/ipc-helpers.hpp>
 #include <wayfire/plugins/ipc/ipc-method-repository.hpp>
@@ -243,9 +244,46 @@ class wayfire_decoration : public wf::plugin_interface_t
         update_view_decoration(ev->view);
     };
 
+    // A utility panel has no Miniaturizable bit: whatever asks for it, the
+    // button, a key binding or the dock, it stays where it is.
+    wf::signal::connection_t<wf::view_minimize_request_signal> on_minimize_request =
+        [=] (wf::view_minimize_request_signal *ev)
+    {
+        if (ev->state && utility_views.matches(ev->view))
+        {
+            ev->carried_out = true;
+        }
+    };
+
+    wf::signal::connection_t<wf::output_added_signal> on_output_added =
+        [=] (wf::output_added_signal *ev)
+    {
+        ev->output->connect(&on_minimize_request);
+    };
+
+    // It also floats over ordinary windows (NSModalPanelWindowLevel), which
+    // wm-actions looks after.
+    wf::signal::connection_t<wf::view_mapped_signal> on_panel_mapped =
+        [=] (wf::view_mapped_signal *ev)
+    {
+        if (ev->view->get_output() && toplevel_cast(ev->view) && utility_views.matches(ev->view))
+        {
+            wf::wm_actions_set_above_state_signal above;
+            above.view  = ev->view;
+            above.above = true;
+            ev->view->get_output()->emit(&above);
+        }
+    };
+
   public:
     void init() override
     {
+        for (auto *output : wf::get_core().output_layout->get_outputs())
+        {
+            output->connect(&on_minimize_request);
+        }
+        wf::get_core().output_layout->connect(&on_output_added);
+        wf::get_core().connect(&on_panel_mapped);
         wf::get_core().connect(&on_decoration_state_changed);
         wf::get_core().tx_manager->connect(&on_new_tx);
         wf::get_core().connect(&on_view_tiled);

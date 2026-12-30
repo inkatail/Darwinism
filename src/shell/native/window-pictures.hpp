@@ -56,7 +56,8 @@ class WindowPictures : public QObject
     // Restores a minimised window, first switching to its desktop: the
     // compositor alone would restore it out of sight. The window is shown
     // `slideMs` later, once the slide is over. False if unknown here.
-    Q_INVOKABLE bool bringBack(const QString& appId, const QString& title, int rank, int slideMs);
+    Q_INVOKABLE bool bringBack(const QString& appId, const QString& title, int rank, int slideMs,
+        bool toThisDesktop = false);
 
   signals:
     void settingsChanged();

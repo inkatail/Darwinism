@@ -13,7 +13,6 @@ import argparse
 import json
 import shutil
 import struct
-import math
 import subprocess
 import sys
 import tempfile
@@ -22,6 +21,7 @@ from pathlib import Path
 from PIL import Image, ImageChops, ImageFilter
 
 import rsrcfile
+from macho import MachO
 from make_app_assets import CORETYPES_RESOURCES, extract_icns_image
 
 # --- Window buttons -------------------------------------------------------------
@@ -322,8 +322,9 @@ search_field = { color = "#ffffff", radius = 11, border = { color = "#9a9a9a", w
 # updates.toml carries it to themes imported before.
 MENU_CLOSE_TABLE = """[animation.menu_close]
 kind = "fade"
-duration_ms = 200
-blink_ms = 70
+duration_ms = 160
+blink_ms = 50
+blink_back_ms = 50
 """
 
 # Bandstand, the music player, as iTunes 11 draws itself in OS X 10.9.5. Its
@@ -337,6 +338,25 @@ blink_ms = 70
 # picture spans the toolbar's height with room for its shadow. Bandstand
 # draws everything this table leaves out from [controls]. Only an import
 # makes the pictures, so updates.toml has no copy of it.
+# The Dashboard: Dock's own numbers (docs/re/RE_SPEC_Dashboard.md).
+DASHBOARD_TABLE = """[dashboard]
+background = ["#5b5b5b", "#323232"]
+picker_background = ["#51525b", "#2d2d32"]
+background_from = [0.5, 0.4]
+background_to = [1.2, -0.5]
+grid = "images/dashboard/dbgrid.png"
+exit_arrow = "images/dashboard/exitarrow.png"
+covers_screen = true
+flip_ms = 700
+
+[dashboard.ripple]
+duration_ms = 3000
+travel = 450
+reach = 175
+strength = 14
+bob = [0.2, 6, 25]
+"""
+
 MUSIC_TABLE = """[music.top_bar]
 height = 61
 fill = { gradient = ["#d1d1d1", "#c5c5c5"] }
@@ -554,11 +574,17 @@ def copy_button_pictures(artwork_dir, images_dir):
 # Shared art entries: the translucent background strip and the logo in black.
 PANEL_BACKGROUND_ENTRY = 48
 PANEL_LOGO_ENTRY = 11
+# The window server draws the logo itself, as part of the bar's glass, from a
+# mask it carries (docs/re/RE_SPEC_MenuBar_Glass.md). Its
+# bytes are red, green, blue and alpha, the bottom row first.
+WINDOW_SERVER = "System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics"
+LOGO_MASKS = {"": ("_CGXMenuBarAppleMask22", 24, 22), "@2x": ("_CGXMenuBarAppleMask44", 48, 44)}
 # The strip is 21 rows and covers all but one row of the bar.
 PANEL_HEIGHT = 22
-# The bar's last row, under the strip: black, as 10.9.5 draws it (and as
-# ProKit's menubarEdgeColor gives Sea Lion Dark).
-PANEL_EDGE = "#000000"
+# The bar's last row, under the strip of 21: no line of its own, only the
+# start of the shadow with the desktop showing through
+# (docs/re/RE_SPEC_Dock_MenuBar.md).
+PANEL_EDGE = "#00000090"
 PANEL_FONT_SIZE = 14
 # Shared art: the strip behind an open menu's title, and the logo in white.
 PANEL_TITLE_HIGHLIGHT_ENTRY = 49
@@ -627,6 +653,10 @@ DOCK_PICTURES = {
     "indicator_medium": "dock-indicator",
     "indicator_small": "dock-indicator-small",
     "separator": "dock-separator",
+    # A dock at the screen's left or right.
+    "indicator_side_medium": "dock-indicator-side",
+    "indicator_side_small": "dock-indicator-side-small",
+    "separatorstraight-horizontal": "dock-separator-side",
     "trashempty": "dock-trash-empty",
     "trashfull": "dock-trash-full",
     # A folder's grid box in pieces ("bt" is the bottom edge with the
@@ -641,6 +671,8 @@ DOCK_PICTURES = {
     "stackbackground-bm": "dock-folder-box-bm",
     "stackbackground-br": "dock-folder-box-br",
     "stackbackground-bt": "dock-folder-box-bt",
+    "stackbackground-lt": "dock-folder-box-lt",
+    "stackbackground-rt": "dock-folder-box-rt",
     "openinfinder": "dock-folder-open",
     # The puff of smoke where a tile is dropped: five frames, stacked.
     "poof": "dock-poof",
@@ -657,6 +689,22 @@ DOCK_INDICATOR_SMALL_BELOW_TILE_SIZE = 28
 DOCK_INDICATOR_CENTER_HEIGHT = 6
 DOCK_SEPARATOR_BOTTOM = 8
 DOCK_SEPARATOR_TOP_GAP = 5
+# A dock at the side (DOCKSideGlassFloorLayer and the layout @0x100053c07 of
+# 10.9.5's Dock): no margin around the icons, 8 on both sides of the row, a
+# flat shelf the whole dock thick, lights 3 from the screen's edge.
+DOCK_SIDE_BASE = [0, 8]
+DOCK_SIDE_HEADROOM = 8
+DOCK_SIDE_END_PADDING = [0.4, 0, 8]     # a tile / 2.5, at most 8
+DOCK_SIDE_CORNER_RADIUS = [5 / 96, 3 - 33 * 5 / 96]  # of the shelf's width
+DOCK_SIDE_SURFACE = (0.86, 0.7)
+DOCK_SIDE_INNER_LINE = (1.0, 0.125)
+DOCK_SIDE_HIGHLIGHT = (1.0, 0.4)
+DOCK_SIDE_OUTLINE = (0.0, 0.15)
+DOCK_SIDE_INDICATOR_CENTER = 3
+DOCK_SIDE_SEPARATOR_INSET = 5
+DOCK_SIDE_LABEL_GAP = 14                # the headroom, 1, and 5 more
+DOCK_DRAGGED_OPACITY = 0.5
+DOCK_REMOVE_POINTER_HOT_SPOT = [10, 10] # its own 5, and 5 for its shadow
 DOCK_REFLECTION_OPACITY = 0.315
 # The reflection starts this far above the icon picture's lower edge.
 DOCK_REFLECTION_OVERLAP = 5
@@ -788,11 +836,15 @@ STATUS_PICTURES = {
     "network-wireless-offline": f"{WIFI_PICTURES}/AirPortOff.pdf",
     "edit-find": "System/Library/CoreServices/Search.bundle/Contents/Resources/MDSearchMenuIcon.pdf",
     "bluetooth-active": f"{MENU_EXTRAS}/Bluetooth.menu/Contents/Resources/Bluetooth_Idle.pdf",
+    "bluetooth-connected": f"{MENU_EXTRAS}/Bluetooth.menu/Contents/Resources/Bluetooth_Connected.pdf",
     "bluetooth-disabled": f"{MENU_EXTRAS}/Bluetooth.menu/Contents/Resources/Bluetooth_Off.pdf",
     "battery-good-charging": f"{MENU_EXTRAS}/Battery.menu/Contents/Resources/BatteryCharging.pdf",
     "battery-full-charged": f"{MENU_EXTRAS}/Battery.menu/Contents/Resources/BatteryCharged.pdf",
     "battery-missing": f"{MENU_EXTRAS}/Battery.menu/Contents/Resources/BatteryNone.pdf",
     "media-eject": f"{MENU_EXTRAS}/Eject.menu/Contents/Resources/Eject.pdf",
+    "system-users": f"{MENU_EXTRAS}/User.menu/Contents/Resources/UserSwitcher.pdf",
+    # The analog clock's face; its hands are drawn on it.
+    "clock-face": f"{MENU_EXTRAS}/Clock.menu/Contents/Resources/Clock.pdf",
 }
 
 # An empty outline, and a bar of two ends one point wide and a repeating middle.
@@ -937,6 +989,16 @@ THEME_DESKTOP_PICTURES = "wallpapers"
 SYSTEM_FONT_FILE = "System/Library/Fonts/LucidaGrande.ttc"
 THEME_FONTS = "fonts"
 HELVETICA_FILE = "System/Library/Fonts/Helvetica.dfont"
+# The Dashboard's widgets are set in Helvetica Neue, Stickies in Marker Felt.
+WIDGET_FONT_FILES = (
+    "System/Library/Fonts/HelveticaNeue.dfont",
+    "System/Library/Fonts/MarkerFelt.ttc",
+    # Dictionary, Movies, and the displays of Unit Converter and ESPN.
+    "Library/Fonts/Baskerville.ttc",
+    "Library/Fonts/Arial Rounded Bold.ttf",
+    "Library/Widgets/Unit Converter.wdgt/UC-LCD.ttf",
+    "Library/Widgets/ESPN.wdgt/ESPNTicker.dfont",
+)
 
 
 def copy_typeface(root_dir, fonts_dir):
@@ -957,7 +1019,7 @@ def copy_typeface(root_dir, fonts_dir):
     installed font. The whole collection is still copied, unchanged, for the
     public "Lucida Grande" family the classic About panel archives."""
     fonts_dir.mkdir(parents=True, exist_ok=True)
-    for name in (SYSTEM_FONT_FILE, HELVETICA_FILE):
+    for name in (SYSTEM_FONT_FILE, HELVETICA_FILE, *WIDGET_FONT_FILES):
         font_file = root_dir / name
         if not font_file.is_file():
             fail(f"{font_file} is missing")
@@ -1028,6 +1090,24 @@ def copy_shared_art(artwork_dir, images_dir, entry, name):
         shutil.copyfile(source, images_dir / f"{name}{theme_suffix}.png")
 
 
+def make_logo_mask(root, images_dir):
+    """Writes the logo's mask, at both sizes: its colour channels, and beside them its alpha.
+
+    Two opaque halves, since a picture's colours are lost where it is clear.
+    """
+    server = MachO(root / WINDOW_SERVER)
+    addresses = {symbol.name: symbol.address for symbol in server.symbols}
+    for suffix, (symbol, width, height) in LOGO_MASKS.items():
+        if symbol not in addresses:
+            fail(f"{root / WINDOW_SERVER} holds no {symbol}")
+        data = server.bytes_at(addresses[symbol], width * height * 4)
+        mask = Image.frombytes("RGBA", (width, height), data).transpose(Image.Transpose.FLIP_TOP_BOTTOM)
+        halves = Image.new("RGB", (2 * width, height))
+        halves.paste(Image.merge("RGB", mask.split()[:3]), (0, 0))
+        halves.paste(mask.getchannel("A").convert("RGB"), (width, 0))
+        halves.save(images_dir / f"panel-logo-mask{suffix}.png")
+
+
 def titlebar_fill(rows, height):
     """The theme's fill for a title bar whose rows are known exactly.
 
@@ -1054,6 +1134,14 @@ def copy_dock_pictures(resources_dir, images_dir):
             if not source.is_file():
                 fail(f"{source} is missing")
             shutil.copyfile(source, images_dir / f"{theme_name}{suffix}.png")
+
+
+def copy_fan_shadow(resources_dir, images_dir):
+    """The shadow behind a fan's entries, which exists at one density only."""
+    source = resources_dir / "stackitemshadow.png"
+    if not source.is_file():
+        fail(f"{source} is missing")
+    shutil.copyfile(source, images_dir / "dock-folder-item-shadow.png")
 
 
 def join_scroll_thumb(resources_dir, images_dir):
@@ -1526,6 +1614,8 @@ def make_music_pictures(artwork_dir, images_dir):
 APPS_DIR = "Applications"
 ACTIVITY_MONITOR_RESOURCES = f"{APPS_DIR}/Utilities/Activity Monitor.app/Contents/Resources"
 CALENDAR_RESOURCES = f"{APPS_DIR}/Calendar.app/Contents/Resources"
+CALCULATOR_RESOURCES = f"{APPS_DIR}/Calculator.app/Contents/Resources"
+CALCULATOR_KEYS_RESOURCES = f"{APPS_DIR}/Calculator.app/Contents/PlugIns/BasicAndSci.calcview/Contents/Resources"
 FONT_BOOK_RESOURCES = f"{APPS_DIR}/Font Book.app/Contents/Resources"
 MAIL_RESOURCES = f"{APPS_DIR}/Mail.app/Contents/Resources"
 NOTES_RESOURCES = f"{APPS_DIR}/Notes.app/Contents/Resources"
@@ -1665,6 +1755,89 @@ def make_app_pictures(root, artwork_dir, images_dir):
         target.mkdir(parents=True, exist_ok=True)
         for name, source in pictures.items():
             make_app_picture(root, artwork_dir, target, name, source)
+
+
+# Calculator's LCD background is nine @2x TIFF fragments (their TIFF
+# descriptions carry the "@2x" names) that LCDBackgroundView draws with
+# NSDrawNinePartImage: the corners at their fixed size, the edge and center
+# pieces tiled. Each fragment is written at its drawn 2x size as NAME@2x.png
+# and at exactly half that (one point per two pixels) as NAME.png, which the
+# generic save_densities() cannot express for single-page @2x TIFFs.
+CALCULATOR_LCD_PICTURES = {
+    "lcd-topleft": (CALCULATOR_RESOURCES, "lcd-topleft.tiff"),
+    "lcd-topmid": (CALCULATOR_RESOURCES, "lcd-topmid.tiff"),
+    "lcd-topright": (CALCULATOR_RESOURCES, "lcd-topright.tiff"),
+    "lcd-leftmid": (CALCULATOR_RESOURCES, "lcd-leftmid.tiff"),
+    "lcd-mid": (CALCULATOR_RESOURCES, "lcd-mid.tiff"),
+    "lcd-rightmid": (CALCULATOR_RESOURCES, "lcd-rightmid.tiff"),
+    "lcd-bottomleft": (CALCULATOR_RESOURCES, "lcd-bottomleft.tiff"),
+    "lcd-bottommid": (CALCULATOR_RESOURCES, "lcd-bottommid.tiff"),
+    "lcd-bottomright": (CALCULATOR_RESOURCES, "lcd-bottomright.tiff"),
+    # The cap of the decimal key where the decimal separator is a comma.
+    "comma": (CALCULATOR_KEYS_RESOURCES, "comma.tiff"),
+    # The currency-rates attribution logo of the conversion sheet.
+    "Yahoologo": (CALCULATOR_RESOURCES, "Yahoologo.tiff"),
+}
+
+
+# Its keys are AppKit's textured square buttons, and its window has the metal
+# look of textured windows (docs/re/RE_SPEC_Calculator.md, "Metal window and
+# key art"): CoreUI's nine-part "metalbutton" art by tags, and the grain that
+# lies over the metal by its number in the shared art file. The small size is
+# for the programmer mode's segments and its "Hide Binary" button.
+CALCULATOR_KEY_PICTURES = {
+    "key-active": "metalbutton-active-regular",
+    "key-active-on": "metalbutton-active-on-regular",
+    "key-pressed": "metalbutton-pressed-regular",
+    "key-pressed-on": "metalbutton-on-pressed-regular",
+    "key-inactive": "metalbutton-inactive-regular",
+    "key-inactive-on": "metalbutton-inactive-on-regular",
+    "key-disabled": "metalbutton-disabled-regular",
+    "key-small-active": "metalbutton-active-small",
+    "key-small-active-on": "metalbutton-active-on-small",
+    "key-small-pressed": "metalbutton-pressed-small",
+    "key-small-pressed-on": "metalbutton-on-pressed-small",
+    "key-small-inactive": "metalbutton-inactive-small",
+    "key-small-inactive-on": "metalbutton-inactive-on-small",
+    "key-small-separator": "metalbutton-separator-small",
+    "key-small-separator-on": "metalbutton-on-separator-small",
+    "group-box": "groupbox-primary",
+}
+CALCULATOR_GRAIN = 112
+# The root signs of its keys.
+CALCULATOR_KEY_FONT = (CALCULATOR_KEYS_RESOURCES, "CalculatorKeys.ttf")
+
+
+def make_calculator_pictures(root, artwork_dir, images_dir):
+    """Writes images/apps/calculator/: the LCD fragments, the key art and the
+    metal grain at 1x and @2x, and the key font."""
+    target = images_dir / "apps" / "calculator"
+    target.mkdir(parents=True, exist_ok=True)
+    for name, (directory, file) in CALCULATOR_LCD_PICTURES.items():
+        path = root / directory / file
+        if not path.is_file():
+            fail(f"{path} is missing")
+        with Image.open(path) as picture:
+            two_x = picture.convert("RGBA")
+        two_x.save(target / f"{name}@2x.png")
+        one_x = two_x.resize(
+            (max(1, two_x.width // 2), max(1, two_x.height // 2)), Image.LANCZOS)
+        one_x.save(target / f"{name}.png")
+
+    for name, tags in CALCULATOR_KEY_PICTURES.items():
+        for folder, suffix in (("artfile-1x", ""), ("artfile-2x", "@2x")):
+            # Decoded pictures are "NUMBER-tags.png"; the tags must match whole.
+            found = [path for path in (artwork_dir / folder).glob(f"*-{tags}.png")
+                     if path.name.split("-", 1)[1] == f"{tags}.png"]
+            if len(found) != 1:
+                fail(f"{artwork_dir / folder} has {len(found)} pictures named {tags}, expected one")
+            shutil.copyfile(found[0], target / f"{name}{suffix}.png")
+    make_app_picture(root, artwork_dir, target, "metal-grain", CALCULATOR_GRAIN)
+
+    font = root.joinpath(*CALCULATOR_KEY_FONT)
+    if not font.is_file():
+        fail(f"{font} is missing")
+    shutil.copyfile(font, target / font.name)
 
 
 def convert_status_picture(pdf_file, target, density):
@@ -1907,6 +2080,17 @@ NOTIFICATION_LIST_PICTURES = {
     "list-close-pressed": ("closePressed.tiff", 17),
     "list-unread": ("unread_list.tiff", 12),
     "list-status": ("menuitemNormal.tiff", 27),
+    "list-status-quiet": ("menuitemMute.tiff", 27),
+    "list-status-lit": ("menuitemPressed.tiff", 27),
+    "list-settings": ("NCprefs.tiff", 24),
+    "list-divider": ("divider_lines.tiff", 1),
+    # The Do Not Disturb switch: what slides (ON left, OFF right), the shape it
+    # shows through, the inner shadow over it and the knob.
+    "list-switch-words": ("switch_onOff.tiff", 108),
+    "list-switch-shape": ("switch_mask.tiff", 23),
+    "list-switch-shade": ("switch_overlay.tiff", 23),
+    "list-switch-knob": ("switch_knob.tiff", 26),
+    "list-switch-knob-pressed": ("switch_knobPressed.tiff", 26),
 }
 
 
@@ -1989,11 +2173,16 @@ def copy_app_grid_pictures(resources_dir, images_dir):
             canvas.save(target_dir / f"folder-open{suffix}.png")
 
 
+# The frames a Web Clip can have lie in its plugin.
+WEB_CLIP_FRAMES = "WebClip.plugin/Contents/Resources"
+
+
 def extract_dashboard_assets(root, images_dir):
-    """Copies Dashboard widget artwork from Library/Widgets/*.wdgt and Dock closebox."""
+    """Copies the Dashboard's artwork: the widgets' own (Library/Widgets) and
+    the Dock's grid, close box and exit arrow."""
     dash_dir = images_dir / "dashboard"
     dock_res = root / DOCK_RESOURCES
-    for stem in ("closebox", "closebox_pressed"):
+    for stem in ("closebox", "closebox_pressed", "dbgrid", "exitarrow"):
         for suffix in ("", "@2x"):
             src = dock_res / f"{stem}{suffix}.png"
             if src.is_file():
@@ -2009,7 +2198,18 @@ def extract_dashboard_assets(root, images_dir):
         "Calendar.wdgt": ("calendar", ("Images",)),
         "Stickies.wdgt": ("stickies", ("Images",)),
         "World Clock.wdgt": ("clock", ("Images",)),
-        "Weather.wdgt": ("weather", ("Images", "Images/Icons", "Images/Minis")),
+        "Weather.wdgt": ("weather", ("Images", "Images/Icons", "Images/Icons/moonphases", "Images/Minis")),
+        "Contacts.wdgt": ("contacts", ("Images",)),
+        "Dictionary.wdgt": ("dictionary", ("Images",)),
+        "ESPN.wdgt": ("espn", ("Images", "Images/backgrounds", "Images/buttons", "Images/dividers")),
+        "Flight Tracker.wdgt": ("flights", ("img", "img/_scroll", ".")),
+        "Movies.wdgt": ("movies", ("img", "img/_scroll", "img/_video_cntl")),
+        "Ski Report.wdgt": ("ski", ("Images",)),
+        "Stocks.wdgt": ("stocks", ("img",)),
+        "Tile Game.wdgt": ("tiles", ("Images",)),
+        "Translation.wdgt": ("translation", ("Images",)),
+        "Unit Converter.wdgt": ("units", ("Images",)),
+        "Web Clip.wdgt": ("webclip", ("Images", WEB_CLIP_FRAMES)),
     }
     for wdgt_name, (dest_name, subdirs) in widget_dirs.items():
         wdgt_path = widgets_root / wdgt_name
@@ -2019,12 +2219,47 @@ def extract_dashboard_assets(root, images_dir):
             src_sub = wdgt_path / rel_sub
             if not src_sub.is_dir():
                 continue
-            out_sub = dash_dir / dest_name / (Path(rel_sub).name if rel_sub != "Images" else "")
+            # The moon lies in Icons on the original too.
+            inner = "frames" if rel_sub == WEB_CLIP_FRAMES else "/".join(Path(rel_sub).parts[1:])
+            out_sub = dash_dir / dest_name / inner
             for png in src_sub.glob("*.png"):
                 if rel_sub == "Images/Icons" and png.name.startswith("wind"):
                     continue
                 out_sub.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(png, out_sub / png.name)
+        icon = wdgt_path / "Icon.icns"
+        if icon.is_file():
+            from make_app_assets import extract_icns_image
+            picture = extract_icns_image(icon, 256)
+            if picture is not None:
+                (dash_dir / "icons").mkdir(parents=True, exist_ok=True)
+                picture.save(dash_dir / "icons" / f"{dest_name}.png")
+
+    world = widgets_root / "Flight Tracker.wdgt/img/mercatormap_color.svg"
+    if world.is_file():
+        (dash_dir / "flights").mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(world, dash_dir / "flights" / world.name)
+
+    # What all widgets share: the "i" that turns one over, and its Done button.
+    for part in ("ibutton", "button"):
+        for picture in (root / "System/Library/WidgetResources" / part).glob("*.png"):
+            (dash_dir / "shared").mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(picture, dash_dir / "shared" / picture.name)
+
+    # World Clock's daytime face is the picture the Dashboard shows while the
+    # widget loads; its hands are drawings.
+    clock = widgets_root / "World Clock.wdgt"
+    clock_dir = dash_dir / "clock"
+    if clock_dir.is_dir():
+        for suffix in ("", "@2x"):
+            face = clock / f"Default{suffix}.png"
+            if face.is_file():
+                shutil.copyfile(face, clock_dir / f"ambase{suffix}.png")
+        for hand in ("hour", "mins", "secs", "pmhour", "pmmins"):
+            drawing = clock / "Images" / f"{hand}.pdf"
+            if drawing.is_file():
+                for density, suffix in ((1, ""), (2, "@2x"), (4, "@4x")):
+                    convert_status_picture(drawing, clock_dir / f"{hand}{suffix}.png", density)
 
 
 SETTINGS_RESOURCES = "Applications/System Preferences.app/Contents/Resources"
@@ -2257,6 +2492,8 @@ menu         = {{ family = "{UI_FONT_FAMILY}", size = {MENU_FONT_SIZE} }}
 search         = {{ family = "{UI_FONT_FAMILY}", size = 12 }}
 search_heading = {{ family = "{UI_FONT_FAMILY}", size = 11 }}
 search_label   = {{ family = "{UI_FONT_FAMILY}", size = 12, bold = true }}
+dashboard      = {{ family = "Helvetica Neue", size = 12 }}
+dashboard_note = {{ family = "Marker Felt", size = 18 }}
 dialog_title = {{ family = "{UI_FONT_FAMILY}", size = 13, bold = true }}
 dialog_text  = {{ family = "{UI_FONT_FAMILY}", size = 11 }}
 theme_installer_heading = {{ family = "{UI_FONT_FAMILY}", size = 15, bold = true }}
@@ -2406,8 +2643,8 @@ logo = "images/panel-logo.png"
 
 text_color = "#000000"
 edge_padding = 17
-logo_spacing = 16
-item_spacing = 20
+logo_spacing = 15
+item_spacing = 18
 
 app_name_bold = true
 
@@ -2415,7 +2652,8 @@ app_name_bold = true
 # the text — the same engraved style 10.9.5 gives window titles (verified
 # there; HIMenuBarView.DrawTextTitle draws the title through the same helper
 # twice with a 1.0pt y offset, docs/re/RE_SPEC_Mavericks_Chrome.md §16).
-title_emboss_color = "#ffffff66"
+title_emboss_color = "#ffffff40"
+title_offset = 0.5
 
 shadow = {{ color = "#000000d9", blur = 16 }}
 
@@ -2424,12 +2662,49 @@ title_highlight_text_color = "#ffffff"
 logo_highlighted = "images/panel-logo-highlighted.png"
 logo_highlight_overhang = 7
 
+# The analog clock (AppleClockExtra's CLKAnalogView): the hands' lengths and
+# widths, and their middle, half a point left of and above the face's.
+[panel.clock_face]
+image = "images/status/clock.png"
+size = 22
+hour_hand = [4, 1]
+minute_hand = [5.5, 0.75]
+center_shift = [-0.5, -0.5]
+
+# The bar over the desktop's picture, as the window server draws it
+# (CGXNewMenuBarFilter; docs/re/RE_SPEC_MenuBar_Glass.md).
+[panel.glass]
+white = [0.6, 0.25]
+ramp = [0.35, 0.15]
+ramp_power = 0.75
+top_line = 0.5
+bottom_line = 0.59
+inactive = {{ bottom_line = 0.795, grey = 0.3 }}
+
+[panel.glass.logo]
+mask = "images/panel-logo-mask.png"
+width = 22
+around = [3, 19]
+ink = [0.3, 0.075]
+ramp = [0.75, 0.5]
+shine = [0.6, 0.85]
+bezel = 0.6
+inactive = {{ ink = [0.4, 0.2], shine = [0, 0], bezel = 0.3 }}
+
 [panel.status]
 spacing = 14
 text_gap = 4
+icon_color = "#000000e9"
+icon_emboss = [0.3, 0.24]
+user_color = "#000000d0"
+
+[panel.status.lit_icons]
+"preferences-system-notifications" = "images/notifications/list-status-lit.png"
+"preferences-system-notifications-quiet" = "images/notifications/list-status-lit.png"
 
 [panel.status.gaps]
 "preferences-system-notifications" = 9
+"preferences-system-notifications-quiet" = 9
 
 [panel.status.icons]
 {status_icon_lines(status_icons)}
@@ -2592,6 +2867,7 @@ mini_button_disabled = {{ image = "images/controls/button-disabled-box.png", sli
 menu_background = "images/menu-allround.png"
 
 {APP_STORE_TABLE}{APP_STORE_PICTURES}
+{DASHBOARD_TABLE}
 {MUSIC_TABLE}
 [theme_installer]
 width = 640
@@ -2801,7 +3077,15 @@ highlight = {{ gradient = ["#587fee", "#6389f8", "#2160f6", "#0d52eb"], position
 highlight_text_color = "#ffffff"
 row_gap = 1
 kind_gap = 9
-results_padding = 5
+results_padding = 8
+results_padding_below = 4
+text_row_height = 16
+text_row_gap_above = 8
+text_row_gap_below = 6
+name_right = 20
+most_height_share = 0.9
+most_screen_height = 1050
+busy_sign = {{ size = 16, inset = 10, spokes = 12, color = "#404040", turn_ms = 1000 }}
 icon_size = 16
 icon_inset = 9
 name_inset = 33
@@ -2817,6 +3101,17 @@ cross_thickness = 2
 [search.box]
 background = "#fafafaf8"
 
+[search.preview]
+size = 320
+padding = 8
+corner_radius = 5
+pointer_height = 12
+delay_ms = 500
+background = "#fafafa"
+border_color = "#00000040"
+text_color = "#202020"
+shadow_color = "#00000080"
+
 [screenshot_flash]
 color = "#ffffff"
 opacity = 0.6
@@ -2828,32 +3123,50 @@ curve = "ease-out"
 [notifications.list]
 width = 300
 background = {{ gradient = ["#39393f", "#3e3e45", "#36363c"] }}
-edge_shadow = ["#2d2d31", "#2f3035", "#323338", "#35363b", "#38393f", "#3b3c42", "#3e3f45"]
+edge_shadow = ["#ffffff1a", "#0000005c", "#00000051", "#00000046", "#0000003b", "#00000030", "#00000026", "#0000001b", "#00000010", "#00000005"]
 text_color = "#ffffff"
-heading_color = "#ffffff80"
-heading_height = 21
+layout = "sections"
+top = -1
 section_height = 24
+section_floating_color = "#383940"
 section_background = {{ image = "images/notifications/list-section.png", slice = [0, 0, 0, 0] }}
 icon_left = 10
-text_left = 30
+text_left = 32
+text_shadow_color = "#000000b0"
 close_image = "images/notifications/list-close.png"
 close_pressed_image = "images/notifications/list-close-pressed.png"
-close_right = 4
+close_right = 7
 unread_image = "images/notifications/list-unread.png"
-unread_left = 11
-unread_top = 9
-title_top = 2
-line_height = 17
-time_right = 10
-entry_bottom_padding = 6
-divider_color = "#00000040"
+time_right = 12
+divider_image = "images/notifications/list-divider.png"
+picture_size = 64
 empty_text_top = 289
+settings_image = "images/notifications/list-settings.png"
+least_room_below = 40
+
+[notifications.list.quiet]
+height = 60
+switch_width = 64
+switch_height = 21
+switch_right = 10
+words_width = 102
+words_image = "images/notifications/list-switch-words.png"
+shape_image = "images/notifications/list-switch-shape.png"
+shade_image = "images/notifications/list-switch-shade.png"
+knob_image = "images/notifications/list-switch-knob.png"
+knob_pressed_image = "images/notifications/list-switch-knob-pressed.png"
+
+# Spotlight's marked line goes for 50 ms and comes back for 50 before it
+# opens; the box is there at once and fades as it goes.
+[animation.search]
+blink_ms = 50
+close_duration_ms = 160
 
 # As on 10.9, the desktop slides aside and uncovers the list.
 [animation.notification_list]
 kind = "push"
-duration_ms = 265
-curve = "ease-in-out"
+duration_ms = 250
+curve = "ease-in-out-sine"
 
 [notifications.banner]
 width = 320
@@ -2871,7 +3184,23 @@ text_baseline_row = 36
 text_line_height = 14
 title_color = "#4d4d4d"
 text_color = "#4d4d4d"
-gap = 0
+gap = 10
+one_at_a_time = true
+turn_ms = 1000
+hover_wait_ms = 2000
+small_icon_size = 16
+
+[notifications.banner.alert]
+height = 66
+button_width = 56
+button_height = 22
+button_top = 8
+button_right = 8
+button_gap = 6
+button_padding = 8
+button_text_baseline_row = 15
+button = {{ image = "images/controls/button-box.png", slice = {CONTROL_BUTTON_BOX_SLICE} }}
+button_pressed = {{ image = "images/controls/button-pressed-box.png", slice = {CONTROL_BUTTON_BOX_SLICE} }}
 
 [app_grid]
 background_blur = 14
@@ -2949,6 +3278,12 @@ text_baseline_row = {MENU_TEXT_BASELINE_ROW}
 text_inset = {MENU_TEXT_INSET}
 text_color = "#000000"
 disabled_text_color = "#00000066"
+icon_size = 16
+icon_gap = 4
+icon_item_height = 21
+submenu_delay_ms = 133
+upright_slider_row = [30, 104]
+upright_slider = [4, 2, 21, 100]
 separator_height = {MENU_SEPARATOR_HEIGHT}
 separator_line_row = {MENU_SEPARATOR_LINE_ROW}
 separator_color = "#0000001a"
@@ -2993,6 +3328,7 @@ smallest_icon_size = 16
 magnification_reach = {DOCK_MAGNIFICATION_REACH}
 magnification_ramp_ms = {DOCK_MAGNIFICATION_RAMP_MS}
 pressed_darken = {DOCK_PRESSED_DARKEN}
+dragged_opacity = {DOCK_DRAGGED_OPACITY}
 tile_slide_ms = {DOCK_TILE_SLIDE_MS}
 tile_appear_ms = {DOCK_TILE_APPEAR_MS}
 tile_appear_scale = 0.1
@@ -3005,6 +3341,9 @@ separator_color = "#ffffff33"
 rim = ["#151515e6", "#c8c8c859", "#c8c8c859", "#0000005c"]
 pointer = {{ width = 25, height = 13 }}
 tile_gap = 4
+# White on the dark box, where the menus' own are dark.
+submenu_arrow_shape = {{ width = 7, height = 9, color = "#ffffff", end_inset = 13, middle_above_baseline = 5 }}
+check_mark_shape = {{ width = 10, height = 11, left_inset = 6, stroke = 2, color = "#ffffff", start = [0.5, 5.0], bend = [4.5, 9.5], end = [9.2, 0.3], middle_above_baseline = 4 }}
 # A folder's list: 16 icons before the names, rows of 21, and when it is
 # taller than the room above the dock it ends 5 below the menu bar and
 # scrolls by an arrow strip one row high.
@@ -3072,8 +3411,9 @@ color = "#ffffff8c"
 
 [animation.lock_wrong]
 kind = "shake"
-swings = [-14, 14, -14, 8, -8, 6]
+swings = [14, -14, 14, -9, 8, -7]
 swing_ms = 67
+edge_ms = 33
 
 [sounds]
 pack = "SeaLion"
@@ -3140,10 +3480,14 @@ open_image = "images/dock-folder-open.png"
 icon_size = 64
 pitch = 64
 turn_per_entry = 1.5
+radius = 3000
+stage_share = 0.8
 most_entries = 16
 label_gap = 5
-label_lift = 2
-label_width = 240
+label_lift = 0
+label_width = 500
+label = {{ background = "#00000080", text_color = "#ffffff", height = 20, padding = 8 }}
+shadow = {{ image = "images/dock-folder-item-shadow.png", scale = 1.5, opacity = 0.4, offset_y = 15 }}
 open_image = "images/dock-folder-open.png"
 open_image_size = 56
 
@@ -3204,6 +3548,41 @@ color = "{displayed_grey(*DOCK_ICON_SHADOW)}"
 blur = {DOCK_ICON_SHADOW_BLUR}
 raise = {DOCK_ICON_SHADOW_RAISE}
 
+[dock.remove_pointer]
+image = "images/dock-remove-pointer.png"
+hot_spot = {DOCK_REMOVE_POINTER_HOT_SPOT}
+
+[dock.side]
+tile_margin = 0
+headroom = {DOCK_SIDE_HEADROOM}
+base = {DOCK_SIDE_BASE}
+end_padding = {DOCK_SIDE_END_PADDING}
+row_shift = 0
+end_trim = 0
+reflection = false
+floor_shadow = false
+icon_shadow = false
+label = {{ gap = {DOCK_SIDE_LABEL_GAP}, pointer_height = 0 }}
+separator = {{ image = "images/dock-separator-side.png", bottom = {DOCK_SIDE_SEPARATOR_INSET}, top_gap = {DOCK_SIDE_SEPARATOR_INSET} }}
+
+[dock.side.shelf]
+shape = "side"
+height_above_base = [1, {DOCK_SIDE_HEADROOM}]
+corner_radius = [{DOCK_SIDE_CORNER_RADIUS[0]:.4f}, {DOCK_SIDE_CORNER_RADIUS[1]:.4f}]
+surface = "{displayed_grey(*DOCK_SIDE_SURFACE)}"
+inner_line = "{displayed_grey(*DOCK_SIDE_INNER_LINE)}"
+highlight = "{displayed_grey(*DOCK_SIDE_HIGHLIGHT)}"
+highlight_width = 1.25
+outline = "{displayed_grey(*DOCK_SIDE_OUTLINE)}"
+
+[dock.side.indicator]
+fill = {{ image = "images/dock-indicator-side.png" }}
+width = 16
+height = 6
+small_fill = {{ image = "images/dock-indicator-side-small.png" }}
+small_width = 12
+center_height = {DOCK_SIDE_INDICATOR_CENTER}
+
 [dock.trash]
 empty_image = "images/dock-trash-empty.png"
 full_image = "images/dock-trash-full.png"
@@ -3212,16 +3591,27 @@ full_image = "images/dock-trash-full.png"
 background = "#1e1e1e99"
 text_color = "#ffffff"
 height = 20
-padding = 11
-pointer_width = 12
+padding = 10
+pointer_width = 11
 pointer_height = 6
 gap = 5
-fade_out_ms = 167
+fade_out_ms = 300
+fade_out_curve = "ease-in-out-sine"
+text_shadow = {{ color = "#000000", offset_y = 1, blur = 2 }}
+max_text_width = 600
 
 [dock.launch_bounce]
 half_period_ms = {DOCK_BOUNCE_HALF_PERIOD_MS}
 height = {DOCK_BOUNCE_HEIGHT}
 longest_ms = {DOCK_BOUNCE_LONGEST_MS}
+
+[dock.attention_bounce]
+cycle_ms = 2000
+hops = [[500, 1.0], [326, 0.5], [212, 0.25]]
+height = [1.0, 1]
+first_ms = 60000
+again_every_ms = 60000
+again_ms = 3000
 
 [icons]
 theme = "SeaLion"
@@ -3343,6 +3733,7 @@ thumb_disabled = "images/controls/slider-thumb-disabled.png"
 [animation.minimize]
 kind = "genie"
 duration_ms = 500
+scale_duration_ms = 250
 
 [animation.window_open]
 kind = "none"
@@ -3364,9 +3755,22 @@ curve = [0.3, 0.525, 0.25, 1.0]
 
 [animation.dock_hide]
 duration_ms = 240
+step_ms = 60
 curve = "ease-in-out"
 show_delay_ms = 150
-hide_delay_ms = 300
+hide_delay_ms = 0
+
+[animation.panel_hide]
+duration_ms = 250
+curve = "ease-in-out-sine"
+show_delay_ms = 150
+hide_delay_near_ms = 500
+hide_delay_ms = 150
+hide_delay_reach = 100
+
+[animation.fullscreen]
+duration_ms = 500
+curve = [0.25, 0.1, 0.25, 1.0]
 
 [animation.window_overview]
 duration_ms = 240
@@ -3385,9 +3789,10 @@ curve = "ease-out-cubic"
 
 [animation.dock_folder_fan]
 kind = "rise"
-duration_ms = 210
-close_duration_ms = 150
-curve = "ease-out-quart"
+duration_ms = 250
+close_duration_ms = 250
+curve = "ease-in-out"
+close_curve = "ease-in-out"
 
 [animation.app_grid_page]
 kind = "slide"
@@ -3395,8 +3800,9 @@ duration_ms = 490
 curve = "ease-out"
 
 [animation.banner]
-arrive = {{ kind = "drop", duration_ms = 400, curve = "ease-out" }}
-leave = {{ kind = "slide", fade = true, duration_ms = 570, curve = "ease-in" }}
+arrive = {{ kind = "swing", duration_ms = 700, curve = "ease-in-out", angle = 93, radius = 64, eye_distance = 1317, lower = 15 }}
+leave = {{ kind = "slide", fade = true, duration_ms = 600, curve = "ease-in-out" }}
+replaced = {{ kind = "fade", duration_ms = 250, curve = "ease-in-out" }}
 
 [desktop]
 background = {{ image = "{THEME_DESKTOP_PICTURES}/{DEFAULT_DESKTOP_PICTURE}", fit = "cover" }}
@@ -3435,35 +3841,35 @@ def copy_user_pictures(root: Path, output: Path) -> None:
             shutil.copyfile(pic, out_path)
 
 
+# The login window's pictures, by the names LoginUICore gives them. Its set
+# for a dark backdrop ("_s1", "_s4") is only drawn by the lock screen, except
+# the password field's arrow.
+LOGIN_PICTURES_DIR = ("System/Library/PrivateFrameworks/LoginUIKit.framework/Versions/A/Frameworks/"
+                      "LoginUICore.framework/Versions/A/Resources")
+# "_s1" is the login window's own set; without it the files are the grey
+# startup screen's.
+LOGIN_PICTURES = [
+    "apple_s1", "avatarOverlay", "avatarSelection-1line", "avatarSelection-2lines",
+    "exit", "exitPressed", "go_s4", "goPressed_s4",
+    "magicPocketShadowLeft", "magicPocketShadowRight", "OtherUser",
+    "shiftLeft", "shiftLeftPressed", "shiftRight", "shiftRightPressed",
+    *(f"{name}{state}_s1" for name in ("sleep", "restart", "shutDown") for state in ("", "Pressed")),
+    *(f"{field}-{part}" for field in ("textfield", "textfieldSelection")
+      for part in ("LeftCap", "Tile", "RightCap")),
+    *(f"SpinnerRegular{frame}" for frame in range(24)),
+]
+
+
 def make_login_pictures(root: Path, images_dir: Path) -> None:
-    """Generates Mavericks login wallpaper (if apple_s1 exists) and copies power icons."""
-    luik = root / "System/Library/PrivateFrameworks/LoginUIKit.framework"
-    if not luik.is_dir():
-        return
-    all_pngs = sorted(luik.rglob("*.png"))
-    for keys, dest in ((("sleep",), "login-sleep.png"), (("restart",), "login-restart.png"), (("shutdown", "shut_down", "power"), "login-shutdown.png")):
-        cands = [p for p in all_pngs if any(k in p.name.lower() for k in keys)]
-        hi = [p for p in cands if "@2x" in p.name.lower()]
-        pick = hi[0] if hi else (cands[0] if cands else None)
-        if pick:
-            shutil.copyfile(pick, images_dir / dest)
-    logos = sorted(luik.rglob("apple_s1@2x.png")) or sorted(luik.rglob("apple_s1.png"))
-    if not logos:
-        return
-    w, h = 2560, 1600
-    gw, gh = 640, 400
-    cx, cy = gw / 2.0, gh * 0.295
-    max_dist = math.hypot(cx, gh - cy)
-    grad = Image.new("RGB", (gw, gh))
-    px = grad.load()
-    for y in range(gh):
-        for x in range(gw):
-            t = min(1.0, math.hypot(x - cx, y - cy) / max_dist) ** 1.1
-            px[x, y] = (int(79 + (49 - 79) * t), int(81 + (51 - 81) * t), int(87 + (56 - 87) * t))
-    bg = grad.resize((w, h), Image.Resampling.BILINEAR)
-    logo = Image.open(logos[0]).convert("RGBA")
-    bg.paste(logo, ((w - logo.width) // 2, int((h * 0.295) - (logo.height / 2.0))), logo)
-    bg.save(images_dir / "login-wallpaper.png", "PNG")
+    """Copies the login window's pictures, for the login screen's theme."""
+    source_dir = root / LOGIN_PICTURES_DIR
+    target_dir = images_dir / "login"
+    for name in LOGIN_PICTURES:
+        for suffix in ("", "@2x"):
+            picture = source_dir / f"{name}{suffix}.png"
+            if picture.is_file():
+                target_dir.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(picture, target_dir / picture.name)
 
 
 def main():
@@ -3481,12 +3887,14 @@ def main():
     picture_size = copy_button_pictures(artwork_dir, images_dir)
     copy_shared_art(artwork_dir, images_dir, PANEL_BACKGROUND_ENTRY, "panel-background")
     copy_shared_art(artwork_dir, images_dir, PANEL_LOGO_ENTRY, "panel-logo")
+    make_logo_mask(root, images_dir)
     copy_shared_art(artwork_dir, images_dir, PANEL_TITLE_HIGHLIGHT_ENTRY, "panel-title-highlight")
     copy_shared_art(artwork_dir, images_dir, PANEL_LOGO_HIGHLIGHTED_ENTRY, "panel-logo-highlighted")
     copy_shared_art(artwork_dir, images_dir, MENU_HIGHLIGHT_ENTRY, "menu-highlight")
 
     copy_dock_pictures(root / DOCK_RESOURCES, images_dir)
     join_scroll_thumb(root / DOCK_RESOURCES, images_dir)
+    copy_fan_shadow(root / DOCK_RESOURCES, images_dir)
     copy_control_pictures(artwork_dir, images_dir)
     join_popup_buttons(artwork_dir, images_dir)
     copy_menu_pictures(artwork_dir, images_dir)
@@ -3497,6 +3905,7 @@ def main():
     make_tab_wells(images_dir)
     make_music_pictures(artwork_dir, images_dir)
     make_app_pictures(root, artwork_dir, images_dir)
+    make_calculator_pictures(root, artwork_dir, images_dir)
     copy_app_grid_pictures(root / DOCK_RESOURCES, images_dir)
     copy_window_overview_pictures(root / DOCK_RESOURCES, images_dir)
     copy_settings_pictures(root / SETTINGS_RESOURCES, images_dir)
@@ -3527,6 +3936,7 @@ def main():
     print(f"wrote {app_asset_count} app-assets into {arguments.output / 'app-assets'}")
     make_graphite_appearance(artwork_dir, arguments.output)
     status_icons["preferences-system-notifications"] = "images/notifications/list-status.png"
+    status_icons["preferences-system-notifications-quiet"] = "images/notifications/list-status-quiet.png"
     theme_text = build_theme_text(picture_size, status_icons, dialog_icons, banner_backgrounds)
     if "[apps.names]" not in theme_text:
         theme_text = theme_text.rstrip() + """

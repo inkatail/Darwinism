@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Alert.h"
+#include "Groups.h"
 
 #include <QDialog>
 #include <QObject>
@@ -34,13 +35,24 @@ class ViewOptions : public MacDialog {
     Q_OBJECT
 public:
     enum Mode { Icons, List, Columns, CoverFlow };
-    ViewOptions(Mode mode, const QString &folderName, int sortColumn, int iconSize, QWidget *parent);
+    ViewOptions(Mode mode, const QString &folderName, int sortColumn, int iconSize, QWidget *parent,
+                const QString &modeKey = QString(), GroupBy groupBy = GroupBy::None);
 
 signals:
     void sortChanged(int column, Qt::SortOrder order);
     void iconSizeChanged(int px);
     void useAsDefaultsRequested();
+    // The folder's settings name another background.
+    void backgroundChanged();
+    void groupChanged(GroupBy by);
+
+private:
+    // ViewOptions.nib's, as far as the views go.
+    void buildMavericks(Mode mode, int sortColumn, int iconSize, const QString &modeKey, GroupBy groupBy);
 };
+
+class AquaButton;
+class AquaPopup;
 
 class ConnectDialog : public MacDialog {
     Q_OBJECT
@@ -49,15 +61,20 @@ public:
 
 signals:
     void connected(const QString &mountPath);
+    void browsed();
 
 private:
     void connectNow();
+    void listRecent();
     QLineEdit *m_address;
     QListWidget *m_favorites;
+    AquaPopup *m_recent;
+    AquaButton *m_add, *m_remove, *m_connect;
 };
 
 namespace Panels {
 void showAbout(QWidget *parent);
 void showHelp(QWidget *parent);
+void showClipboard(QWidget *parent);
 bool editTags(QWidget *parent, const QStringList &paths);
 }

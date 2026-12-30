@@ -8,7 +8,11 @@ Item {
     height: 168
 
     property var widgetConfig: ({})
-    property bool isSeaLion: false
+    property string themeDir: ""
+    property string fontFamily: ""
+    property int flipMs: 700
+    property bool hovered: false
+    readonly property var closeInset: [4, 4]
     signal configChanged(var cfg)
 
     property int cpuPct: 0
@@ -62,7 +66,7 @@ Item {
     Rectangle {
         anchors.fill: parent
         radius: 14
-        color: ThemeValues.color(root.isSeaLion ? "#222428f0" : "#1c1c20d9")
+        color: ThemeValues.color("#1c1c20d9")
         border.color: ThemeValues.color("#ffffff28")
         border.width: 1
 

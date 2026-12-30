@@ -48,6 +48,7 @@ BASE_PLUGINS = [
     "reachable-title-bars",
     "shortcut-capture",
     "held-modifiers",
+    "program-rules",
     "screen-edges",
     "screen-modes",
     "desktop-focus",
@@ -204,6 +205,7 @@ WAYFIRE_CURVES = {
     "linear": "linear",
     "ease-out": "circle",
     "ease-in-out": "sigmoid",
+    "ease-in-out-sine": "cubic-bezier 0.37 0 0.63 1",
     "ease-in": "sigmoid",
 }
 
@@ -214,6 +216,19 @@ WAYFIRE_WINDOW_KINDS = ("fade", "zoom")
 OUR_WINDOW_KINDS = ("pop",)
 # Theme name -> Wayfire grid plugin name, for maximise and tiling.
 WAYFIRE_RESIZE_KINDS = {"blend": "crossfade", "none": "none"}
+
+
+def with_minimize_effect(theme, effect):
+    """The theme with the minimise effect the user picked ([window]
+    minimize_effect), if it has effects at all. The theme's
+    [animation.minimize] may give each effect its own time, as
+    genie_duration_ms and scale_duration_ms."""
+    minimize = theme.get("animation", {}).get("minimize", {})
+    if effect not in OUR_MINIMIZE_KINDS or minimize.get("kind", "none") in ("none", effect):
+        return theme
+    changed = {**minimize, "kind": effect,
+               "duration_ms": minimize.get(f"{effect}_duration_ms", minimize["duration_ms"])}
+    return {**theme, "animation": {**theme["animation"], "minimize": changed}}
 
 
 def animation_sections(theme):
@@ -1193,6 +1208,9 @@ def desktop_sections(config, theme, key_lines):
     ]
     sections = [vswitch]
     plugins = []
+    if dashboard_enabled(config):
+        # No window opens on the Dashboard.
+        sections.append(["[program-rules]", "windowless_desktops = 1"])
 
     # still-surfaces keeps shell parts still while desktops slide, or slides
     # them "as two": the old desktop keeps a snapshot, the new one the live part.
@@ -1337,11 +1355,16 @@ def main():
     sections = [decoration_section(config, theme_dir)]
     if config.get("window", {}).get("fullscreen_spaces", True):
         plugins.append("fullscreen-spaces")
+        zoom = theme.get("animation", {}).get("fullscreen", {})
+        if zoom:
+            curve = wayfire_curve(zoom.get("curve", "linear"), "animation.fullscreen.curve")
+            sections.append(["[fullscreen-spaces]", f"zoom = {zoom['duration_ms']}ms {curve}"])
     blur, blur_plugins = blur_section(config, theme)
     if blur:
         sections.append(blur)
     plugins += blur_plugins
 
+    theme = with_minimize_effect(theme, config.get("window", {}).get("minimize_effect"))
     animations, animation_plugins = animation_sections(theme)
     quick_open_close_ms = config.get("window", {}).get("quick_open_close_ms")
     if quick_open_close_ms is not None:

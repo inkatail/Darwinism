@@ -1,9 +1,13 @@
 // A window's desktop entry, from its app ID (an X11 program's WM_CLASS).
 // Quickshell's heuristicLookup finds most; games that Steam starts call
 // their windows "steam_app_N", while the entry Steam makes for the game
-// runs "steam steam://rungameid/N", so those are found by that.
+// runs "steam steam://rungameid/N", so those are found by that. Others are
+// found by their names (EntryNames.js), or by what the session started them
+// as (the native module's WindowPrograms).
 
 .pragma library
+.import Shell.Native as Native
+.import "EntryNames.js" as EntryNames
 
 // "steam_app_N" -> { count: how many entries there were, entry }.
 const steamGames = {}
@@ -17,20 +21,16 @@ function of(entries, appId) {
     if (found) {
         return found
     }
-    const lower = appId.toLowerCase().replace(/\.desktop$/, "")
-    const shortId = lower.includes(".") ? lower.split(".").pop() : lower
-    const allEntries = entries.applications.values
-    for (let i = 0; i < allEntries.length; i++) {
-        const entry = allEntries[i]
-        const eid = (entry.id ?? "").toLowerCase().replace(/\.desktop$/, "")
-        const wm = (entry.startupClass ?? "").toLowerCase()
-        if (eid === lower || (wm !== "" && (wm === lower || wm === shortId))) {
-            return entry
-        }
+    const named = EntryNames.match(entries.applications.values, appId)
+    if (named !== null) {
+        return named
     }
     const game = /^steam_app_(\d+)$/.exec(appId)
     if (game === null) {
-        return null
+        // What the program was started as, if its name says nothing.
+        const id = Native.WindowPrograms.entryIds[appId]
+        return id === undefined ? null
+            : entries.applications.values.find(entry => EntryNames.plain(entry.id) === id.toLowerCase()) ?? null
     }
     // Many bindings ask this for every window: the search through every
     // entry is kept, until the entries change in number.

@@ -18,6 +18,12 @@ add_executable(darwinism-finder
     src/Glyphs.cpp
     src/FileUtil.cpp
     src/Models.cpp
+    resources/menus.qrc
+    src/Groups.cpp
+    src/OptionMenu.cpp
+    src/Versions.cpp
+    src/Burning.cpp
+    src/ToolbarSheet.cpp
     src/FileOps.cpp
     src/Views.cpp
     src/Chrome.cpp
@@ -34,6 +40,9 @@ add_executable(darwinism-finder
     src/AlbumArt.cpp
     src/Alert.cpp
     src/Convert.cpp
+    src/TagActions.cpp
+    src/Servers.cpp
+    src/Services.cpp
 )
 target_compile_definitions(darwinism-finder PRIVATE
     DARWINISM_FINDER_VERSION="${PROJECT_VERSION}"
@@ -46,6 +55,16 @@ if(TARGET Qt${QT_VERSION_MAJOR}::DBus)
     target_sources(darwinism-finder PRIVATE src/DBusService.cpp src/DBusMenuExporter.cpp src/FileChooserPortal.cpp)
     target_compile_definitions(darwinism-finder PRIVATE HAVE_DBUS)
     target_link_libraries(darwinism-finder PRIVATE Qt${QT_VERSION_MAJOR}::DBus)
+endif()
+if(QT_VERSION_MAJOR EQUAL 6 AND QT_VERSION VERSION_GREATER_EQUAL 6.4)
+    find_package(Qt6 QUIET COMPONENTS Network)
+endif()
+if(TARGET Qt6::Network)
+    target_sources(darwinism-finder PRIVATE src/LocalSend.cpp src/AirDropView.cpp)
+    target_compile_definitions(darwinism-finder PRIVATE HAVE_AIRDROP)
+    target_link_libraries(darwinism-finder PRIVATE Qt6::Network)
+else()
+    message(STATUS "AirDrop off: it needs Qt 6.4's network module")
 endif()
 if(QT_VERSION_MAJOR EQUAL 6)
     find_package(Qt6 QUIET COMPONENTS Multimedia)

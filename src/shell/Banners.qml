@@ -30,10 +30,13 @@ Scope {
     readonly property string themeDirectory: settings.theme_directory
 
     // Each of `arrive` and `leave` (or one for both): { kind, duration_ms, curve,
-    // fade }, kind being "none", "fade", "slide" (sideways) or "drop" (from above).
+    // fade }, kind being "none", "fade", "slide" (sideways), "drop" (from above) or
+    // "swing" (turning down into place about a bar `radius` in front of it).
+    // `replaced`, if given, is how one leaves that is closed or makes way.
     readonly property var motion: (theme.animation ?? ({})).banner ?? ({ kind: "none" })
     readonly property var arriving: motion.arrive ?? motion
     readonly property var leaving: motion.leave ?? motion
+    readonly property var replaced: motion.replaced ?? leaving
     function durationOf(way) {
         return (way.kind ?? "none") === "none" ? 0 : (way.duration_ms ?? 150)
     }
@@ -44,6 +47,26 @@ Scope {
     property var kept: []
     // Arrival time in milliseconds since 1970, by notification id.
     property var arrivals: ({})
+
+    // A sender's icon given by name arrives as an image too
+    // ("image://icon/NAME"); only another image is a picture of its own.
+    readonly property string iconImage: "image://icon/"
+    function pictureOf(notification) {
+        const image = notification.image
+        if (!image.startsWith(iconImage)) {
+            return image
+        }
+        // A file's path, though it came the same way.
+        const name = image.substring(iconImage.length)
+        return name.startsWith("/") ? "file://" + name : ""
+    }
+    function iconOf(notification) {
+        if (notification.appIcon !== "") {
+            return notification.appIcon
+        }
+        return notification.image.startsWith(iconImage) && pictureOf(notification) === ""
+            ? notification.image.substring(iconImage.length).replace(/\?.*$/, "") : ""
+    }
 
     function arrivedAt(notification) {
         return arrivals[notification.id] ?? Date.now()
@@ -74,7 +97,7 @@ Scope {
     // without windows is left alone.
     function bringForward(notification) {
         const names = [notification.desktopEntry, notification.appName].filter(name => name !== "")
-        const entry = names.map(name => DesktopEntries.heuristicLookup(name)).find(found => found) ?? null
+        const entry = names.map(name => ApplicationEntry.of(DesktopEntries, name)).find(found => found) ?? null
         const windows = ToplevelManager.toplevels.values.filter(window =>
             names.includes(window.appId)
             || (entry !== null && ApplicationEntry.of(DesktopEntries, window.appId) === entry))
@@ -120,7 +143,60 @@ Scope {
     }
 
     property bool paused: false
+    // Turned on by hand, it lasts until midnight.
     property bool doNotDisturb: false
+    SystemClock {
+        enabled: root.doNotDisturb
+        precision: SystemClock.Minutes
+        property int day: -1
+        onDateChanged: {
+            if (root.doNotDisturb && day >= 0 && day !== date.getDate()) {
+                root.doNotDisturb = false
+            }
+            day = date.getDate()
+        }
+        onEnabledChanged: day = -1
+    }
+
+    // An alert stays until answered; everything else is a banner. Only for
+    // themes that say how alerts look ([notifications.banner.alert]).
+    readonly property var alertLooks: looks.alert ?? null
+    function isAlert(notification) {
+        return alertLooks !== null && !(notification.fromShell ?? false)
+            && (notification.urgency === NotificationUrgency.Critical || notification.expireTimeout === 0)
+    }
+
+    // [notifications.banner] one_at_a_time: a banner makes way for another
+    // program's; the same program's takes its place, each for `turn_ms` at least.
+    readonly property bool oneAtATime: looks.one_at_a_time ?? false
+    property var waiting: []
+    // Shown without arriving, in place of the one before.
+    property var inPlace: null
+    signal makeWay(var notification)
+    Timer {
+        id: turn
+        interval: root.looks.turn_ms ?? 1000
+        onTriggered: root.showNext()
+    }
+    function showNext() {
+        if (waiting.length === 0) {
+            return
+        }
+        const next = waiting[0]
+        waiting = waiting.slice(1)
+        const before = showing.find(other => !isAlert(other)) ?? null
+        if (before !== null && before.appName === next.appName) {
+            inPlace = next
+            showing = showing.map(other => other === before ? next : other)
+            keep(before)
+        } else {
+            if (before !== null) {
+                makeWay(before)
+            }
+            showing = [next].concat(showing)
+        }
+        turn.restart()
+    }
 
     function show(notification) {
         if ((paused || doNotDisturb) && !(notification.fromShell ?? false)) {
@@ -130,10 +206,22 @@ Scope {
         if (sounds !== null) {
             sounds.play("message")
         }
-        showing = showing.concat([notification])
+        if (isAlert(notification)) {
+            showing = showing.concat([notification])
+        } else if (oneAtATime) {
+            waiting = waiting.concat([notification])
+            if (!turn.running) {
+                showNext()
+            }
+        } else {
+            showing = showing.concat([notification])
+        }
     }
 
     function remove(notification) {
+        if (waiting.includes(notification)) {
+            waiting = waiting.filter(other => other !== notification)
+        }
         if (showing.includes(notification)) {
             showing = showing.filter(other => other !== notification)
         }
@@ -214,14 +302,28 @@ Scope {
                     readonly property var heights: root.looks.heights ?? [44, 60, 76]
 
                     width: stack.width
-                    height: heights[textLines]
+                    readonly property bool alert: root.isAlert(notification)
+                    height: Math.max(heights[textLines], alert ? (root.alertLooks.height ?? 66) : 0)
+                    // Buttons come from the sender's own actions.
+                    readonly property var otherAction: alert
+                        ? ((notification.actions ?? []).find(action => action.identifier !== "default") ?? null) : null
+                    readonly property bool hasDefault: alert
+                        && (notification.actions ?? []).some(action => action.identifier === "default")
 
                     // `come` runs from 0 to 1 as the banner arrives, `gone` as it leaves.
                     property bool present: false
-                    Component.onCompleted: present = true
+                    property bool settled: false
+                    Component.onCompleted: {
+                        if (root.inPlace === modelData) {
+                            settled = true
+                        }
+                        present = true
+                    }
+                    property var way: root.leaving
                     property real come: present || gone > 0 || throwing.running ? 1 : 0
                     property real gone: 0
                     Behavior on come {
+                        enabled: !banner.settled
                         NumberAnimation {
                             duration: root.durationOf(root.arriving)
                             easing.type: ThemeValues.easing(root.arriving.curve ?? "ease-out")
@@ -232,8 +334,8 @@ Scope {
                         target: banner
                         property: "gone"
                         to: 1
-                        duration: root.durationOf(root.leaving)
-                        easing.type: ThemeValues.easing(root.leaving.curve ?? "ease-in")
+                        duration: root.durationOf(banner.way)
+                        easing.type: ThemeValues.easing(banner.way.curve ?? "ease-in")
                     }
 
                     function share(way, kind, along) {
@@ -242,16 +344,70 @@ Scope {
                     function fades(way) {
                         return way.kind === "fade" || (way.fade ?? false)
                     }
-                    opacity: (fades(root.arriving) ? come : 1) * (fades(root.leaving) ? 1 - gone : 1)
-                    transform: Translate {
-                        x: (banner.share(root.arriving, "slide", 1 - banner.come) + banner.share(root.leaving, "slide", banner.gone))
+                    opacity: (fades(root.arriving) ? come : 1) * (fades(way) ? 1 - gone : 1)
+                    transform: [swing, moving]
+                    // The banner turns about a bar across its middle, `radius` in
+                    // front of it, from edge-on above its place down into it.
+                    Matrix4x4 {
+                        id: swing
+                        matrix: {
+                            const left = banner.share(root.arriving, "swing", 1 - banner.come)
+                            if (left === 0) {
+                                return Qt.matrix4x4()
+                            }
+                            const angle = left * (root.arriving.angle ?? 93) * Math.PI / 180
+                            const radius = root.arriving.radius ?? 64
+                            const eye = root.arriving.eye_distance ?? 1317
+                            const c = Math.cos(angle)
+                            const s = Math.sin(angle)
+                            const cx = banner.width / 2
+                            const cy = banner.height / 2
+                            const lift = left * (root.arriving.lower ?? 0)
+                            // Depth of a point: radius - radius c - (y - cy) s, towards the eye.
+                            const w = Qt.matrix4x4(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0,
+                                                   0, s / eye, 0, 1 - (radius - radius * c) / eye)
+                            const turn = Qt.matrix4x4(1, 0, 0, 0, 0, c, 0, -radius * s, 0, 0, 1, 0, 0, 0, 0, 1)
+                            const to = Qt.matrix4x4(1, 0, 0, cx, 0, 1, 0, cy + lift, 0, 0, 1, 0, 0, 0, 0, 1)
+                            const from = Qt.matrix4x4(1, 0, 0, -cx, 0, 1, 0, -cy, 0, 0, 1, 0, 0, 0, 0, 1)
+                            // w works on the point before it is turned, so it is added last.
+                            const flat = turn.times(from)
+                            const seen = w.times(from)
+                            const both = Qt.matrix4x4(
+                                flat.m11, flat.m12, 0, flat.m14, flat.m21, flat.m22, 0, flat.m24,
+                                0, 0, 1, 0, seen.m41, seen.m42, 0, seen.m44)
+                            return to.times(both)
+                        }
+                    }
+                    Translate {
+                        id: moving
+                        x: (banner.share(root.arriving, "slide", 1 - banner.come) + banner.share(banner.way, "slide", banner.gone))
                            * (banner.width + stackWindow.margin[1]) + banner.swiped
                         // Up past the window's top, so the banner comes out from under the panel.
-                        y: -(banner.share(root.arriving, "drop", 1 - banner.come) + banner.share(root.leaving, "drop", banner.gone))
+                        y: -(banner.share(root.arriving, "drop", 1 - banner.come) + banner.share(banner.way, "drop", banner.gone))
                            * (banner.y + banner.height + stackWindow.margin[0])
                     }
 
                     property bool answered: false
+                    // Done with, without its program being told: closed by its button.
+                    property bool closed: false
+                    function close() {
+                        closed = true
+                        way = root.replaced
+                        leave(false)
+                    }
+                    Connections {
+                        target: root
+                        function onMakeWay(notification) {
+                            if (notification === banner.modelData) {
+                                banner.way = root.replaced
+                                banner.leave(false)
+                            }
+                        }
+                    }
+                    HoverHandler {
+                        id: bannerHover
+                    }
+
                     function leave(tellProgram) {
                         if (!present) {
                             return
@@ -289,7 +445,9 @@ Scope {
                             throwing.start()
                         } else if (present) {
                             swiped = 0
-                            stay.restart()
+                            if (!banner.alert) {
+                                stay.restart()
+                            }
                         }
                     }
                     NumberAnimation {
@@ -310,19 +468,27 @@ Scope {
                     // unit, though Quickshell's documentation says seconds).
                     Timer {
                         id: stay
-                        running: true
+                        running: !banner.alert
                         interval: banner.notification.expireTimeout > 0
                                   ? banner.notification.expireTimeout
                                   : 1000 * (root.choices?.value("notifications", "banner_seconds") ?? 5)
-                        onTriggered: banner.leave(false)
+                        // Under the pointer it waits, and goes a while after.
+                        onTriggered: {
+                            if (bannerHover.hovered) {
+                                interval = root.looks.hover_wait_ms ?? 2000
+                                restart()
+                            } else {
+                                banner.leave(false)
+                            }
+                        }
                     }
                     Timer {
                         id: goodbye
-                        interval: root.durationOf(root.leaving)
+                        interval: root.durationOf(banner.way)
                         onTriggered: {
                             const notification = banner.notification
                             // A pressed banner is done with; an unanswered one goes to `kept`.
-                            if (banner.answered) {
+                            if (banner.answered || banner.closed) {
                                 // Closing the notification removes this banner too.
                                 notification.dismiss()
                             } else {
@@ -342,6 +508,65 @@ Scope {
                         fill: (root.looks.backgrounds ?? [])[banner.textLines] ?? ({ color: "#f4f4f4" })
                     }
 
+                    // The program's own icon beside the title, when a picture
+                    // sent along takes the large one's place.
+                    readonly property real smallIcon: root.looks.small_icon_size ?? 0
+                    readonly property bool showsSmallIcon: smallIcon > 0
+                        && root.pictureOf(notification) !== "" && root.iconOf(notification) !== ""
+                    Image {
+                        visible: banner.showsSmallIcon
+                        x: root.looks.text_left ?? 48
+                        anchors.verticalCenter: title.verticalCenter
+                        width: banner.smallIcon
+                        height: width
+                        sourceSize: Qt.size(width, height)
+                        source: visible ? themeIcons.find(root.iconOf(banner.notification)) : ""
+                    }
+
+                    // An alert's buttons, one above the other at its right.
+                    Column {
+                        id: buttons
+                        visible: banner.alert
+                        z: 1
+                        HoverHandler {
+                            id: buttonsHover
+                        }
+                        x: parent.width - width - (root.alertLooks?.button_right ?? 8)
+                        y: root.alertLooks?.button_top ?? 8
+                        // As wide as the wider label, up to a third of the alert.
+                        width: Math.min(banner.width / 3, Math.max(root.alertLooks?.button_width ?? 56,
+                            closeButton.wantedWidth, actionButton.visible ? actionButton.wantedWidth : 0))
+                        spacing: root.alertLooks?.button_gap ?? 6
+                        PushButton {
+                            id: closeButton
+                            width: parent.width
+                            looks: Object.assign({}, root.theme.dialog ?? ({}), { button_min_width: 0 }, root.alertLooks ?? ({}))
+                            fonts: root.theme.fonts
+                            labelFont: root.theme.fonts.banner_text
+                            themeDirectory: root.themeDirectory
+                            text: root.wishes.close_label ?? "Close"
+                            onClicked: banner.close()
+                        }
+                        PushButton {
+                            id: actionButton
+                            visible: banner.otherAction !== null || banner.hasDefault
+                            width: parent.width
+                            looks: Object.assign({}, root.theme.dialog ?? ({}), { button_min_width: 0 }, root.alertLooks ?? ({}))
+                            fonts: root.theme.fonts
+                            labelFont: root.theme.fonts.banner_text
+                            themeDirectory: root.themeDirectory
+                            text: banner.otherAction?.text ?? root.wishes.show_label ?? "Show"
+                            onClicked: {
+                                if (banner.otherAction !== null) {
+                                    banner.otherAction.invoke()
+                                    banner.close()
+                                } else {
+                                    banner.leave(true)
+                                }
+                            }
+                        }
+                    }
+
                     Image {
                         id: icon
                         readonly property var inset: root.looks.icon_inset ?? [8, 6]
@@ -350,15 +575,15 @@ Scope {
                         width: root.looks.icon_size ?? 32
                         height: width
                         sourceSize: Qt.size(width, height)
-                        source: banner.notification.image !== ""
-                            ? banner.notification.image
-                            : (banner.notification.appIcon !== "" ? themeIcons.find(banner.notification.appIcon) : "")
+                        readonly property string sent: root.pictureOf(banner.notification)
+                        readonly property string named: root.iconOf(banner.notification)
+                        source: sent !== "" ? sent : (named !== "" ? themeIcons.find(named) : "")
                     }
 
                     Text {
                         id: title
-                        x: root.looks.text_left ?? 48
-                        width: parent.width - x - (root.looks.text_right ?? 12)
+                        x: (root.looks.text_left ?? 48) + (banner.showsSmallIcon ? banner.smallIcon + 5 : 0)
+                        width: parent.width - x - (banner.alert ? parent.width - buttons.x + 6 : (root.looks.text_right ?? 12))
                         y: (root.looks.title_baseline_row ?? 20) - baselineOffset
                         elide: Text.ElideRight
                         // Programs may send markup; it is shown as typed.
@@ -368,12 +593,14 @@ Scope {
                         font.family: root.theme.fonts.banner_title.family
                         font.pixelSize: root.theme.fonts.banner_title.size
                         font.bold: root.theme.fonts.banner_title.bold ?? false
+                        font.hintingPreference: Font.PreferNoHinting
+                        renderType: Text.NativeRendering
                     }
 
                     Text {
                         id: body
-                        x: title.x
-                        width: title.width
+                        x: root.looks.text_left ?? 48
+                        width: title.width + title.x - x
                         y: (root.looks.text_baseline_row ?? 36) - baselineOffset
                         wrapMode: Text.WordWrap
                         maximumLineCount: 2
@@ -384,6 +611,8 @@ Scope {
                         font.family: root.theme.fonts.banner_text.family
                         font.pixelSize: root.theme.fonts.banner_text.size
                         font.bold: root.theme.fonts.banner_text.bold ?? false
+                        font.hintingPreference: Font.PreferNoHinting
+                        renderType: Text.NativeRendering
                         lineHeightMode: Text.FixedHeight
                         lineHeight: root.looks.text_line_height ?? 14
                     }
@@ -391,6 +620,7 @@ Scope {
                     // A press; once the pointer moves, the swipe below takes over and it
                     // is not one.
                     TapHandler {
+                        enabled: !buttonsHover.hovered
                         onTapped: banner.leave(true)
                     }
                     DragHandler {

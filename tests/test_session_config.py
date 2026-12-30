@@ -13,6 +13,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -131,6 +132,35 @@ class TestWrittenSettings(SessionTestCase):
         self.run_script("make_wayfire_config.py", CONFIG_DIR / "plain.toml", plain)
         settings.read(plain)
         self.assertEqual(settings["themed-decoration"]["no_fullscreen_views"], "none")
+
+    def test_the_themes_full_screen_zoom_reaches_the_plugin(self):
+        for name, curve, wanted in (("numbers", "[0.25, 0.1, 0.25, 1.0]", "cubic-bezier 0.25 0.1 0.25 1.0"),
+                                    ("named", '"ease-in-out-sine"', "cubic-bezier 0.37 0 0.63 1")):
+            with self.subTest(curve=curve):
+                self.user_theme(name, (THEMES_DIR / "plain" / "theme.toml").read_text()
+                                + f"\n[animation.fullscreen]\nduration_ms = 500\ncurve = {curve}\n")
+                desktop = self.home / "zooming.toml"
+                desktop.write_text(re.sub(r'(?m)^theme = "plain"', f'theme = "{name}"',
+                                          (CONFIG_DIR / "plain.toml").read_text(), count=1))
+                written = self.home / "zooming.ini"
+                self.run_script("make_wayfire_config.py", desktop, written)
+                settings = configparser.ConfigParser(interpolation=None, strict=False)
+                settings.read(written)
+                self.assertEqual(settings["fullscreen-spaces"]["zoom"], f"500ms {wanted}")
+
+    def test_only_the_dashboard_takes_no_windows(self):
+        text = re.sub(r"(?m)^dashboard = .*\n", "", (CONFIG_DIR / "plain.toml").read_text())
+        for shown in (True, False):
+            with self.subTest(dashboard=shown):
+                desktop = self.home / "dashboard.toml"
+                desktop.parent.mkdir(parents=True, exist_ok=True)
+                desktop.write_text(text.replace("[desktops]\n", f"[desktops]\ndashboard = {str(shown).lower()}\n", 1))
+                written = self.home / "dashboard.ini"
+                self.run_script("make_wayfire_config.py", desktop, written)
+                settings = configparser.ConfigParser(interpolation=None, strict=False)
+                settings.read(written)
+                self.assertEqual(settings.get("program-rules", "windowless_desktops", fallback="0"),
+                                 "1" if shown else "0")
 
     def test_the_users_own_wayfire_settings_come_last(self):
         own = self.home / ".config" / "darwinism" / "wayfire.ini"
@@ -559,6 +589,50 @@ class TestWindowAnimations(SessionTestCase):
         self.assertIn(["[themed-open-close]", "pop_duration = 120ms circle"], sections)
 
 
+    def test_picked_minimize_effect_replaces_the_themes(self):
+        sys.path[:0] = [self.folder.name, str(SESSION_SOURCE_DIR)]
+        try:
+            import make_wayfire_config
+        finally:
+            del sys.path[:2]
+        theme = {"animation": {"minimize": {"kind": "genie", "duration_ms": 500, "scale_duration_ms": 200}}}
+        picked = make_wayfire_config.with_minimize_effect(theme, "scale")
+        sections, _plugins = make_wayfire_config.animation_sections(picked)
+        self.assertIn("minimize_animation = scale", sections[0])
+        self.assertIn(["[themed-minimize]", "scale_duration = 200ms linear"], sections)
+        # Nothing picked, nonsense, or a theme without an effect: as it is.
+        for effect in (None, "genie", "spin"):
+            self.assertIs(make_wayfire_config.with_minimize_effect(theme, effect), theme)
+        self.assertEqual(make_wayfire_config.with_minimize_effect({}, "scale"), {})
+
+
+class TestLoginProgram(unittest.TestCase):
+    def run_script(self, home, on, entry):
+        env = {**os.environ, "XDG_CONFIG_HOME": str(home), "XDG_CONFIG_DIRS": str(home / "system")}
+        subprocess.run([sys.executable, SESSION_SOURCE_DIR / "bin" / "darwinism-login-program",
+                        "on" if on else "off", str(entry)], env=env, check=True)
+
+    def test_switches_an_entry_on_off_and_on(self):
+        with tempfile.TemporaryDirectory() as folder:
+            home = Path(folder)
+            entry = home / "clock.desktop"
+            entry.write_text("[Desktop Entry]\nName=Clock\nExec=clock\nOnlyShowIn=GNOME;\n\n"
+                             "[Desktop Action new]\nName=New\nExec=clock --new\n")
+            own = home / "autostart" / "clock.desktop"
+            self.run_script(home, False, entry)
+            self.assertFalse(own.exists())
+            self.run_script(home, True, entry)
+            self.assertEqual(own.read_text(),
+                             "[Desktop Entry]\nName=Clock\nExec=clock\nHidden=false\n\n"
+                             "[Desktop Action new]\nName=New\nExec=clock --new\n")
+            own.write_text(own.read_text().replace("Exec=clock\n", "Exec=clock --quiet\n", 1))
+            self.run_script(home, False, entry)
+            self.assertIn("Hidden=true", own.read_text())
+            self.run_script(home, True, entry)
+            self.assertIn("Hidden=false", own.read_text())
+            self.assertIn("Exec=clock --quiet\n", own.read_text())
+
+
 class TestUncoveredColour(SessionTestCase):
     def test_pushed_desktop_uncovers_the_lists_colour(self):
         sys.path[:0] = [self.folder.name, str(SESSION_SOURCE_DIR)]
@@ -708,6 +782,18 @@ class TestSeaLionUpdates(unittest.TestCase):
         with open(LOOKS_DIR / "sea-lion" / "updates.toml", "rb") as file:
             self.updates = {update["revision"]: update for update in tomllib.load(file)["update"]}
 
+    def brought_up_to_date(self, table):
+        """The table as the updates for every theme leave it where it was missing."""
+        values = {}
+        for _, update in sorted(self.updates.items()):
+            if "themes" in update:
+                continue
+            for correction in update.get("corrections", []):
+                if correction["table"] == table and values.get(correction["key"]) == correction["was"]:
+                    values[correction["key"]] = correction["now"]
+            values = update.get("settings", {}).get(table, {}) | values
+        return values
+
     def test_the_light_table_is_the_imports(self):
         made = tomllib.loads(self.make_theme.APP_STORE_TABLE + self.make_theme.APP_STORE_STAND_INS)
         self.assertEqual(self.updates[2]["themes"], ["sea-lion"])
@@ -723,19 +809,123 @@ class TestSeaLionUpdates(unittest.TestCase):
     def test_older_themes_get_the_imports_menu_fade(self):
         made = tomllib.loads(self.make_theme.MENU_CLOSE_TABLE)
         self.assertNotIn("themes", self.updates[5])
-        self.assertEqual(self.updates[5]["settings"]["animation.menu_close"], made["animation"]["menu_close"])
+        self.assertEqual(self.brought_up_to_date("animation.menu_close"), made["animation"]["menu_close"])
+
+    def test_older_themes_get_the_imports_dashboard(self):
+        made = tomllib.loads(self.make_theme.DASHBOARD_TABLE)["dashboard"]
+        # The pictures come with a new import only.
+        pictures = {"grid", "exit_arrow"}
+        self.assertEqual(self.brought_up_to_date("dashboard.ripple"), made.pop("ripple"))
+        self.assertEqual(self.brought_up_to_date("dashboard"),
+                         {key: value for key, value in made.items() if key not in pictures})
+
+    def test_the_widgets_pictures_are_taken_from_the_installer(self):
+        """Patterns carry no checksum, so a list written anew once lost them."""
+        import installer_image
+        taken = installer_image.needed_files(LOOKS_DIR / "sea-lion")
+        widgets = taken["AdditionalEssentials"]
+        kinds = {"Calculator", "Calendar", "Contacts", "Dictionary", "ESPN", "Flight Tracker", "Movies", "Ski Report",
+                 "Stickies", "Stocks", "Tile Game", "Translation", "Unit Converter", "Weather", "Web Clip", "World Clock"}
+        for kind in kinds:
+            with self.subTest(widget=kind):
+                self.assertIn(f"Library/Widgets/{kind}.wdgt/Icon.icns", widgets)
+                folder = "img" if kind in ("Flight Tracker", "Movies", "Stocks") else "Images"
+                self.assertEqual(widgets.get(f"Library/Widgets/{kind}.wdgt/{folder}/*.png"), "*")
+        for part in ("button", "ibutton"):
+            self.assertIn(f"System/Library/WidgetResources/{part}/*.png", taken["Essentials"])
+        listed = {path for files in taken.values() for path in files}
+        self.assertEqual(set(self.make_theme.WIDGET_FONT_FILES) - listed, set())
+
+    def test_a_list_written_anew_keeps_its_patterns(self):
+        import contextlib
+        import io
+        from unittest import mock
+
+        import import_theme
+        looks = {"some": {"folder": LOOKS_DIR / "sea-lion"}}
+        printed = io.StringIO()
+        with (mock.patch.object(import_theme, "read_looks", return_value=looks),
+              mock.patch.object(import_theme, "identify", return_value="some"),
+              mock.patch.object(import_theme.installer_image, "find_installer", return_value=(None, None)),
+              mock.patch.object(import_theme, "unpack", return_value=LOOKS_DIR / "nothing"),
+              mock.patch.object(import_theme.installer_image, "needed_files",
+                                return_value={"Essentials": {"a/*.png": "*", "a/gone.png": "00"}}),
+              contextlib.redirect_stdout(printed)):
+            import_theme.fingerprint(Path("source"), Path("work"))
+        self.assertEqual(printed.getvalue(), "Essentials\t*\ta/*.png\n")
 
     def test_older_light_themes_get_the_imports_panel_edge(self):
         self.assertEqual(self.updates[8]["themes"], ["sea-lion"])
         [correction] = self.updates[8]["corrections"]
         self.assertEqual((correction["table"], correction["key"]), ("panel", "separator"))
-        self.assertEqual(correction["now"], [self.make_theme.PANEL_EDGE])
+        later = [one for one in self.updates[48]["corrections"]
+                 if (one["table"], one["key"]) == ("panel", "separator")]
+        self.assertEqual([one["was"] for one in later], [correction["now"]])
+        self.assertEqual(later[0]["now"], [self.make_theme.PANEL_EDGE])
+
+    def test_the_shells_pictures_are_taken_from_the_installer(self):
+        """An import fails on a picture that needed-files.txt leaves out."""
+        import installer_image
+        taken = {path for files in installer_image.needed_files(LOOKS_DIR / "sea-lion").values()
+                 for path in files}
+        make_theme = self.make_theme
+        wanted = {f"{make_theme.NOTIFICATION_PICTURES_DIR}/{name}"
+                  for name, _ in make_theme.NOTIFICATION_LIST_PICTURES.values()}
+        wanted |= {source for source in make_theme.STATUS_PICTURES.values() if isinstance(source, str)}
+        wanted.add(f"{make_theme.DOCK_RESOURCES}/stackitemshadow.png")
+        self.assertEqual(wanted - taken, set())
 
     def test_older_themes_get_the_procedural_tab_well(self):
         """Revision 17 hands the About window's tab_well_* colours to themes
         imported before them; they are a copy of what an import writes."""
         self.assertNotIn("themes", self.updates[17])
         self.assertEqual(self.updates[17]["settings"]["about"], self.make_theme.ABOUT_TAB_WELL)
+
+
+def session_program(name):
+    """A Python program of src/session/bin as a module."""
+    path = SESSION_SOURCE_DIR / "bin" / name
+    loader = importlib.machinery.SourceFileLoader(name.replace("-", "_"), str(path))
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    dont_write = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True
+    try:
+        loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = dont_write
+    return module
+
+
+class TestWifiDetails(unittest.TestCase):
+    """darwinism-wifi, for the Wi-Fi menu opened with Option."""
+
+    def setUp(self):
+        self.wifi = session_program("darwinism-wifi")
+
+    def test_the_network_in_use(self):
+        networks = ("  :11\\:22\\:33\\:44\\:55\\:66:1:2412 MHz:WPA2\n"
+                    "*:AA\\:BB\\:CC\\:DD\\:EE\\:FF:36:5180 MHz:WPA1 WPA2\n")
+        link = ("Connected to aa:bb:cc:dd:ee:ff (on wlan0)\n\tsignal: -52 dBm\n"
+                "\trx bitrate: 780.0 MBit/s VHT-MCS 8 80MHz\n\ttx bitrate: 866.7 MBit/s VHT-MCS 9 80MHz\n")
+        self.assertEqual(self.wifi.details(networks, link), {
+            "bssid": "aa:bb:cc:dd:ee:ff", "channel": 36, "band": "5 GHz", "security": "WPA/WPA2 Personal",
+            "phy": "802.11ac", "rssi": -52, "rate": 867, "mcs": 9})
+
+    def test_without_a_network_or_iw(self):
+        self.assertEqual(self.wifi.details("", ""), {})
+        self.assertEqual(self.wifi.details("*:AA:6:2437 MHz:\n", ""),
+                         {"bssid": "aa", "channel": 6, "band": "2.4 GHz", "security": "None"})
+
+    def test_security(self):
+        self.assertEqual(self.wifi.security_name("WPA2 802.1X"), "WPA2 Enterprise")
+        self.assertEqual(self.wifi.security_name("WEP"), "WEP")
+
+    def test_the_password_stays_out_of_the_command(self):
+        with unittest.mock.patch.object(self.wifi.subprocess, "run") as run:
+            run.return_value.returncode = 0
+            self.assertEqual(self.wifi.create("wlan0", "Desk", "secret password"), 0)
+        self.assertNotIn("secret", str([call.args for call in run.call_args_list]))
+        self.assertIn("secret password", run.call_args.kwargs["input"])
 
 
 class TestSeaLionMusic(unittest.TestCase):

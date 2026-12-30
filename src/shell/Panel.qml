@@ -32,7 +32,28 @@ PanelWindow {
     function itemsAt(end) {
         const listed = (layout[end] ?? []).filter(name => !hiddenItems.includes(name))
         const added = (extensions?.panelItems(end) ?? []).filter(name => !listed.includes(name))
-        return end === "right" ? added.concat(listed) : listed.concat(added)
+        const names = end === "right" ? added.concat(listed) : listed.concat(added)
+        // The user's own order; items it doesn't know keep their places.
+        const order = choices?.value("panel", "order") ?? []
+        const known = names.filter(name => order.includes(name))
+            .sort((first, second) => order.indexOf(first) - order.indexOf(second))
+        return names.map(name => order.includes(name) ? known.shift() : name)
+    }
+
+    // An item dragged off the bar; Settings brings it back.
+    function removeItem(title) {
+        title.dragged = 0
+        choices?.set("panel", "hidden", hiddenItems.concat([title.moveName]))
+    }
+
+    // An item dragged with Command to where its middle is now. Only the items
+    // that can be moved change places.
+    function dropItem(title) {
+        const middle = other => other.mapToItem(null, other.width / 2, 0).x + other.dragged
+        const order = titles.filter(other => other.moveName !== "" && other.itemRow === title.itemRow)
+            .sort((first, second) => middle(first) - middle(second)).map(other => other.moveName)
+        title.dragged = 0
+        choices?.set("panel", "order", order)
     }
     // The native ApplicationMenu for the "menus" item; null for no menus.
     property var applicationMenu: null
@@ -86,12 +107,24 @@ PanelWindow {
     }
     mask: concealed ? nothing : (sunk > 0 ? edgeOnly : panelOnly)
 
+    // The desktop's fill (DesktopBackground.qml), which panel.glass colours the
+    // panel with.
+    property var desktopFill: ({})
+    readonly property bool isGlass: translucentMenuBar && !atBottom && looks.glass !== undefined && glass.works
+    // The logo's drawing as a part of the glass, or null.
+    readonly property Component glassLogo: isGlass ? glass.logo : null
+
     readonly property bool translucentMenuBar:
         choices?.value("panel", "translucent_menu_bar") ?? layout.translucent_menu_bar ?? false
 
     Desktops {
         id: desktops
         screenName: panel.screen?.name ?? ""
+        onPointerAt: (x, y) => {
+            const top = panel.screen?.y ?? 0
+            panel.pointerMovedAway(panel.atBottom ? top + (panel.screen?.height ?? 0) - panel.height - y
+                                                  : y - top - panel.height)
+        }
         onChanged: {
             panel.updateFullscreenLatch()
             panel.syncFullscreenTitlebar()
@@ -127,7 +160,8 @@ PanelWindow {
     readonly property bool hidesInFullscreen: desktops.currentHasFullscreen || anyActiveFullscreen || latchedFullscreenWindow !== null
     readonly property bool inOverlay: hidesInFullscreen
 
-    readonly property var hideMotion: (settings?.theme?.animation ?? ({})).dock_hide ?? ({})
+    readonly property var hideMotion: Object.assign({}, (settings?.theme?.animation ?? ({})).dock_hide ?? ({}),
+                                                     (settings?.theme?.animation ?? ({})).panel_hide ?? ({}))
     readonly property bool anyTitleHovered: titles.some(t => t.hovered)
     readonly property bool keptInView: !hidesInFullscreen
         || (!concealed && (panelHover.hovered || anyTitleHovered || atScreenEdge.hovered || edgeMouse.containsMouse || desktops.titlebarHovered || menuShowing || openTitle !== null))
@@ -155,7 +189,31 @@ PanelWindow {
             inView = true
             return
         }
-        comingOrGoing.interval = keptInView ? (hideMotion.show_delay_ms ?? 140) : (hideMotion.hide_delay_ms ?? 280)
+        comingOrGoing.interval = keptInView ? (hideMotion.show_delay_ms ?? 140)
+                                            : (hideMotion.hide_delay_near_ms ?? hideMotion.hide_delay_ms ?? 280)
+        comingOrGoing.restart()
+    }
+
+    // With a `hide_delay_near_ms`, the wait shortens the further the pointer
+    // gets from the panel, and is over at once past `hide_delay_reach`.
+    property real pointerWasAt: -1
+    Timer {
+        running: comingOrGoing.running && !panel.keptInView && panel.hideMotion.hide_delay_near_ms !== undefined
+        interval: 30
+        repeat: true
+        onRunningChanged: panel.pointerWasAt = -1
+        onTriggered: desktops.askPointer()
+    }
+    function pointerMovedAway(distance) {
+        if (!comingOrGoing.running || keptInView || Math.abs(distance - pointerWasAt) < 1) {
+            return
+        }
+        pointerWasAt = distance
+        const reach = hideMotion.hide_delay_reach ?? 100
+        const nearness = Math.max(0, Math.min(1, 1 - distance / reach))
+        const least = hideMotion.hide_delay_ms ?? 0
+        comingOrGoing.interval = distance > reach ? 1
+            : least + (hideMotion.hide_delay_near_ms - least) * Math.pow(nearness, 4)
         comingOrGoing.restart()
     }
     Timer {
@@ -225,8 +283,20 @@ PanelWindow {
             id: panelHover
         }
 
+        PanelGlass {
+            id: glass
+            anchors.fill: parent
+            visible: panel.isGlass
+            panel: panel
+            desktopFill: panel.desktopFill
+            screenSize: Qt.size(panel.screen?.width ?? width, panel.screen?.height ?? height)
+            active: panel.isActiveDisplay
+            opacity: background.opacity
+        }
+
         Fill {
             id: background
+            visible: !panel.isGlass
             fill: panel.looks.background
             opacity: panel.translucentMenuBar
                      ? Math.max(0, Math.min(1, panel.choices?.value("blur", "panel_opacity")
@@ -242,6 +312,7 @@ PanelWindow {
 
         Column {
             id: separator
+            visible: !panel.isGlass
             anchors {
                 left: parent.left
                 right: parent.right
@@ -265,6 +336,7 @@ PanelWindow {
 
         Column {
             id: highlight
+            visible: !panel.isGlass
             anchors {
                 left: parent.left
                 right: parent.right
@@ -294,7 +366,7 @@ PanelWindow {
             }
             names: panel.itemsAt("left")
             panel: panel
-            opacity: (panel.isActiveDisplay || panel.menuShowing || panel.openTitle !== null) ? 1.0 : 0.45
+            opacity: (panel.isActiveDisplay || panel.menuShowing || panel.openTitle !== null) ? 1.0 : 0.5
         }
 
         PanelItems {
@@ -307,7 +379,7 @@ PanelWindow {
             }
             names: panel.itemsAt("right")
             panel: panel
-            opacity: (panel.isActiveDisplay || panel.menuShowing || panel.openTitle !== null) ? 1.0 : 0.45
+            opacity: (panel.isActiveDisplay || panel.menuShowing || panel.openTitle !== null) ? 1.0 : 0.5
         }
     }
 
@@ -442,6 +514,36 @@ PanelWindow {
         return Qt.point(point.x, panel.atBottom ? point.y + screen.height - panel.height : point.y)
     }
 
+    // The bar never has the keyboard, so it is not told of the modifier keys:
+    // a press asks the compositor for them, and acts once it has answered (or
+    // has not within a moment, with what the press itself said).
+    property var pressWaiting: null
+    function pressWith(title, action) {
+        pressWaiting = { title: title, action: action }
+        noKeysAnswer.restart()
+        pressKeys.tell()
+    }
+    function pressKnown() {
+        noKeysAnswer.stop()
+        const press = pressWaiting
+        pressWaiting = null
+        press?.action()
+    }
+    HeldKeys {
+        id: pressKeys
+        onTold: modifiers => {
+            if (panel.pressWaiting !== null) {
+                panel.pressWaiting.title.pressModifiers = modifiers
+                panel.pressKnown()
+            }
+        }
+    }
+    Timer {
+        id: noKeysAnswer
+        interval: 100
+        onTriggered: panel.pressKnown()
+    }
+
     function toggleMenu(title) {
         if (openTitle === title) {
             closeMenu()
@@ -486,6 +588,7 @@ PanelWindow {
         onSubmenuWanted: id => panel.applicationMenu?.aboutToShow(id)
         onDismissed: panel.closeMenu()
         onSlid: (id, value) => panel.openTitle?.slid(id, value)
+        onSlideEnded: id => panel.openTitle?.slideEnded(id)
         onNeighbourWanted: direction => panel.openNeighbour(direction)
     }
 }

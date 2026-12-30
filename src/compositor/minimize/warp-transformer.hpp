@@ -1,5 +1,5 @@
 // A Wayfire transformer that draws a minimising window as a triangle strip
-// between the rows warp-geometry gives.
+// between the cuts warp-geometry gives.
 //
 // Adapted from the "squeezimize" effect of Wayfire's animate plugin (see
 // UPSTREAM.md), which bends the picture in a shader instead.
@@ -40,7 +40,7 @@ class warp_transformer_t : public wf::scene::view_2d_transformer_t
     /** The window's rectangle, frame included, without its shadow. */
     wf::geometry_t window_frame(wf::geometry_t picture_area);
 
-    std::vector<warp::row_t> current_rows(wf::geometry_t window);
+    std::vector<warp::cut_t> current_cuts(wf::geometry_t window);
 
     wf::geometry_t get_bounding_box() override;
     void gen_render_instances(std::vector<wf::scene::render_instance_uptr>& instances,
@@ -49,6 +49,8 @@ class warp_transformer_t : public wf::scene::view_2d_transformer_t
     OpenGL::program_t program;
     // The window and the icon.
     wf::geometry_t affected_area;
+    // The side of the screen the icon is at.
+    warp::side_t side = warp::side_t::BELOW;
 
   private:
     std::weak_ptr<wf::view_interface_t> _view;

@@ -616,6 +616,11 @@ class ThemeText:
         lines, number = self.key_index(table, key)
         del lines[number]
 
+    def remove_table(self, table, note):
+        """Takes a whole table out."""
+        self.lines_of(table)
+        self.tables = [entry for entry in self.tables if entry[0] != table]
+
     def table_names(self):
         return [name for name, _ in self.tables]
 
@@ -681,6 +686,11 @@ def change_panel(theme, prokit):
               f"PROKIT, {PANEL_TEXT_COLOUR} (see PANEL_TEXT_COLOUR in the generator).")
     theme.set("panel", "title_highlight_text_color", f'"{prokit.colour("menubarSelectedTextColor")}"',
               "PROKIT, menubarSelectedTextColor.")
+    # The window server's glass is light; ProKit's bar is a picture.
+    for table in ("panel.glass", "panel.glass.logo", "panel.status.lit_icons"):
+        theme.remove_table(table, "PROKIT: the bar and its icons keep the dark look's own drawing.")
+    for key in ("icon_color", "icon_emboss", "user_color"):
+        theme.remove("panel.status", key, "PROKIT: icons and names take the panel's text colour, no light under them.")
 
 
 def change_menu(theme, prokit):
@@ -749,6 +759,10 @@ def change_controls(theme, prokit):
 
     theme.set("controls.button", "slice", str(BUTTON_BOX_SLICE),
               "PROKIT, PushButton_RG_HUD; its caps are 14 wide, its corners 5 high.")
+    for key, picture in (("button", "button-box"), ("button_pressed", "button-pressed-box")):
+        theme.set("notifications.banner.alert", key,
+                  f'{{ image = "images/controls/{picture}.png", slice = {BUTTON_BOX_SLICE} }}',
+                  "PROKIT, the push button above.")
     theme.set("controls.checkbox", "size", str(INDICATOR_SIZE), "PROKIT, Checkbox_RG is 18 by 20.")
     theme.set("controls.radio", "size", str(INDICATOR_SIZE), "PROKIT, Radio_RG is 18 by 20.")
     note = "PROKIT, the pictures under these names are ProKit's (see OTHER_CONTROL_PICTURES in the generator)."
@@ -852,6 +866,9 @@ def change_app_store(theme, prokit):
 
 def change_search(theme):
     """The field, whose picture is AppKit's light artwork too."""
+    theme.set("search.preview", "background", '"#262626"', "The dark box's own shade.")
+    theme.set("search.preview", "border_color", '"#ffffff30"', "The dark box's own rim.")
+    theme.set("search.preview", "text_color", '"#e6e6e6"', "White on dark, as the results.")
     theme.set("search", "field", '{ color = "#282828", radius = 11, border = { width = 1, color = "#3d539f" } }',
               "CHOSEN, with the colour the light field's edge has on this bar.")
 

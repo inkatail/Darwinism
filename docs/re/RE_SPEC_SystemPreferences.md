@@ -6,8 +6,8 @@
 
 **Target binary:** `/Applications/System Preferences.app` (CFBundleVersion 13.0, build 13C10) + `/System/Library/Frameworks/PreferencePanes.framework` (PrefPanesFramework-197)
 
-**Extraction path:** `/home/inkatail/re-workspace/mavericks/sysprefs/`
-**Ghidra project:** `/home/inkatail/re-workspace/mavericks/sysprefs/ghidra/SysPrefsProject`
+**Extraction path:** `/mnt/ziom2/re-workspace/mavericks/sysprefs/`
+**Ghidra project:** `/mnt/ziom2/re-workspace/mavericks/sysprefs/ghidra/SysPrefsProject`
 
 ---
 

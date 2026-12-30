@@ -303,6 +303,57 @@ void paint(QPainter &p, Id id, const QRectF &box, const QColor &c)
         p.drawLine(QPointF(5, 5), QPointF(11, 11));
         p.drawLine(QPointF(11, 5), QPointF(5, 11));
         break;
+    case TbPath:
+        px(2, 3, 8, 1);
+        px(4, 6, 8, 1);
+        px(6, 9, 8, 1);
+        px(8, 12, 6, 1);
+        break;
+    case TbBurn:
+        p.setBrush(Qt::NoBrush);
+        p.setPen(pen(1.2));
+        p.drawEllipse(QPointF(8, 8), 6.2, 6.2);
+        p.drawEllipse(QPointF(8, 8), 1.6, 1.6);
+        break;
+    case TbNewFolder:
+        px(1, 4, 5, 2);
+        px(1, 5, 10, 8);
+        px(12, 9, 1, 5);
+        px(10, 11, 5, 1);
+        break;
+    case TbDelete:
+        px(3, 3, 10, 1);
+        px(6, 2, 4, 1);
+        px(4, 5, 1, 9);
+        px(11, 5, 1, 9);
+        px(4, 13, 8, 1);
+        px(6, 6, 1, 6);
+        px(9, 6, 1, 6);
+        break;
+    case TbConnect:
+        p.setBrush(Qt::NoBrush);
+        p.setPen(pen(1.1));
+        p.drawEllipse(QPointF(8, 8), 6, 6);
+        p.drawEllipse(QPointF(8, 8), 2.6, 6);
+        p.drawLine(QPointF(2, 8), QPointF(14, 8));
+        break;
+    case TbInfo:
+        p.setBrush(Qt::NoBrush);
+        p.setPen(pen(1.1));
+        p.drawEllipse(QPointF(8, 8), 6.2, 6.2);
+        px(7, 7, 2, 5);
+        px(7, 4, 2, 2);
+        break;
+    case TbCustomize:
+        px(1, 4, 14, 1);
+        px(1, 12, 14, 1);
+        px(1, 4, 1, 9);
+        px(14, 4, 1, 9);
+        px(4, 7, 2, 3);
+        px(7, 7, 2, 3);
+        px(10, 7, 2, 3);
+        break;
+    case TbEject:
     case Eject:
         fillPoly({{3, 9}, {8, 3.5}, {13, 9}}, c);
         px(3, 11, 10, 2);
@@ -530,7 +581,9 @@ void paint(QPainter &p, Id id, const QRectF &box, const QColor &c)
         p.drawEllipse(QPointF(8, 13.2), 0.7, 0.7);
         break;
     }
-    case SbComputer: {
+    case SbComputer:
+    case SbLaptop:
+    case SbPc: {
         QPainterPath screen;
         screen.addRoundedRect(QRectF(1.5, 2.5, 13, 9), 1, 1);
         outline(screen, true);
@@ -605,6 +658,14 @@ static QString toolbarArt(Id id)
     case Share: return QStringLiteral("share");
     case Dropdown: return QStringLiteral("dropdown");
     case Tags: return QStringLiteral("tags");
+    case QuickLook: return QStringLiteral("quick-look");
+    case TbPath: return QStringLiteral("path");
+    case TbEject: return QStringLiteral("eject");
+    case TbBurn: return QStringLiteral("burn");
+    case TbNewFolder: return QStringLiteral("new-folder");
+    case TbDelete: return QStringLiteral("delete");
+    case TbConnect: return QStringLiteral("connect");
+    case TbInfo: return QStringLiteral("get-info");
     default: return QString();
     }
 }
@@ -710,6 +771,8 @@ static QString sidebarArt(Id id)
     case SbSmartFolder: return QStringLiteral("smartfolder");
     case SbPhone: return QStringLiteral("phone");
     case SbComputer: return QStringLiteral("computer");
+    case SbLaptop: return usesMavericksSidebarArt() ? QStringLiteral("laptop") : QStringLiteral("computer");
+    case SbPc: return usesMavericksSidebarArt() ? QStringLiteral("pc") : QStringLiteral("computer");
     case SbAirDrop: return QStringLiteral("airdrop");
     case Eject: return QStringLiteral("eject");
     default: return QString();

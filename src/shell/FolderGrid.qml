@@ -37,6 +37,8 @@ Item {
     property var resolveDragPath: null
     // The pointer tip's distance from the box's left edge.
     property real pointerX: -1
+    property string pointerSide: "bottom"
+    property real pointerY: -1
     // The free part of the screen: its width, and its height between the
     // panel and the dock.
     required property real freeWidth
@@ -238,6 +240,8 @@ Item {
             looks: grid.looks.box
             themeDirectory: grid.themeDirectory
             pointerX: grid.pointerX
+            pointerSide: grid.pointerSide
+            pointerY: grid.pointerY
         }
     }
     Component {
@@ -245,6 +249,8 @@ Item {
         BoxFrame {
             looks: grid.plainBoxLooks
             pointerX: grid.pointerX
+            pointerSide: grid.pointerSide
+            pointerY: grid.pointerY
         }
     }
 

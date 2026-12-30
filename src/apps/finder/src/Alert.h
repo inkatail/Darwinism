@@ -93,6 +93,10 @@ private:
 
 namespace Alerts {
 QString fieldStyle();
+// The colour of an alert's words. Some widget styles paint labels in their own
+// colour, whatever the palette says.
+QString textStyle();
+QString listStyle();
 void warning(QWidget *parent, const QString &message, const QString &informative = QString());
 bool confirm(QWidget *parent, const QString &message, const QString &informative, const QString &confirmText,
              bool caution = false, const QIcon &icon = QIcon());

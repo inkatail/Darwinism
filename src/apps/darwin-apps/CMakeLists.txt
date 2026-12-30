@@ -1,6 +1,8 @@
 cmake_minimum_required(VERSION 3.16)
 project(darwinism-apps VERSION 1.0.0 LANGUAGES CXX)
 
+include(CTest)
+
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
@@ -21,6 +23,7 @@ option(BUILD_NOTES "Notes (Mavericks and Mojave; Mail keeps them in Snow Leopard
 option(BUILD_STICKIES "Stickies" ON)
 option(BUILD_ITUNES "iTunes" ON)
 option(BUILD_QUICKTIME "QuickTime Player (plays with libmpv)" ON)
+option(BUILD_CALCULATOR "Calculator" ON)
 option(BUILD_APP_STYLES "App Styles (each app's design)" ON)
 option(BUILD_GALLERY "Widget gallery (for development)" OFF)
 
@@ -36,7 +39,7 @@ function(darwinism_app target)
     install(TARGETS ${target} RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 endfunction()
 
-foreach(app textedit terminal activity-monitor preview font-book ical mail notes stickies itunes quicktime app-styles)
+foreach(app textedit terminal activity-monitor preview font-book ical mail notes stickies itunes quicktime calculator app-styles)
     string(TOUPPER ${app} APP)
     string(REPLACE "-" "_" APP ${APP})
     if(BUILD_${APP} AND EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/${app}/CMakeLists.txt)

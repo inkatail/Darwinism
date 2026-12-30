@@ -26,6 +26,13 @@ CompositorSocket::CompositorSocket(QObject* parent) : QObject(parent)
     });
 }
 
+// The socket says that it is disconnected as it goes, after the members below
+// it are gone, and whoever owns this may be half gone too.
+CompositorSocket::~CompositorSocket()
+{
+    socket.disconnect(this);
+}
+
 void CompositorSocket::open()
 {
     const QString path = qEnvironmentVariable("WAYFIRE_SOCKET");

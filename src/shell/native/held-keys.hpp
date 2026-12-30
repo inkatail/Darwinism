@@ -35,11 +35,16 @@ class HeldKeys : public QObject
     bool watching() const { return isWatching; }
     void setWatching(bool watching);
 
+    // Asks once which modifiers are held now; told() answers.
+    Q_INVOKABLE void tell();
+
   signals:
     void modifierChanged();
     void watchingChanged();
     // The modifier is not held (any more); once per watch.
     void letGo();
+    // The held modifiers, as Qt.KeyboardModifiers bits.
+    void told(int modifiers);
 
   private:
     void ask();

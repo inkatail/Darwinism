@@ -14,6 +14,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Wayland
 import Shell.Native
+import "NotificationTimes.js" as NotificationTimes
 import "ThemeValues.js" as ThemeValues
 
 PanelWindow {
@@ -48,6 +49,13 @@ PanelWindow {
         (choices?.value("notifications", "sidebar_style") ?? words.sidebar_style ?? "rounded") !== "square"
     property string activeTab: "today"
 
+    // [notifications.list] layout = "sections": OS X 10.9's list
+    // (NotificationColumn.qml).
+    readonly property bool inSections: looks.layout === "sections" && !isMojaveStyle
+        && !(classic !== null && classic.notificationCenter)
+    // Points at the foot that the dock covers; set by the shell.
+    property real roomBelow: 0
+
     property bool open: false
     function toggle() {
         open = !open
@@ -61,6 +69,20 @@ PanelWindow {
             if (screenName === list.screen.name) {
                 list.open = false
             }
+        }
+    }
+    // The list lies under the desktop, whose slide alone uncovers it, as on
+    // OS X, where the Dock moves every window in one update of the screen.
+    // Without the compositor's plugin the list uncovers itself in step.
+    readonly property bool underDesktop: pushes && desktopAside.underDesktop
+    readonly property string edgeNamespace: "desktop-notifications-edge"
+    function placeUnder() {
+        desktopAside.keepUnder(pushes ? ["desktop-notifications"] : [], pushes ? [edgeNamespace] : [])
+    }
+    onPushesChanged: placeUnder()
+    Component.onCompleted: {
+        if (pushes) {
+            placeUnder()
         }
     }
     onOpenChanged: {
@@ -151,7 +173,9 @@ PanelWindow {
     exclusionMode: ExclusionMode.Ignore
     WlrLayershell.namespace: "desktop-notifications"
     WlrLayershell.layer: list.isMojaveStyle ? WlrLayer.Overlay : WlrLayer.Top
-    WlrLayershell.keyboardFocus: list.open && list.isMojaveStyle ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
+    WlrLayershell.keyboardFocus: !list.open ? WlrKeyboardFocus.None
+        : (list.isMojaveStyle ? WlrKeyboardFocus.OnDemand
+                              : (list.inSections ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None))
     color: "transparent"
 
     // [{ name, icon, notifications }], one per program.
@@ -160,7 +184,7 @@ PanelWindow {
         for (const notification of banners.kept) {
             let section = byProgram.find(other => other.name === notification.appName)
             if (section === undefined) {
-                section = { name: notification.appName, icon: notification.appIcon, notifications: [] }
+                section = { name: notification.appName, icon: banners.iconOf(notification), notifications: [] }
                 byProgram.push(section)
             }
             section.notifications.push(notification)
@@ -169,14 +193,7 @@ PanelWindow {
     }
 
     function ago(moment, now) {
-        const minutes = Math.floor((now - moment) / 60000)
-        if (minutes < 1) {
-            return words.time_now ?? "now"
-        }
-        if (minutes < 60) {
-            return (words.time_minutes ?? "%1m ago").arg(minutes)
-        }
-        return (words.time_hours ?? "%1h ago").arg(Math.floor(minutes / 60))
+        return NotificationTimes.ago(moment, now, words, Qt.formatDateTime)
     }
     SystemClock {
         id: clock
@@ -190,16 +207,15 @@ PanelWindow {
         elide: Text.ElideRight
     }
 
-    Keys.onEscapePressed: list.open = false
-
     // The part of the list in view, from its inner edge to the screen's.
     // Sliding, the whole list moves with it; pushed aside, the desktop's
     // edge uncovers a list that stays put.
     Item {
         id: shownPart
         // Whole points, as the desktop moves, so no seam opens between them.
-        x: parent.width - list.panelWidth + Math.round((1 - list.shown) * list.panelWidth)
-        width: list.panelWidth - Math.round((1 - list.shown) * list.panelWidth)
+        readonly property int covered: list.underDesktop ? 0 : Math.round((1 - list.shown) * list.panelWidth)
+        x: parent.width - list.panelWidth + covered
+        width: list.panelWidth - covered
         height: parent.height
         clip: list.pushes
 
@@ -238,6 +254,23 @@ PanelWindow {
                 anchors.fill: parent
                 fill: list.looks.background ?? ({ color: "#303030" })
                 themeDirectory: list.themeDirectory
+            }
+
+            Loader {
+                id: sectionsLoader
+                anchors.fill: parent
+                active: list.inSections
+                focus: list.inSections
+                sourceComponent: NotificationColumn {
+                    focus: true
+                    Keys.onPressed: event => takeKey(event)
+                    owner: list
+                    roomBelow: list.roomBelow
+                }
+            }
+            Item {
+                focus: !list.inSections
+                Keys.onEscapePressed: list.open = false
             }
 
             // Yosemite-Mojave segmented tabs ("Today" | "Notifications")
@@ -317,7 +350,7 @@ PanelWindow {
             }
 
             ListText {
-                visible: (!list.isMojaveStyle || list.activeTab === "notifications") && list.sections.length === 0
+                visible: !list.inSections && (!list.isMojaveStyle || list.activeTab === "notifications") && list.sections.length === 0
                 anchors.horizontalCenter: parent.horizontalCenter
                 y: (list.looks.empty_text_top ?? 280) + topSlot.height
                 text: list.words.none_label ?? "No notifications"
@@ -331,7 +364,7 @@ PanelWindow {
                 anchors.right: parent.right
                 contentHeight: column.height
                 clip: true
-                visible: (!list.isMojaveStyle || list.activeTab === "notifications")
+                visible: !list.inSections && (!list.isMojaveStyle || list.activeTab === "notifications")
                          && (list.sections.length > 0 || list.topSlotSource !== "")
 
                 TrackpadScroll {}
@@ -577,7 +610,7 @@ PanelWindow {
         // edge inwards: the desktop's own, when it slides aside.
         Row {
             Repeater {
-                model: list.looks.edge_shadow ?? []
+                model: list.underDesktop ? [] : (list.looks.edge_shadow ?? [])
                 Rectangle {
                     required property string modelData
                     width: 1

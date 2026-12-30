@@ -795,9 +795,8 @@ matches the regular bar exactly and the utility bar within 0.5px
   call @`0x23e5d`; the font object itself was not traced to its name/size).
   The port keeps the theme's verified general-UI face at 14px bold for the
   app name (app_name_bold) — consistent with 10.9.5's appearance.
-- [UNKNOWN] Dock.app's hover-label font/shadow: the Dock Mach-O was not
-  extracted and traced this session. The port keeps the theme's current
-  `[fonts].dock_label` (14px bold) and `[dock.label]` bubble values.
+- Dock.app's hover label has since been traced: RE_SPEC_Dock_MenuBar.md.
+  Only its font's face is still [UNKNOWN].
 
 ### Linux/Qt font-matching root cause (why bold looked bloated)
 

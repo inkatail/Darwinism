@@ -1,0 +1,10 @@
+<RCC>
+    <qresource prefix="/finder">
+        <file>menu-arrow.svg</file>
+        <file>menu-arrow-selected.svg</file>
+        <file>menu-arrow-dark.svg</file>
+        <file>menu-check.svg</file>
+        <file>menu-check-selected.svg</file>
+        <file>menu-check-dark.svg</file>
+    </qresource>
+</RCC>

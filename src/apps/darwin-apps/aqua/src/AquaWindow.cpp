@@ -313,7 +313,8 @@ void TitleBar::paintEvent(QPaintEvent *)
         p.setFont(f);
         const QFontMetrics fm(f);
         const int iconW = m_proxy.isNull() || m_utility ? 0 : 20;
-        const int avail = width() - 2 * 80 - iconW;
+        // Keeps clear of the three buttons and their mirror image.
+        const int avail = width() - 2 * 68 - iconW;
         const QString t = fm.elidedText(m_title, Qt::ElideMiddle, qMax(40, avail));
         const int tw = fm.horizontalAdvance(t) + iconW;
         const int x = (width() - tw) / 2;

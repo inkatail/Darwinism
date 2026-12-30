@@ -848,6 +848,11 @@ static bool finderTransientScrollBars()
     return true;
 }
 
+bool Theme::transientScrollBars()
+{
+    return finderTransientScrollBars();
+}
+
 QString Theme::styleSheet()
 {
     const FinderColors &k = c();
@@ -1201,6 +1206,17 @@ static QString menuHighlightDeclaration(const QJsonObject &root, QString &textCo
     return color.isEmpty() ? QString() : QStringLiteral("background:%1;").arg(color);
 }
 
+QIcon Theme::menuPicture(const QString &name)
+{
+    QIcon icon;
+    for (const QString &end : {QString(), QStringLiteral("@2x")}) {
+        const QString file = assetPath(QStringLiteral("finder/menu/%1%2.png").arg(name, end));
+        if (!file.isEmpty())
+            icon.addFile(file);
+    }
+    return icon;
+}
+
 QString Theme::menuStyleSheet()
 {
     const bool d = dark();
@@ -1217,19 +1233,23 @@ QString Theme::menuStyleSheet()
     return QStringLiteral(
                "QMenu{background:%1;border:1px solid %2;border-radius:%3px;padding:4px 0px;color:%4;"
                "font-family:'%5';font-size:14px;}"
-               "QMenu::item{padding:2px 24px 2px 21px;background:transparent;border:none;}"
+               "QMenu::item{padding:1px 24px 1px 21px;background:transparent;border:none;}"
                "QMenu::item:selected{%8 color:%9;}"
                "QMenu::item:disabled{color:%6;}"
                "QMenu::item:disabled:selected{background:transparent;border-image:none;color:%6;}"
-               "QMenu::separator{height:1px;background:%7;margin:5px 1px;}"
-               "QMenu::indicator{width:14px;height:14px;left:4px;}"
+               "QMenu::separator{height:1px;background:%7;margin:6px 1px 5px 1px;}"
+               "QMenu::indicator{width:10px;height:11px;left:6px;}"
+               "QMenu::indicator:checked{image:url(:/finder/menu-check%10.svg);}"
+               "QMenu::indicator:checked:selected{image:url(:/finder/menu-check-selected.svg);}"
                "QMenu::icon{padding-left:3px;}"
-               "QMenu::right-arrow{width:8px;height:8px;right:8px;}")
+               "QMenu::right-arrow{width:7px;height:9px;right:13px;image:url(:/finder/menu-arrow%10.svg);}"
+               "QMenu::right-arrow:selected{image:url(:/finder/menu-arrow-selected.svg);}")
         .arg(d ? QStringLiteral("rgba(42,42,44,245)") : QStringLiteral("rgba(255,255,255,246)"),
              d ? QStringLiteral("rgba(0,0,0,200)") : QStringLiteral("rgba(0,0,0,60)"), QString::number(radius),
              d ? QStringLiteral("#e8e8e8") : QStringLiteral("#000000"), instance().m_family,
              d ? QStringLiteral("#7a7a7a") : QStringLiteral("#a8a8a8"),
-             d ? QStringLiteral("#535355") : QStringLiteral("#e3e3e3"), selBg, selText);
+             d ? QStringLiteral("#535355") : QStringLiteral("#e3e3e3"), selBg, selText)
+        .arg(d ? QStringLiteral("-dark") : QString());
 }
 
 QString Theme::menuBarStyleSheet(bool roundedTop)

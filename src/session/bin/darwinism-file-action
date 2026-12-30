@@ -5,6 +5,11 @@
 #   darwinism-file-action new-folder FOLDER NAME    a folder NAME in FOLDER ("NAME 2" if taken)
 #   darwinism-file-action move-into FOLDER FILE...  move the files into FOLDER ("letter 2.txt" if taken)
 #   darwinism-file-action duplicate FILE...         a copy beside each file ("letter copy.txt")
+#   darwinism-file-action reveal FILE               show FILE in its folder, in the file manager
+#   darwinism-file-action info FILE                 the file manager's window about FILE
+#   darwinism-file-action open-with ENTRY FILE...   open the files with the program of a desktop entry,
+#                                                   if it takes files at all
+#   darwinism-file-action empty-trash-securely      overwrite the files in the trash, then empty it
 set -eu
 
 # A path in FOLDER for NAME + EXTENSION that is not taken yet: NAME, then
@@ -61,8 +66,36 @@ duplicate)
         cp -a "$file" "$(free_path "$folder" "$base copy" "$extension")"
     done
     ;;
+reveal)
+    [ $# -eq 1 ] || { echo "usage: darwinism-file-action reveal FILE" >&2; exit 2; }
+    # GLib leaves an apostrophe in an address as it is; here it would end the text.
+    address=$(LC_ALL=C gio info -a standard::name "$1" | sed -n "s/^uri: //p" | sed "s/'/%27/g")
+    [ -n "$address" ] || exit 1
+    gdbus call --session --dest org.freedesktop.FileManager1 --object-path /org/freedesktop/FileManager1 \
+        --method org.freedesktop.FileManager1.ShowItems "['$address']" "" >/dev/null
+    ;;
+info)
+    [ $# -eq 1 ] || { echo "usage: darwinism-file-action info FILE" >&2; exit 2; }
+    address=$(LC_ALL=C gio info -a standard::name "$1" | sed -n "s/^uri: //p" | sed "s/'/%27/g")
+    [ -n "$address" ] || exit 1
+    gdbus call --session --dest org.freedesktop.FileManager1 --object-path /org/freedesktop/FileManager1 \
+        --method org.freedesktop.FileManager1.ShowItemProperties "['$address']" "" >/dev/null
+    ;;
+open-with)
+    [ $# -ge 2 ] || { echo "usage: darwinism-file-action open-with ENTRY FILE..." >&2; exit 2; }
+    grep -q '^Exec=.*%[fFuU]' "$1" || exit 0
+    gio launch "$@"
+    ;;
+empty-trash-securely)
+    # Files with another name elsewhere are left alone: overwriting would
+    # destroy them there too. On a copy-on-write file system or an SSD the
+    # old contents may outlive this.
+    trash="${XDG_DATA_HOME:-$HOME/.local/share}/Trash/files"
+    [ ! -d "$trash" ] || find "$trash" -type f -links 1 -exec shred -n 1 -- {} +
+    gio trash --empty
+    ;;
 *)
-    echo "usage: darwinism-file-action new-folder|move-into|duplicate ..." >&2
+    echo "usage: darwinism-file-action new-folder|move-into|duplicate|reveal|open-with|empty-trash-securely ..." >&2
     exit 2
     ;;
 esac

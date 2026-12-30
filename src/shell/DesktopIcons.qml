@@ -59,22 +59,27 @@ Item {
     readonly property real iconSize: looks?.icon_size ?? 48
     readonly property real rowPitch: looks?.row_pitch ?? 96
     readonly property real columnPitch: looks?.column_pitch ?? 96
+    // The dock: icons keep clear of it at the right, and reach further down
+    // where it is not at the bottom.
+    property string dockPosition: "bottom"
+    property real roomAtRight: 0
+    readonly property real bottomRoom: dockPosition === "bottom" ? (looks?.bottom_room ?? 100) : (looks?.top ?? 8)
     // The rows that fit between the panel and the room kept free at the bottom.
     readonly property int rows: Math.max(1, Math.floor(
-        (height - topRoom - (looks?.top ?? 8) - (looks?.bottom_room ?? 100)) / rowPitch))
+        (height - topRoom - (looks?.top ?? 8) - bottomRoom) / rowPitch))
 
     // The top left corner of the icon in a slot. Slots are counted down the
     // columns, the first column at the screen's far side.
     function slotX(slot) {
         const column = Math.floor(slot / rows)
-        return width - (looks?.edge_to_icon_middle ?? 60) - column * columnPitch - iconSize / 2
+        return width - roomAtRight - (looks?.edge_to_icon_middle ?? 60) - column * columnPitch - iconSize / 2
     }
     function slotY(slot) {
         return topRoom + (looks?.top ?? 8) + (slot % rows) * rowPitch
     }
     function slotAt(x, y) {
         const column = Math.max(0, Math.round(
-            (width - (looks?.edge_to_icon_middle ?? 60) - iconSize / 2 - x) / columnPitch))
+            (width - roomAtRight - (looks?.edge_to_icon_middle ?? 60) - iconSize / 2 - x) / columnPitch))
         const row = Math.max(0, Math.min(rows - 1, Math.round((y - topRoom - (looks?.top ?? 8)) / rowPitch)))
         return column * rows + row
     }
@@ -103,7 +108,7 @@ Item {
         for (const entry of entries) {
             const put = putByHand[entry.name]
             if (put !== undefined) {
-                const place = Qt.point(width - put[0], put[1])
+                const place = Qt.point(width - roomAtRight - put[0], put[1])
                 putPlaces.push(place)
                 result.push(place)
             } else {
@@ -147,7 +152,7 @@ Item {
         for (const entry of entries) {
             const place = moved[entry.name]
             if (place !== undefined) {
-                next[entry.name] = [Math.round(width - place.x), Math.round(place.y)]
+                next[entry.name] = [Math.round(width - roomAtRight - place.x), Math.round(place.y)]
             } else if (putByHand[entry.name] !== undefined) {
                 next[entry.name] = putByHand[entry.name]
             }

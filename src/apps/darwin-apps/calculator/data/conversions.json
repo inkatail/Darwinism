@@ -1,0 +1,1512 @@
+{
+  "version": 2,
+  "categories": [
+    {
+      "id": "area",
+      "name": "Area",
+      "units": [
+        {
+          "id": "acres",
+          "name": "Acres",
+          "from": [
+            [
+              "*",
+              "4046.8564224"
+            ]
+          ],
+          "to": [
+            [
+              "*",
+              "0.000247105381"
+            ]
+          ]
+        },
+        {
+          "id": "ares",
+          "name": "Ares",
+          "from": [
+            [
+              "*",
+              "100.0"
+            ]
+          ],
+          "to": [
+            [
+              "*",
+              "0.01"
+            ]
+          ]
+        },
+        {
+          "id": "decares",
+          "name": "Decares",
+          "from": [
+            [
+              "*",
+              "1000.0"
+            ]
+          ],
+          "to": [
+            [
+              "*",
+              "0.001"
+            ]
+          ]
+        },
+        {
+          "id": "hectares",
+          "name": "Hectares",
+          "from": [
+            [
+              "*",
+              "10000.0"
+            ]
+          ],
+          "to": [
+            [
+              "*",
+              "0.0001"
+            ]
+          ]
+        },
+        {
+          "id": "square centimeters",
+          "name": "Square Centimeters",
+          "from": [
+            [
+              "*",
+              "0.000100"
+            ]
+          ],
+          "to": [
+            [
+              "*",
+              "10000.0"
+            ]
+          ]
+        },
+        {
+          "id": "square feet",
+          "name": "Square Feet",
+          "from": [
+            [
+              "*",
+              "0.09290304"
+            ]
+          ],
+          "to": [
+            [
+              "*",
+              "10.7639104"
+            ]
+          ]
+        },
+        {
+          "id": "square inches",
+          "name": "Square Inches",
+          "from": [
+            [
+              "*",
+              "0.00064516"
+            ]
+          ],
+          "to": [
+            [
+              "*",
+              "1550.0031"
+            ]
+          ]
+        },
+        {
+          "id": "square kilometers",
+          "name": "Square Kilometers",
+          "from": [
+            [
+              "*",
+              "1000000.0"
+            ]
+          ],
+          "to": [
+            [
+              "*",
+              "0.000001"
+            ]
+          ]
+        },
+        {
+          "id": "square meters",
+          "name": "Square Meters",
+          "from": [
+            [
+              "*",
+              "1.0"
+            ]
+          ],
+          "to": [
+            [
+              "*",
+              "1.0"
+            ]
+          ]
+        },
+        {
+          "id": "square miles",
+          "name": "Square Miles",
+          "from": [
+            [
+              "*",
+              "2589988.110336"
+            ]
+          ],
+          "to": [
+            [
+              "*",
+              "0.000000386102159"
+            ]
+          ]
+        },
+        {
+          "id": "square millimeters",
+          "name": "Square Millimeters",
+          "from": [
+            [
+              "*",
+              "0.000001"
+            ]
+          ],
+          "to": [
+            [
+              "*",
+              "1000000.0"
+            ]
+          ]
+        },
+        {
+          "id": "square yards",
+          "name": "Square Yards",
+          "from": [
+            [
+              "*",
+              "0.83612736"
+            ]
+          ],
+          "to": [
+            [
+              "*",
+              "1.195990048"
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "currency",
+      "name": "Currency",
+      "units": [
+        {
+          "id": "AUD",
+          "name": "Australian Dollar",
+          "rate": "0.967633"
+        },
+        {
+          "id": "BHD",
+          "name": "Bahraini Dinar",
+          "rate": "0.3769"
+        },
+        {
+          "id": "BRL",
+          "name": "Brazilian Real",
+          "rate": "2.0672"
+        },
+        {
+          "id": "GBP",
+          "name": "British Pound",
+          "rate": "0.630318"
+        },
+        {
+          "id": "BND",
+          "name": "Brunei Dollar",
+          "rate": "1.2238"
+        },
+        {
+          "id": "CAD",
+          "name": "Canadian Dollar",
+          "rate": "1.00055"
+        },
+        {
+          "id": "CLP",
+          "name": "Chilean Peso",
+          "rate": "483.75"
+        },
+        {
+          "id": "CNY",
+          "name": "Chinese Yuan",
+          "rate": "6.2378"
+        },
+        {
+          "id": "CZK",
+          "name": "Czech Koruna",
+          "rate": "19.987"
+        },
+        {
+          "id": "DKK",
+          "name": "Danish Krone",
+          "rate": "5.836"
+        },
+        {
+          "id": "EUR",
+          "name": "Euro",
+          "rate": "0.782381"
+        },
+        {
+          "id": "HKD",
+          "name": "Hong Kong Dollar",
+          "rate": "7.75187"
+        },
+        {
+          "id": "HUF",
+          "name": "Hungarian Forint",
+          "rate": "222.62"
+        },
+        {
+          "id": "ISK",
+          "name": "Icelandic Króna",
+          "rate": "128.45"
+        },
+        {
+          "id": "INR",
+          "name": "Indian Rupee",
+          "rate": "54.895"
+        },
+        {
+          "id": "IDR",
+          "name": "Indonesian Rupiah",
+          "rate": "9625.0"
+        },
+        {
+          "id": "ILS",
+          "name": "Israeli New Shekel",
+          "rate": "3.9762"
+        },
+        {
+          "id": "JPY",
+          "name": "Japanese Yen",
+          "rate": "81.125"
+        },
+        {
+          "id": "KZT",
+          "name": "Kazakhstani Tenge",
+          "rate": "150.38"
+        },
+        {
+          "id": "KWD",
+          "name": "Kuwaiti Dinar",
+          "rate": "0.28225"
+        },
+        {
+          "id": "MYR",
+          "name": "Malaysian Ringgit",
+          "rate": "3.0625"
+        },
+        {
+          "id": "MUR",
+          "name": "Mauritian Rupee",
+          "rate": "31.0"
+        },
+        {
+          "id": "MXN",
+          "name": "Mexican Peso",
+          "rate": "13.20405"
+        },
+        {
+          "id": "NPR",
+          "name": "Nepalese Rupee",
+          "rate": "88.0"
+        },
+        {
+          "id": "TWD",
+          "name": "New Taiwan Dollar",
+          "rate": "29.115"
+        },
+        {
+          "id": "NZD",
+          "name": "New Zealand Dollar",
+          "rate": "1.234835"
+        },
+        {
+          "id": "NOK",
+          "name": "Norwegian Krone",
+          "rate": "5.7576"
+        },
+        {
+          "id": "PKR",
+          "name": "Pakistani Rupee",
+          "rate": "95.8"
+        },
+        {
+          "id": "QAR",
+          "name": "Qatari Riyal",
+          "rate": "3.6413"
+        },
+        {
+          "id": "RUB",
+          "name": "Russian Ruble",
+          "rate": "31.68"
+        },
+        {
+          "id": "SAR",
+          "name": "Saudi Riyal",
+          "rate": "3.7506"
+        },
+        {
+          "id": "SGD",
+          "name": "Singapore Dollar",
+          "rate": "1.2242"
+        },
+        {
+          "id": "ZAR",
+          "name": "South African Rand",
+          "rate": "8.92605"
+        },
+        {
+          "id": "KRW",
+          "name": "South Korean Won",
+          "rate": "1088.3"
+        },
+        {
+          "id": "LKR",
+          "name": "Sri Lankan Rupee",
+          "rate": "129.8"
+        },
+        {
+          "id": "SEK",
+          "name": "Swedish Krona",
+          "rate": "6.7639"
+        },
+        {
+          "id": "CHF",
+          "name": "Swiss Franc",
+          "rate": "0.94205"
+        },
+        {
+          "id": "THB",
+          "name": "Thai Baht",
+          "rate": "30.7"
+        },
+        {
+          "id": "AED",
+          "name": "United Arab Emirates Dirham",
+          "rate": "3.6731"
+        },
+        {
+          "id": "USD",
+          "name": "US Dollar",
+          "rate": "1"
+        }
+      ],
+      "timestamp": 1353023698
+    },
+    {
+      "id": "energy or work",
+      "name": "Energy or Work",
+      "units": [
+        {
+          "id": "btus",
+          "name": "BTUs",
+          "from": [
+            [
+              "*",
+              "1055.05585257348"
+            ]
+          ],
+          "to": [
+            [
+              "*",
+              "0.00094781712"
+            ]
+          ]
+        },
+        {
+          "id": "calories",
+          "name": "Calories",
+          "from": [
+            [
+              "*",
+              "4.1868"
+            ]
+          ],
+          "to": [
+            [
+              "*",
+              "0.238845897"
+            ]
+          ]
+        },
+        {
+          "id": "ergs",
+          "name": "Ergs",
+          "from": [
+            [
+              "*",
+              "0.0000001"
+            ]
+          ],
+          "to": [
+            [
+              "*",
+              "10000000.0"
+            ]
+          ]
+        },
+        {
+          "id": "foot-pounds",
+          "name": "Foot-Pounds",
+          "from": [
+            [
+              "*",
+              "1.3558179483314004"
+            ]
+          ],
+          "to": [
+            [
+              "*",
+              "0.737562149"
+            ]
+          ]
+        },
+        {
+          "id": "joules",
+          "name": "Joules",
+          "from": [
+            [
+              "*",
+              "1.0"
+            ]
+          ],
+          "to": [
+            [
+              "*",
+              "1.0"
+            ]
+          ]
+        },
+        {
+          "id": "kilogram-calories",
+          "name": "Kilogram-Calories",
+          "from": [
+            [
+              "*",
+              "4186.8"
+            ]
+          ],
+          "to": [
+            [
+              "*",
+              "0.000238845897"
+            ]
+          ]
+        },
+        {
+          "id": "kilogram-meters",
+          "name": "Kilogram-Meters",
+          "from": [
+            [
+              "*",
+              "9.80665"
+            ]
+          ],
+          "to": [
+            [
+              "*",
+              "0.101971621"
+            ]
+          ]
+        },
+        {
+          "id": "kilowatt-hours",
+          "name": "Kilowatt-Hours",
+          "from": [
+            [
+              "*",
+              "3600000.0"
+            ]
+          ],
+          "to": [
+            [
+              "*",
+              "0.000000277777778"
+            ]
+          ]
+        },
+        {
+          "id": "newton-meters",
+          "name": "Newton-Meters",
+          "from": [
+            [
+              "*",
+              "1.0"
+            ]
+          ],
+          "to": [
+            [
+              "*",
+              "1.0"
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "length",
+      "name": "Length",
+      "units": [
+        {
+          "id": "centimeters",
+          "name": "Centimeters",
+          "from": [
+            [
+              "*",
+              "0.01"
+            ]
+          ],
+          "to": [
+            [
+              "*",
+              "100"
+            ]
+          ]
+        },
+        {
+          "id": "feet",
+          "name": "Feet",
+          "from": [
+            [
+              "*",
+              "0.3048"
+            ]
+          ],
+          "to": [
+            [
+              "*",
+              "3.280839895"
+            ]
+          ]
+        },
+        {
+          "id": "inches",
+          "name": "Inches",
+          "from": [
+            [
+              "*",
+              "0.0254"
+            ]
+          ],
+          "to": [
+            [
+              "*",
+              "39.3700787402"
+            ]
+          ]
+        },
+        {
+          "id": "kilometers",
+          "name": "Kilometers",
+          "from": [
+            [
+              "*",
+              "1000.0"
+            ]
+          ],
+          "to": [
+            [
+              "*",
+              "0.001000"
+            ]
+          ]
+        },
+        {
+          "id": "meters",
+          "name": "Meters",
+          "from": [
+            [
+              "*",
+              "1.0"
+            ]
+          ],
+          "to": [
+            [
+              "*",
+              "1.0"
+            ]
+          ]
+        },
+        {
+          "id": "miles",
+          "name": "Miles",
+          "from": [
+            [
+              "*",
+              "1609.344"
+            ]
+          ],
+          "to": [
+            [
+              "*",
+              "0.000621371192"
+            ]
+          ]
+        },
+        {
+          "id": "millimeters",
+          "name": "Millimeters",
+          "from": [
+            [
+              "*",
+              "0.001"
+            ]
+          ],
+          "to": [
+            [
+              "*",
+              "1000"
+            ]
+          ]
+        },
+        {
+          "id": "nautical miles",
+          "name": "Nautical Miles",
+          "from": [
+            [
+              "*",
+              "1852.0"
+            ]
+          ],
+          "to": [
+            [
+              "*",
+              "0.000539956803"
+            ]
+          ]
+        },
+        {
+          "id": "yards",
+          "name": "Yards",
+          "from": [
+            [
+              "*",
+              "0.9144"
+            ]
+          ],
+          "to": [
+            [
+              "*",
+              "1.093613298"
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "power",
+      "name": "Power",
+      "units": [
+        {
+          "id": "btus/minute",
+          "name": "BTUs/Minute",
+          "from": [
+            [
+              "*",
+              "0.0175842638"
+            ]
+          ],
+          "to": [
+            [
+              "*",
+              "56.8690286"
+            ]
+          ]
+        },
+        {
+          "id": "foot-pounds/minute",
+          "name": "Foot-Pounds/Minute",
+          "from": [
+            [
+              "*",
+              "0.00002259697"
+            ]
+          ],
+          "to": [
+            [
+              "*",
+              "44253.73"
+            ]
+          ]
+        },
+        {
+          "id": "foot-pounds/second",
+          "name": "Foot-Pounds/Second",
+          "from": [
+            [
+              "*",
+              "0.00135581795"
+            ]
+          ],
+          "to": [
+            [
+              "*",
+              "737.562149"
+            ]
+          ]
+        },
+        {
+          "id": "horsepower",
+          "name": "Horsepower",
+          "from": [
+            [
+              "*",
+              "0.74569987158227022"
+            ]
+          ],
+          "to": [
+            [
+              "*",
+              "1.341022089599"
+            ]
+          ]
+        },
+        {
+          "id": "kilowatts",
+          "name": "Kilowatts",
+          "from": [
+            [
+              "*",
+              "1.0"
+            ]
+          ],
+          "to": [
+            [
+              "*",
+              "1.0"
+            ]
+          ]
+        },
+        {
+          "id": "watts",
+          "name": "Watts",
+          "from": [
+            [
+              "*",
+              "0.001"
+            ]
+          ],
+          "to": [
+            [
+              "*",
+              "1000.0"
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "pressure",
+      "name": "Pressure",
+      "units": [
+        {
+          "id": "atmospheres",
+          "name": "Atmospheres",
+          "from": [
+            [
+              "*",
+              "101325"
+            ]
+          ],
+          "to": [
+            [
+              "*",
+              "0.00000986923267"
+            ]
+          ]
+        },
+        {
+          "id": "bars",
+          "name": "Bars",
+          "from": [
+            [
+              "*",
+              "100000"
+            ]
+          ],
+          "to": [
+            [
+              "*",
+              "0.00001"
+            ]
+          ]
+        },
+        {
+          "id": "inches of mercury",
+          "name": "Inches of Mercury",
+          "from": [
+            [
+              "*",
+              "3386"
+            ]
+          ],
+          "to": [
+            [
+              "*",
+              "0.000295333727"
+            ]
+          ]
+        },
+        {
+          "id": "millimeters of mercury (torr)",
+          "name": "Millimeters of Mercury (Torr)",
+          "from": [
+            [
+              "*",
+              "133.322"
+            ]
+          ],
+          "to": [
+            [
+              "*",
+              "0.0075006"
+            ]
+          ]
+        },
+        {
+          "id": "pascals",
+          "name": "Pascals",
+          "from": [
+            [
+              "*",
+              "1.0"
+            ]
+          ],
+          "to": [
+            [
+              "*",
+              "1.0"
+            ]
+          ]
+        },
+        {
+          "id": "pounds/square foot",
+          "name": "Pounds/Square Foot",
+          "from": [
+            [
+              "*",
+              "47.880259"
+            ]
+          ],
+          "to": [
+            [
+              "*",
+              "0.020885434273"
+            ]
+          ]
+        },
+        {
+          "id": "pounds/square inch",
+          "name": "Pounds/Square Inch",
+          "from": [
+            [
+              "*",
+              "6894.75729"
+            ]
+          ],
+          "to": [
+            [
+              "*",
+              "0.000145037738"
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "speed",
+      "name": "Speed",
+      "units": [
+        {
+          "id": "feet/minute",
+          "name": "Feet/Minute",
+          "from": [
+            [
+              "*",
+              "0.00508"
+            ]
+          ],
+          "to": [
+            [
+              "*",
+              "196.850394"
+            ]
+          ]
+        },
+        {
+          "id": "feet/second",
+          "name": "Feet/Second",
+          "from": [
+            [
+              "*",
+              "0.3048"
+            ]
+          ],
+          "to": [
+            [
+              "*",
+              "3.2808399"
+            ]
+          ]
+        },
+        {
+          "id": "kilometers/hour",
+          "name": "Kilometers/Hour",
+          "from": [
+            [
+              "*",
+              "0.277777777777778"
+            ]
+          ],
+          "to": [
+            [
+              "*",
+              "3.6"
+            ]
+          ]
+        },
+        {
+          "id": "kilometers/minute",
+          "name": "Kilometers/Minute",
+          "from": [
+            [
+              "*",
+              "16.666666666666667"
+            ]
+          ],
+          "to": [
+            [
+              "*",
+              "0.06"
+            ]
+          ]
+        },
+        {
+          "id": "knots",
+          "name": "Knots",
+          "from": [
+            [
+              "*",
+              "0.514444444444444"
+            ]
+          ],
+          "to": [
+            [
+              "*",
+              "1.94384449"
+            ]
+          ]
+        },
+        {
+          "id": "meters/second",
+          "name": "Meters/Second",
+          "from": [
+            [
+              "*",
+              "1.00"
+            ]
+          ],
+          "to": [
+            [
+              "*",
+              "1.00"
+            ]
+          ]
+        },
+        {
+          "id": "miles/hour",
+          "name": "Miles/Hour",
+          "from": [
+            [
+              "*",
+              "0.44704"
+            ]
+          ],
+          "to": [
+            [
+              "*",
+              "2.23693629"
+            ]
+          ]
+        },
+        {
+          "id": "miles/minute",
+          "name": "Miles/Minute",
+          "from": [
+            [
+              "*",
+              "26.8224"
+            ]
+          ],
+          "to": [
+            [
+              "*",
+              "0.0372822715"
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "temperature",
+      "name": "Temperature",
+      "units": [
+        {
+          "id": "celsius",
+          "name": "Celsius",
+          "from": [
+            [
+              "*",
+              "1.0"
+            ]
+          ],
+          "to": [
+            [
+              "*",
+              "1.0"
+            ]
+          ]
+        },
+        {
+          "id": "fahrenheit",
+          "name": "Fahrenheit",
+          "from": [
+            [
+              "-",
+              "32"
+            ],
+            [
+              "*",
+              ".5555555555555556"
+            ]
+          ],
+          "to": [
+            [
+              "*",
+              "1.8"
+            ],
+            [
+              "+",
+              "32"
+            ]
+          ]
+        },
+        {
+          "id": "kelvin",
+          "name": "Kelvin",
+          "from": [
+            [
+              "-",
+              "273.15"
+            ]
+          ],
+          "to": [
+            [
+              "+",
+              "273.15"
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "time",
+      "name": "Time",
+      "units": [
+        {
+          "id": "seconds",
+          "name": "Seconds",
+          "from": [
+            [
+              "*",
+              "1"
+            ]
+          ],
+          "to": [
+            [
+              "*",
+              "1.0"
+            ]
+          ]
+        },
+        {
+          "id": "minutes",
+          "name": "Minutes",
+          "from": [
+            [
+              "*",
+              "60"
+            ]
+          ],
+          "to": [
+            [
+              "*",
+              "0.016666666666667"
+            ]
+          ]
+        },
+        {
+          "id": "hours",
+          "name": "Hours",
+          "from": [
+            [
+              "*",
+              "3600"
+            ]
+          ],
+          "to": [
+            [
+              "*",
+              "0.000277777777778"
+            ]
+          ]
+        },
+        {
+          "id": "days",
+          "name": "Days",
+          "from": [
+            [
+              "*",
+              "86400"
+            ]
+          ],
+          "to": [
+            [
+              "*",
+              "0.0000115740741"
+            ]
+          ]
+        },
+        {
+          "id": "weeks",
+          "name": "Weeks",
+          "from": [
+            [
+              "*",
+              "604800"
+            ]
+          ],
+          "to": [
+            [
+              "*",
+              "0.0000016534392"
+            ]
+          ]
+        },
+        {
+          "id": "years",
+          "name": "Years",
+          "from": [
+            [
+              "*",
+              "31536000"
+            ]
+          ],
+          "to": [
+            [
+              "*",
+              "0.0000000317098"
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "volume",
+      "name": "Volume",
+      "units": [
+        {
+          "id": "cubic feet",
+          "name": "Cubic Feet",
+          "from": [
+            [
+              "*",
+              "28.316846592"
+            ]
+          ],
+          "to": [
+            [
+              "*",
+              "0.0353146667"
+            ]
+          ]
+        },
+        {
+          "id": "cubic meters",
+          "name": "Cubic Meters",
+          "from": [
+            [
+              "*",
+              "1000.0"
+            ]
+          ],
+          "to": [
+            [
+              "*",
+              "0.001"
+            ]
+          ]
+        },
+        {
+          "id": "fluid drams (us)",
+          "name": "Fluid Drams (US)",
+          "from": [
+            [
+              "*",
+              "0.00369669"
+            ]
+          ],
+          "to": [
+            [
+              "*",
+              "270.5122691"
+            ]
+          ]
+        },
+        {
+          "id": "fluid ounces (us)",
+          "name": "Fluid Ounces (US)",
+          "from": [
+            [
+              "*",
+              "0.0295735296"
+            ]
+          ],
+          "to": [
+            [
+              "*",
+              "33.8140227"
+            ]
+          ]
+        },
+        {
+          "id": "gallons (us)",
+          "name": "Gallons (US)",
+          "from": [
+            [
+              "*",
+              "3.785411784"
+            ]
+          ],
+          "to": [
+            [
+              "*",
+              "0.264172052"
+            ]
+          ]
+        },
+        {
+          "id": "liters",
+          "name": "Liters",
+          "from": [
+            [
+              "*",
+              "1.0"
+            ]
+          ],
+          "to": [
+            [
+              "*",
+              "1.0"
+            ]
+          ]
+        },
+        {
+          "id": "pints (us)",
+          "name": "Pints (US)",
+          "from": [
+            [
+              "*",
+              "0.473176473"
+            ]
+          ],
+          "to": [
+            [
+              "*",
+              "2.11337642"
+            ]
+          ]
+        },
+        {
+          "id": "quarts (us)",
+          "name": "Quarts (US)",
+          "from": [
+            [
+              "*",
+              "0.9463529"
+            ]
+          ],
+          "to": [
+            [
+              "*",
+              "1.056688149"
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "weights and masses",
+      "name": "Weights and Masses",
+      "units": [
+        {
+          "id": "drams",
+          "name": "Drams",
+          "from": [
+            [
+              "*",
+              "0.0017718452"
+            ]
+          ],
+          "to": [
+            [
+              "*",
+              "564.383391"
+            ]
+          ]
+        },
+        {
+          "id": "grams",
+          "name": "Grams",
+          "from": [
+            [
+              "*",
+              "0.001"
+            ]
+          ],
+          "to": [
+            [
+              "*",
+              "1000"
+            ]
+          ]
+        },
+        {
+          "id": "kilograms",
+          "name": "Kilograms",
+          "from": [
+            [
+              "*",
+              "1.0"
+            ]
+          ],
+          "to": [
+            [
+              "*",
+              "1.0"
+            ]
+          ]
+        },
+        {
+          "id": "long tons",
+          "name": "Long Tons",
+          "from": [
+            [
+              "*",
+              "1016.0469088"
+            ]
+          ],
+          "to": [
+            [
+              "*",
+              "0.000984206528"
+            ]
+          ]
+        },
+        {
+          "id": "ounces",
+          "name": "Ounces",
+          "from": [
+            [
+              "*",
+              "0.028349523125"
+            ]
+          ],
+          "to": [
+            [
+              "*",
+              "35.2739619"
+            ]
+          ]
+        },
+        {
+          "id": "pounds (us)",
+          "name": "Pounds (US)",
+          "from": [
+            [
+              "*",
+              "0.45359237"
+            ]
+          ],
+          "to": [
+            [
+              "*",
+              "2.204622622"
+            ]
+          ]
+        },
+        {
+          "id": "short tons",
+          "name": "Short Tons (US)",
+          "from": [
+            [
+              "*",
+              "907.18474"
+            ]
+          ],
+          "to": [
+            [
+              "*",
+              "0.00110231131"
+            ]
+          ]
+        },
+        {
+          "id": "slugs",
+          "name": "Slugs",
+          "from": [
+            [
+              "*",
+              "14.593902999991704"
+            ]
+          ],
+          "to": [
+            [
+              "*",
+              "0.068521765562"
+            ]
+          ]
+        },
+        {
+          "id": "metric tonnes",
+          "name": "Tonnes",
+          "from": [
+            [
+              "*",
+              "1000"
+            ]
+          ],
+          "to": [
+            [
+              "*",
+              "0.001"
+            ]
+          ]
+        }
+      ]
+    }
+  ]
+}

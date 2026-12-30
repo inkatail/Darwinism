@@ -48,6 +48,36 @@ QStringList firstShortcut(const QVariant& property)
     return combinations.isEmpty() ? QStringList() : combinations.first();
 }
 
+// What an item turns into while Option is held (Darwinism's own property), as
+// MenuBox.qml's `alternates`.
+QVariantList optionAlternates(const QVariantMap& properties)
+{
+    const QVariant property = properties.value("x-darwinism-option");
+    if (!property.isValid())
+    {
+        return {};
+    }
+    const QVariantMap held = qdbus_cast<QVariantMap>(property);
+    if (!held.contains("id"))
+    {
+        return {};
+    }
+    return {QVariantMap{
+        {"modifier", static_cast<int>(Qt::AltModifier)},
+        {"id", held.value("id").toInt()},
+        {"label", withoutMnemonic(held.value("label").toString())},
+        {"enabled", held.value("enabled", true).toBool()},
+        {"shortcut", firstShortcut(held.value("shortcut"))},
+    }};
+}
+
+// The "icon-data" property is a PNG file's bytes.
+QString iconSource(const QVariantMap& properties)
+{
+    const QByteArray png = properties.value("icon-data").toByteArray();
+    return png.isEmpty() ? QString() : "data:image/png;base64," + QString::fromLatin1(png.toBase64());
+}
+
 // Reads an item and its subtree. D-Bus signature (ia{sv}av): id,
 // properties, and children wrapped in variants.
 QVariantMap readItem(const QDBusArgument& argument)
@@ -90,6 +120,11 @@ QVariantMap readItem(const QDBusArgument& argument)
         {"checked", properties.value("toggle-state", 0).toInt() == 1},
         {"shortcut", firstShortcut(properties.value("shortcut"))},
         {"hasSubmenu", hasSubmenu},
+        {"raises", properties.value("x-darwinism-raises", false).toBool()},
+        {"icon", iconSource(properties)},
+        {"alternates", optionAlternates(properties)},
+        {"when", properties.value("x-darwinism-when").toString()},
+        {"noQuit", properties.value("x-darwinism-no-quit", false).toBool()},
         {"children", children},
     };
 }

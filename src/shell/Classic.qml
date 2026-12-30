@@ -18,7 +18,8 @@ Scope {
     }
     readonly property var defaults: ({
         choose_launch_button: false,
-        mountain_lion_notifications: base.startsWith("sea-lion"),
+        // 10.8's list is a choice; the Sea Lion theme's own is 10.9's.
+        mountain_lion_notifications: false,
         snow_leopard_dock: false,
         launch_button: "Music",
         browser: ""

@@ -257,6 +257,10 @@ void AquaPopup::paintEvent(QPaintEvent *)
     const qreal cx = width() - 12.5, cy = height() / 2.0;
     p.setPen(Qt::NoPen);
     p.setBrush(ink);
+    if (m_pullsDown) {
+        p.drawPolygon(QPolygonF({QPointF(cx - 3.5, cy - 2), QPointF(cx + 3.5, cy - 2), QPointF(cx, cy + 2.5)}));
+        return;
+    }
     p.drawPolygon(QPolygonF({QPointF(cx - 3, cy - 1.5), QPointF(cx + 3, cy - 1.5), QPointF(cx, cy - 5.5)}));
     p.drawPolygon(QPolygonF({QPointF(cx - 3, cy + 1.5), QPointF(cx + 3, cy + 1.5), QPointF(cx, cy + 5.5)}));
 }
@@ -266,30 +270,37 @@ void AquaPopup::popup()
     if (m_items.isEmpty())
         return;
     QMenu menu(this);
-    menu.setMinimumWidth(width());
+    if (!m_pullsDown)
+        menu.setMinimumWidth(width());
     QVector<QAction *> actions;
-    for (int i = 0; i < m_items.size(); ++i) {
+    if (m_pullsDown)
+        actions << nullptr;
+    for (int i = actions.size(); i < m_items.size(); ++i) {
         const Item &it = m_items[i];
         if (it.separator) {
             actions << menu.addSeparator();
             continue;
         }
         QAction *a = menu.addAction(it.icon, it.text);
-        a->setCheckable(true);
-        a->setChecked(i == m_current);
+        a->setEnabled(it.enabled);
+        if (!m_pullsDown) {
+            a->setCheckable(true);
+            a->setChecked(i == m_current);
+        }
         actions << a;
     }
     menu.ensurePolished();
-    QPoint at = mapToGlobal(QPoint(0, 0));
+    QPoint at = mapToGlobal(QPoint(0, m_pullsDown ? height() : 0));
     if (QAction *cur = actions.value(m_current)) {
         menu.setActiveAction(cur);
         at.ry() -= menu.actionGeometry(cur).y();
     }
     setDown(false);
     QAction *chosen = menu.exec(at, actions.value(m_current));
-    const int index = actions.indexOf(chosen);
+    const int index = chosen ? actions.indexOf(chosen) : -1;
     if (index >= 0) {
-        m_current = index;
+        if (!m_pullsDown)
+            m_current = index;
         update();
         emit activated(index);
     }
@@ -856,6 +867,7 @@ void FilePanel::build()
     m_split->setHandleWidth(1);
     m_split->setChildrenCollapsible(false);
     m_sidebar = new Sidebar(m_split);
+    m_sidebar->setAirDropShown(false);
     m_sidebar->setMinimumWidth(120);
     m_stack = new QStackedWidget(m_split);
     m_split->addWidget(m_sidebar);
@@ -950,7 +962,7 @@ void FilePanel::build()
             m_job->cancel();
         showResults({});
         m_sidebar->selectTag(t);
-        auto *job = new SearchJob(QDir::homePath(), t, SearchJob::ByTag, false, this);
+        auto *job = new SearchJob(QStringList{QDir::homePath()}, t, SearchJob::ByTag, false, this);
         m_job = job;
         connect(job, &SearchJob::found, this, [this, job](const QStringList &paths) {
             if (m_job == job)
@@ -1162,6 +1174,8 @@ void FilePanel::fitColumns()
         return;
     const int w = m_list->viewport()->width();
     const int name = qMax(160, w - 80 - 140 - 120);
+    for (int extra = Col::Created; extra < Col::Count; ++extra)
+        h->setSectionHidden(extra, true);
     h->resizeSection(Col::Size, 80);
     h->resizeSection(Col::Date, 140);
     h->resizeSection(Col::Name, name);
@@ -1340,7 +1354,7 @@ void FilePanel::startSearch()
     if (m_job)
         m_job->cancel();
     showResults({});
-    auto *job = new SearchJob(m_dir, q, SearchJob::ByName, m_model->showHidden(), this);
+    auto *job = new SearchJob(QStringList{m_dir}, q, SearchJob::ByName, m_model->showHidden(), this);
     m_job = job;
     connect(job, &SearchJob::found, this, [this, job](const QStringList &paths) {
         if (m_job == job)

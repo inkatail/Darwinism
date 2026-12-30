@@ -1,0 +1,60 @@
+#!/usr/bin/env python3
+"""Switches whether a program opens at login, for the dock's Open at Login.
+
+    darwinism-login-program on|off DESKTOP_FILE
+
+The program's entry in ~/.config/autostart says it (startup-entries.cpp, the
+Settings window's Startup pane, does the same). Switched off, the entry stays
+with Hidden=true, so one changed by hand is not lost.
+"""
+import os
+import re
+import sys
+from pathlib import Path
+
+GROUP = "[Desktop Entry]"
+
+
+def with_keys(text, changes):
+    """The desktop entry with keys of its main group set, or taken out (None)."""
+    lines = text.splitlines()
+    if GROUP not in lines:
+        lines.insert(0, GROUP)
+    start = lines.index(GROUP) + 1
+    end = next((number for number in range(start, len(lines)) if lines[number].startswith("[")), len(lines))
+    kept = [line for line in lines[start:end]
+            if (match := re.match(r"([A-Za-z0-9-]+)\s*=", line)) is None or match[1] not in changes]
+    while kept and not kept[-1].strip():
+        kept.pop()
+    kept += [f"{key}={value}" for key, value in changes.items() if value is not None]
+    rest = lines[end:]
+    return "\n".join(lines[:start] + kept + ([""] + rest if rest else [])) + "\n"
+
+
+def switch(program, on, own_folder, system_folders):
+    own = own_folder / program.name
+    entries = [folder / program.name for folder in [own_folder, *system_folders]]
+    source = next((entry for entry in entries if entry.is_file()), None)
+    changes = {"Hidden": "false" if on else "true"}
+    if source is None:
+        if not on:
+            return
+        source = program
+        # Chosen to open here, whatever desktop it was meant for.
+        changes.update(OnlyShowIn=None, NotShowIn=None)
+    text = with_keys(source.read_text(encoding="utf-8"), changes)
+    own_folder.mkdir(parents=True, exist_ok=True)
+    own.write_text(text, encoding="utf-8")
+
+
+def main():
+    if len(sys.argv) != 3 or sys.argv[1] not in ("on", "off"):
+        sys.exit("usage: darwinism-login-program on|off DESKTOP_FILE")
+    config = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+    system = (os.environ.get("XDG_CONFIG_DIRS") or "/etc/xdg").split(":")
+    switch(Path(sys.argv[2]), sys.argv[1] == "on", config / "autostart",
+           [Path(folder) / "autostart" for folder in system if folder])
+
+
+if __name__ == "__main__":
+    main()

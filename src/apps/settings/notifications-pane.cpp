@@ -210,7 +210,7 @@ void NotificationsPane::showCurrent()
     const QString style = choices.value(QStringLiteral("notifications"), QStringLiteral("sidebar_style")).toString();
     sidebar_style->setCurrentIndex(style == QLatin1String("square") ? 1 : 0);
 
-    const QVariant on = classic_desktop::setting(choices, QStringLiteral("mountain_lion_notifications"), classic_desktop::on_sea_lion());
+    const QVariant on = classic_desktop::setting(choices, QStringLiteral("mountain_lion_notifications"), false);
     mountain_lion->setChecked(on.toBool() || normal(on.toString()) == QLatin1String("true"));
     if (classic_desktop::installed(choices))
     {

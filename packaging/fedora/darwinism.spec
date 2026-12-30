@@ -27,6 +27,9 @@ BuildRequires:  pkgconfig(xcb-randr)
 BuildRequires:  qt6-qtbase-devel
 BuildRequires:  qt6-qtbase-private-devel
 BuildRequires:  qt6-qtdeclarative-devel
+# The Dashboard's ripple and its Web Clip.
+BuildRequires:  qt6-qtshadertools-devel
+BuildRequires:  qt6-qtwebengine-devel
 
 Requires:       wayfire%{?_isa} = %{wayfire_version}
 Requires:       quickshell >= 0.3.2
@@ -69,6 +72,8 @@ Recommends:     upower
 Recommends:     grim
 Recommends:     slurp
 Recommends:     wl-clipboard
+Recommends:     xorriso
+Recommends:     avahi-tools
 Recommends:     brightnessctl
 Recommends:     playerctl
 Recommends:     dex-autostart

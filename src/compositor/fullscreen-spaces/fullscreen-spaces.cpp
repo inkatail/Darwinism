@@ -81,7 +81,10 @@ class instance_t : public wf::per_output_plugin_instance_t
         }
     }
 
-    void request_workspace_slow(const wf::point_t& target, int ms)
+    // The zoom to and from full screen; the desktops slide in the same time.
+    wf::option_wrapper_t<wf::animation_description_t> zoom{"fullscreen-spaces/zoom"};
+
+    void request_workspace_with_zoom(const wf::point_t& target)
     {
         if (auto opt = wf::get_core().config->get_option("vswitch/duration"))
         {
@@ -89,9 +92,10 @@ class instance_t : public wf::per_output_plugin_instance_t
             {
                 saved_vswitch_duration = opt->get_value_str();
             }
-            opt->set_value_str(std::to_string(ms) + "ms cubic-bezier 0.3 0.525 0.25 1.0");
+            const wf::animation_description_t motion = zoom;
+            opt->set_value_str(std::to_string(motion.length_ms) + "ms " + motion.easing_name);
             output->wset()->request_workspace(target);
-            restore_vswitch_timer.set_timeout(ms + 40, [=] () { restore_vswitch_duration_now(); });
+            restore_vswitch_timer.set_timeout(motion.length_ms + 40, [=] () { restore_vswitch_duration_now(); });
             return;
         }
         output->wset()->request_workspace(target);
@@ -124,12 +128,8 @@ class instance_t : public wf::per_output_plugin_instance_t
         wf::animation::simple_animation_t progress;
         double progress_val = 0.0;
         bool refreshed = false;
-        explicit fs_overlay_anim_t(int ms)
-            : progress(wf::create_option<wf::animation_description_t>(
-                wf::animation_description_t{
-                    ms,
-                    wf::animation::smoothing::get_cubic_bezier(0.3, 0.525, 0.25, 1.0),
-                    "cubic-bezier 0.3 0.525 0.25 1.0"}))
+        explicit fs_overlay_anim_t(const wf::animation_description_t& motion)
+            : progress(wf::create_option<wf::animation_description_t>(motion))
         {}
     };
 
@@ -349,7 +349,6 @@ class instance_t : public wf::per_output_plugin_instance_t
                 continue;
             }
             const double t = std::clamp(ov->progress_val, 0.0, 1.0);
-            const double cross_t = std::clamp(t / 0.72, 0.0, 1.0);
             const wf::geometry_t draw_g{
                 target.geometry.x + ov->old_local.x + (ov->new_local.x - ov->old_local.x) * t,
                 target.geometry.y + ov->old_local.y + (ov->new_local.y - ov->old_local.y) * t,
@@ -357,23 +356,18 @@ class instance_t : public wf::per_output_plugin_instance_t
                 std::max(1.0, ov->old_local.height + (ov->new_local.height - ov->old_local.height) * t),
             };
             wf::regionf_t dmg{draw_g};
-            if (has_new)
-            {
-                // Draw the scaled new window underneath at full opacity so the
-                // detached window stays solid during the cross-dissolve.
-                auto new_tex = wf::texture_t::from_buffer(
-                    ov->new_snapshot->get_buffer(), ov->new_snapshot->get_texture());
-                pass->add_texture(new_tex, target, draw_g, dmg, has_old ? 1.0f : float(cross_t));
-            }
+            // The old picture stays solid; the new one fades in over it.
             if (has_old)
             {
-                const float old_alpha = has_new ? float(1.0 - cross_t) : float(1.0 - std::pow(t, 1.35));
-                if (old_alpha > 0.001f)
-                {
-                    auto old_tex = wf::texture_t::from_buffer(
-                        ov->snapshot->get_buffer(), ov->snapshot->get_texture());
-                    pass->add_texture(old_tex, target, draw_g, dmg, old_alpha);
-                }
+                auto old_tex = wf::texture_t::from_buffer(
+                    ov->snapshot->get_buffer(), ov->snapshot->get_texture());
+                pass->add_texture(old_tex, target, draw_g, dmg, 1.0f);
+            }
+            if (has_new)
+            {
+                auto new_tex = wf::texture_t::from_buffer(
+                    ov->new_snapshot->get_buffer(), ov->new_snapshot->get_texture());
+                pass->add_texture(new_tex, target, draw_g, dmg, float(t));
             }
         }
     };
@@ -504,7 +498,7 @@ class instance_t : public wf::per_output_plugin_instance_t
             auto new_snap = capture_view_snapshot(view);
             set_view_hidden(view, true);
 
-            auto ov = std::make_unique<fs_overlay_anim_t>(duration_ms);
+            auto ov = std::make_unique<fs_overlay_anim_t>(zoom);
             ov->view = view->weak_from_this();
             ov->snapshot = std::move(snapshot);
             ov->new_snapshot = std::move(new_snap);
@@ -600,7 +594,7 @@ class instance_t : public wf::per_output_plugin_instance_t
             return;
         auto snap = capture_view_snapshot(ev->view);
         set_pending_zoom(ev->view.get(), workspace_local_geometry(ev->view->get_geometry()),
-            760, 1.0, false, std::move(snap));
+            wf::animation_description_t(zoom).length_ms, 1.0, false, std::move(snap));
     };
 
     wf::signal::connection_t<wf::txn::new_transaction_signal> on_new_tx =
@@ -620,7 +614,7 @@ class instance_t : public wf::per_output_plugin_instance_t
                 {
                     auto snap = capture_view_snapshot(v);
                     set_pending_zoom(v.get(), workspace_local_geometry(v->get_geometry()),
-                        760, 1.0, false, std::move(snap));
+                        wf::animation_description_t(zoom).length_ms, 1.0, false, std::move(snap));
                 }
                 break;
             }
@@ -926,7 +920,7 @@ class instance_t : public wf::per_output_plugin_instance_t
 
         const wf::point_t target{insert_at, 0};
         wset->move_to_workspace(view, target);
-        request_workspace_slow(target, 760);
+        request_workspace_with_zoom(target);
         notify_changed();
     }
 
@@ -961,7 +955,7 @@ class instance_t : public wf::per_output_plugin_instance_t
         if (was_there && (home_before >= 0))
         {
             pending_collapse_col = index;
-            request_workspace_slow({home_before, 0}, 760);
+            request_workspace_with_zoom({home_before, 0});
             fit_timer.set_timeout(800, [=] () { finish_collapse(); });
             notify_changed();
         } else

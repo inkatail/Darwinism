@@ -164,12 +164,18 @@ How the window goes from one page to the next is up to `[animation.settings_page
 kind = "resize"     # "resize" or "none"
 duration_ms = 200   # for a change of 150 points in height
 curve = "quad"      # "quad" or "sine", both slow at the two ends
-# Instead of duration_ms, OS X's own timing for this window:
-# factor * max(shortest_ms, growth_ms * ln(points * growth_per_point + 1))
-# growth_ms = 80
-# growth_per_point = 0.25
-# shortest_ms = 250
-# factor = 0.777
+```
+
+Or OS X's own timing for this window, `factor * max(shortest_ms, growth_ms * ln(points * growth_per_point + 1))`, instead of `duration_ms`:
+
+```toml
+[animation.settings_page]
+kind = "resize"
+growth_ms = 80
+growth_per_point = 0.25
+shortest_ms = 250
+factor = 0.777
+curve = "sine"
 ```
 
 With "resize", the window grows or shrinks to the new page's height while the page it leaves fades out over it. With `duration_ms`, the time grows in proportion to the change in height, and between pages of the same height there is only the fade, over half of `duration_ms`. With `growth_ms`, it grows with the logarithm of the change, as in System Preferences, and the fade always takes as long as the resize would. Sea Lion uses the second: 194 ms for a small change, 227 ms for 150 points. Without the table, the window takes the new page's height at once.
@@ -305,6 +311,67 @@ layout = "plain"
 
 If the first button is left out (the config has nothing for it to start and doesn't keep idle buttons), the rows start at `update_button_top`.
 
+```toml
+[about]                          # these are for layout = "mavericks", all optional
+display_picture = "images/about-display.png"   # Displays: the display itself
+generic_display_picture = "images/about-generic-display.png"   # one it has no picture of
+disk_picture = "images/about-disk.png"   # Storage
+resources_picture = "images/about-resources.png"   # Support
+service_picture = "images/about-service.png"   # Service
+applecare_picture = "images/about-applecare.png"   # Service, the cover
+link_arrow_right = "images/about-arrow-right.png"   # the arrow in a link button
+link_arrow_right_selected = "images/about-arrow-right-selected.png"   # while it's pressed
+link_arrow_left = "images/about-arrow-left.png"
+link_arrow_left_selected = "images/about-arrow-left-selected.png"
+toolbar_height = 20   # the row of page names
+toolbar_left_margin = 8
+toolbar = { gradient = ["#d2d2d2", "#bdbdbd"] }   # continues the title bar's fill
+toolbar_inactive = { gradient = ["#eeeeee", "#e5e5e5"] }   # while the window isn't the active one
+toolbar_border_color = "#6a6a6a"
+toolbar_border_color_inactive = "#a6a6a6"
+tab_selected_top = "#c4c4c4"   # the same without a picture
+tab_selected_bottom = "#bababa"
+tab_selected_inactive_top = "#e2e2e2"
+tab_selected_inactive_bottom = "#dcdcdc"
+tab_selected_border = "#a6a6a6"
+tab_well_edge_end = "#00000000"   # the drawn well: its outermost columns at both ends...
+tab_well_edge_mid = "#303030b0"   # ...and halfway down
+tab_well_edge_mid_inactive = "#30303058"
+tab_well_inner_end = "#00000000"   # the columns beside them
+tab_well_inner_mid = "#30303060"
+tab_well_inner_mid_inactive = "#30303030"
+tab_well_middle_end = "#50505000"   # and the rest
+tab_well_middle_mid = "#60606060"
+tab_well_middle_mid_inactive = "#60606030"
+tab_selected = { image = "images/about-tab-selected.png", slice = [7, 7, 7, 7] }   # the well of the page shown, for themes without tab_well_*
+tab_label_shadow_color = "#00000066"
+tab_label_color = "#000000"
+tab_label_emboss_color = "#ffffff66"   # one pixel under the letters
+memory_badge_top = "#299bcc"   # the capacity's badge
+memory_badge_bottom = "#1a6180"
+memory_badge_border = "#e6ffffff"
+memory_badge_text = "#ffffff"
+memory_slot_fill = "#808080"   # a memory slot in use
+memory_slot_text = "#ffffff"
+memory_slot_empty_fill = "#ffffff"   # a free one
+memory_slot_empty_border = "#808080"
+memory_slot_empty_text = "#aaaaaa"
+link_hover_background = "#d3d3d3"   # a link button under the pointer
+link_pressed_background = "#808080"
+link_pressed_text = "#ffffff"
+link_disabled_text = "#808080"
+large_button_height = 32   # Displays' and Storage's buttons
+large_button_text_baseline_row = 19
+large_button = { image = "images/controls/button.png", slice = [12, 20, 8, 20] }
+large_button_pressed = { image = "images/controls/button-pressed.png", slice = [12, 20, 8, 20] }
+large_button_disabled = { image = "images/controls/button-disabled.png", slice = [12, 20, 8, 20] }
+mini_button_height = 20   # the smallest ones
+mini_button_text_baseline_row = 14
+mini_button = { image = "images/controls/button-box.png", slice = [5, 20, 5, 20] }
+mini_button_pressed = { image = "images/controls/button-pressed-box.png", slice = [5, 20, 5, 20] }
+mini_button_disabled = { image = "images/controls/button-disabled-box.png", slice = [5, 20, 5, 20] }
+```
+
 For `layout = "mavericks"`, `width` is 586 and the page heights are 290, 387, 494, 310 and 372 pixels; Memory's height is computed from the slot count as `167 + 58 × rows` (1 row for 1–2 slots, 2 for 4, 3 for 6, 4 for 8 or 12), as `SPInfoMemoryView` does. `toolbar_height` is 20; `toolbar`, `toolbar_inactive` and their border colours continue the compositor's title bar, so the desktop config should list `darwinism-about` in `joined_tool_bar_apps`. The toolbar gradient must keep the joined title bar's slope across the boundary — real 10.9.5 draws the unified title+toolbar area from one smooth artwork with no line between (Extras2.rsrc 'pxm#' 5900/5910, docs/re/RE_SPEC_Mavericks_Chrome.md §7); Sea Lion's `toolbar` runs `#d2d2d2`→`#bdbdbd` (~1.05/row, continuing `background_joined`'s `#e8e8e8`→`#d1d1d1`), its top one step above the title bar's last row on purpose so both renderers' pixel-centre rounding renders the boundary as an exact 1-value step (measured live; do not "fix" the apparent off-by-one). The chosen toolbar page's well is drawn by `ToolbarWellItem` (src/apps/about/wellitem.hpp) from the `tab_well_*` colour keys — Sea Lion's values are CoreUI 10.9.5's own: the `ToolbarItemWell` widget is **procedural** (verified by decompiling `CUIArtFileRenderer::DrawToolbarItemWell` @0x3df32, RE_SPEC U2b — no `ArtFile.bin` rendition exists): five full-height strips, 1pt edge columns, 1pt inner columns and a middle fill that stretches, each a vertical gradient with stops at 0, 0.5 and 1 that is clear at the top and bottom and darkest halfway down; `tab_well_edge_mid` `#303030b0` / `tab_well_edge_mid_inactive` `#30303058`, `tab_well_inner_mid` `#30303060` / `tab_well_inner_mid_inactive` `#30303030`, `tab_well_middle_mid` `#60606060` / `tab_well_middle_mid_inactive` `#60606030` over `tab_well_middle_end` `#50505000`, with `tab_well_edge_end`/`tab_well_inner_end` `#00000000` — the inactive window's ramps carry exactly half the alpha, and the right-hand strips sit one point further in when the display scale is above 1. Themes without the `tab_well_*` keys (plain, or imported before revision 17) fall back to the `tab_selected` fill — Sea Lion sets it to `{ image = "images/about-tab-selected.png", slice = [7, 7, 7, 7] }`, the nine-part selection well (HIToolbox resource pxm# 5470 `ToolbarSelectionWell`, extracted from `Extras2.rsrc` by the theme installer; `slice` is top, right, bottom, left as in every fill), AppKit's art for windows that do **not** take the Leopard path (HUD or custom drawing) — then to the colour keys `tab_selected_top`, `tab_selected_bottom`, `tab_selected_inactive_top`, `tab_selected_inactive_bottom`, `tab_selected_border`, with `tab_label_shadow_color` for the pressed label's text shadow (AppKit draws no pressed background — `_highlightColorForCell:` returns nil — only a CGStyle shadow on the label text, RE_SPEC U5). Verified against AppKit 10.9.5 disassembly (RE_SPEC U2b): this window (styleMask 0x1007, plain NSWindow) always takes AppKit's Leopard path, which draws the well with CoreUI's `ToolbarItemWell` widget at state `normal`/`inactive`. `background` is `#f7f7f7`, as in the reference Overview. `picture` is the 248×248 silver Cinema Display from `com.apple.cinema-display.icns`, with `display_picture` (Apple displays), `generic_display_picture` (other displays), `disk_picture` (the internal-disk artwork from `IOStorageFamily.kext/Contents/Resources/Internal.icns` — `SPInfoDiskPartition image`'s `IOMediaIcon` source, RE_SPEC "Storage drive icon"), `resources_picture` (Support's silver Apple, from System Information's `MacOSX.png`), `service_picture` (Service's utilities folder) and `applecare_picture` for the other pages, plus `link_arrow_right`, `link_arrow_left` and their `_selected` variants for the link buttons' arrows. Overview uses `button*`; Displays and Storage use `large_button*` and `large_button_height`; Memory, Support and Service use the QML `LinkButton`, which draws SPInfoLinkButton's own hover bezel and arrow; its colors are the looks keys `link_hover_background` (`#d3d3d3`), `link_pressed_background` (`#808080`), `link_pressed_text` (`#ffffff`) and `link_disabled_text` (`#808080`). Memory's blue capacity badge uses `memory_badge_top` (`#299bcc`), `memory_badge_bottom` (`#1a6180`), `memory_badge_border` (`#e6ffffff`) and `memory_badge_text` (`#ffffff`), and its slot tiles use `memory_slot_fill` (`#808080`), `memory_slot_text` (`#ffffff`), `memory_slot_empty_fill` (`#ffffff`), `memory_slot_empty_border` (`#808080`) and `memory_slot_empty_text` (`#aaaaaa`). The Storage page follows System Information's `SPInfoDiskCell`/`SPInfoPartitionCell`/`SPInfoCapacityBarView`: the disk title uses the `disk_size*` word formats (fusion > onboard flash > RAID > solid state > plain — SPInfoDisk displayName's verified order, binary @0x100009696 — with the size through the adaptive ~3-significant-digit file-size formatter, flags 0x440000; `ext_*` for external disks, the protocol choosing the `*_type*` variant), the capacity field the `free_out_of` word, and the capacity bar is the six-category segmented bar whose segment colours are the looks keys `storage_audio_color` (`#6e9ed4`), `storage_movies_color` (`#a25fa5`), `storage_photos_color` (`#f58f62`), `storage_apps_color` (`#89d263`), `storage_backups_color` (`#d281c3`) and `storage_other_color` (`#e7d741`), over the verified SPInfoCapacityBarView drawRect: recipe (binary @0x10000aeb7): a white-0.9 rounded track (`storage_track_color`, #e6e6e6), a black-0.25 inset underlay that clips the segments, the free portion's opaque white-0.8→0.95 gloss (`storage_bar_free_top_color`/`storage_bar_free_bottom_color`) with a black-0.05 boundary line, white-0.2 and black-0.025 inner lines, a 5pt black-0.33 top inner shadow, 2pt black-0.2 right and 3pt black-0.33 left edge shades, and 1pt black-0.33 top/bottom plus black-0.2 left/right border lines; the disk cell itself fills white 0.95 (`storage_disk_cell_background`, #f2f2f2, SPInfoDiskCell drawRect: @0x10000add8); the partition cell's groove box uses `storage_groove_color`/`storage_groove_highlight`, and the legend swatches, names (`audio`, `movies`, `photos`, `apps`, `backups`, `other` words) and sizes follow the same colours, each 10×10 swatch carrying a black-50% hairline border (`storage_swatch_border_color`, `#80000000`; SPInfoCapacityBarLabel drawRect: @0x10000b9fd strokes the 0.5pt-inset bounds at line width 0.5 with black at alpha 0.5 — QML's integer inside border approximates the hairline). The old `storage_used_color`/`storage_free_color` two-colour bar is replaced. Per-category usage bytes come from an asynchronous Linux walk of the startup volume (`Machine::startStorageScan`, RE_SPEC U6) that starts when the Storage tab appears — the verified `startProfiler:` → `DiskScanCompleted` flow — classifying by extension, `*.app` bundles/AppImages and backup/snapshot directories ([INFERRED] mapping of the Spotlight UTI categories); the spinner (`storage_spinner_picture`) shows while it runs, and Other is the verified used − sum remainder. The Disk Utility… button stays enabled as in 10.9.5 (verified: the binary never disables it) and starts the optional `storage_command` when the config sets one. Overview's `button*` buttons are 28 rows as `SPInfoSystemView.nib` gives their frames (RE_SPEC U7.1), `button_text_baseline_row` following the 27-row art stretched by one. The tab labels take `tab_label_color` (Sea Lion `#000000`) with a light emboss `tab_label_emboss_color` (`#ffffff66`, white at alpha 0.4) one pixel under the glyphs, as 10.9.5 draws them (RE_SPEC U7.3; the values follow the window title's verified chain — docs/re/RE_SPEC_Mavericks_Chrome.md §§3,5; that the tab labels match the title exactly is [INFERRED] from the 10.9.5 appearance) — themes without these keys keep the table's text colour and draw no emboss. The Overview `picture` is drawn with `fit = "contain"` — aspect kept, scaled up or down, centred — as the nib's image cell scales it (`NSImageScaleProportionallyUpOrDown`, `NSImageAlignCenter`; RE_SPEC U7.2), not stretched.
 
 Overview's rows share the nib's 263-pixel field at `x = 306`: the label is left-aligned and its value follows 8 pixels after that label's own width, not in a fixed right-aligned column. About's heading, labels, values and buttons use `Lucida Grande`, whose glyph metrics match the reference (the classic panel's nib archives that family explicitly; the hidden `.LucidaGrandeUI` "System Font" face is about 1 % narrower, not wider). Sea Lion's `window_title` is 13-pixel regular `.Lucida Grande UI` — the hidden system face AppKit's meta-font chain selects for titles (verified, docs/re/RE_SPEC_Mavericks_Chrome.md §4) — and 11-pixel on utility windows via `window_title_utility`.
@@ -321,6 +388,115 @@ menu_background = "images/menu-allround.png"
 ```
 
 `menu_background` is CoreUI's menu-allround facet (image 0943), extracted from `ArtFile.bin`/`ArtFile200.bin` by the Theme Installer at both densities; the app resolves it against the theme's directory. No Apple file is kept in the repository. When the key is absent or the picture does not load, the app logs a warning and paints a procedural fallback in the recovered interior colour (#F7F7F7 at alpha 251) with the artifact's rounded corners, so the menu works before any theme is installed. The menu's metrics, selection gradient and separator are recovered constants in `menu_style.cpp`, not theme keys.
+
+## Music
+
+The look of iTunes 11's window, as the theme installer takes it from OS X. The present music program (`src/apps/darwin-apps/itunes/`) doesn't read `[music]` and draws the same parts itself, so changing it has no effect yet.
+
+```toml
+[music.top_bar]   # the bar with the buttons, the display and the search
+height = 61
+fill = { gradient = ["#d1d1d1", "#c5c5c5"] }
+fill_inactive = { gradient = ["#eeeeee", "#e0e0e0"] }
+line_color = "#7b7b7b"
+line_color_inactive = "#a6a6a6"
+inset = 20   # from the window's edges
+transport_spacing = 11   # between the buttons
+volume_gap = 20   # from them to the slider
+volume_width = 100
+
+[music.top_bar.volume_slider]
+track = "images/music/volume-track.png"
+track_slice = [0, 7, 0, 7]
+fill = "images/music/volume-fill.png"
+thumb = "images/music/volume-knob.png"
+thumb_pressed = "images/music/volume-knob-pressed.png"
+
+[music.top_bar.pictures]   # previous, next, play, pause
+previous = { normal = "images/music/previous.png", pressed = "images/music/previous-pressed.png", disabled = "images/music/previous-disabled.png" }
+next = { normal = "images/music/next.png", pressed = "images/music/next-pressed.png", disabled = "images/music/next-disabled.png" }
+play = { normal = "images/music/play.png", pressed = "images/music/play-pressed.png", disabled = "images/music/play-disabled.png" }
+pause = { normal = "images/music/pause.png", pressed = "images/music/pause-pressed.png", disabled = "images/music/pause-disabled.png" }
+
+[music.search_field]
+width = 167
+height = 23
+fill = { image = "images/controls/toolbar-search-field.png", slice = [0, 11, 0, 11] }
+
+[music.display]   # the panel in its middle: what plays
+width = 440
+height = 60
+fill = { image = "images/music/lcd.png", slice = [8, 8, 8, 8] }
+cover_inset = 12
+cover_top = 8
+cover_size = 44
+text_top = 7   # the title's row
+title_color = "#262626"
+artist_color = "#424242"
+idle_color = "#6e6e6e"   # with nothing playing
+time_color = "#424242"
+scrubber_height = 21   # the row with the scrubber
+scrubber_bottom = 6
+line_height = 21
+line_fill = { image = "images/music/scrubber-track.png", slice = [0, 5, 0, 5] }   # the scrubber's track
+line_played_fill = { image = "images/music/scrubber-played.png", slice = [0, 0, 0, 5] }   # what has played of it
+knob = "images/music/scrubber-knob.png"
+queue_glyph = { normal = "images/music/up-next.png", pressed = "images/music/up-next-pressed.png", open = "images/music/up-next-pressed.png" }   # the button of what plays next
+queue_button_width = 18
+queue_button_height = 23
+queue_button_inset = 23
+queue_button_fill = { color = "#00000000" }
+queue_button_open_fill = { color = "#00000000" }
+
+[music.sidebar]   # the sources
+fill = { gradient = ["#eaedf2", "#d3d9e0"] }
+edge_color = "#cccccc"
+row_height = 24
+row_inset = 0   # the selection's distance from the sides
+text_inset = 20
+heading_text_inset = 8
+heading_color = "#707e8c"
+heading_capitals = true   # headings in capitals
+text_color = "#000000"
+selected_fill = { image = "images/music/selection.png", slice = [2, 0, 2, 0] }
+selected_fill_inactive = { image = "images/music/selection-inactive.png", slice = [2, 0, 2, 0] }
+selected_text_color = "#ffffff"
+
+[music.song_list]
+header_height = 22
+header_fill = { gradient = ["#c4c4c4", "#dedede", "#efefef"], positions = [0, 0.05, 1] }
+header_fill_inactive = { gradient = ["#c0c0c0", "#e3e3e3", "#eeeeee"], positions = [0, 0.05, 1] }
+header_line_color = "#d9d9d9"
+header_separator_color = "#d0d0d0"
+header_text_color = "#626262"
+row_height = 22
+row_color = "#f1f4f7"
+row_alternate_color = "#fafafa"
+text_color = "#000000"
+quiet_text_color = "#000000"   # the columns after the name
+playing_fill = { image = "images/music/selection.png", slice = [2, 0, 2, 0] }
+playing_fill_inactive = { image = "images/music/selection-inactive.png", slice = [2, 0, 2, 0] }
+playing_text_color = "#ffffff"
+
+[music.tabs]   # Songs, Albums, Artists...
+height = 30
+tab_height = 17
+padding = 10
+spacing = 9
+centered = true   # else they start at the left
+bar_fill = { gradient = ["#e3e2e1", "#faf9f8", "#f2f2f2"], positions = [0, 0.1, 1] }
+line_color = "#979797"
+text_color = "#4a4a4a"
+selected_fill = { gradient = ["#d2d0cf", "#e4e3e2"], radius = 8, border = { color = "#b5b4b4", width = 1 } }
+selected_text_color = "#4a4a4a"
+
+[music.status_bar]
+height = 24
+fill = { gradient = ["#e1e1e1", "#c7c7c7"] }
+fill_inactive = { gradient = ["#f8f8f8", "#e2e2e2"] }
+line_color = "#7b7b7b"
+text_color = "#000000"
+```
 
 ## App Store
 

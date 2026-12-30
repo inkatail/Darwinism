@@ -25,8 +25,9 @@ depends=(
   '7zip' 'cpio' 'bzip2' 'lbzip2' 'libicns' 'ffmpeg' 'poppler' 'bubblewrap'
   'libvterm' 'poppler-qt6' 'taglib' 'mpv' 'gsfonts'
 )
-makedepends=('meson' 'ninja' 'cmake' 'glm' 'vulkan-headers')
+makedepends=('meson' 'ninja' 'cmake' 'glm' 'vulkan-headers' 'qt6-shadertools' 'qt6-webengine')
 optdepends=(
+  "qt6-webengine: the Dashboard's Web Clip"
   "pipewire: sound, and the panel's volume item"
   'wireplumber: sound'
   "networkmanager: the panel's network item"
@@ -41,6 +42,9 @@ optdepends=(
   'dex: starting the programs in ~/.config/autostart'
   "hwdata: the graphics card's name in About This Computer"
   'xdg-desktop-portal-gtk: file choosers for sandboxed programs'
+  'libisoburn: burning discs in Finder'
+  'avahi: computers of the local network in Finder'
+  'baloo: finding text inside files in Finder and Spotlight'
   'xdg-desktop-portal-wlr: screen sharing'
   'cups: printer management in System Preferences'
   'sddm: Darwinism Mojave and Sea Lion login themes'

@@ -35,18 +35,31 @@ QString LauncherBadges::normalizeKey(const QString& raw)
 int LauncherBadges::countFor(const QString& entryId, const QString& appId) const
 {
     const QString k1 = normalizeKey(entryId);
-    if (!k1.isEmpty() && entries.contains(k1))
+    if (!k1.isEmpty() && entries.value(k1).counts)
     {
         const Entry& e = entries[k1];
         return (e.visible && e.count > 0) ? int(qMin<qint64>(e.count, 9999)) : 0;
     }
     const QString k2 = normalizeKey(appId);
-    if (!k2.isEmpty() && entries.contains(k2))
+    if (!k2.isEmpty() && entries.value(k2).counts)
     {
         const Entry& e = entries[k2];
         return (e.visible && e.count > 0) ? int(qMin<qint64>(e.count, 9999)) : 0;
     }
     return -1;
+}
+
+QVariantMap LauncherBadges::menuFor(const QString& entryId, const QString& appId) const
+{
+    for (const QString& key : {normalizeKey(entryId), normalizeKey(appId)})
+    {
+        const Entry entry = entries.value(key);
+        if (!entry.menuPath.isEmpty())
+        {
+            return {{QStringLiteral("service"), entry.sender}, {QStringLiteral("path"), entry.menuPath}};
+        }
+    }
+    return {};
 }
 
 void LauncherBadges::onUpdate(const QDBusMessage& message)
@@ -75,12 +88,20 @@ void LauncherBadges::onUpdate(const QDBusMessage& message)
 
     Entry entry = entries.value(key);
     entry.sender = message.service();
+    if (props.contains(QStringLiteral("quicklist")))
+    {
+        // A string or an object path.
+        const QVariant path = props.value(QStringLiteral("quicklist"));
+        entry.menuPath = path.canConvert<QDBusObjectPath>() ? path.value<QDBusObjectPath>().path() : path.toString();
+    }
     if (props.contains(QStringLiteral("count")))
     {
+        entry.counts = true;
         entry.count = props.value(QStringLiteral("count")).toLongLong();
     }
     if (props.contains(QStringLiteral("count-visible")))
     {
+        entry.counts = true;
         entry.visible = props.value(QStringLiteral("count-visible")).toBool();
     }
     entries.insert(key, entry);

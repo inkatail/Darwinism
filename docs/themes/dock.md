@@ -2,7 +2,7 @@
 
 The dock is a row of application icons standing on a shelf at the bottom of the screen. Which applications are in it, and whether icons grow under the pointer, is behaviour, so that's set in the config.
 
-Some sizes follow the tile size. You write those as a pair `[factor, offset]`, which means *factor × tile size + offset*.
+Some sizes follow the tile size. You write those as a pair `[factor, offset]`, which means *factor × tile size + offset*. A third number is the most it can be.
 
 ```toml
 [dock]
@@ -28,6 +28,7 @@ smallest_icon_size = 16         # optional: the smallest size it can be dragged 
 magnification_reach = 3         # how many tiles to each side are affected
 magnification_ramp_ms = [1, 42] # switching on and off takes a + b × ln(1 + change / 2)
 
+dragged_opacity = 0.5     # optional: how solid the icon of a dragged tile is
 pressed_darken = 0.4      # a pressed icon's colours are multiplied by this
 foreign_icon_fill = 0.9   # optional: an icon the icon theme doesn't have itself (a program's own) is shrunk to span at most this share of its square; 0 leaves it
 tile_slide_ms = 270       # tiles and the shelf's ends slide for this long when the row changes
@@ -35,7 +36,7 @@ tile_appear_ms = 350      # a new tile grows in and fades in for this long...
 tile_appear_scale = 0.1   # ...starting from this share of its size
 
 [dock.shelf]
-shape = "box"             # or "slab", see below
+shape = "box"             # or "slab", see below; "side" in [dock.side.shelf]
 height_above_base = [1.0, -4]  # the shelf's height is the base plus this
 ```
 
@@ -102,16 +103,53 @@ text_color = "#ffffff"
 height = 20
 corner_radius = 5         # optional; height / 2 (round ends) if left out
 padding = 11              # space beside the text
-pointer_width = 12        # a triangle under the bubble's middle; 0 for none
+pointer_width = 12        # a triangle under the bubble's middle, towards the tile at a side; 0 for none
 pointer_height = 6
 gap = 28                  # from the tile's top up to the pointer's tip
-fade_out_ms = 167         # it appears instantly and fades away
+fade_out_ms = 167         # it appears instantly and fades away; in a dock that hides itself, as fast as that hides
+fade_out_curve = "ease-in-out-sine"   # optional; "linear" if left out
+text_shadow = { color = "#000000", offset_y = 1, blur = 2 }   # optional
+max_text_width = 600      # optional: a longer name is cut in its middle
 
 [dock.launch_bounce]      # while an application starts, or one of its windows asks for attention, its icon bounces up and falls back
 half_period_ms = 350      # time up, and time down
 height = [0.2, 4.4]       # of the tile's size
 longest_ms = 120000       # give up after this
+
+[dock.attention_bounce]   # optional: hops of its own for a window that asks for attention, instead of the launch bounce
+cycle_ms = 2000           # one round of hops and rest
+hops = [[500, 1.0], [326, 0.5], [212, 0.25]]   # each hop's time, and its share of the height
+height = [1.0, 1]         # of the tile's size
+first_ms = 60000          # it asks this long,
+again_every_ms = 60000    # then once in this time
+again_ms = 3000           # for this long, until answered
 ```
+
+## At the left or right of the screen
+
+The dock can stand at the left or right (`[dock] position` in the config, the divider's menu, or Settings). A box shelf needs nothing for that. A slab can't lie at a side, so its theme says what to use there in `[dock.side]`; without that table the choice is greyed and the dock stays at the bottom.
+
+`[dock.side]` holds any keys and tables of `[dock]` that are different at a side, and `false` takes a table away. Its `shelf` replaces `[dock.shelf]` whole. Heights are measured from the screen's edge, widths along the dock.
+
+```toml
+[dock.side]                       # any key of [dock]
+base = [0, 8]
+end_padding = [0.4, 0, 8]
+reflection = false
+separator = { image = "images/dock-separator-side.png", bottom = 5, top_gap = 5 }
+
+[dock.side.shelf]
+shape = "side"                    # flat glass with the two inner corners round
+height_above_base = [1, 8]
+corner_radius = [0.0521, 1.2812]  # factor × thickness + offset
+surface = "#e1e1e1b2"
+outline = "#00000026"
+inner_line = "#ffffff20"          # just inside the outline
+highlight = "#ffffff66"           # along the top edge...
+highlight_width = 1.25            # ...this thick
+```
+
+Folder boxes and menus with a pointer picture take `-lt` and `-rt` pieces for the sides, beside the `-bt` one. A fan opens as a grid there, and `[dock.reflection]`s of windows are off.
 
 ## The menus on the dock's tiles
 
@@ -150,6 +188,14 @@ size = 64                     # the size each one is drawn at
 frame_ms = 50                 # how long each one shows
 ```
 
+While it's dragged, `[dock] dragged_opacity` (1 without it) is how solid the tile's icon is. Let go over the dock, it glides to its place and turns solid again. Once letting go would remove it, the pointer can show that:
+
+```toml
+[dock.remove_pointer]
+image = "images/remove-pointer.png"   # has an @2x beside it, like any picture
+hot_spot = [10, 10]                   # the point in it that points
+```
+
 ## Folders in the dock
 
 A place in the dock can be a folder (the config decides that). Pressing it shows what's inside in one of three ways:
@@ -173,6 +219,9 @@ icon_size = 40
 pitch = 46                # from one entry to the next
 turn_per_entry = 0        # degrees each entry turns past the one below it, which bends the fan's line into an arc; 0 is a straight column
 most_entries = 16         # the most entries the fan shows, counting the last one, which opens the folder and says how many files aren't shown (also bounded by screen height)
+radius = 3000             # optional: the entries lie on a circle this wide, starting at the tile, instead of turning by turn_per_entry; they grow out of the tile along it
+stage_share = 0.8         # optional: the fan shows as many entries as this share of the height above the dock holds, at full size, instead of most_entries; the automatic view goes by it too
+shadow = { image = "images/entry-shadow.png", scale = 1.5, opacity = 0.4, offset_y = 15 }   # optional: behind each icon, `scale` times its size and this far down
 label_gap = 6             # between a name's bubble and its icon
 label_lift = 0            # optional: how far the bubble's middle stands above the icon's
 label_width = 220         # longer names get cut in the middle
@@ -263,7 +312,6 @@ Translucent colours let the desktop show through the shelf.
 ## Typeface note
 
 The hover label renders with Qt's native rasteriser and no hinting
-(DockLabel.qml), like the panel title (see docs/themes/panel.md). The Dock's
-own binary was not reverse-engineered for the label's exact font
-(docs/re/RE_SPEC_Mavericks_Chrome.md §16 marks it [UNKNOWN]); the theme's
-[fonts].dock_label values stand.
+(DockLabel.qml), like the panel title (see docs/themes/panel.md). Which
+face the original's label uses is [UNKNOWN]
+(docs/re/RE_SPEC_Dock_MenuBar.md); the theme's [fonts].dock_label values stand.

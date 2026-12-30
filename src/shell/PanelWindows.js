@@ -4,6 +4,7 @@
 // NonactivatingPanel style bits), and loginwindow has no Dock icon, so such a
 // window gets no Dock tile and is left out of the program switcher and the
 // Force Quit list, exactly as that panel is on a Mac. [window] panel_app_ids
+// and the menu bar goes on showing the program in front of it. [window] panel_app_ids
 // in the desktop config names the app IDs whose windows behave that way.
 
 .pragma library

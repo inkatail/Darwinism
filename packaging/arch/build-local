@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# Build an Arch package from a local Darwinism working tree, without cloning or
+# Build and install an Arch package from a local Darwinism working tree, without cloning or
 # downloading the source. Uncommitted and untracked source files are included.
 #
-#   packaging/arch/build-local [--install] [SOURCE_DIR]
+#   packaging/arch/build-local [--no-install] [SOURCE_DIR]
 #
-# The package is written to $OUT_DIR (default: the current directory). --install
-# also lets makepkg install missing dependencies and the resulting package.
+# makepkg installs missing dependencies and the package, and asks for the
+# password when it needs it. A copy of the package goes to $OUT_DIR (default: the
+# current directory). --no-install only builds it.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
@@ -13,23 +14,28 @@ default_source=$(cd "$here/../.." && pwd -P)
 
 usage() {
     cat <<'EOF'
-Usage: packaging/arch/build-local [--install] [SOURCE_DIR]
+Usage: packaging/arch/build-local [--no-install] [SOURCE_DIR]
 
-Build darwinism-local from SOURCE_DIR (default: this repository's working tree).
+Build and install darwinism-local from SOURCE_DIR (default: this repository's working tree).
 The current files, including uncommitted and untracked source files, are packaged;
-no source is downloaded. The resulting package goes to $OUT_DIR (default: $PWD).
+no source is downloaded. A copy of the package goes to $OUT_DIR (default: $PWD).
 
 Options:
-  --install  install missing dependencies and the package after building
-  -h, --help show this help
+  --no-install  only build the package
+  --install     install it too (the default)
+  -h, --help    show this help
 EOF
 }
 
-install_package=0
+install_package=1
 while (($#)); do
     case $1 in
         --install)
             install_package=1
+            shift
+            ;;
+        --no-install)
+            install_package=0
             shift
             ;;
         -h|--help)
@@ -161,3 +167,38 @@ mv -- "${packages[@]}" "$out_dir/"
 for package in "${packages[@]}"; do
     printf 'build-local: package: %s/%s\n' "$out_dir" "$(basename "$package")"
 done
+
+# A stale launcher or binary in ~/.local shadows a freshly installed package
+# and keeps an old build running after an upgrade; drop the files that
+# collide with an installed one so the packaged files are what runs.
+remove_user_shadows() {
+    local desktop binary base
+    shopt -s nullglob
+    for desktop in "$HOME"/.local/share/applications/darwinism-*.desktop; do
+        base=$(basename "$desktop")
+        [[ -f /usr/share/applications/$base ]] || continue
+        if [[ -L $desktop ]]; then
+            printf 'build-local: warning: %s still shadows the installed launcher\n' "$desktop" >&2
+        else
+            printf 'build-local: removing shadowing launcher: %s\n' "$desktop" >&2
+            rm -f -- "$desktop"
+        fi
+    done
+    for binary in "$HOME"/.local/bin/darwinism-*; do
+        base=$(basename "$binary")
+        [[ -f /usr/bin/$base ]] || continue
+        if [[ -L $binary ]]; then
+            printf 'build-local: warning: %s still shadows the installed binary\n' "$binary" >&2
+        else
+            printf 'build-local: removing shadowing binary: %s\n' "$binary" >&2
+            rm -f -- "$binary"
+        fi
+    done
+    shopt -u nullglob
+    if command -v update-desktop-database >/dev/null 2>&1; then
+        update-desktop-database "$HOME/.local/share/applications" 2>/dev/null || true
+    fi
+}
+if ((install_package)); then
+    remove_user_shadows
+fi

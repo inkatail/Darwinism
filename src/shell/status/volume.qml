@@ -1,6 +1,6 @@
 // Status item: the sound output's loudness. The wheel changes it; the menu
 // has a slider, output and input devices, Mute and, if the config names
-// a command, the sound settings.
+// a command, the sound settings; or only the slider ([status.volume] menu).
 
 import QtQuick
 import Quickshell
@@ -21,10 +21,10 @@ StatusItem {
         if (muted || loudness <= 0) {
             return "audio-volume-muted"
         }
-        if (loudness < 1 / 3) {
+        if (loudness < (words.medium_from ?? 1 / 3)) {
             return "audio-volume-low"
         }
-        if (loudness < 2 / 3) {
+        if (loudness < (words.high_from ?? 2 / 3)) {
             return "audio-volume-medium"
         }
         return "audio-volume-high"
@@ -33,7 +33,11 @@ StatusItem {
     // One wheel notch changes the loudness by [sounds] volume_step.
     readonly property real wheelStep:
         (panel.settings.config.sounds ?? ({})).volume_step ?? 0.05
-    onScrolled: notches => volume.changeBy(notches * wheelStep)
+    onScrolled: notches => {
+        if (words.wheel ?? true) {
+            volume.changeBy(notches * wheelStep)
+        }
+    }
 
     // Wording: [status.volume].
     readonly property var words: (panel.settings.config.status ?? ({})).volume ?? ({})
@@ -73,7 +77,13 @@ StatusItem {
     menuItems: {
         const slider = entry(sliderId, "", false)
         slider.slider = mutedAtOpening ? 0 : loudnessAtOpening
-        const items = [slider, separator]
+        // menu = "slider": only an upright slider, and the devices with Option.
+        const sliderAlone = words.menu === "slider"
+        slider.upright = sliderAlone
+        if (sliderAlone && !withOption) {
+            return [slider]
+        }
+        const items = sliderAlone ? [] : [slider, separator]
 
         if (outputs.length > 0) {
             items.push(entry(0, words.output_label ?? "Output Device:", false))
@@ -83,7 +93,9 @@ StatusItem {
             }
         }
         if (inputs.length > 0) {
-            items.push(separator)
+            if (items.length > 0) {
+                items.push(separator)
+            }
             items.push(entry(0, words.input_label ?? "Input Device:", false))
             for (let index = 0; index < inputs.length; index++) {
                 items.push(entry(inputBaseId + index, nameOf(inputs[index]), true,
@@ -91,8 +103,10 @@ StatusItem {
             }
         }
 
-        items.push(separator)
-        items.push(entry(muteId, words.mute_label ?? "Mute", true, mutedAtOpening))
+        if (!sliderAlone) {
+            items.push(separator)
+            items.push(entry(muteId, words.mute_label ?? "Mute", true, mutedAtOpening))
+        }
         if ((words.settings_command ?? []).length > 0) {
             items.push(separator)
             items.push(entry(settingsId, words.settings_label ?? "Sound Settings…", true))
@@ -100,7 +114,22 @@ StatusItem {
         return items
     }
 
-    onSlid: (id, value) => volume.setTo(value)
+    onSlid: (id, value) => {
+        volume.setTo(value)
+        soundSoon.restart()
+    }
+    // One sound for a change, when it has come to rest.
+    Timer {
+        id: soundSoon
+        interval: 200
+        onTriggered: item.volume.playFeedback()
+    }
+    // A menu that is only the slider closes as it is let go.
+    onSlideEnded: id => {
+        if (words.menu === "slider") {
+            panel.closeMenu()
+        }
+    }
 
     onChosen: id => {
         if (id === muteId) {

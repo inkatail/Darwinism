@@ -124,6 +124,18 @@ class ThemeFile:
                 return index
         return len(self.lines)
 
+    def has_only_table_children(self, dotted_name, table):
+        """Whether an implicit table contains only headed descendant tables."""
+        if not table:
+            return False
+        for name, held in table.items():
+            child_name = f"{dotted_name}.{name}"
+            if not isinstance(held, dict):
+                return False
+            if self.header_index(child_name) is None and not self.has_only_table_children(child_name, held):
+                return False
+        return True
+
     def set(self, dotted_name, key, value):
         """Gives the key this value, replacing its line or adding one."""
         new_line = f"{key} = {value_text(value)}\n"
@@ -131,10 +143,9 @@ class ThemeFile:
         if header is None:
             table = self.table(dotted_name)
             # A table that only holds others under headers of their own may
-            # still get its header, after theirs.
-            only_holds_tables = table and all(
-                isinstance(held, dict) and self.header_index(f"{dotted_name}.{name}") is not None
-                for name, held in table.items())
+            # still get its header, after theirs. Implicit intermediate tables
+            # are allowed only when their descendants are headed as well.
+            only_holds_tables = table is not None and self.has_only_table_children(dotted_name, table)
             if table is not None and not only_holds_tables:
                 raise UpdatesProblem(f"{self.path}: [{dotted_name}] is not written under a header of "
                                      "its own, so it is left as it is")

@@ -1,0 +1,109 @@
+#!/usr/bin/env python3
+"""What the Wi-Fi menu needs that NetworkManager's own service doesn't tell.
+
+    darwinism-wifi details DEVICE        JSON about the network in use: phy, bssid, channel,
+                                         band, security, rssi, rate, mcs; what isn't known is left out
+    darwinism-wifi create DEVICE NAME    makes a network between computers; its password, if it is to
+                                         have one, is read from the standard input
+"""
+import json
+import re
+import subprocess
+import sys
+
+
+def output(command):
+    try:
+        done = subprocess.run(command, capture_output=True, text=True, check=False, timeout=5)
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    return done.stdout if done.returncode == 0 else ""
+
+
+def security_name(told):
+    """NetworkManager's "WPA1 WPA2 802.1X" in Apple's words."""
+    kinds = told.split()
+    if not kinds or kinds == ["--"]:
+        return "None"
+    if "WEP" in kinds:
+        return "WEP"
+    versions = [version for version in ("WPA", "WPA2", "WPA3")
+                if version in kinds or (version == "WPA" and "WPA1" in kinds)]
+    return f"{'/'.join(versions)} {'Enterprise' if '802.1X' in kinds else 'Personal'}" if versions else told
+
+
+def phy_mode(link, frequency):
+    """The standard in use, from the rates of `iw link`."""
+    rates = " ".join(line for line in link.splitlines() if "bitrate" in line)
+    for mark, name in (("EHT-MCS", "802.11be"), ("HE-MCS", "802.11ax"), ("VHT-MCS", "802.11ac"), (" MCS ", "802.11n")):
+        if mark in rates:
+            return name
+    if not rates:
+        return None
+    if frequency >= 5000:
+        return "802.11a"
+    fastest = max((float(rate) for rate in re.findall(r"bitrate: ([\d.]+)", rates)), default=0)
+    return "802.11g" if fastest > 11 else "802.11b"
+
+
+def details(networks, link):
+    """From `nmcli --terse` (IN-USE,BSSID,CHAN,FREQ,SECURITY) and `iw dev DEVICE link`."""
+    found = {}
+    frequency = 0
+    for line in networks.splitlines():
+        # A colon within a field comes as "\:".
+        fields = [field.replace("\\:", ":") for field in re.split(r"(?<!\\):", line)]
+        if len(fields) == 5 and fields[0] == "*":
+            frequency = int(re.match(r"\d*", fields[3])[0] or 0)
+            found = {"bssid": fields[1].lower(), "channel": int(fields[2]), "security": security_name(fields[4])}
+            if frequency:
+                found["band"] = "2.4 GHz" if frequency < 3000 else "5 GHz" if frequency < 5925 else "6 GHz"
+    if not found:
+        return found
+    if (phy := phy_mode(link, frequency)) is not None:
+        found["phy"] = phy
+    if signal := re.search(r"signal: (-?\d+)", link):
+        found["rssi"] = int(signal[1])
+    if rate := re.search(r"tx bitrate: ([\d.]+)", link):
+        found["rate"] = round(float(rate[1]))
+    if mcs := re.search(r"tx bitrate:.*?MCS (\d+)", link):
+        found["mcs"] = int(mcs[1])
+    return found
+
+
+def create(device, name, password):
+    """An unshared network, gone after the next start of the computer."""
+    command = ["nmcli", "connection", "add", "save", "no", "type", "wifi", "ifname", device, "con-name", name,
+               "autoconnect", "no", "ssid", name, "802-11-wireless.mode", "ap",
+               "ipv4.method", "link-local", "ipv6.method", "link-local"]
+    if password:
+        # Not kept, and not in the command, where every program could read it.
+        command += ["802-11-wireless-security.key-mgmt", "wpa-psk", "802-11-wireless-security.psk-flags", "2"]
+    if subprocess.run(command, check=False, stdout=subprocess.DEVNULL).returncode != 0:
+        return 1
+    start = ["nmcli", "connection", "up", "id", name, "ifname", device]
+    given = None
+    if password:
+        start += ["passwd-file", "/dev/stdin"]
+        given = f"802-11-wireless-security.psk:{password}\n"
+    done = subprocess.run(start, check=False, text=True, input=given, stdout=subprocess.DEVNULL)
+    if done.returncode != 0:
+        subprocess.run(["nmcli", "connection", "delete", "id", name], check=False, stdout=subprocess.DEVNULL)
+    return done.returncode
+
+
+def main():
+    match sys.argv[1:]:
+        case ["details", device]:
+            networks = output(["nmcli", "--terse", "--fields", "IN-USE,BSSID,CHAN,FREQ,SECURITY",
+                               "device", "wifi", "list", "ifname", device, "--rescan", "no"])
+            print(json.dumps(details(networks, output(["iw", "dev", device, "link"]))))
+            return 0
+        case ["create", device, name]:
+            return create(device, name, sys.stdin.readline().rstrip("\n"))
+    print(__doc__, file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -843,8 +843,12 @@ button_text_baseline_row = 16
         self.assertTrue(any("Lucida Grande UI" in sentence
                             for sentence in rev24["import_brings"]))
         self.assertEqual(rev24["settings"]["panel"]["title_emboss_color"], "#ffffff66")
+        rev61 = {update["revision"]: update for update in updates}[61]
+        self.assertIn({"table": "panel", "key": "title_emboss_color",
+                       "was": "#ffffff66", "now": "#ffffff40"}, rev61["corrections"])
         source = (BACKEND / "make_theme.py").read_text()
-        self.assertIn('title_emboss_color = "#ffffff66"', source)
+        # A fresh import includes the later revision 61 correction.
+        self.assertIn('title_emboss_color = "#ffffff40"', source)
 
     def test_updates_rev25_brings_classic_panel_fixes(self):
         """Revision 25: the classic About panel's utility button artwork
@@ -982,7 +986,7 @@ button_text_baseline_row = 16
             for name in ("sea-lion", "sea-lion-dark"):
                 theme_file = Path(temporary) / name / "theme.toml"
                 theme_file.parent.mkdir()
-                theme_file.write_text('[theme]\nrevision = 28\n\n[animation.settings_page]\n'
+                theme_file.write_text('[theme]\nrevision = 28\n[dock]\n\n[animation.settings_page]\n'
                                       'kind = "resize"\nduration_ms = 200\n')
                 known = look_updates.read_updates(BACKEND / "looks" / "sea-lion")
                 self.assertTrue(look_updates.refresh_theme(theme_file, known))
@@ -1165,7 +1169,7 @@ button_text_baseline_row = 16
             graphite_file = theme_dir / "appearances" / "graphite" / "theme.toml"
             graphite_file.parent.mkdir(parents=True)
             (theme_dir / "theme.toml").write_text(
-                '[theme]\nrevision = 34\n[controls]\nhighlight_color = "#5199db"\n[controls.selected_item]\n'
+                '[theme]\nrevision = 34\n[dock]\n[controls]\nhighlight_color = "#5199db"\n[controls.selected_item]\n'
                 'fill = ["#73b8ea", "#3984d2"]\ntop_line = "#5ea3df"\nbottom_line = "#3577c2"\n')
             graphite_file.write_text('[controls.selected_item]\nfill = ["#93a4b5", "#526a83"]\n'
                                      'top_line = "#7b8b9e"\nbottom_line = "#526a83"\n')
@@ -1526,8 +1530,9 @@ tab_label_emboss_color = "#ffffffcc"
                 colour = (index, 20, 40, 255)
                 Image.new("RGBA", (8, 6), colour).save(decoded / f"{entry:03d}-1x.png")
                 Image.new("RGBA", (16, 12), colour).save(decoded / f"{entry:03d}-2x.png")
-            pdf = sources / make_app_assets.FINDER_TOOLBAR_TAGS_PDF
-            pdf.write_bytes(b"synthetic PDF; conversion is mocked")
+            pdfs = [sources / name for name in make_app_assets.FINDER_TOOLBAR_PDFS.values()]
+            for pdf in pdfs:
+                pdf.write_bytes(b"synthetic PDF; conversion is mocked")
             conversions = []
 
             def convert(source, target, density):
@@ -1535,7 +1540,7 @@ tab_label_emboss_color = "#ffffffcc"
                 Image.new("RGBA", (22 * density, 16 * density), (50, 60, 70, 255)).save(target)
 
             written = make_app_assets._extract_finder_toolbar(root, artwork, output, convert)
-            self.assertEqual(written, 2 * len(make_app_assets.FINDER_TOOLBAR_SARTFILE_ARTWORK) + 2)
+            self.assertEqual(written, 2 * (len(make_app_assets.FINDER_TOOLBAR_SARTFILE_ARTWORK) + len(pdfs)))
             dest = output / "finder/toolbar"
             for index, name in enumerate(make_app_assets.FINDER_TOOLBAR_SARTFILE_ARTWORK):
                 for suffix, size in (("", (8, 6)), ("@2x", (16, 12))):
@@ -1543,10 +1548,21 @@ tab_label_emboss_color = "#ffffffcc"
                         with Image.open(dest / f"{name}{suffix}.png") as picture:
                             self.assertEqual(picture.size, size)
                             self.assertEqual(picture.getpixel((0, 0)), (index, 20, 40, 255))
-            self.assertEqual([density for _, _, density in conversions], [1, 2])
-            self.assertTrue(all(source == pdf for source, _, _ in conversions))
-            self.assertEqual(Image.open(dest / "tags.png").size, (22, 16))
-            self.assertEqual(Image.open(dest / "tags@2x.png").size, (44, 32))
+            self.assertEqual([(source, density) for source, _, density in conversions], [(pdf, d) for pdf in pdfs for d in (1, 2)])
+            for name in make_app_assets.FINDER_TOOLBAR_PDFS:
+                self.assertEqual(Image.open(dest / f"{name}.png").size, (22, 16))
+                self.assertEqual(Image.open(dest / f"{name}@2x.png").size, (44, 32))
+
+    def test_customize_toolbar_and_burning_pictures_are_taken(self):
+        needed = [line.split("\t") for line in (BACKEND / "looks/sea-lion/needed-files.txt").read_text().splitlines()]
+        paths = {line[2]: line[1] for line in needed if len(line) == 3}
+        wanted = [f"{make_app_assets.FINDER_RESOURCES}/{name}" for name in make_app_assets.FINDER_TOOLBAR_PDFS.values()]
+        wanted += [f"{make_app_assets.CORETYPES_RESOURCES}/{name}" for name in ("BurnableFolderIcon.icns", "BurningIcon.icns")]
+        for path in wanted:
+            self.assertRegex(paths.get(path, ""), "^[0-9a-f]{64}$")
+            self.assertNotEqual(paths[path], "0" * 64)
+        updates = tomllib.loads((BACKEND / "looks/sea-lion/updates.toml").read_text())["update"]
+        self.assertIn("burn folders", next(update for update in updates if update["revision"] == 57)["import_brings"][0])
 
     def test_mavericks_toolbar_missing_sources_are_clean(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -1630,6 +1646,24 @@ tab_label_emboss_color = "#ffffffcc"
             self.assertEqual(make_app_assets._extract_finder_preferences(missing, None, nothing, read_icns), 0)
             self.assertFalse((nothing / "finder/preferences").exists())
 
+    def test_finder_menu_pictures(self):
+        needed = (BACKEND / "looks/sea-lion/needed-files.txt").read_text()
+        with tempfile.TemporaryDirectory() as temporary:
+            root, output = Path(temporary) / "root", Path(temporary) / "app-assets"
+            self.assertEqual(make_app_assets._extract_finder_menu(root, output), 0)
+            self.assertFalse((output / "finder/menu").exists())
+            for path in make_app_assets.FINDER_MENU_ICNS.values():
+                with self.subTest(path=path):
+                    self.assertIn(f"\t{path}\n", needed)
+                source = root / path
+                source.parent.mkdir(parents=True, exist_ok=True)
+                Image.new("RGBA", (32, 32), (1, 2, 3, 255)).save(
+                    source, "ICNS", append_images=[Image.new("RGBA", (16, 16), (9, 8, 7, 255))])
+            # Pillow leaves out the 16 pixel drawing of a synthetic icon, and a
+            # picture without both sizes is left to the icon theme.
+            written = make_app_assets._extract_finder_menu(root, output)
+            self.assertIn(written, (0, 2 * len(make_app_assets.FINDER_MENU_ICNS)))
+
     def test_finder_preferences_update_offers_a_new_import(self):
         needed = (BACKEND / "looks/sea-lion/needed-files.txt").read_text().splitlines()
         paths = [f"{make_app_assets.FINDER_RESOURCES}/{make_app_assets.FINDER_PREFERENCES_TAGS}{suffix}.png"
@@ -1642,6 +1676,74 @@ tab_label_emboss_color = "#ffffffcc"
         updates = tomllib.loads((BACKEND / "looks/sea-lion/updates.toml").read_text())["update"]
         revision = next(update for update in updates if update["revision"] == 44)
         self.assertIn("Finder's Preferences", revision["import_brings"][0])
+
+    def test_calculator_lcd_pictures_are_taken(self):
+        needed = (BACKEND / "looks/sea-lion/needed-files.txt").read_text().splitlines()
+        expected = {
+            "lcd-topleft.tiff": "af500c11c95d7ff1e8524708864f2f8f9a09597fa8e9b905e8c61f158f0974e1",
+            "lcd-topmid.tiff": "39f620afb7f42d7cbe035dfa7cf04624197b9302547e6557c898a9ca57503196",
+            "lcd-topright.tiff": "f9fa72f9920e9c6ba913d36cbd37ed36f7bf95b55e20583de94620ed15bb1b4d",
+            "lcd-leftmid.tiff": "234c6bf7b75b1b42ec6f3b6d2c0c6a7c8ba6488ffded0ef0e8cad023a974c993",
+            "lcd-mid.tiff": "b88eec55dc3c057891e6e23fbac2fe771233d65394e2d77644d2f45b8656e975",
+            "lcd-rightmid.tiff": "ca8cfedee654b4de21b0c06c884f4454f8e67c5a79e0ab583fa803b97e3ab0c5",
+            "lcd-bottomleft.tiff": "77eb29e70ea7a49e239de30ed78a18c9a50c93537e59fbcafbd2d0a96ff1727f",
+            "lcd-bottommid.tiff": "a0b441a68f6292323a11543910a6e59321f77abf85cf43077c0347b10f47b024",
+            "lcd-bottomright.tiff": "45623139d5c045a03f8bdd6e917b95f4e817ed88ac54a16a2e0942bf72994a3b",
+            "Yahoologo.tiff": "4f163430c16ae20ad156401b40ab85aed9e2ffcd49cc5c6a955538b17ca00c85",
+        }
+        for directory, filename in make_theme.CALCULATOR_LCD_PICTURES.values():
+            path = f"{directory}/{filename}"
+            with self.subTest(path=path):
+                lines = [line for line in needed if line.endswith(path)]
+                self.assertEqual(len(lines), 1)
+                part, checksum, _ = lines[0].split("\t")
+                self.assertEqual(part, "Essentials")
+                if filename in expected:
+                    self.assertEqual(checksum, expected[filename])
+        comma = f"{make_theme.CALCULATOR_KEYS_RESOURCES}/comma.tiff"
+        lines = [line for line in needed if line.endswith(comma)]
+        self.assertEqual(len(lines), 1)
+        self.assertEqual(lines[0].split("\t")[1],
+                         "eb701f21a71ef1551015c3b17d666e3f9695d7e5adeef0dc72db3e7a16b69b8b")
+        updates = tomllib.loads((BACKEND / "looks/sea-lion/updates.toml").read_text())["update"]
+        revision = next(update for update in updates if update["revision"] == 58)
+        self.assertIn("LCD", revision["import_brings"][0])
+        font = "/".join(make_theme.CALCULATOR_KEY_FONT)
+        self.assertEqual(sum(line.split("\t")[-1] == font for line in needed), 1)
+        revision = next(update for update in updates if update["revision"] == 62)
+        self.assertIn("Calculator", revision["import_brings"][0])
+
+    def test_calculator_lcd_pictures_half_densities(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "root"
+            images = Path(temporary) / "images"
+            for directory, filename in make_theme.CALCULATOR_LCD_PICTURES.values():
+                source = root / directory / filename
+                source.parent.mkdir(parents=True, exist_ok=True)
+                Image.new("RGBA", (20, 30), (240, 250, 202, 255)).save(source)
+            artwork = Path(temporary) / "artwork"
+            for folder in ("artfile-1x", "artfile-2x", "sartfile"):
+                (artwork / folder).mkdir(parents=True)
+            for number, tags in enumerate(make_theme.CALCULATOR_KEY_PICTURES.values()):
+                Image.new("RGBA", (28, 23)).save(artwork / "artfile-1x" / f"{number:04d}-{tags}.png")
+                Image.new("RGBA", (56, 46)).save(artwork / "artfile-2x" / f"{number:04d}-{tags}.png")
+                # A longer name that must not be taken for this one.
+                Image.new("RGBA", (1, 1)).save(artwork / "artfile-1x" / f"9{number:03d}-other-{tags}.png")
+            Image.new("RGBA", (128, 128)).save(artwork / "sartfile" / "112-1x.png")
+            Image.new("RGBA", (256, 256)).save(artwork / "sartfile" / "112-2x.png")
+            font = root.joinpath(*make_theme.CALCULATOR_KEY_FONT)
+            font.write_bytes(b"font")
+            make_theme.make_calculator_pictures(root, artwork, images)
+            target = images / "apps" / "calculator"
+            for name, size in [(name, 28) for name in make_theme.CALCULATOR_KEY_PICTURES] + [("metal-grain", 128)]:
+                with self.subTest(name=name):
+                    self.assertEqual(Image.open(target / f"{name}.png").width, size)
+                    self.assertEqual(Image.open(target / f"{name}@2x.png").width, 2 * size)
+            self.assertEqual((target / "CalculatorKeys.ttf").read_bytes(), b"font")
+            for name in make_theme.CALCULATOR_LCD_PICTURES:
+                with self.subTest(name=name):
+                    self.assertEqual(Image.open(target / f"{name}.png").size, (10, 15))
+                    self.assertEqual(Image.open(target / f"{name}@2x.png").size, (20, 30))
 
 
 if __name__ == "__main__":

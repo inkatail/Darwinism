@@ -195,9 +195,11 @@ QSet<QString> hiddenNames(const QString &dir)
         QSet<QString> names;
     };
     static QHash<QString, Entry> cache;
+    static QMutex lock;
     const QFileInfo fi(dir + QStringLiteral("/.hidden"));
     if (!fi.exists())
         return {};
+    QMutexLocker locker(&lock);
     Entry &e = cache[dir];
     if (e.stamp != fi.lastModified()) {
         e.stamp = fi.lastModified();
@@ -278,6 +280,18 @@ QString pathForLocation(const QString &location)
     return location;
 }
 
+static const QString kSearchScheme = QStringLiteral("search:");
+
+bool isSearchLocation(const QString &location)
+{
+    return location.startsWith(kSearchScheme);
+}
+
+QString searchLocationText(const QString &location)
+{
+    return QUrl::fromPercentEncoding(location.mid(kSearchScheme.size()).toUtf8());
+}
+
 QString newWindowLocation()
 {
     const QString p = QSettings().value(QStringLiteral("General/NewWindowPath"), QDir::homePath()).toString();
@@ -306,11 +320,15 @@ QString displayName(const QFileInfo &fi)
         return rootDiskName();
     if (path == trashFilesPath())
         return QApplication::translate("Finder", "Trash");
+    if (path == applicationsPath())
+        return QApplication::translate("Finder", "Applications");
     if (isDesktopFile(path) && fi.isFile()) {
         const DesktopEntry e = desktopEntry(path);
         if (e.valid)
             return e.name;
     }
+    if (fi.fileName().endsWith(QLatin1String(".fpbf")) && fi.isDir())
+        return fi.completeBaseName();
     if (!prefs().showExtensions && fi.isFile()) {
         const QString n = fi.fileName();
         const int dot = n.lastIndexOf(QLatin1Char('.'));
@@ -323,6 +341,8 @@ QString displayName(const QFileInfo &fi)
 static QMimeType mimeFor(const QFileInfo &fi)
 {
     static QHash<QString, QMimeType> bySuffix;
+    static QMutex lock; // searches ask from their own thread
+    QMutexLocker locker(&lock);
     const QString suffix = fi.suffix().toLower();
     if (!suffix.isEmpty()) {
         auto it = bySuffix.constFind(suffix);
@@ -347,8 +367,9 @@ QString kind(const QFileInfo &fi)
     if (fi.isSymLink() && !fi.exists())
         return QApplication::translate("Finder", "Alias");
     if (fi.isDir())
-        return fi.absoluteFilePath() == QLatin1String("/") ? QApplication::translate("Finder", "Volume")
-                                                           : QApplication::translate("Finder", "Folder");
+        return fi.absoluteFilePath() == QLatin1String("/")       ? QApplication::translate("Finder", "Volume")
+               : fi.fileName().endsWith(QLatin1String(".fpbf")) ? QApplication::translate("Finder", "Burn Folder")
+                                                                : QApplication::translate("Finder", "Folder");
     if (isDesktopFile(fi.fileName()))
         return QApplication::translate("Finder", "Application");
     const QMimeType t = mimeFor(fi);
@@ -505,6 +526,8 @@ QIcon icon(const QFileInfo &fi)
             return art;
     }
     if (fi.isDir()) {
+        if (fi.fileName().endsWith(QLatin1String(".fpbf")))
+            return themeIcon(QStringLiteral("folder-burn"), QStringLiteral("folder"));
         const QString special = specialFolderIcon(fi.absoluteFilePath());
         return themeIcon(special.isEmpty() ? QStringLiteral("folder") : special, QStringLiteral("folder"));
     }
@@ -757,6 +780,25 @@ Prefs &prefs()
     return p;
 }
 
+QIcon goMenuIcon(const QString &place)
+{
+    const QIcon own = Theme::menuPicture(place);
+    if (!own.isNull())
+        return own;
+    static const QHash<QString, QString> named = {
+        {QStringLiteral("all-my-files"), QStringLiteral("document-open-recent")},
+        {QStringLiteral("documents"), QStringLiteral("folder-documents")},
+        {QStringLiteral("desktop"), QStringLiteral("user-desktop")},
+        {QStringLiteral("downloads"), QStringLiteral("folder-download")},
+        {QStringLiteral("home"), QStringLiteral("user-home")},
+        {QStringLiteral("computer"), QStringLiteral("computer")},
+        {QStringLiteral("airdrop"), QStringLiteral("network-wireless")},
+        {QStringLiteral("network"), QStringLiteral("network-workgroup")},
+        {QStringLiteral("applications"), QStringLiteral("folder-applications")},
+        {QStringLiteral("utilities"), QStringLiteral("applications-utilities")}};
+    return themeIcon(named.value(place, QStringLiteral("folder")), QStringLiteral("folder"));
+}
+
 void loadPrefs()
 {
     QSettings s;
@@ -766,8 +808,33 @@ void loadPrefs()
     p.foldersFirst = s.value(QStringLiteral("View/FoldersFirst"), false).toBool();
     p.iconPreview = s.value(QStringLiteral("View/IconPreview"), true).toBool();
     p.calculateSizes = s.value(QStringLiteral("View/CalculateSizes"), false).toBool();
+    p.itemInfo = s.value(QStringLiteral("View/ItemInfo"), false).toBool();
+    p.gridSpacing = qBound(0, s.value(QStringLiteral("View/GridSpacing"), 50).toInt(), 100);
+    p.labelRight = s.value(QStringLiteral("View/LabelRight"), false).toBool();
+    p.columnIcons = s.value(QStringLiteral("View/ColumnIcons"), true).toBool();
+    p.previewColumn = s.value(QStringLiteral("View/PreviewColumn"), true).toBool();
     p.springLoading = s.value(QStringLiteral("General/SpringLoading"), true).toBool();
     p.springDelay = qBound(150, s.value(QStringLiteral("General/SpringDelay"), 650).toInt(), 2000);
+}
+
+static const char kCommentAttr[] = "user.xdg.comment";
+
+QString comment(const QString &path)
+{
+    char buf[4096];
+    const ssize_t n = getxattr(QFile::encodeName(path).constData(), kCommentAttr, buf, sizeof(buf) - 1);
+    return n > 0 ? QString::fromUtf8(buf, int(n)) : QString();
+}
+
+void setComment(const QString &path, const QString &text)
+{
+    const QByteArray p = QFile::encodeName(path);
+    if (text.isEmpty()) {
+        removexattr(p.constData(), kCommentAttr);
+        return;
+    }
+    const QByteArray v = text.toUtf8();
+    setxattr(p.constData(), kCommentAttr, v.constData(), size_t(v.size()), 0);
 }
 
 bool isScript(const QFileInfo &fi)

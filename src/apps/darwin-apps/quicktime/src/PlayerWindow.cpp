@@ -1,5 +1,6 @@
 #include "PlayerWindow.h"
 #include "AquaFileDialog.h"
+#include "RecentDocuments.h"
 #include "Controller.h"
 #include "Engine.h"
 
@@ -88,6 +89,8 @@ void addRecent(const QUrl &url)
     while (list.size() > 10)
         list.removeLast();
     s.setValue(QStringLiteral("Recent"), list);
+    if (url.isLocalFile())
+        RecentDocuments::add(key);
 }
 
 class Area : public QWidget {
@@ -816,7 +819,7 @@ void PlayerWindow::buildMenus()
             recent->addAction(QIcon::fromTheme(QStringLiteral("video-x-generic")), name, recent, [p, web] { open(web ? QUrl(p) : QUrl::fromLocalFile(p)); });
         }
         recent->addSeparator();
-        recent->addAction(tr("Clear Menu"), recent, [] { QSettings().remove(QStringLiteral("Recent")); })->setEnabled(!list.isEmpty());
+        recent->addAction(tr("Clear Menu"), recent, [] { QSettings().remove(QStringLiteral("Recent")); RecentDocuments::clear(); })->setEnabled(!list.isEmpty());
     });
     file->addSeparator();
     act(file, tr("Close"), QKeySequence::Close, [this] { close(); });

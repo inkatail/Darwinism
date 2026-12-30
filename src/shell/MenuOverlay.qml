@@ -42,6 +42,9 @@ PanelWindow {
     // on the bottom edge, in screen coordinates (negative: none).
     property var looks: settings.theme.menu
     property real pointerScreenX: -1
+    // The edge it is on: "bottom", or "left" or "right" at pointerScreenY.
+    property string pointerSide: "bottom"
+    property real pointerScreenY: -1
     // The most height the menu may take (0: no limit; a longer one scrolls),
     // and whether a menu that scrolls opens at its end.
     property real mostMenuHeight: 0
@@ -59,6 +62,8 @@ PanelWindow {
     signal blinkFinished()
     signal submenuWanted(int id)
     signal slid(int id, real value)
+    // A slider's knob was let go.
+    signal slideEnded(int id)
     signal dismissed()
     // Arrow keys past the menu's ends ask for its neighbour (-1 or 1).
     signal neighbourWanted(int direction)
@@ -71,10 +76,23 @@ PanelWindow {
     readonly property int fadeDurationMs: (closeMotion.duration_ms ?? 0) > 0 ? closeMotion.duration_ms : 200
     readonly property int blinkMs: (closeMotion.blink_ms ?? 0) > 0 ? closeMotion.blink_ms : 70
 
+    // The modifier keys held while the menu is open, which change items with
+    // `alternates` (MenuBox.qml). Keys held before it opened are seen once
+    // the pointer moves.
+    property int modifiers: 0
+    function modifierOf(key) {
+        return key === Qt.Key_Alt ? Qt.AltModifier
+             : (key === Qt.Key_Meta || key === Qt.Key_Super_L || key === Qt.Key_Super_R) ? Qt.MetaModifier : 0
+    }
+
+    // The highlight comes back for this long after the blink, before the fade.
+    readonly property int blinkBackMs: closeMotion.blink_back_ms ?? 0
+
     // Set between a choice and the menu's closing, so the closing blinks.
     property bool justChosen: false
     // The menu whose chosen item is blinking.
     property var blinkingMenu: null
+    property bool backAfterBlink: false
 
     WlrLayershell.namespace: "desktop-menu"
     visible: (open || goingAway.running) && keepShown.canShow
@@ -87,6 +105,7 @@ PanelWindow {
         goingAway.stop()
         if (open) {
             shownItems = items
+            modifiers = 0
             shown.opacity = 1
             keys.forceActiveFocus()
         } else if (fades) {
@@ -144,7 +163,13 @@ PanelWindow {
             duration: overlay.blinkingMenu !== null ? overlay.blinkMs : 0
         }
         ScriptAction {
-            script: overlay.stopBlinking()
+            script: {
+                overlay.backAfterBlink = overlay.blinkingMenu !== null
+                overlay.stopBlinking()
+            }
+        }
+        PauseAnimation {
+            duration: overlay.backAfterBlink ? overlay.blinkBackMs : 0
         }
         NumberAnimation {
             target: shown
@@ -201,14 +226,34 @@ PanelWindow {
     Item {
         id: keys
         focus: true
+        Keys.onReleased: event => {
+            overlay.modifiers &= ~overlay.modifierOf(event.key)
+        }
         Keys.onPressed: event => {
+            if (overlay.modifierOf(event.key) !== 0) {
+                overlay.modifiers |= overlay.modifierOf(event.key)
+                event.accepted = true
+                return
+            }
             const menu = box.innermost()
+            if (menu.slideByKey(event.key, (event.modifiers & (Qt.ControlModifier | Qt.MetaModifier)) !== 0)) {
+                event.accepted = true
+                return
+            }
             if (event.key === Qt.Key_Escape) {
                 overlay.dismissed()
             } else if (event.key === Qt.Key_Down) {
                 menu.moveMark(1)
             } else if (event.key === Qt.Key_Up) {
                 menu.moveMark(-1)
+            } else if (event.key === Qt.Key_Home) {
+                menu.markEnd(-1)
+            } else if (event.key === Qt.Key_End) {
+                menu.markEnd(1)
+            } else if (event.key === Qt.Key_PageUp) {
+                menu.markPage(-1)
+            } else if (event.key === Qt.Key_PageDown) {
+                menu.markPage(1)
             } else if (event.key === Qt.Key_Right) {
                 if (!menu.openMarkedSubmenu()) {
                     overlay.neighbourWanted(1)
@@ -250,10 +295,14 @@ PanelWindow {
             settings: overlay.settings
             looks: overlay.looks
             pointerX: overlay.pointerScreenX >= 0 ? overlay.pointerScreenX - x : -1
+            pointerSide: overlay.pointerSide
+            pointerY: overlay.pointerScreenY >= 0 ? overlay.pointerScreenY - y : -1
             items: overlay.shownItems
             x: Math.max(0, Math.min(overlay.menuX, overlay.width - width))
             y: overlay.menuY
             still: !overlay.open
+            modifiers: overlay.modifiers
+            onModifiersSeen: held => { overlay.modifiers = held }
             squareTopLeft: overlay.squareTop
             squareTopRight: overlay.squareTop
             mostHeight: overlay.mostMenuHeight
@@ -266,6 +315,7 @@ PanelWindow {
             }
             onSubmenuWanted: id => overlay.submenuWanted(id)
             onSlid: (id, value) => overlay.slid(id, value)
+            onSlideEnded: id => overlay.slideEnded(id)
         }
 
         Item {

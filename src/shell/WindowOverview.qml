@@ -184,6 +184,7 @@ PanelWindow {
     readonly property bool showing: open || scrubbing || shown > 0
     onShowingChanged: {
         if (!showing) {
+            onlyAppIds = null
             allWindows = []
         }
     }
@@ -227,6 +228,16 @@ PanelWindow {
         }
     }
 
+    // The app IDs whose windows alone are shown, from every desktop; null
+    // for all windows. Lasts until the overview has closed.
+    property var onlyAppIds: null
+    function showOnly(appIds) {
+        if (open || scrubbing) {
+            return
+        }
+        onlyAppIds = appIds
+        toggle()
+    }
     function toggle() {
         pendingScrub = false
         pendingScrubEnded = false
@@ -270,7 +281,7 @@ PanelWindow {
 
     readonly property real stageWidth: width > 0 ? width : (screen?.width ?? 0)
     readonly property real stageHeight: height > 0 ? height : (screen?.height ?? 0)
-    readonly property var windows: windowsOn(overview.currentDesktop)
+    readonly property var windows: onlyAppIds !== null ? allWindows : windowsOn(overview.currentDesktop)
     readonly property var placement: Layout.place(windows, windowsArea,
         looks.most_window_scale ?? 0.85, looks.group_gap ?? 50,
         Qt.rect(0, 0, overview.stageWidth, overview.stageHeight))
@@ -304,7 +315,8 @@ PanelWindow {
             overview.desktopCount = shown?.count ?? desktops.count
             overview.fullscreenSpaceIndices = desktops.fullscreenSpaces.map(v => Number(v))
             overview.screenWidth = shown?.screenWidth ?? desktops.screenWidth
-            overview.allWindows = taken
+            overview.allWindows = overview.onlyAppIds === null ? taken
+                : taken.filter(window => overview.onlyAppIds.includes(window.appId))
             overview.hoveredId = -1
             if (overview.pendingScrub) {
                 overview.pendingScrub = false
@@ -790,7 +802,13 @@ PanelWindow {
                 Rectangle {
                     visible: overview.dashboardEnabled && desktopItem.index === 0
                     anchors.fill: parent
-                    color: overview.isSeaLion ? "#1e1f22" : ThemeValues.color("#18181ccc")
+                    color: ThemeValues.color("#18181ccc")
+                    DashboardBackdrop {
+                        visible: overview.settings.theme.dashboard !== undefined
+                        anchors.fill: parent
+                        looks: overview.settings.theme.dashboard ?? ({})
+                        themeDirectory: overview.themeDirectory
+                    }
 
                     // Miniature widget silhouettes so Dashboard is recognizable in the strip
                     Row {

@@ -1,0 +1,29 @@
+#!/bin/sh
+# Prints the files whose text holds TEXT, one a line, for the panel's search.
+#
+#   darwinism-search-contents TEXT FOLDER...
+#
+# DARWINISM_SEARCH_LIMIT in the environment is the most files to print (60).
+# Baloo's index answers if it is switched on. Without it, the text files a few
+# folders deep are read, for a few seconds at most and out of other programs'
+# way.
+set -u
+
+text=$1
+limit=${DARWINISM_SEARCH_LIMIT:-60}
+shift
+
+if command -v baloosearch6 >/dev/null 2>&1 && balooctl6 status 2>/dev/null | grep -q '[0-9]'; then
+    for folder; do
+        # Quoted, so that words such as AND are looked for too.
+        baloosearch6 -l "$limit" -d "$folder" "content:\"$(printf '%s' "$text" | tr -d '"')\"" 2>/dev/null | grep '^/'
+    done
+    exit 0
+fi
+
+# timeout ends find, and xargs' grep goes with the pipe.
+timeout 4 nice -n 19 find "$@" -mindepth 1 -maxdepth 4 -name '.*' -prune -o -type f -size -2048k \
+    \( -iname '*.txt' -o -iname '*.md' -o -iname '*.html' -o -iname '*.htm' -o -iname '*.rtf' -o -iname '*.csv' \
+       -o -iname '*.tex' -o -iname '*.org' -o -iname '*.rst' -o -iname '*.log' -o -iname '*.xml' -o -iname '*.json' \) \
+    -print0 | timeout 4 nice -n 19 xargs -0 -r grep -lIiF -e "$text" -- 2>/dev/null | head -n "$limit"
+exit 0

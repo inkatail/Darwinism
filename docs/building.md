@@ -14,7 +14,7 @@ yay -S darwinism      # or paru
 
 Its `PKGBUILD` lives in `packaging/arch/PKGBUILD`.
 
-To build a package from the **current local working tree**, including uncommitted and untracked source files, without cloning or downloading the source, use the local-build script:
+To build and install a package from the **current local working tree**, including uncommitted and untracked source files, without cloning or downloading the source, use the local-build script:
 
 ```sh
 packaging/arch/build-local
@@ -28,17 +28,17 @@ sudo pacman -S --needed ccache
 
 `build-local` automatically uses `ccache` for both Meson and CMake when it is available; no change to the global `makepkg.conf` is needed. The first build populates the cache and subsequent builds can reuse objects even though each build uses a fresh temporary directory. Run `ccache --show-stats` to inspect hits and misses.
 
-The resulting `darwinism-local` package is written to the current directory. Set `OUT_DIR` to choose another destination, or pass another checkout as the first argument:
+A copy of the `darwinism-local` package is written to the current directory. Set `OUT_DIR` to choose another destination, or pass another checkout as the first argument:
 
 ```sh
 OUT_DIR=/tmp/darwinism-packages packaging/arch/build-local
 packaging/arch/build-local /path/to/another/Darwinism
 ```
 
-The script runs the tests through `makepkg` and does not install anything by default. To let `makepkg` install missing dependencies and then install the package as well:
+The script runs the tests through `makepkg`, which also installs missing dependencies and then the package. It asks for your password when it needs it. To only build the package:
 
 ```sh
-packaging/arch/build-local --install
+packaging/arch/build-local --no-install
 ```
 
 The existing `PKGBUILD` and `PKGBUILD-git` remain the ways to build the published release or a remote Git branch. `build-local` is specifically for this checkout and uses a temporary directory for its source archive and build.
@@ -64,6 +64,7 @@ Fedora 44 and 45 have an older Wayfire and Quickshell than Darwinism needs, so `
 | Adwaita icons, DejaVu fonts | | `adwaita-icon-theme` `adwaita-icon-theme-legacy` `ttf-dejavu` | the plain theme's icons and fonts. Without the icons, the desktop falls back to Breeze, Papirus or hicolor. |
 | foot (optional) | | `foot` | the terminal that the dock and Super+Enter open. Prefer another terminal? Name it in the config instead. |
 | 7-Zip, cpio, bzip2 and lbzip2, libicns, FFmpeg, Poppler, bubblewrap | | `7zip` `cpio` `bzip2` `lbzip2` `libicns` `ffmpeg` `poppler` `bubblewrap` | the Theme Installer: reading the installer, converting icons, sounds and drawings, and its sandbox |
+| Qt Shader Tools | 6.12.1 | `qt6-shadertools` | building the ripple around a new Dashboard widget. Without it there is none. |
 | Meson, Ninja, a C++17 compiler, GLM, Vulkan headers | Meson 1.12.1 | `base-devel` `meson` `ninja` `glm` `vulkan-headers` | building (Wayfire's own headers need GLM and the Vulkan headers) |
 
 On Arch, you can grab all of it at once:
@@ -71,7 +72,7 @@ On Arch, you can grab all of it at once:
 ```sh
 # to build
 sudo pacman -S --needed base-devel meson ninja wayfire glm vulkan-headers tomlplusplus \
-    qt6-base qt6-declarative qt6-multimedia qt6-wayland librsvg glib2
+    qt6-base qt6-declarative qt6-multimedia qt6-wayland qt6-shadertools librsvg glib2
 
 # to run
 sudo pacman -S --needed quickshell python python-pillow qt6-svg kvantum \
@@ -88,6 +89,7 @@ These are optional. If one isn't installed, the desktop just does without it:
 | `brightnessctl`, `playerctl` | a laptop's brightness and media keys |
 | `network-manager-applet` | asking for a network password NetworkManager needs again, and networks that sign in with a user name or a certificate |
 | `dex` | starting the programs in `~/.config/autostart` |
+| `qt6-webengine` | the Dashboard's Web Clip. It must be there when building too. |
 | `hwdata` | the graphics card's name in About This Computer |
 | `xdg-desktop-portal`, `xdg-desktop-portal-gtk`, `xdg-desktop-portal-wlr` | file pickers and screen sharing for browsers and sandboxed programs |
 

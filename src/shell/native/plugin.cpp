@@ -14,11 +14,14 @@
 #include "bluetooth-agent.hpp"
 #include "desktop-aside.hpp"
 #include "desktops.hpp"
+#include "energy-use.hpp"
 #include "file-kind.hpp"
 #include "folder-contents.hpp"
 #include "folder-watch.hpp"
 #include "held-keys.hpp"
+#include "program-rules.hpp"
 #include "icon-files.hpp"
+#include "keyboard-layouts.hpp"
 #include "launcher-badges.hpp"
 #include "lid-watch.hpp"
 #include "main-screen.hpp"
@@ -32,6 +35,7 @@
 #include "window-attention.hpp"
 #include "window-picture-provider.hpp"
 #include "window-pictures.hpp"
+#include "window-programs.hpp"
 
 // The shell's own icon theme, which the user may pick apart from the
 // programs' (Settings, App Style). Set here, inside the shell alone: the
@@ -65,11 +69,14 @@ void ShellNativePlugin::registerTypes(const char* uri)
     qmlRegisterType<BluetoothAgent>(uri, major_version, minor_version, "BluetoothAgent");
     qmlRegisterType<DesktopAside>(uri, major_version, minor_version, "DesktopAside");
     qmlRegisterType<Desktops>(uri, major_version, minor_version, "Desktops");
+    qmlRegisterType<EnergyUse>(uri, major_version, minor_version, "EnergyUse");
     qmlRegisterType<FileKind>(uri, major_version, minor_version, "FileKind");
     qmlRegisterType<FolderContents>(uri, major_version, minor_version, "FolderContents");
     qmlRegisterType<FolderWatch>(uri, major_version, minor_version, "FolderWatch");
     qmlRegisterType<HeldKeys>(uri, major_version, minor_version, "HeldKeys");
+    qmlRegisterType<ProgramRules>(uri, major_version, minor_version, "ProgramRules");
     qmlRegisterType<IconFiles>(uri, major_version, minor_version, "IconFiles");
+    qmlRegisterType<KeyboardLayouts>(uri, major_version, minor_version, "KeyboardLayouts");
     qmlRegisterType<LauncherBadges>(uri, major_version, minor_version, "LauncherBadges");
     qmlRegisterType<LidWatch>(uri, major_version, minor_version, "LidWatch");
     qmlRegisterType<MainScreen>(uri, major_version, minor_version, "MainScreen");
@@ -82,6 +89,8 @@ void ShellNativePlugin::registerTypes(const char* uri)
     qmlRegisterType<SoundPack>(uri, major_version, minor_version, "SoundPack");
     qmlRegisterType<WindowAttention>(uri, major_version, minor_version, "WindowAttention");
     qmlRegisterType<WindowPictures>(uri, major_version, minor_version, "WindowPictures");
+    qmlRegisterSingletonType<WindowPrograms>(uri, major_version, minor_version, "WindowPrograms",
+        [](QQmlEngine*, QJSEngine*) -> QObject* { return new WindowPrograms; });
 }
 
 void ShellNativePlugin::initializeEngine(QQmlEngine* engine, const char* uri)

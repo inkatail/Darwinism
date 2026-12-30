@@ -29,6 +29,7 @@
 #include <algorithm>
 
 #include "choices.hpp"
+#include "dock-menu.hpp"
 #include "general-pane.hpp"
 #include "overview.hpp"
 #include "page-motion.hpp"
@@ -181,6 +182,59 @@ class TestSettingsFrame : public QObject
     }
 
     void init() { QFile::remove(choicesPath()); }
+
+    // As NSPrefPanesManager's menus: every pane not hidden, the open one ticked.
+    void menusListThePanes()
+    {
+        Choices choices;
+        SettingsWindow window(choices);
+        auto* served = window.findChild<DockMenu*>();
+        QVERIFY(served);
+        const auto labels = [&](const QString& ticked) {
+            DockMenuItem root;
+            served->GetLayout(0, -1, {}, root);
+            QStringList found;
+            for (const QDBusVariant& child : root.children)
+            {
+                const auto item = child.variant().value<DockMenuItem>();
+                const QString label = item.properties.value("label").toString();
+                if (item.properties.value("visible").toBool())
+                {
+                    found << label;
+                }
+                if ((item.properties.value("toggle-state").toInt() == 1) != (label == ticked))
+                {
+                    found << "wrong tick: " + label;
+                }
+            }
+            return found;
+        };
+        QStringList expected;
+        for (const auto& [name, title] : SettingsWindow::shownPanes(choices))
+        {
+            expected << title;
+        }
+        QVERIFY(expected.size() > 20);
+        QCOMPARE(labels(QString()), expected);
+
+        window.showPane("sound");
+        QCOMPARE(labels("Sound"), expected);
+        // Its own entry again: still open, still ticked.
+        const int place = int(expected.indexOf("Sound")) + 1;
+        served->Event(place, "clicked", QDBusVariant(QString()), 0);
+        QTest::qWait(10);
+        QCOMPARE(labels("Sound"), expected);
+        served->Event(int(expected.indexOf("Network")) + 1, "clicked", QDBusVariant(QString()), 0);
+        QTRY_COMPARE(window.windowTitle(), "Network");
+        QCOMPARE(labels("Network"), expected);
+
+        choices.set("settings", "hidden_panes", QStringList{"sound"});
+        QVERIFY(!SettingsWindow::shownPanes(choices).contains({"sound", "Sound"}));
+        SettingsWindow without(choices);
+        served = without.findChild<DockMenu*>();
+        expected.removeOne("Sound");
+        QCOMPARE(labels(QString()), expected);
+    }
 
     void timing_is_the_frameworks()
     {

@@ -75,7 +75,9 @@ Closing and quitting work like this:
 
 In the program switcher, Down on the marked program shows its windows, most recently used first, and letting go of the key goes to the marked one. `[window] switcher_windows = false` (Settings, Windows) turns that off.
 
-`[window] panel_app_ids` lists app IDs whose windows behave as panels of a faceless process, as on OS X: they get no Dock tile and stay out of the program switcher and the Force Quit list. The plain desktop sets `["darwinism-about-classic"]` because the classic About This Mac panel belongs to loginwindow on a Mac, which has no Dock icon; the Sea Lion desktop inherits the key. Remove an app ID from the list to give its windows an ordinary Dock tile again.
+`[window] panel_app_ids` lists app IDs whose windows behave as panels of a faceless process, as on OS X: they get no Dock tile and stay out of the program switcher and the Force Quit list. The plain desktop sets `["darwinism-about-classic"]` because the classic About This Mac panel belongs to loginwindow on a Mac, which has no Dock icon; the Sea Lion desktop inherits the key. They leave the menu bar alone too: while one is active, it goes on showing the menus of the program that was in front. Remove an app ID from the list to give its windows an ordinary Dock tile again.
+
+Windows of `utility_panel_apps` get a small title bar, stay above ordinary windows and cannot be minimized.
 
 `[window] no_fullscreen_button_apps` lists app IDs whose windows cannot go full screen: the decoration draws no fullscreen button for them, though they stay resizable. The Sea Lion desktop lists `["darwinism-about", "darwinism-settings"]` because OS X 10.9.5's About This Mac has no fullscreen button even on its resizable Storage page (RE_SPEC U7.3), and its System Preferences has none either; the key is written to the compositor as the `no_fullscreen_views` window matcher, next to `joined_views`.
 
@@ -191,6 +193,49 @@ The icons at the right end of the panel show what your computer's own services r
 
 Which items show up, and in what order, is set by `right` under `[panel]`. [Panel items](panel-items.md) explains how to add your own.
 
+An entry of `logo_menu` can have a `with_option = { label = "…", command = […] }`: what it turns into while Alt is held. An entry with `special = "dock"` or `"recent_items"` gets that submenu.
+
+The clock's menu has the date, and with `clock_words` under `[panel]` also the choice between an analog and a digital clock and a settings entry:
+
+```toml
+[panel]
+clock_menu_date_format = "long"          # your language's own full date, or a pattern such as "d MMMM yyyy"
+clock_words = { analog_label = "View as Analog", digital_label = "View as Digital", time_format = "h:mm:ss AP", settings_label = "Open Date & Time Preferences…", settings_command = ["darwinism-settings", "datetime"] }
+clock_analog = false                     # Settings, Date & Time changes these two
+clock_flash = false                      # the time's separators flash
+```
+
+These change how the sound, network, Bluetooth and battery menus work. Without them they stay as they are.
+
+| Table | Key | What it does |
+|---|---|---|
+| `[status.volume]` | `menu = "slider"` | only an upright slider; the devices come with Alt held |
+| | `medium_from`, `high_from` | the loudness (0 to 1) from which the icon changes |
+| `[status.network]` | `order = "name"` | the network in use first, then by name instead of by signal |
+| | `disconnect_with_option` | Disconnect shows only with Alt held |
+| | `settings_with_join` | no line between Join Other Network and the settings |
+| | `no_network_label` | a line shown while there is no network in use |
+| `[status.bluetooth]` | `show_nearby = false` | don't look for new devices from the menu |
+| | `device_menus` | connected devices first and bold, each with a submenu |
+| | `device_settings` | `{ icon, label, command }`: settings offered for that kind of device |
+| | `details` | `{ key, label }` lines about the network in use, shown with Alt held; the keys are `phy`, `bssid`, `channel` (with `%2` for the band), `security`, `rssi`, `rate` and `mcs` |
+| | `create_label` | an entry that makes a network between computers |
+| `[status.bluetooth]` | `send_file_command` | an entry that sends a file, shown if that program is installed |
+| `[status.user]` | `display` | `"name"`, `"account"` or `"icon"` |
+| | `show_alone` | show the item although only one person uses the computer |
+| `[status.input]` | `show_name` | the layout's whole name instead of two letters |
+| `[status.battery]` | `energy_label` | a list of open programs that used more than `energy_seconds` (60) of processor time in the last ten minutes; choosing one runs `activity_command` |
+| | `calculating_full_label`, `calculating_remaining_label`, `not_charging_label` | wording while the time isn't known, and while plugged in but not charging |
+| | `condition_label`, `condition_normal`, `condition_worn` | the battery's condition; a normal one shows only with Alt held |
+
+## Search
+
+`[search]` says what the panel's search looks for and what the box says; the comments in `data/config/plain.toml` describe each key. With `kinds` you choose the kinds of file and their order, and Settings, Spotlight lets each user reorder or leave out kinds. `contents_command` is run with the text and the folders and prints files that hold the text; `darwinism-search-contents` asks Baloo if it is switched on, and otherwise reads small text files itself. `darwinism-finder search:TEXT` opens a Finder window that searches for the text; `show_all_command` can use it.
+
+## Notifications
+
+`[notifications]` has the wording of the list and the banners. With `time_today`, `time_yesterday`, `time_days` and `time_date`, older notifications show when they came instead of how many hours ago. `most_of_a_program` limits how many each program shows. Do Not Disturb ends at midnight.
+
 ## The dock
 
 `[dock] groups` lists what the dock holds, group by group, with a separator between groups. A place is a program's desktop entry ID, such as `"foot"`, or a table:
@@ -213,6 +258,24 @@ groups = [
 Once you've changed the dock by hand, your own groups in `NAME.json` replace the config's, so a new place in the config only shows up after you delete that file.
 
 Right-clicking a program in the dock also lists the program's own entries from its launcher, such as New Window or New Private Window. `[dock] actions_when_closed = false` shows them only while the program runs.
+
+A running program can give its own menu instead, over the session bus: the `quicklist` of `com.canonical.Unity.LauncherEntry`. System Preferences lists its panes this way, with the open one ticked. For a closed program, `[dock.closed_menus]` names a command by desktop entry that prints the list as JSON, `[{"label": "Sound", "command": ["darwinism-settings", "sound"]}]`; System Preferences' panes are there too, so they can be opened straight from the dock.
+
+The menu holds what Mavericks' does: Options (Keep in Dock, Open at Login, Show in Finder), Show All Windows, Hide and Quit. Holding Alt (Option) turns Hide into Hide Others and Quit into Force Quit; holding Super (Command) turns the trash's Empty Trash into Secure Empty Trash. `reveal_command`, `open_with_command` and `login_command` are what Show in Finder, files dropped onto a program and Open at Login run; without one, that is left out. Wayland has no hidden programs, so Hide minimizes a program's windows and a click on its icon brings them back together. `menu_extras = true` adds entries to the divider's menu that Mavericks didn't have.
+
+Holding Super while clicking an icon shows it in the file manager. Holding Alt also hides the program that was in front, and both together hide all the others. On a minimized window, Super brings it to the desktop you're on, and Alt brings back all of its program's.
+
+`[dock] position` is `"bottom"`, `"left"` or `"right"`; the divider's menu and Settings set it too. At a side, the dock is on the outermost screen.
+
+A program's menu starts with the documents it last used, from the desktop's list of recent files (`recently-used.xbel`). With more than one desktop, Options ▸ Assign To keeps a program's windows on one of them, or on all; the choice is saved as `[dock] assigned`, app ID to desktop (from 0, the Dashboard counted; -1 for all). With several displays the menu offers the desktop each shows, saved as `{ output = "DP-1", desktop = 1 }`. A program that hangs says so and offers Force Quit; an X11 program can only be asked if it knows `_NET_WM_PING`, as those made with Qt, GTK or Electron do.
+
+`[desktops] more_widgets` is the page "More Widgets…" opens from the Dashboard's page of widgets; without it there is no such button. Some widgets ask services on the net, and only once they are on the Dashboard: Weather and Ski Report open-meteo.com (Ski Report's search also photon.komoot.io), Stocks Yahoo, ESPN espn.com, Movies Apple, Translation mymemory.translated.net, Dictionary dictionaryapi.dev and Wiktionary, Flight Tracker adsbdb.com and adsb.lol, Unit Converter frankfurter.dev for currencies. Contacts reads vCards (`*.vcf`) from `~/.local/share/contacts` and `~/.contacts`.
+
+A tile leaves the dock once it's pulled `remove_drag_distance` times the dock's thickness away from it (1), and no sooner than `remove_drag_ms` after the drag began (500). Files held over a tile for `spring_ms` (668; 0 for never) open it: a folder or the trash in the file manager, a program as all its windows.
+
+Holding Control and Shift over the dock turns magnification the other way for as long. Holding Shift while minimizing a window, or while opening a folder's fan, shows it in slow motion.
+
+`[window] minimize_effect` is `"genie"` or `"scale"`, instead of the theme's; the divider's menu sets it.
 
 A click on a program's icon brings it to the front, as on OS X. With `[dock] click_minimizes = true` (Settings, Dock & Menu Bar), a click on the icon of the program already in front minimizes its front window instead.
 
@@ -272,7 +335,7 @@ entries = [
 ]
 ```
 
-An entry either runs a `command` or one of the shell's `action`s. In a command, a leading `~` means your home folder, and adding a `confirm` table makes it ask first, like the logo menu does. The actions are `app_grid`, `window_overview`, `search`, `notification_list`, `lock`, `force_quit` and `empty_trash`.
+An entry either runs a `command` or one of the shell's `action`s. In a command, a leading `~` means your home folder, and adding a `confirm` table makes it ask first, like the logo menu does. The actions are `app_grid`, `window_overview`, `search`, `notification_list`, `dashboard`, `lock`, `force_quit` and `empty_trash`.
 
 Without a `[desktop_menus]` table, the panel stays empty while no window is active.
 

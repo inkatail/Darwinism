@@ -7,6 +7,8 @@ based_on = "plain"
 theme = "sea-lion"
 
 [window]
+# Quit ends the program, as AppKit's terminate: does.
+quit_closes_app = true
 button_side = "left"
 button_order = ["close", "minimize", "maximize"]
 joined_tool_bar_apps = [
@@ -32,19 +34,20 @@ button_order = ["close", "minimize", "maximize"]
 
 [panel]
 left = ["logo", "app_name", "menus"]
-right = ["tray", "bluetooth", "volume", "network", "battery", "clock", "search", "notifications"]
+right = ["tray", "bluetooth", "network", "volume", "battery", "input", "clock", "user", "search", "notifications"]
 translucent_menu_bar = true
 quit_label = "Quit %1"
 # The Apple menu follows HIToolbox's StandardMenus.nib (menuID -21629) as
 # OS X 10.9.5 instantiates it: About This Mac, Software Update… and the
 # App Store item (the template's "Mac OS X Software…", retitled through
 # Menus.strings), then System Preferences…, Dock and Location, Recent
-# Items, Force Quit…, Sleep, Restart…, Shut Down… and Log Out…. The
-# template's dynamic "System Information…" item and the Location submenu
-# have no equivalent here yet; 10.9 has no Lock Screen item (that arrived
+# Items, Force Quit…, Sleep, Restart…, Shut Down… and Log Out…. With
+# Option held, About This Mac turns into System Information…, and the last
+# three act without asking. The Location submenu has no equivalent; 10.9
+# has no Lock Screen item (that arrived
 # in 10.13).
 logo_menu = [
-    { label = "About This Mac", command = ["darwinism-about", "--classic"] },
+    { label = "About This Mac", command = ["darwinism-about", "--classic"], with_option = { label = "System Information…", command = ["darwinism-system-information"] } },
     { label = "Software Update…", command = ["darwinism-settings", "update"] },
     { label = "App Store…", command = ["darwinism-app-store"] },
     { separator = true },
@@ -56,13 +59,14 @@ logo_menu = [
     { label = "Force Quit…", action = "force_quit", shortcut = ["Alt", "Super", "⎋"] },
     { separator = true },
     { label = "Sleep", command = ["systemctl", "suspend"] },
-    { label = "Restart…", command = ["systemctl", "reboot"], confirm = { title = "Are you sure you want to restart your computer now?", text = "If you do nothing, the computer will restart automatically in %1 seconds.", button = "Restart", cancel = "Cancel", icon = "system-reboot", seconds = 60 } },
-    { label = "Shut Down…", command = ["systemctl", "poweroff"], confirm = { title = "Are you sure you want to shut down your computer now?", text = "If you do nothing, the computer will shut down automatically in %1 seconds.", button = "Shut Down", cancel = "Cancel", icon = "system-shutdown", seconds = 60 } },
+    { label = "Restart…", command = ["systemctl", "reboot"], confirm = { title = "Are you sure you want to restart your computer now?", text = "If you do nothing, the computer will restart automatically in %1 seconds.", button = "Restart", cancel = "Cancel", icon = "system-reboot", seconds = 60 }, with_option = { label = "Restart", command = ["systemctl", "reboot"] } },
+    { label = "Shut Down…", command = ["systemctl", "poweroff"], confirm = { title = "Are you sure you want to shut down your computer now?", text = "If you do nothing, the computer will shut down automatically in %1 seconds.", button = "Shut Down", cancel = "Cancel", icon = "system-shutdown", seconds = 60 }, with_option = { label = "Shut Down", command = ["systemctl", "poweroff"] } },
     { separator = true },
-    { label = "Log Out {user}…", command = ["sh", "-c", "kill \"$DESKTOP_SESSION_PID\""], shortcut = ["Shift", "Super", "Q"], confirm = { title = "Are you sure you want to quit all applications and log out now?", text = "If you do nothing, you will be logged out automatically in %1 seconds.", button = "Log Out", cancel = "Cancel", icon = "system-log-out", seconds = 60 } },
+    { label = "Log Out {user}…", command = ["sh", "-c", "kill \"$DESKTOP_SESSION_PID\""], shortcut = ["Shift", "Super", "Q"], confirm = { title = "Are you sure you want to quit all applications and log out now?", text = "If you do nothing, you will be logged out automatically in %1 seconds.", button = "Log Out", cancel = "Cancel", icon = "system-log-out", seconds = 60 }, with_option = { label = "Log Out {user}", command = ["sh", "-c", "kill \"$DESKTOP_SESSION_PID\""] } },
 ]
 clock_format = "ddd h:mm AP"
-clock_menu_date_format = "dddd, MMMM d, yyyy"
+clock_menu_date_format = "long"
+clock_words = { analog_label = "View as Analog", digital_label = "View as Digital", time_format = "h:mm:ss AP", settings_label = "Open Date & Time Preferences…", settings_command = ["darwinism-settings", "datetime"] }
 
 # The first menu opens from the desktop's name, plain's "Desktop" unless it
 # is changed in System Preferences, Desktop.
@@ -124,6 +128,8 @@ next_desktop = "<ctrl> <alt> KEY_RIGHT"
 
 [desktops]
 count = 1
+# The address "More Widgets…" opened is gone from Apple's site.
+more_widgets = "https://web.archive.org/web/20140104045311/http://www.apple.com/downloads/dashboard/"
 still = ["dock"]
 slides_as_two = ["panel"]
 
@@ -139,17 +145,54 @@ desktop_numbered_name = "Desktop %1"
 flash = false
 
 [search]
+label = "Spotlight"
+# Spotlight's kinds in its own order (docs/re/RE_SPEC_Spotlight.md). Program
+# sources aren't listed: without the developer tools the original files them
+# under Other too.
+kinds = [
+    { kind = "applications", label = "Applications" },
+    { kind = "settings", label = "System Preferences" },
+    { kind = "documents", label = "Documents" },
+    { kind = "folders", label = "Folders" },
+    { kind = "presentations", label = "Presentations" },
+    { kind = "spreadsheets", label = "Spreadsheets" },
+    { kind = "pdf", label = "PDF Documents" },
+    { kind = "mail", label = "Mail" },
+    { kind = "contacts", label = "Contacts" },
+    { kind = "events", label = "Events" },
+    { kind = "images", label = "Images" },
+    { kind = "bookmarks", label = "Webpages" },
+    { kind = "music", label = "Music" },
+    { kind = "movies", label = "Movies" },
+    { kind = "fonts", label = "Fonts" },
+    { kind = "other", label = "Other" },
+]
+most_of_a_kind = 40
+show_all_label = "Show All in Finder"
+show_all_command = ["darwinism-finder", "search:%s"]
 top_hit_label = "Top Hit"
+calculator_label = "Calculator"
+settings_panes_command = ["darwinism-settings", "--dock-menu"]
+preferences_label = "Spotlight Preferences…"
+preferences_command = ["darwinism-settings", "spotlight"]
+keep_text_seconds = 480
+contents_command = ["darwinism-search-contents"]
+escape_empties_first = true
 web_label = "Web Searches"
 web = [
-    { label = "Search Web for “%s”", address = "https://www.google.com/search?q=%s", icon = "web-browser" },
-    { label = "Search Wikipedia for “%s”", address = "https://en.wikipedia.org/wiki/Special:Search?search=%s", icon = "web-browser" },
+    { label = "Search Web for “%s”", address = "https://www.google.com/search?q=%s", icon = "applications-internet" },
+    { label = "Search Wikipedia for “%s”", address = "https://en.wikipedia.org/wiki/Special:Search?search=%s", icon = "applications-internet" },
 ]
 
 [notifications]
 none_label = "No New Notifications"
 time_minutes = "%1m ago"
 time_hours = "%1h ago"
+time_today = "h:mm AP"
+time_yesterday = "Yesterday, %1"
+time_days = "%1 days ago"
+time_date = "M/d/yy"
+most_of_a_program = 5
 
 [dock]
 # Dock & Menu Bar settings: windows reflected in the glass. Off at first.
@@ -175,7 +218,9 @@ groups = [
 ]
 last_group_at_end = true
 trash_label = "Trash"
-new_folder_view = "fan"
+new_folder_view = "auto"
+# The divider's menu holds what the original's does and nothing else.
+menu_extras = false
 # A program's own menu entries only while it runs, as on the original.
 actions_when_closed = false
 # Minimised windows get their own tile next to the trash, as on OS X
@@ -187,7 +232,33 @@ title = "Are you sure you want to permanently erase the items in the Trash?"
 text = "You can’t undo this action."
 button = "Empty Trash"
 
+[dock.trash_empty_securely.confirm]
+title = "Secure Empty Trash permanently erases the items in the Trash. Are you sure you want to permanently erase them?"
+text = "If you choose Secure Empty Trash, you can’t recover the items unless you’ve backed them up."
+button = "Secure Empty Trash"
+
 [dock.words]
+force_quit = "Force Quit"
+relaunch = "Relaunch"
+open_at_login = "Open at Login"
+assign_to = "Assign To"
+assign_everywhere = "All Desktops"
+assign_here = "This Desktop"
+assign_display = "Desktop on Display %1"
+assign_other_display = "Desktop %1 on Display %2"
+not_responding = "Application Not Responding"
+show_in_file_manager = "Show in Finder"
+show_all_windows = "Show All Windows"
+hide_others = "Hide Others"
+hiding_on = "Turn Hiding On"
+hiding_off = "Turn Hiding Off"
+position = "Position on Screen"
+minimize_using = "Minimize Using"
+minimize_genie = "Genie Effect"
+minimize_scale = "Scale Effect"
+secure_empty_trash = "Secure Empty Trash"
+open_in_file_manager = "Open in Finder"
+more_in_file_manager = "%1 More in Finder"
 keep = "Keep in Dock"
 remove = "Remove from Dock"
 open_named = "Open “%1”"
@@ -415,8 +486,49 @@ run = [
     "grim -g \"$(slurp)\" - | wl-copy --type image/png && darwinism-sound screen-capture",
 ]
 
+# The menu bar's extras, from their own code in SystemUIServer and the
+# bundles in Menu Extras (docs/re/RE_SPEC_Dock_MenuBar.md).
 [status.volume]
+menu = "slider"
+# The wheel works in the open menu, not on the icon.
+wheel = false
+medium_from = 0.33
+high_from = 0.66
 settings_label = "Sound Preferences…"
+
+[status.network]
+order = "name"
+no_network_label = "No network selected"
+searching_label = "Looking for Networks…"
+disconnect_label = "Disconnect from %1"
+disconnect_with_option = true
+settings_with_join = true
+create_label = "Create Network…"
+create_name_placeholder = "Network Name"
+create_button_label = "Create"
+# Under the network in use while Option is held.
+details = [
+    { key = "phy", label = "PHY Mode: %1" },
+    { key = "bssid", label = "BSSID: %1" },
+    { key = "channel", label = "Channel: %1 (%2)" },
+    { key = "security", label = "Security: %1" },
+    { key = "rssi", label = "RSSI: %1" },
+    { key = "rate", label = "Transmit Rate: %1" },
+    { key = "mcs", label = "MCS Index: %1" },
+]
+
+# Shown only while there is more than one person or keyboard layout.
+[status.user]
+bold = true
+login_window_label = "Login Window…"
+settings_label = "Users & Groups Preferences…"
+settings_command = ["darwinism-settings", "users"]
+
+[status.input]
+show_name_label = "Show Name of Source in Menu Bar"
+hide_name_label = "Hide Name of Source in Menu Bar"
+settings_label = "Open Keyboard Preferences…"
+settings_command = ["darwinism-settings", "keyboard"]
 
 [status.bluetooth]
 on_label = "Bluetooth: On"
@@ -424,10 +536,31 @@ off_label = "Bluetooth: Off"
 turn_off_label = "Turn Bluetooth Off"
 turn_on_label = "Turn Bluetooth On"
 settings_label = "Open Bluetooth Preferences…"
+show_nearby = false
+device_menus = true
+low_battery_label = "— Low Battery"
+send_file_label = "Send File to Device…"
+send_file_command = ["bluedevil-sendfile"]
+device_settings = [
+    { icon = "keyboard", label = "Open Keyboard Preferences…", command = ["darwinism-settings", "keyboard"] },
+    { icon = "mouse", label = "Open Mouse Preferences…", command = ["darwinism-settings", "mouse"] },
+    { icon = "tablet", label = "Open Trackpad Preferences…", command = ["darwinism-settings", "trackpad"] },
+    { icon = "audio", label = "Open Sound Preferences…", command = ["darwinism-settings", "sound"] },
+]
 
 [status.battery]
 show_percentage = false
 charged_label = "Battery Is Charged"
+not_charging_label = "Battery Is Not Charging"
+calculating_full_label = "Calculating Time Until Full…"
+calculating_remaining_label = "Calculating Time Remaining…"
+condition_label = "Condition: %1"
+condition_normal = "Normal"
+condition_worn = "Replace Soon"
+energy_label = "Apps Using Significant Energy"
+energy_none_label = "No Apps Using Significant Energy"
+energy_searching_label = "Collecting Power Usage Information…"
+activity_command = ["darwinism-activity-monitor"]
 until_full_label = "%1 Until Full"
 remaining_label = "%1 Remaining"
 on_battery_label = "Power Source: Battery"
@@ -571,7 +704,7 @@ more = "More Info..."
 [blur]
 panel = true
 dock = true
-panel_opacity = 0.84
+panel_opacity = 1.0
 dock_opacity = 1.0
 method = "gaussian"
 iterations = 2

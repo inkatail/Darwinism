@@ -18,6 +18,13 @@
 // as a click beside Notification Center does. (Touches and scrolling still
 // reach the windows.)
 //
+// IPC method "desktop-aside/keep-under": still and moving, two lists of
+// layer-shell namespaces. Those surfaces lie under the desktop from then on,
+// whatever their layer: the slide alone uncovers the still ones, with no
+// second program drawing in step with it, and the moving ones go along with
+// the desktop, for its shadow. Each call replaces the lists before; without
+// the program that asked, the surfaces go back to their layers.
+//
 // While the desktop is aside, each of its layers' nodes for the screen sits
 // inside a translation node: an offset added at drawing time and to pointer
 // positions, so the slide costs nothing beyond the frames it draws. Once the
@@ -26,6 +33,9 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <map>
+#include <string>
+#include <vector>
 
 #include <wayfire/core.hpp>
 #include <wayfire/output-layout.hpp>
@@ -45,6 +55,7 @@
 namespace desktop_aside
 {
 const std::string MOVE_METHOD = "desktop-aside/move";
+const std::string KEEP_UNDER_METHOD = "desktop-aside/keep-under";
 const std::string PRESSED_EVENT = "desktop-aside-pressed";
 
 // What slides, back to front.
@@ -70,6 +81,10 @@ static double along_curve(const std::string& curve, double t)
     if (curve == "ease-out")
     {
         return t * (2 - t);
+    }
+    if (curve == "ease-in-out-sine")
+    {
+        return 0.5 - 0.5 * std::cos(M_PI * t);
     }
     // "ease-in-out", which the shell also falls back to.
     return (t < 0.5) ? 2 * t * t : 1 - 2 * (1 - t) * (1 - t);
@@ -106,6 +121,27 @@ class screen_t : public wf::per_output_plugin_instance_t
     std::chrono::steady_clock::time_point started;
     bool sliding = false;
 
+    // Under the desktop: what lies still, and in front of it what goes along
+    // with the desktop. In layout coordinates, hence the screen's own offset.
+    std::shared_ptr<wf::scene::translation_node_t> still_surfaces;
+    std::shared_ptr<wf::scene::translation_node_t> moving_surfaces;
+
+    void place_under()
+    {
+        const auto corner = wf::origin(output->get_layout_geometry());
+        if (still_surfaces)
+        {
+            still_surfaces->set_offset(corner);
+        }
+        if (moving_surfaces)
+        {
+            moving_surfaces->set_offset({corner.x + std::round(offset), corner.y});
+        }
+    }
+
+    wf::signal::connection_t<wf::output_configuration_changed_signal> on_screen_changed =
+        [=](wf::output_configuration_changed_signal*) { place_under(); };
+
     // Changing the scene while a frame is drawn is not safe; the layers go
     // back once the frame that brought them home is out.
     wf::wl_idle_call come_home_soon;
@@ -115,7 +151,7 @@ class screen_t : public wf::per_output_plugin_instance_t
         for (auto layer : DESKTOP_LAYERS)
         {
             auto layer_node = output->node_for_layer(layer);
-            auto shift = std::make_shared<wf::scene::translation_node_t>();
+            auto shift = std::make_shared<wf::scene::translation_node_t>(true);
             auto parent = replace_child(layer_node, shift);
             if (!parent)
             {
@@ -156,6 +192,7 @@ class screen_t : public wf::per_output_plugin_instance_t
             // Whole points, so that text stays sharp.
             shift->set_offset({std::round(offset), 0});
         }
+        place_under();
         // Wayfire only works out what is visible, and what is under the
         // pointer, after a geometry change; a window thought hidden would
         // stay unpainted. One update for all.
@@ -192,6 +229,24 @@ class screen_t : public wf::per_output_plugin_instance_t
     }
 
   public:
+    /** Puts a surface under this desktop. */
+    void take_under(wayfire_view view, bool moves)
+    {
+        if (!still_surfaces)
+        {
+            auto back = wf::get_core().scene()->layers[size_t(wf::scene::layer::BACKGROUND)];
+            // Structure, which stays in its place when Wayfire raises what
+            // was clicked; the list would come up over the desktop with it.
+            moving_surfaces = std::make_shared<wf::scene::translation_node_t>(true);
+            still_surfaces = std::make_shared<wf::scene::translation_node_t>(true);
+            wf::scene::add_back(back, moving_surfaces);
+            wf::scene::add_back(back, still_surfaces);
+            output->connect(&on_screen_changed);
+            place_under();
+        }
+        wf::scene::readd_front(moves ? moving_surfaces : still_surfaces, view->get_root_node());
+    }
+
     // The program whose move left the desktop aside, if it is.
     wf::ipc::client_interface_t* mover = nullptr;
 
@@ -247,6 +302,14 @@ class screen_t : public wf::per_output_plugin_instance_t
         come_home_soon.disconnect();
         place(0);
         come_home();
+        on_screen_changed.disconnect();
+        for (auto& node : {still_surfaces, moving_surfaces})
+        {
+            if (node)
+            {
+                wf::scene::remove_child(node);
+            }
+        }
     }
 };
 
@@ -272,8 +335,94 @@ class plugin_t : public wf::per_output_plugin_t<screen_t>
         return wf::ipc::json_ok();
     };
 
+    // The surfaces to keep under the desktop, by namespace, and whether they
+    // go along with it; who asked for it; and where those moved came from.
+    struct moved_t
+    {
+        wayfire_view view;
+        std::weak_ptr<wf::scene::floating_inner_node_t> layer;
+    };
+    std::map<std::string, bool> kept_under;
+    wf::ipc::client_interface_t* under_asker = nullptr;
+    std::vector<moved_t> moved;
+
+    void keep_one_under(wayfire_view view)
+    {
+        const auto kept = kept_under.find(view->get_app_id());
+        auto output = view->get_output();
+        if ((kept == kept_under.end()) || !output || !output_instance.count(output) || wf::toplevel_cast(view))
+        {
+            return;
+        }
+        auto layer = dynamic_cast<wf::scene::floating_inner_node_t*>(view->get_root_node()->parent());
+        if (layer == nullptr)
+        {
+            return;
+        }
+        moved.push_back({view, std::dynamic_pointer_cast<wf::scene::floating_inner_node_t>(layer->shared_from_this())});
+        output_instance[output]->take_under(view, kept->second);
+    }
+
+    void put_back()
+    {
+        for (auto& entry : moved)
+        {
+            if (auto layer = entry.layer.lock())
+            {
+                wf::scene::readd_front(layer, entry.view->get_root_node());
+            }
+        }
+        moved.clear();
+    }
+
+    wf::signal::connection_t<wf::view_mapped_signal> on_mapped =
+        [=](wf::view_mapped_signal* event) { keep_one_under(event->view); };
+
+    wf::signal::connection_t<wf::view_unmapped_signal> on_unmapped = [=](wf::view_unmapped_signal* event) {
+        moved.erase(std::remove_if(moved.begin(), moved.end(),
+                        [event](const moved_t& entry) { return entry.view == event->view; }),
+            moved.end());
+    };
+
+    wf::ipc::method_callback_full on_keep_under = [=](const wf::json_t& data, wf::ipc::client_interface_t* client) {
+        std::map<std::string, bool> wanted;
+        for (const std::string list : {"still", "moving"})
+        {
+            if (!data.has_member(list) || !data[list].is_array())
+            {
+                return wf::ipc::json_error("\"" + list + "\" must be a list of namespaces");
+            }
+            for (size_t index = 0; index < data[list].size(); index++)
+            {
+                if (!data[list][index].is_string())
+                {
+                    return wf::ipc::json_error("\"" + list + "\" must be a list of namespaces");
+                }
+                wanted[data[list][index].as_string()] = (list == "moving");
+            }
+        }
+
+        put_back();
+        kept_under = wanted;
+        under_asker = client;
+        for (auto& view : wf::get_core().get_all_views())
+        {
+            if (view->is_mapped())
+            {
+                keep_one_under(view);
+            }
+        }
+        return wf::ipc::json_ok();
+    };
+
     wf::signal::connection_t<wf::ipc::client_disconnected_signal> on_client_disconnected =
         [=](wf::ipc::client_disconnected_signal* event) {
+        if (under_asker == event->client)
+        {
+            put_back();
+            kept_under.clear();
+            under_asker = nullptr;
+        }
         for (auto& [output, screen] : output_instance)
         {
             if (screen->mover == event->client)
@@ -335,6 +484,9 @@ class plugin_t : public wf::per_output_plugin_t<screen_t>
     {
         per_output_plugin_t::init();
         repo->register_method(MOVE_METHOD, on_move);
+        repo->register_method(KEEP_UNDER_METHOD, on_keep_under);
+        wf::get_core().connect(&on_mapped);
+        wf::get_core().connect(&on_unmapped);
         repo->connect(&on_client_disconnected);
         wf::get_core().connect(&on_button);
     }
@@ -344,6 +496,10 @@ class plugin_t : public wf::per_output_plugin_t<screen_t>
         on_button.disconnect();
         on_client_disconnected.disconnect();
         repo->unregister_method(MOVE_METHOD);
+        repo->unregister_method(KEEP_UNDER_METHOD);
+        on_mapped.disconnect();
+        on_unmapped.disconnect();
+        put_back();
         per_output_plugin_t::fini();
     }
 };

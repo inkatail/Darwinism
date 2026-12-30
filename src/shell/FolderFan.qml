@@ -32,6 +32,10 @@ Item {
     property real freeHeight: 800
     property real freeWidth: 1280
     property real anchorScreenX: 640
+    // From the top of the screen to the dock, and the tile's size, for a fan
+    // on a circle ([dock.folder.fan] radius and stage_share).
+    property real stageHeight: 800
+    property real tileSize: 0
 
     signal fileChosen(string path)
     signal folderChosen()
@@ -49,15 +53,19 @@ Item {
     readonly property real minFitScale: 0.72
     // Allow at least 16 entries (or higher if theme requests) fitted within freeHeight.
     readonly property int hardCap: Math.max(looks.most_entries ?? 16, 16)
-    readonly property int wantedEntries: Math.min(entries.length + 1, hardCap)
-    readonly property int maxFitting: freeHeight > 0
+    readonly property int wantedEntries: hasStage ? entries.length + 1 : Math.min(entries.length + 1, hardCap)
+    // The theme's own count: as many as this share of the stage holds, unshrunk.
+    readonly property bool hasStage: looks.stage_share !== undefined
+    readonly property int maxFitting: hasStage
+        ? Math.max(1, Math.floor(looks.stage_share * stageHeight / basePitch))
+        : freeHeight > 0
         ? Math.max(2, Math.floor((freeHeight - 16) / (basePitch * minFitScale)))
         : hardCap
     readonly property int totalShownEntries: Math.max(1, Math.min(wantedEntries, maxFitting))
     readonly property int shownFiles: Math.max(0, Math.min(entries.length, totalShownEntries - 1))
     readonly property int hiddenFiles: entries.length - shownFiles
 
-    readonly property real fanScale: freeHeight > 0 && totalShownEntries > 0
+    readonly property real fanScale: !hasStage && freeHeight > 0 && totalShownEntries > 0
         ? Math.max(minFitScale, Math.min(1.0, (freeHeight - 16) / (totalShownEntries * basePitch)))
         : 1.0
     readonly property real iconSize: baseIconSize * fanScale
@@ -80,6 +88,20 @@ Item {
     readonly property real maxLabelWidth: looks.label_width ?? 240
     readonly property real labelGap: looks.label_gap ?? 5
     readonly property bool labelsOnRight: anchorScreenX - iconSize / 2 - labelGap - maxLabelWidth < 16
+
+    // The middle and turn of an entry on a circle whose lowest point is the
+    // tile's middle, whose centre is `radius` to its right: the entries keep
+    // one pitch from each other in height. They climb along it out of the tile.
+    function placeOnCircle(index) {
+        const radius = looks.radius
+        const height = tileSize / 2 + (index + 0.5) * pitch
+        const angle = shown * Math.asin(Math.min(1, height / radius))
+        return {
+            x: radius * (1 - Math.cos(angle)),
+            y: tileSize / 2 - radius * Math.sin(angle),
+            turn: angle * 180 / Math.PI
+        }
+    }
 
     // The middle and turn of the entry at a place along the fan (fractional
     // while it rises). The entries lie on an arc, like spokes of a circle.
@@ -104,14 +126,18 @@ Item {
             id: entry
             required property int index
             readonly property var file: index < fan.shownFiles ? fan.entries[index] : null
-            readonly property var place: fan.placeAt(index * fan.shown)
+            readonly property bool onCircle: fan.looks.radius !== undefined
+            readonly property var place: onCircle ? fan.placeOnCircle(index) : fan.placeAt(index * fan.shown)
+            // On a circle an icon grows from the tile's size.
+            readonly property real iconScale: onCircle
+                ? (fan.tileSize + (fan.iconSize - fan.tileSize) * fan.shown) / fan.iconSize : 1
 
             // A point at the entry's middle; icon and name turn around it.
             x: place.x
             y: place.y
             rotation: place.turn
             antialiasing: true
-            scale: 0.75 + 0.25 * fan.shown
+            scale: onCircle ? 1 : 0.75 + 0.25 * fan.shown
             // Become solid promptly after leaving the dock to prevent translucent smearing.
             opacity: Math.min(1, fan.shown * 3.5)
 
@@ -119,8 +145,22 @@ Item {
             readonly property real pictureSize:
                 (hasOwnPicture ? (fan.looks.open_image_size ?? fan.baseIconSize) * fan.fanScale : fan.iconSize)
 
+            Image {
+                readonly property var shadow: fan.looks.shadow
+                visible: shadow?.image !== undefined
+                source: visible ? "file://" + fan.themeDirectory + "/" + shadow.image : ""
+                width: Math.floor(fan.iconSize * (shadow?.scale ?? 1))
+                height: width
+                x: -width / 2
+                y: -height / 2 + (shadow?.offset_y ?? 0) * entry.iconScale
+                scale: entry.iconScale
+                fillMode: Image.PreserveAspectFit
+                opacity: (shadow?.opacity ?? 1) * fan.shown
+            }
+
             FolderEntryVisual {
                 id: entryVisual
+                scale: entry.iconScale
                 x: -width / 2
                 y: -height / 2
                 width: entry.pictureSize
@@ -144,7 +184,9 @@ Item {
                     ? (fan.iconSize / 2 + fan.labelGap)
                     : (-fan.iconSize / 2 - fan.labelGap - width)
                 y: -height / 2 - (fan.looks.label_lift ?? 0)
-                opacity: Math.max(0, Math.min(1, (fan.shown - 0.2) / 0.55))
+                opacity: entry.onCircle ? fan.shown : Math.max(0, Math.min(1, (fan.shown - 0.2) / 0.55))
+                scale: entry.onCircle ? fan.shown : 1
+                transformOrigin: fan.labelsOnRight ? Item.Left : Item.Right
 
                 Text {
                     id: name

@@ -1,6 +1,7 @@
 #include "desktop-aside.hpp"
 
 #include <QDebug>
+#include <QJsonArray>
 
 DesktopAside::DesktopAside(QObject* parent) : QObject(parent)
 {
@@ -11,6 +12,10 @@ DesktopAside::DesktopAside(QObject* parent) : QObject(parent)
         }
     });
     connect(&compositor, &CompositorSocket::connected, this, [this] {
+        if (!underQuestion.isEmpty())
+        {
+            sendUnder();
+        }
         if (!waitingMove.isEmpty())
         {
             send(waitingMove);
@@ -38,6 +43,44 @@ void DesktopAside::move(const QString& screenName, int by, int durationMs, const
     if (!compositor.isConnecting())
     {
         compositor.open();
+    }
+}
+
+void DesktopAside::keepUnder(const QStringList& still, const QStringList& moving)
+{
+    underQuestion = {
+        {"still", QJsonArray::fromStringList(still)},
+        {"moving", QJsonArray::fromStringList(moving)},
+    };
+    if (compositor.isConnected())
+    {
+        sendUnder();
+    }
+    else if (!compositor.isConnecting())
+    {
+        compositor.open();
+    }
+}
+
+void DesktopAside::sendUnder()
+{
+    const bool any = !underQuestion.value("still").toArray().isEmpty();
+    if (!any)
+    {
+        // Before they are back in front of the desktop.
+        setUnderDesktop(false);
+    }
+    compositor.request("desktop-aside/keep-under", underQuestion, [this, any](const QJsonObject& answer) {
+        setUnderDesktop(any && !answer.contains("error"));
+    });
+}
+
+void DesktopAside::setUnderDesktop(bool under)
+{
+    if (under_desktop != under)
+    {
+        under_desktop = under;
+        emit underDesktopChanged();
     }
 }
 

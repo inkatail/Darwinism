@@ -5,7 +5,10 @@
 import QtQuick
 import Quickshell
 import Quickshell.Services.UPower
+import Shell.Native
 import ".."
+import "../ApplicationEntry.js" as ApplicationEntry
+import "../ApplicationName.js" as ApplicationName
 
 StatusItem {
     id: item
@@ -44,6 +47,10 @@ StatusItem {
     readonly property bool charging: present && (battery.state === UPowerDeviceState.Charging
                                                  || battery.state === UPowerDeviceState.PendingCharge)
 
+    // Plugged in, yet neither filling nor full.
+    readonly property bool notCharging: present && !UPower.onBattery
+                                        && battery.state !== UPowerDeviceState.Charging && !charged
+
     function hoursAndMinutes(seconds) {
         const minutes = Math.round(seconds / 60)
         const rest = minutes % 60
@@ -57,18 +64,52 @@ StatusItem {
         if (charged) {
             return wishes.charged_label ?? "Charged"
         }
+        if (notCharging) {
+            return wishes.not_charging_label ?? "Not charging"
+        }
+        // Until the time is known, the wording for that, else the charge.
         if (charging) {
             return battery.timeToFull > 0
                 ? (wishes.until_full_label ?? "%1 until full").arg(hoursAndMinutes(battery.timeToFull))
-                : Math.round(percent) + "%"
+                : (wishes.calculating_full_label ?? Math.round(percent) + "%")
         }
         return battery.timeToEmpty > 0
             ? (wishes.remaining_label ?? "%1 remaining").arg(hoursAndMinutes(battery.timeToEmpty))
-            : Math.round(percent) + "%"
+            : (wishes.calculating_remaining_label ?? Math.round(percent) + "%")
     }
     readonly property string sourceLine: UPower.onBattery
         ? (wishes.on_battery_label ?? "On battery")
         : (wishes.on_adapter_label ?? "On mains power")
+
+    // Programs that use much energy, if the config has words for them.
+    EnergyUse {
+        id: energy
+        watching: item.present && item.wishes.energy_label !== undefined
+        threshold: item.wishes.energy_seconds ?? 60
+    }
+    IconSource {
+        id: icons
+        choices: item.panel.choices
+    }
+    readonly property int energyBaseId: 100
+    readonly property var energyLines: {
+        if (!energy.watching) {
+            return []
+        }
+        if (energy.heavy.length === 0) {
+            return [line(6, energy.known ? (wishes.energy_none_label ?? "None")
+                                         : (wishes.energy_searching_label ?? "…"))]
+        }
+        return [line(6, wishes.energy_label)].concat(energy.heavy.map((appId, index) => {
+            const program = ApplicationEntry.of(DesktopEntries, appId)
+            return Object.assign(line(energyBaseId + index,
+                                      program !== null ? ApplicationName.of(program, panel.choices) : appId), {
+                enabled: (wishes.activity_command ?? []).length > 0,
+                icon: program !== null ? icons.forEntry(program, "application-x-executable")
+                                       : icons.path("application-x-executable")
+            })
+        }))
+    }
 
     function line(number, label) {
         return { id: number, label: label, enabled: false, separator: false,
@@ -76,9 +117,16 @@ StatusItem {
     }
     readonly property bool hasSettings: (wishes.settings_command ?? []).length > 0
     menuItems: {
+        // The battery's own condition, for whoever opens the menu with Option.
+        const condition = withOption && battery?.healthSupported && wishes.condition_label !== undefined
+            ? [line(5, wishes.condition_label.arg(battery.healthPercentage >= 80
+                   ? (wishes.condition_normal ?? "Normal") : (wishes.condition_worn ?? "Worn")))] : []
         const items = [
+            ...condition,
             line(0, stateLine),
             line(1, sourceLine),
+            ...(energyLines.length > 0 ? [Object.assign(line(7, ""), { separator: true })] : []),
+            ...energyLines,
             { id: 2, label: "", enabled: false, separator: true,
               checkable: false, checked: false, shortcut: [], children: [] },
             { id: 3, label: wishes.show_percentage_label ?? "Show percentage", enabled: true,
@@ -93,6 +141,8 @@ StatusItem {
     onChosen: id => {
         if (id === 3) {
             panel.choices?.set("status", "battery", { show_percentage: !showsPercentage })
+        } else if (id >= energyBaseId) {
+            Quickshell.execDetached(wishes.activity_command)
         } else if (id === 4) {
             Quickshell.execDetached(wishes.settings_command)
         }

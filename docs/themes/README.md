@@ -168,6 +168,8 @@ banner_text  = { family = "Lucida Grande", size = 12 }
 notification_list = { family = "Helvetica", size = 13 }
 notification_list_heading = { family = "Helvetica", size = 14, bold = true }
 notification_list_time = { family = "Helvetica", size = 11, bold = true }
+dashboard = { family = "Helvetica Neue", size = 12 }           # the Dashboard's widgets
+dashboard_note = { family = "Marker Felt", size = 18 }         # optional: its sticky notes; size is the largest, a long note gets smaller
 app_grid_label = { family = "Lucida Grande", size = 12 }
 window_overview_label = { family = "Lucida Grande", size = 13 }
 lock_name    = { family = "Lucida Grande", size = 18, bold = true }
@@ -215,6 +217,7 @@ Each window animation has its own table under `[animation]`. Any animation the t
 kind = "genie"
 duration_ms = 500
 curve = "ease-in-out"     # for "scale"
+scale_duration_ms = 250   # optional, like genie_duration_ms: for the other effect, if the user picks it ([window] minimize_effect)
 
 [animation.window_open]
 kind = "fade"
@@ -236,16 +239,25 @@ curve = "ease-out"
   - For `minimize`: `"genie"` (the window pours through a funnel into its place in the dock) or `"scale"` (it shrinks straight onto that place). That place is the window's tile in the dock. Both effects do their own easing, so `curve` isn't used.
   - For `window_open` and `window_close`: `"fade"`, `"zoom"` (the compositor's own effects: zoom grows the window from a third of its size) or `"pop"` (the window grows from a little smaller as it fades in, as on OS X). If both use the same kind, they have to have the same timing.
   - For `window_resize`: `"blend"`. This is for a window that jumps to a new size in one go, like when it's made as large as the screen and back, or put on half of it. The window's old picture is stretched to the new size while the new one fades in over it. Without the table, the change is instant.
-- `curve` is one of `"linear"`, `"ease-in"`, `"ease-out"`, `"ease-in-out"`. The compositor has no real ease-in, so it uses ease-in-out instead.
+- `curve` is one of `"linear"`, `"ease-in"`, `"ease-out"`, `"ease-in-out"` or `"ease-in-out-sine"`, half a cosine wave. The compositor has no real ease-in, so it uses ease-in-out instead.
 
 ### A dock that hides itself
 
 ```toml
 [animation.dock_hide]
 duration_ms = 240         # the slide below the screen's edge and back
+step_ms = 60              # optional, instead of duration_ms for the dock: times floor(ln(way / 2 + 1) + 1), so a larger dock takes longer
 curve = "ease-in-out"
 show_delay_ms = 150       # how long the pointer rests at the screen's edge before the dock comes up
 hide_delay_ms = 300       # how long the pointer is off the dock before it goes away
+
+[animation.panel_hide]    # optional: what differs for a panel that hides itself
+duration_ms = 250
+curve = "ease-in-out-sine"
+show_delay_ms = 150
+hide_delay_ms = 150
+hide_delay_near_ms = 500  # optional: the wait just past the panel's edge, shorter the further the pointer goes …
+hide_delay_reach = 100    # … down to hide_delay_ms this far away, and none beyond
 ```
 
 Whether the dock hides itself is up to the user (`[dock] autohide`). Without the table, the dock goes and comes instantly.
@@ -264,7 +276,17 @@ curve = [0.3, 0.525, 0.25, 1.0]
 
 The desktops sit in a row and slide sideways. Without `[animation.desktop_switch]`, switching is instant.
 
-Here, and so far only here, `curve` can also be four numbers. They're the two inner points of a cubic Bézier curve from (0, 0) to (1, 1), written the way CSS writes one. (The compositor does this slide, and it takes such a curve. The shell's own animations only take the four names.)
+Here and in `[animation.fullscreen]`, `curve` can also be four numbers. They're the two inner points of a cubic Bézier curve from (0, 0) to (1, 1), written the way CSS writes one. (The compositor does this slide, and it takes such a curve. The shell's own animations only take the names.)
+
+### Full screen
+
+```toml
+[animation.fullscreen]
+duration_ms = 500
+curve = [0.25, 0.1, 0.25, 1.0]
+```
+
+How a window grows to full screen and back, while the desktops slide in the same time: its new picture fades in over the old one. `curve` is a name or four numbers, as for `desktop_switch`.
 
 ### The shell's own parts
 
@@ -289,11 +311,15 @@ curve = "ease-out"
 kind = "grow"
 duration_ms = 200
 close_duration_ms = 150
+curve = "ease-out-cubic"      # optional
+close_curve = "ease-in-cubic" # optional
 
 [animation.dock_folder_fan]   # dock.md: "rise" or "none"
 kind = "rise"
 duration_ms = 200
 close_duration_ms = 150
+curve = "ease-out-quart"      # optional
+close_curve = "ease-in-cubic" # optional
 
 [animation.menu_close]        # menus-and-dialogs.md: "fade" or "none"
 kind = "fade"

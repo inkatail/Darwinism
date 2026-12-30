@@ -345,6 +345,17 @@ void Desktops::setFullscreenBar(const QString& output, bool shown, qreal panelHe
     QDBusConnection::sessionBus().send(sig);
 }
 
+void Desktops::askPointer()
+{
+    compositor.request("window-rules/get_cursor_position", {}, [this](const QJsonObject& answer) {
+        const QJsonObject at = answer.value("pos").toObject();
+        if (at.contains("x") && at.contains("y"))
+        {
+            emit pointerAt(at.value("x").toDouble(), at.value("y").toDouble());
+        }
+    });
+}
+
 void Desktops::closeGap(int index, int firstDesktop)
 {
     if ((screenId == -1) || (width <= 0) || (index < 0) || (index >= desktopCount) || (desktopCount < 2))

@@ -6,6 +6,7 @@
 #include <QWidget>
 
 class Choices;
+class QButtonGroup;
 class QCheckBox;
 class QFileSystemWatcher;
 class QSlider;
@@ -28,6 +29,7 @@ class DockPane : public QWidget
     QSlider* size = nullptr;
     QCheckBox* magnification = nullptr;
     QSlider* magnified_size = nullptr;
+    QButtonGroup* position = nullptr;
     QCheckBox* hides = nullptr;
     QCheckBox* click_minimizes = nullptr;
     QCheckBox* minimize_into_icon = nullptr;

@@ -8,6 +8,12 @@
 // in the text's colour, such as a lock and a signal strength; and an `icon`,
 // an image address drawn before its name in its own colours.
 //
+// and `alternates`: [{ modifier, id, label }], what the item turns into
+// while exactly that modifier key (Qt.AltModifier, Qt.MetaModifier) is held,
+// with its own `enabled` and `shortcut` if it has them; `when`, "option" or
+// "no-option", for an item only there with or without that key;
+// and a `mark`, a character shown in the tick's place (a minimised window's).
+//
 // A menu taller than `mostHeight` scrolls: an arrow at its top and bottom
 // says there is more, and resting the pointer on one scrolls that way. The
 // wheel scrolls too, and the keyboard mark keeps its item in view.
@@ -38,6 +44,27 @@ Item {
     // An item with a `slider` value (0 to 1) is drawn as a slider; it should
     // not be `enabled`, so the keyboard mark passes over it.
     signal slid(int id, real value)
+    signal slideEnded(int id)
+    // The upright slider, if this menu is one: keys and the wheel move it.
+    property var uprightSlider: null
+    function slideBy(share) {
+        uprightSlider.value = Math.max(0, Math.min(1, uprightSlider.value + share))
+        slid(uprightSlider.itemId, uprightSlider.value)
+    }
+    // With Command, up and down go to the ends. Whether the key was one of these.
+    function slideByKey(key, toTheEnd) {
+        if (uprightSlider === null) {
+            return false
+        }
+        if (key === Qt.Key_Up || key === Qt.Key_PageUp) {
+            slideBy(toTheEnd || key === Qt.Key_PageUp ? 1 : 1 / 16)
+        } else if (key === Qt.Key_Down || key === Qt.Key_PageDown) {
+            slideBy(toTheEnd || key === Qt.Key_PageDown ? -1 : -1 / 16)
+        } else {
+            return false
+        }
+        return true
+    }
 
     // The theme's [menu] table, or one of the same shape (the dock's).
     property var looks: settings.theme.menu
@@ -45,6 +72,9 @@ Item {
     // The pointer tip's x along the bottom edge, from the menu's left edge;
     // negative, or no `pointer` in the looks, for none.
     property real pointerX: -1
+    // The edge the pointer is on, and its tip's place on a left or right one.
+    property string pointerSide: "bottom"
+    property real pointerY: -1
     readonly property var font: settings.theme.fonts.menu
 
     // -1 for none.
@@ -53,11 +83,34 @@ Item {
     property int hoveredItemId: -1
     property int submenuItemId: -1
 
+    // The modifier keys held, as Qt.KeyboardModifiers bits (MenuOverlay.qml).
+    property int modifiers: 0
+    // The pointer's moves tell which are held, as key presses may not.
+    signal modifiersSeen(int modifiers)
+
+    // The item as it is with the keys held now.
+    function asHeld(item) {
+        const held = modifiers & (Qt.AltModifier | Qt.MetaModifier)
+        const other = held === 0 ? undefined
+            : (item?.alternates ?? []).find(alternate => alternate.modifier === held)
+        return other === undefined ? item : Object.assign({}, item, other)
+    }
+
+    // Some entries are only there while Option is held (`when` is "option"),
+    // or only while it is not ("no-option").
+    function isThere(item) {
+        const option = (modifiers & Qt.AltModifier) !== 0
+        return item.when === "option" ? option : item.when === "no-option" ? !option : true
+    }
+
     function itemHasSubmenu(item) {
         return item !== undefined && (Boolean(item.hasSubmenu ?? false) || (item.children?.length ?? 0) > 0)
     }
 
     onHoveredIndexChanged: {
+        if (hoveredIndex < 0) {
+            openingSubmenu.stop()
+        }
         hoveredItemId = (hoveredIndex >= 0 && hoveredIndex < items.length) ? (items[hoveredIndex]?.id ?? -1) : -1
     }
     onSubmenuIndexChanged: {
@@ -103,7 +156,8 @@ Item {
 
     function canBeMarked(index) {
         const item = items[index]
-        return item !== undefined && !item.separator && item.enabled
+        return item !== undefined && !item.separator && asHeld(item).enabled
+            && isThere(item)
     }
 
     // Moves the mark to the next enabled item (1 down, -1 up), wrapping.
@@ -119,6 +173,28 @@ Item {
                 showRow(index)
                 return
             }
+        }
+    }
+
+    // Marks the first (-1) or last (1) enabled item.
+    function markEnd(which) {
+        hoveredIndex = -1
+        moveMark(-which)
+    }
+
+    // Moves the mark by as many items as show at once, stopping at the ends.
+    function markPage(by) {
+        const page = Math.max(1, Math.floor(viewHeight / looks.item_height) - 1)
+        let index = Math.max(0, Math.min(items.length - 1, Math.max(0, hoveredIndex) + by * page))
+        while (index >= 0 && index < items.length && !canBeMarked(index)) {
+            index += by
+        }
+        if (canBeMarked(index)) {
+            hoveredIndex = index
+            submenuIndex = -1
+            showRow(index)
+        } else {
+            markEnd(by)
         }
     }
 
@@ -162,7 +238,7 @@ Item {
             return
         }
         if (!openMarkedSubmenu()) {
-            chosen(items[hoveredIndex].id)
+            chosen(asHeld(items[hoveredIndex]).id)
         }
     }
 
@@ -219,11 +295,25 @@ Item {
         }
         hoveredIndex = index
         const item = items[index]
+        openingSubmenu.stop()
+        submenuIndex = -1
         if (itemHasSubmenu(item) && item.enabled) {
             submenuWanted(item.id)
-            submenuIndex = index
-        } else {
-            submenuIndex = -1
+            if (openingSubmenu.interval > 0) {
+                openingSubmenu.restart()
+            } else {
+                submenuIndex = index
+            }
+        }
+    }
+    // The pointer rests on an item this long before its submenu opens.
+    Timer {
+        id: openingSubmenu
+        interval: menu.looks.submenu_delay_ms ?? 0
+        onTriggered: {
+            if (!menu.still && menu.canBeMarked(menu.hoveredIndex)) {
+                menu.submenuIndex = menu.hoveredIndex
+            }
         }
     }
 
@@ -349,6 +439,10 @@ Item {
     MouseArea {
         anchors.fill: parent
         onWheel: wheel => {
+            if (menu.uprightSlider !== null) {
+                menu.slideBy(wheel.angleDelta.y / 120 * 0.05)
+                return
+            }
             // One notch of a wheel is 120; it moves the menu by about an item.
             menu.scrollTo(menu.scrollOffset - wheel.angleDelta.y / 120 * menu.looks.item_height)
         }
@@ -368,6 +462,8 @@ Item {
         squareTopLeft: menu.squareTopLeft
         squareTopRight: menu.squareTopRight
         pointerX: menu.pointerX
+        pointerSide: menu.pointerSide
+        pointerY: menu.pointerY
     }
 
     // The rows, cut off where they leave the menu's room and where an arrow
@@ -399,34 +495,44 @@ Item {
                     required property var modelData
 
                     readonly property bool isSeparator: modelData.separator
+                    readonly property bool allowed: menu.asHeld(modelData).enabled
                     readonly property bool hasSubmenu: menu.itemHasSubmenu(modelData)
                     readonly property bool selected:
-                        !isSeparator && modelData.enabled && !menu.blinking
+                        !isSeparator && allowed && !menu.blinking
                         && (menu.hoveredIndex === index || menu.submenuIndex === index)
 
                     // The text inset, the label, and a shortcut or submenu arrow after a gap.
                     readonly property real endWidth:
-                        Math.max(shortcut.implicitWidth, arrow.implicitWidth, endPictures.implicitWidth)
+                        Math.max(shortcut.implicitWidth, arrow.implicitWidth, endPictures.implicitWidth,
+                                 hasSubmenu ? (arrowShape?.width ?? 0) : 0)
                     readonly property bool isSlider: modelData.slider !== undefined
+                    // An upright slider: the row's size, and the slider's place in it.
+                    readonly property bool isUpright: isSlider && (modelData.upright ?? false)
+                    readonly property var uprightSize: menu.looks.upright_slider_row ?? [30, 104]
+                    readonly property var uprightPlace: menu.looks.upright_slider ?? [4, 2, 21, 100]
                     readonly property bool hasIcon: (modelData.icon ?? "") !== ""
                     readonly property real iconRoom:
                         hasIcon ? (menu.looks.icon_size ?? 16) + (menu.looks.icon_gap ?? 4) : 0
                     readonly property real neededWidth:
-                        isSlider ? (menu.looks.slider_min_width ?? 180) :
-                        menu.looks.text_inset + iconRoom + label.implicitWidth
+                        isUpright ? uprightSize[0] : isSlider ? (menu.looks.slider_min_width ?? 180) :
+                        menu.looks.text_inset + iconRoom + Math.max(label.implicitWidth,
+                            (modelData.alternates ?? []).length > 0 ? Math.ceil(widestForm.advanceWidth) : 0)
                         + (endWidth > 0 ? menu.looks.shortcut_gap + endWidth : 0)
                         + menu.looks.shortcut_end_inset
                     onNeededWidthChanged: menu.measureRows()
 
+                    visible: menu.isThere(modelData)
+
                     width: rows.width
                     height: isSeparator ? menu.looks.separator_height
+                                        : isUpright ? uprightSize[1]
                                         : (isSlider ? (menu.looks.slider_row_height ?? menu.looks.item_height + 4)
                                                     : (hasIcon ? (menu.looks.icon_item_height ?? menu.looks.item_height)
                                                                : menu.looks.item_height))
 
                     readonly property color textColor: ThemeValues.color(
                         selected ? menu.looks.highlight_text_color
-                                 : (modelData.enabled ? menu.looks.text_color : menu.looks.disabled_text_color))
+                                 : (allowed ? menu.looks.text_color : menu.looks.disabled_text_color))
 
                     // On the row the theme names (counted from 1).
                     Rectangle {
@@ -499,13 +605,29 @@ Item {
 
                     RowText {
                         id: label
+                        font.bold: row.modelData.bold ?? false
                         x: menu.looks.text_inset + row.iconRoom
-                        text: row.modelData.label
+                        text: menu.asHeld(row.modelData).label
+                    }
+
+                    // The menu is as wide as its items' widest forms, so it
+                    // keeps its width as a modifier key changes them.
+                    TextMetrics {
+                        id: widestForm
+                        font: label.font
+                        text: [row.modelData.label ?? ""]
+                            .concat((row.modelData.alternates ?? []).map(alternate => alternate.label))
+                            .reduce((longest, one) => one.length > longest.length ? one : longest, "")
+                    }
+                    RowText {
+                        visible: (row.modelData.mark ?? "") !== "" && !row.isSeparator
+                        text: row.modelData.mark ?? ""
+                        x: (menu.looks.text_inset - implicitWidth) / 2
                     }
 
                     RowText {
                         id: shortcut
-                        text: menu.shortcutText(row.modelData.shortcut)
+                        text: menu.shortcutText(menu.asHeld(row.modelData).shortcut)
                         x: parent.width - menu.looks.shortcut_end_inset - implicitWidth
                     }
 
@@ -573,6 +695,7 @@ Item {
                             if (menu.still) {
                                 return
                             }
+                            menu.modifiersSeen(mouse.modifiers)
                             const point = mapToItem(menu, mouse.x, mouse.y)
                             const crossing = menu.submenuIndex >= 0 && menu.submenuIndex !== row.index
                                              && menu.headsForSubmenu(point)
@@ -596,14 +719,14 @@ Item {
                             }
                         }
                         onClicked: {
-                            if (row.isSeparator || !row.modelData.enabled) {
+                            if (row.isSeparator || !row.allowed) {
                                 return
                             }
                             if (row.hasSubmenu) {
                                 menu.submenuWanted(row.modelData.id)
                                 menu.submenuIndex = row.index
                             } else {
-                                menu.chosen(row.modelData.id)
+                                menu.chosen(menu.asHeld(row.modelData).id)
                             }
                         }
                     }
@@ -612,6 +735,17 @@ Item {
                     // drawn plainly. A press or drag anywhere sets the value.
                     Item {
                         id: sliderItem
+                        readonly property int itemId: row.modelData.id
+                        Component.onCompleted: {
+                            if (upright) {
+                                menu.uprightSlider = sliderItem
+                            }
+                        }
+                        Component.onDestruction: {
+                            if (menu.uprightSlider === sliderItem) {
+                                menu.uprightSlider = null
+                            }
+                        }
                         visible: row.isSlider
                         readonly property var pictures: menu.settings.theme.controls?.slider ?? null
                         readonly property string themeDirectory: menu.settings.theme_directory
@@ -619,9 +753,14 @@ Item {
                         // Set from the item when the row is made, then by dragging. (Changing the
                         // items while dragging would make new rows and lose the drag.)
                         property real value: Math.max(0, Math.min(1, row.modelData.slider ?? 0))
-                        x: inset
-                        width: parent.width - 2 * inset
-                        height: parent.height
+                        // Upright, the lying slider turned a quarter to the left.
+                        readonly property bool upright: row.isUpright
+                        x: upright ? row.uprightPlace[0] : inset
+                        y: upright ? row.uprightPlace[1] + width : 0
+                        width: upright ? row.uprightPlace[3] : parent.width - 2 * inset
+                        height: upright ? row.uprightPlace[2] : parent.height
+                        transformOrigin: Item.TopLeft
+                        rotation: upright ? -90 : 0
                         // The knob's centre travels between points half a knob in from each end.
                         readonly property real knobSide: pictures !== null ? knob.implicitWidth : (menu.looks.slider_knob_size ?? 15)
                         readonly property real travel: width - knobSide
@@ -650,6 +789,8 @@ Item {
                             visible: sliderItem.pictures !== null
                             anchors.verticalCenter: parent.verticalCenter
                             x: sliderItem.value * sliderItem.travel
+                            // Its light still falls from above.
+                            rotation: sliderItem.upright ? 90 : 0
                             source: sliderItem.pictures !== null
                                 ? "file://" + sliderItem.themeDirectory + "/" + (slideArea.pressed ? (sliderItem.pictures.thumb_pressed ?? sliderItem.pictures.thumb) : sliderItem.pictures.thumb)
                                 : ""
@@ -673,6 +814,8 @@ Item {
                                 menu.slid(row.modelData.id, sliderItem.value)
                             }
                             onPressed: mouse => set(mouse.x)
+                            onReleased: menu.slideEnded(row.modelData.id)
+                            onWheel: wheel => { wheel.accepted = false }
                             onPositionChanged: mouse => {
                                 if (pressed) {
                                     set(mouse.x)
@@ -760,9 +903,12 @@ Item {
             item.squareTopLeft = Qt.binding(() => submenu.fitsAfter)
             item.squareTopRight = Qt.binding(() => !submenu.fitsAfter)
             item.still = Qt.binding(() => menu.still)
+            item.modifiers = Qt.binding(() => menu.modifiers)
+            item.modifiersSeen.connect(menu.modifiersSeen)
             item.chosen.connect(menu.chosen)
             item.submenuWanted.connect(menu.submenuWanted)
             item.slid.connect(menu.slid)
+            item.slideEnded.connect(menu.slideEnded)
         }
     }
 }

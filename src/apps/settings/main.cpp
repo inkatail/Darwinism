@@ -1,14 +1,22 @@
 // The desktop's settings window.
 //
 //   darwinism-settings [PANE]
+//   darwinism-settings --dock-menu
 //
 // Shows the overview of all panes, or the pane named ("dock", "desktop").
+// --dock-menu prints the panes for the Dock's menu while the program is
+// closed, and for the search, as [{ "label", "command", "icon" }], and opens nothing.
 // The session's settings are found through DESKTOP_SHELL_SETTINGS.
 
 #include <QApplication>
 #include <QFont>
 #include <QIcon>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QTimer>
+
+#include <cstdio>
 
 #include "choices.hpp"
 #include "network-pane.hpp"
@@ -16,6 +24,21 @@
 
 int main(int argc, char** argv)
 {
+    if (argc > 1 && qstrcmp(argv[1], "--dock-menu") == 0)
+    {
+        const QCoreApplication application(argc, argv);
+        const Choices choices;
+        QJsonArray items;
+        for (const auto& [name, title] : SettingsWindow::shownPanes(choices))
+        {
+            items.append(QJsonObject{{"label", title},
+                {"command", QJsonArray{"darwinism-settings", name}},
+                {"icon", SettingsWindow::paneIcon(name)}});
+        }
+        std::puts(QJsonDocument(items).toJson(QJsonDocument::Compact).constData());
+        return 0;
+    }
+
     QApplication application(argc, argv);
     // The dock and the panel recognise the windows by their desktop entry.
     QApplication::setDesktopFileName(QStringLiteral("darwinism-settings"));

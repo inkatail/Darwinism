@@ -10,6 +10,7 @@ import Quickshell.Wayland
 import Shell.Native
 import "ApplicationEntry.js" as ApplicationEntry
 import "ApplicationName.js" as ApplicationName
+import "QuitItem.js" as QuitItem
 import "StartProgram.js" as StartProgram
 import "ThemeValues.js" as ThemeValues
 
@@ -38,9 +39,12 @@ Row {
         return index === lastShownIndex ? 0 : statusSpacing - spacing
     }
 
+    // The window the menu bar stands for (shell.qml); null for the desktop.
+    readonly property var frontWindow: panel.shell ? panel.shell.frontWindow : ToplevelManager.activeToplevel
+
     // The active window's desktop entry, or null.
     readonly property var activeEntry: {
-        const window = ToplevelManager.activeToplevel
+        const window = row.frontWindow
         return window !== null ? ApplicationEntry.of(DesktopEntries, window.appId) : null
     }
 
@@ -59,7 +63,7 @@ Row {
             const themeFinder = panel.settings?.theme?.apps?.names?.["darwinism-finder"]
             return panel.shell?.desktopName || desktopMenus?.name || (showsFinderDesktopMenus ? (themeFinder || "Files") : "")
         }
-        const window = ToplevelManager.activeToplevel
+        const window = row.frontWindow
         if (window === null) {
             return ""
         }
@@ -71,9 +75,9 @@ Row {
     // [desktop_menus] (docs/configuration.md) if Finder is not available.
     readonly property var desktopMenus: panel.settings?.config?.desktop_menus ?? null
     readonly property bool showsFinderDesktopMenus:
-        ToplevelManager.activeToplevel === null && (panel.applicationMenu?.items ?? []).length > 0
+        row.frontWindow === null && (panel.applicationMenu?.items ?? []).length > 0
     readonly property bool showsConfigDesktopMenus:
-        desktopMenus !== null && ToplevelManager.activeToplevel === null && !showsFinderDesktopMenus
+        desktopMenus !== null && row.frontWindow === null && !showsFinderDesktopMenus
     readonly property bool showsDesktopMenus:
         showsFinderDesktopMenus || showsConfigDesktopMenus
 
@@ -147,13 +151,17 @@ Row {
     }
     readonly property int firstOrdinaryMenu: ownMenu !== null ? 1 : 0
 
+    // An analog clock instead of text, and separators that blink each second.
+    readonly property bool analogClock: panel.choices?.value("panel", "clock_analog") ?? panel.layout.clock_analog ?? false
+    readonly property bool flashes: !analogClock
+        && (panel.choices?.value("panel", "clock_flash") ?? panel.layout.clock_flash ?? false)
     readonly property string clockFormat:
         panel.choices?.value("panel", "clock_format") ?? panel.layout.clock_format ?? "hh:mm"
     SystemClock {
         id: clock
         // Ticks each second only for a format that shows seconds ("ss",
         // "s"; text in quotes aside).
-        precision: /s/.test(row.clockFormat.replace(/'[^']*'/g, "")) ? SystemClock.Seconds
+        precision: row.flashes || row.analogClock || /s/.test(row.clockFormat.replace(/'[^']*'/g, "")) ? SystemClock.Seconds
                                                                      : SystemClock.Minutes
     }
 
@@ -236,7 +244,7 @@ Row {
             Connections {
                 target: ToplevelManager
                 function onActiveToplevelChanged() {
-                    logoBox.noteRecentWindow(ToplevelManager.activeToplevel)
+                    logoBox.noteRecentWindow(row.frontWindow)
                 }
             }
             id: logoBox
@@ -267,7 +275,8 @@ Row {
                     checkable: o.checkable ?? false,
                     checked: o.checked ?? false,
                     shortcut: o.shortcut ?? [],
-                    children: o.children ?? []
+                    children: o.children ?? [],
+                    alternates: o.alternates ?? []
                 }
             }
 
@@ -275,9 +284,6 @@ Row {
                 const choices = row.panel.choices
                 const autohide = choices?.value("dock", "autohide") ?? false
                 const magnification = choices?.value("dock", "magnification") ?? false
-                // The same default as the dock's (Dock.qml, minimizeIntoAppIcon).
-                const minIntoIcon = choices?.value("dock", "minimize_into_app_icon")
-                    ?? (row.panel.settings.config.dock?.minimize_into_app_icon ?? false)
                 return [
                     menuRow(1000, autohide
                         ? (panelWords.dock_hiding_off ?? "Turn Hiding Off")
@@ -286,10 +292,10 @@ Row {
                         ? (dockWords.magnification_off ?? "Turn Magnification Off")
                         : (dockWords.magnification_on ?? "Turn Magnification On")),
                     menuRow(-1, "", { separator: true }),
-                    menuRow(1002, dockWords.minimize_into_app_icon ?? "Minimize Windows into Application Icon", {
-                        checkable: true,
-                        checked: minIntoIcon
-                    }),
+                    // The dock knows only the bottom.
+                    menuRow(-1, panelWords.dock_left ?? "Position on Left", { enabled: false }),
+                    menuRow(1002, panelWords.dock_bottom ?? "Position on Bottom", { checkable: true, checked: true }),
+                    menuRow(-1, panelWords.dock_right ?? "Position on Right", { enabled: false }),
                     menuRow(-1, "", { separator: true }),
                     menuRow(1003, dockWords.settings ?? "Dock Preferences…"),
                 ]
@@ -335,7 +341,8 @@ Row {
                 panel: row.panel
                 itemRow: row
                 enabled: parent.entries.length > 0
-                picture: row.panel.looks.logo ?? ""
+                drawing: lit && openPicture !== "" ? null : row.panel.glassLogo
+                picture: drawing !== null ? "" : (row.panel.looks.logo ?? "")
                 openPicture: row.panel.looks.logo_highlighted ?? ""
                 boxOverhang: row.panel.looks.logo_highlight_overhang ?? row.spacing / 2
 
@@ -351,7 +358,13 @@ Row {
                         return logoBox.menuRow(index, logoBox.formatLabel(entry.label), {
                             separator: entry.separator ?? false,
                             shortcut: entry.shortcut ?? [],
-                            children: children
+                            children: children,
+                            // What the entry turns into while Option is held.
+                            alternates: entry.with_option === undefined ? [] : [{
+                                modifier: Qt.AltModifier,
+                                id: 3000 + index,
+                                label: logoBox.formatLabel(entry.with_option.label)
+                            }]
                         })
                     })
                 }
@@ -388,12 +401,10 @@ Row {
                     } else if (id === 1001) {
                         const cur = row.panel.choices?.value("dock", "magnification") ?? false
                         row.panel.choices?.set("dock", "magnification", !cur)
-                    } else if (id === 1002) {
-                        const cur = row.panel.choices?.value("dock", "minimize_into_app_icon")
-                            ?? (row.panel.settings.config.dock?.minimize_into_app_icon ?? false)
-                        row.panel.choices?.set("dock", "minimize_into_app_icon", !cur)
                     } else if (id === 1003) {
                         Quickshell.execDetached(["darwinism-settings", "dock"])
+                    } else if (id >= 3000 && id < 3000 + logoBox.entries.length) {
+                        row.panel.runEntry(logoBox.formattedEntry(logoBox.entries[id - 3000].with_option))
                     } else if (id >= 0 && id < logoBox.entries.length) {
                         row.panel.runEntry(logoBox.formattedEntry(logoBox.entries[id]))
                     }
@@ -411,27 +422,39 @@ Row {
             text: row.activeApplicationName
             bold: row.panel.looks.app_name_bold ?? false
 
-            // Every app gets "Quit" (worded by the config, %1 the app's name), after
-            // the entries of its own menu if it has one. Apps number entries from 1,
-            // so 0 is free for "Quit" and -1 for the separator.
+            // Every app gets one "Quit" (worded by the config, %1 the app's name),
+            // after the entries of its own menu if it has one, and in place of
+            // the Quit it may have there (QuitItem.js). Apps number entries from
+            // 1, so 0 is free for "Quit" and -1 for the separator.
             readonly property int quitId: 0
+            readonly property bool quitsWholeApp:
+                row.panel.choices?.value("window", "quit_closes_app") ?? false
+            // The key that does the same: the close_window key too, once it
+            // quits (make_wayfire_config.py, with_quit_closing_app).
+            readonly property var quitKeys: {
+                const key = action => (row.panel.choices !== null
+                    ? row.panel.choices.value("shortcuts", action)
+                    : (row.panel.settings.config.shortcuts ?? ({}))[action]) ?? ""
+                return QuitItem.keys(key("quit_app") || (quitsWholeApp ? key("close_window") : ""))
+            }
             readonly property var quitEntry: ({
                 id: quitId,
                 label: (row.panel.layout.quit_label ?? "Quit %1").arg(row.activeApplicationName),
                 enabled: true, separator: false, checkable: false, checked: false,
-                shortcut: [], children: []
+                shortcut: quitKeys, children: []
             })
             readonly property var lineEntry: ({
                 id: -1, label: "", enabled: true, separator: true, checkable: false, checked: false,
                 shortcut: [], children: []
             })
-            // The desktop has no window to close, so no "Quit".
+            // The desktop has no window to close, so no "Quit"; nor has a
+            // program that says so (the Finder on OS X).
             menuItems: {
                 const own = row.ownMenu !== null ? row.ownMenu.children : []
-                if (row.showsDesktopMenus) {
+                if (row.showsDesktopMenus || (row.ownMenu?.noQuit ?? false)) {
                     return own
                 }
-                return own.length > 0 ? own.concat([lineEntry, quitEntry]) : [quitEntry]
+                return QuitItem.placed(own, quitEntry, lineEntry, row.panel.layout.quit_label ?? "Quit %1")
             }
             onOpening: {
                 if (row.ownMenu !== null) {
@@ -441,10 +464,10 @@ Row {
             onChosen: id => {
                 if (id === quitId) {
                     // [window] quit_closes_app: all of the program's windows, as on OS X.
-                    if (row.panel.choices?.value("window", "quit_closes_app") ?? false) {
+                    if (quitsWholeApp) {
                         row.panel.shell.quitActiveApp()
                     } else {
-                        ToplevelManager.activeToplevel?.close()
+                        row.frontWindow?.close()
                     }
                 } else {
                     row.chooseMenuEntry(id)
@@ -499,19 +522,60 @@ Row {
 
             PanelTitle {
                 id: clockTitle
+                moveName: "clock"
                 panel: row.panel
                 itemRow: row
                 boxOverhang: row.statusSpacing / 2
-                text: Qt.formatDateTime(clock.date, row.clockFormat)
+                text: row.analogClock ? "" : Qt.formatDateTime(clock.date, row.clockFormat)
+                hiddenPart: row.flashes && clock.seconds % 2 === 1 ? ":" : ""
+                drawing: row.analogClock ? clockFace : null
+
+                Component {
+                    id: clockFace
+                    ClockFace {
+                        looks: row.panel.looks.clock_face ?? ({})
+                        themeDirectory: row.panel.themeDirectory
+                        date: clock.date
+                        color: clockTitle.inkColor
+                    }
+                }
 
                 // A date line, if panel.clock_menu_date_format is set.
                 readonly property string dateFormat: row.panel.layout.clock_menu_date_format ?? ""
-                menuItems: dateFormat === "" ? [] : [{
-                    id: 0,
-                    label: clock.date.toLocaleDateString(Qt.locale(), dateFormat),
-                    enabled: false, separator: false, checkable: false, checked: false,
-                    shortcut: [], children: []
-                }]
+                // More below it, if the config has words for it ([panel.clock_words]).
+                readonly property var words: row.panel.layout.clock_words ?? ({})
+                function line(id, label, enabled, checked) {
+                    return { id: id, label: label, enabled: enabled, separator: label === "",
+                             checkable: checked !== undefined, checked: checked ?? false,
+                             shortcut: [], children: [] }
+                }
+                menuItems: {
+                    if (dateFormat === "") {
+                        return []
+                    }
+                    // The time as well, where the bar does not spell it out.
+                    // "long" is the language's own full date; a menu line starts with a capital.
+                    const day = clock.date.toLocaleDateString(Qt.locale(),
+                        dateFormat === "long" ? Locale.LongFormat : dateFormat)
+                    const items = [line(0, day.charAt(0).toUpperCase() + day.slice(1)
+                        + (row.analogClock ? " " + Qt.formatDateTime(clock.date, words.time_format ?? "h:mm:ss AP") : ""),
+                        false)]
+                    if (words.analog_label !== undefined && words.digital_label !== undefined) {
+                        items.push(line(-1, "", false), line(1, words.analog_label, true, row.analogClock),
+                                   line(2, words.digital_label, true, !row.analogClock))
+                    }
+                    if (words.settings_label !== undefined && (words.settings_command ?? []).length > 0) {
+                        items.push(line(-1, "", false), line(3, words.settings_label, true))
+                    }
+                    return items
+                }
+                onChosen: id => {
+                    if (id === 1 || id === 2) {
+                        row.panel.choices?.set("panel", "clock_analog", id === 1)
+                    } else if (id === 3) {
+                        Quickshell.execDetached(words.settings_command)
+                    }
+                }
             }
         }
     }
@@ -585,6 +649,12 @@ Row {
                 id: fileLoader
                 x: holder.leadAdjustment
                 height: parent.height
+                onLoaded: {
+                    // Spotlight and Notification Center stay at the end.
+                    if (item.moveName !== undefined && !["tray", "search", "notifications"].includes(holder.name)) {
+                        item.moveName = holder.name
+                    }
+                }
                 onStatusChanged: {
                     if (status !== Loader.Error || holder.usesConfig) {
                         return

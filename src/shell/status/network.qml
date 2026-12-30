@@ -12,6 +12,7 @@
 
 import QtQuick
 import Quickshell
+import Quickshell.Io
 import Quickshell.Networking
 import Quickshell.Services.SystemTray
 import ".."
@@ -67,6 +68,11 @@ StatusItem {
     // costs power; a scan started by someone else is left alone.
     property bool startedScanning: false
     onOpenChanged: {
+        if (open && withOption && wirelessNetwork !== null && words.details !== undefined) {
+            detailsReader.running = true
+        } else if (!open) {
+            details = ({})
+        }
         if (wireless === null || trayProgram !== null) {
             return
         }
@@ -79,6 +85,25 @@ StatusItem {
         }
     }
 
+    // More about the network in use, for a menu opened with Option: lines
+    // [{ key, label }] of [status.network] details, in the config's order.
+    property var details: ({})
+    Process {
+        id: detailsReader
+        command: ["darwinism-wifi", "details", item.wireless?.name ?? ""]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                try {
+                    item.details = item.open ? JSON.parse(text) : ({})
+                } catch (problem) {
+                    console.warn("status item network: darwinism-wifi details:", problem)
+                }
+            }
+        }
+    }
+    readonly property var detailLines: (words.details ?? []).filter(line => details[line.key] !== undefined)
+        .map(line => entry(0, "    " + line.label.replace("%1", details[line.key]).replace("%2", details.band ?? ""), false))
+
     // In reach: the one in use, then the strongest first; a network's
     // several access points are one.
     readonly property var networks: {
@@ -86,8 +111,9 @@ StatusItem {
             return []
         }
         const named = wireless.networks.values.filter(network => network.name !== "")
+        const byName = words.order === "name"
         return named.sort((one, other) => (other.connected - one.connected)
-                                          || (other.signalStrength - one.signalStrength))
+            || (byName ? one.name.localeCompare(other.name) : other.signalStrength - one.signalStrength))
     }
 
     function signalIcon(strength) {
@@ -118,6 +144,7 @@ StatusItem {
     readonly property int settingsId: 2
     readonly property int otherId: 3
     readonly property int disconnectId: 4
+    readonly property int createId: 5
     readonly property int networkBaseId: 1000
 
     // A network keeps its id while the list re-sorts by signal strength, so
@@ -151,12 +178,15 @@ StatusItem {
             items.push(entry(0, on ? (words.on_label ?? "Wi-Fi: On") : (words.off_label ?? "Wi-Fi: Off"), false))
             items.push(entry(switchId, on ? (words.turn_off_label ?? "Turn Wi-Fi Off")
                                           : (words.turn_on_label ?? "Turn Wi-Fi On"), true))
-            if (on && wirelessNetwork !== null) {
+            if (on && wirelessNetwork !== null && (withOption || !(words.disconnect_with_option ?? false))) {
                 items.push(entry(disconnectId, (words.disconnect_label ?? "Disconnect from “%1”")
                                                    .replace("%1", wirelessNetwork.name), true))
             }
             if (on) {
                 items.push(separator)
+                if (wirelessNetwork === null && networks.length > 0 && words.no_network_label !== undefined) {
+                    items.push(entry(0, words.no_network_label, false))
+                }
                 if (networks.length === 0) {
                     items.push(entry(0, words.searching_label ?? "Looking for networks…", false))
                 }
@@ -169,15 +199,25 @@ StatusItem {
                     row.pictures = lock.concat([picture(signalIcon(network.signalStrength))])
                         .filter(address => address !== "")
                     items.push(row)
+                    if (network.connected) {
+                        items.push(...detailLines)
+                    }
                 }
                 if (hasSettings) {
                     items.push(separator)
                     items.push(entry(otherId, words.join_other_label ?? "Join Other Network…", true))
+                    if (words.create_label !== undefined) {
+                        items.push(entry(createId, words.create_label, true))
+                    }
                 }
             }
         }
         if (hasSettings) {
-            items.push(separator)
+            // One group with "Join Other Network", or a group of its own.
+            const joined = (words.settings_with_join ?? false) && wireless !== null && Networking.wifiEnabled
+            if (!joined) {
+                items.push(separator)
+            }
             items.push(entry(settingsId, words.settings_label ?? "Open Network Preferences…", true))
         }
         return items
@@ -193,6 +233,8 @@ StatusItem {
             wirelessNetwork?.disconnect()
         } else if (id === settingsId) {
             Quickshell.execDetached(words.settings_command)
+        } else if (id === createId) {
+            askNewNetwork()
         } else if (id === otherId) {
             // Straight to the settings' dialog for a hidden network.
             Quickshell.execDetached(words.settings_command.concat(["join-hidden"]))
@@ -219,6 +261,55 @@ StatusItem {
             network.connect()
         } else {
             askPassword(network, false)
+        }
+    }
+
+    // A network between computers: its name, then a password or none.
+    function askNewNetwork() {
+        panel.confirmDialog?.ask({
+            title: words.create_title ?? "Create a computer-to-computer network.", text: "",
+            icon: words.password_icon ?? "network-wireless",
+            button: words.create_next_label ?? "Continue", cancel: words.cancel_label ?? "Cancel",
+            field: { placeholder: words.create_name_placeholder ?? "Network Name", secret: false },
+            agreed: typed => {
+                if (typed.trim() !== "") {
+                    Qt.callLater(() => askNewPassword(typed.trim()))
+                }
+            }
+        })
+    }
+    function askNewPassword(name) {
+        panel.confirmDialog?.ask({
+            title: (words.create_password_title ?? "Password for “%1”").replace("%1", name),
+            text: words.create_password_text ?? "At least 8 characters. Leave it empty for a network anyone can join.",
+            icon: words.password_icon ?? "network-wireless",
+            button: words.create_button_label ?? "Create", cancel: words.cancel_label ?? "Cancel",
+            field: { placeholder: words.password_placeholder ?? "Password", secret: true },
+            agreed: typed => {
+                if (typed !== "" && typed.length < 8) {
+                    Qt.callLater(() => askNewPassword(name))
+                    return
+                }
+                creator.network = name
+                creator.password = typed
+                creator.command = ["darwinism-wifi", "create", wireless?.name ?? "", name]
+                creator.running = true
+            }
+        })
+    }
+    Process {
+        id: creator
+        property string network: ""
+        property string password: ""
+        stdinEnabled: true
+        onStarted: {
+            write(password + "\n")
+            password = ""
+        }
+        onExited: code => {
+            if (code !== 0) {
+                item.tell((item.words.create_failed_label ?? "Could not create “%1”.").replace("%1", network))
+            }
         }
     }
 

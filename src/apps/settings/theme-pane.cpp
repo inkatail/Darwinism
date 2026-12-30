@@ -163,6 +163,11 @@ ThemePane::ThemePane(Choices& choices, QWidget* parent) : QWidget(parent)
         const QString sddmDir = QStringLiteral("/usr/share/sddm/themes/%1").arg(sddmTheme);
         QString bgFile;
         QStringList copyCmds;
+        // A path as the shell takes it.
+        const auto quoted = [](QString path) {
+            path.replace(QLatin1Char('\''), QStringLiteral("'\\''"));
+            return QLatin1Char('\'') + path + QLatin1Char('\'');
+        };
         QStringList bgCandidates;
         const QString chosenPic = choices.value(QStringLiteral("desktop"), QStringLiteral("picture")).toString();
         if (!chosenPic.isEmpty())
@@ -173,7 +178,22 @@ ThemePane::ThemePane(Choices& choices, QWidget* parent) : QWidget(parent)
                 bgCandidates << (themeDir + QLatin1Char('/') + chosenPic)
                              << (themeDir + QStringLiteral("/wallpapers/") + chosenPic);
         }
-        if (!themeDir.isEmpty())
+        if (seaLion && !themeDir.isEmpty())
+        {
+            // The login window's own pictures and typeface; 10.9 has no
+            // desktop picture there.
+            const QString pictures = sddmDir + QStringLiteral("/pictures");
+            copyCmds << QStringLiteral("mkdir -p %1").arg(quoted(pictures));
+            const QDir loginPictures(themeDir + QStringLiteral("/images/login"));
+            if (!loginPictures.entryList({QStringLiteral("*.png")}, QDir::Files).isEmpty())
+                copyCmds << QStringLiteral("cp -f %1/*.png %2/").arg(quoted(loginPictures.path()), quoted(pictures));
+            const QString face = themeDir + QStringLiteral("/fonts/LucidaGrandeUI.ttf");
+            if (QFileInfo::exists(face))
+                copyCmds << QStringLiteral("cp -f %1 %2/").arg(quoted(face), quoted(pictures));
+            copyCmds << QStringLiteral("chmod -R a+rX %1").arg(quoted(pictures));
+            bgCandidates.clear();
+        }
+        else if (!themeDir.isEmpty())
         {
             for (const char* f : {"login-sleep.png", "login-restart.png", "login-shutdown.png"})
             {
@@ -198,16 +218,14 @@ ThemePane::ThemePane(Choices& choices, QWidget* parent) : QWidget(parent)
             if (QFileInfo::exists(cand))
             {
                 bgFile = QStringLiteral("login-wallpaper.") + QFileInfo(cand).suffix();
-                QString escaped = cand;
-                escaped.replace(QLatin1Char('\''), QStringLiteral("'\\''"));
-                copyCmds << QStringLiteral("cp -f '%1' '%2/%3'").arg(escaped, sddmDir, bgFile);
+                copyCmds << QStringLiteral("cp -f %1 %2").arg(quoted(cand), quoted(sddmDir + QLatin1Char('/') + bgFile));
                 break;
             }
         }
         const QString confUpdate = bgFile.isEmpty()
             ? QString()
-            : QStringLiteral(" && sed -i 's|^background=.*|background=%1/%2|; s|^blur=.*|blur=%3|' '%1/theme.conf'")
-                  .arg(sddmDir, bgFile, seaLion ? QStringLiteral("0.55") : QStringLiteral("0.0"));
+            : QStringLiteral(" && sed -i 's|^background=.*|background=%1/%2|; s|^blur=.*|blur=0.0|' '%1/theme.conf'")
+                  .arg(sddmDir, bgFile);
         const QString script = QStringLiteral(
             "mkdir -p /etc/sddm.conf.d && printf '[Theme]\\nCurrent=%1\\n' > /etc/sddm.conf.d/darwinism.conf%2%3")
             .arg(sddmTheme,

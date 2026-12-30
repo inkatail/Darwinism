@@ -34,6 +34,8 @@ public:
     bool segmentEnabled(int seg) const { return m_enabled.value(seg); }
     void setMenu(QMenu *menu, bool showArrow = false);
     void setToolTips(const QStringList &tips);
+    // Only words, for a tool bar without icons; empty for the button.
+    void setWords(const QString &words);
     QSize sizeHint() const override;
 
 signals:
@@ -57,6 +59,7 @@ private:
     bool m_exclusive = false;
     bool m_separated = false;
     bool m_arrow = false;
+    QString m_words;
     QPointer<QMenu> m_menu;
 };
 
@@ -66,6 +69,7 @@ public:
     explicit SearchField(QWidget *parent = nullptr);
     QLineEdit *edit() const { return m_edit; }
     QString text() const;
+    void setText(const QString &text);
     void clear();
     void focusField();
 
@@ -94,12 +98,31 @@ public:
     void setTabsVisible(bool visible);
     void setSystemTitleBar(bool system);
     void setSquareCorners(bool square);
-    int gradientHeight() const { return m_titleHeight + (m_barHidden ? 0 : 33); }
+    int gradientHeight() const;
     void setToolbarVisible(bool visible);
     bool toolbarVisible() const { return !m_barHidden; }
 
     SegButton *nav, *view, *arrange, *share, *tags, *quickLook, *action, *newItem;
+    // Those only a customized tool bar has.
+    SegButton *path, *eject, *burn, *newFolder, *trash, *connect_, *info, *customize;
     SearchField *search;
+
+    // The items by TToolbarController's codes, "BACK" to "SRCH"; "sepa",
+    // "spac" and "flxs" are the line and the spaces.
+    enum Display { IconAndText, IconOnly, TextOnly };
+    static QStringList allowedItems();
+    static QStringList defaultItems();
+    static QString itemLabel(const QString &id);
+    QStringList items() const { return m_items; }
+    void setItems(const QStringList &items);
+    void setDisplay(Display display);
+    void reloadItems(); // from the settings
+    // While the Customize sheet is open, items are moved instead of used.
+    void setCustomizing(bool on);
+    // The picture the sheet shows for an item.
+    QPixmap itemPicture(const QString &id);
+    static constexpr char kItemMime[] = "application/x-darwinism-finder-toolbar-item";
+    static constexpr char kDefaultSet[] = "default-set";
 
 signals:
     void closeClicked();
@@ -107,9 +130,15 @@ signals:
     void zoomClicked();
     void fullscreenClicked();
     void titlePathMenuRequested(const QPoint &globalPos);
-    void toolbarContextMenuRequested(const QPoint &globalPos);
+    // item: the place of the one under the pointer, or -1.
+    void toolbarContextMenuRequested(const QPoint &globalPos, int item);
 
 protected:
+    bool eventFilter(QObject *o, QEvent *e) override;
+    void dragEnterEvent(QDragEnterEvent *e) override;
+    void dragMoveEvent(QDragMoveEvent *e) override;
+    void dragLeaveEvent(QDragLeaveEvent *e) override;
+    void dropEvent(QDropEvent *e) override;
     void paintEvent(QPaintEvent *e) override;
     void resizeEvent(QResizeEvent *e) override;
     void mousePressEvent(QMouseEvent *e) override;
@@ -120,6 +149,18 @@ protected:
 
 private:
     void relayout();
+    void relayoutItems();
+    QWidget *widgetFor(const QString &id) const;
+    int itemAt(int x) const;
+    int gapAt(int x) const;
+    void dragItem(int item);
+    QStringList m_items;
+    QVector<QRect> m_places; // of the items; empty for those without room
+    Display m_display = IconOnly;
+    bool m_customizing = false;
+    int m_dropGap = -1;
+    int m_armedItem = -1;
+    QPoint m_armedPos;
     int lightAt(const QPoint &p) const;
     QRectF lightRect(int i) const { return QRectF(8 + i * 20, 4, 12, 12); }
     QRectF fullscreenRect() const
@@ -149,6 +190,7 @@ class TabBar : public QWidget {
 public:
     explicit TabBar(QWidget *parent = nullptr);
     void setTabs(const QStringList &titles, int current);
+    int tabAt(const QPoint &p) const;
 
 signals:
     void tabClicked(int index);
@@ -165,7 +207,6 @@ protected:
 private:
     QRect tabRect(int i) const;
     QRect closeRect(int i) const;
-    int tabAt(const QPoint &p) const;
     QVector<int> tabBoundaries() const;
     bool hasNativeArt() const { return m_nativeArt && m_titles.size() > 1; }
     QImage nativeArt(const QString &base, int density) const;
@@ -187,13 +228,17 @@ public:
     explicit PathBar(QWidget *parent = nullptr);
     void setPath(const QString &path);
     void setLabel(const QString &text, const QIcon &icon);
+    QString path() const { return m_crumbs.isEmpty() ? QString() : m_crumbs.last().path; }
 
 signals:
     void pathClicked(const QString &path);
+    void menuRequested(const QString &path, const QPoint &globalPos);
 
 protected:
     void paintEvent(QPaintEvent *e) override;
     void mousePressEvent(QMouseEvent *e) override;
+    void mouseDoubleClickEvent(QMouseEvent *e) override;
+    void contextMenuEvent(QContextMenuEvent *e) override;
 
 private:
     struct Crumb {
@@ -202,6 +247,7 @@ private:
         QRect rect;
     };
     void layoutCrumbs();
+    QString pathAt(const QPoint &pos) const;
     QVector<Crumb> m_crumbs;
 };
 
@@ -249,6 +295,11 @@ public:
 signals:
     void scopeChanged(int index);
     void saveClicked();
+    // The round button beside Save: shows or hides the search's criteria.
+    void criteriaToggled(bool shown);
+
+public:
+    void setCriteriaShown(bool shown);
 
 protected:
     void paintEvent(QPaintEvent *e) override;
@@ -257,6 +308,8 @@ protected:
 
 private:
     QRect saveRect() const;
+    QRect criteriaRect() const;
+    bool m_criteria = false;
     QStringList m_scopes;
     QVector<QRect> m_rects;
     int m_current = 0;
@@ -264,3 +317,35 @@ private:
 };
 
 bool startWindowMoveIfDragged(QWidget *w, const QPoint &pressPos, const QPoint &pos, bool &armed);
+
+class AquaPopup;
+class QVBoxLayout;
+
+// The rows under the scope bar that narrow a search down: "Kind is Image".
+class CriteriaBar : public QWidget {
+    Q_OBJECT
+public:
+    explicit CriteriaBar(QWidget *parent = nullptr);
+    // SmartQuery's kind, and days since the last change; empty and 0 for any.
+    void setCriteria(const QString &kind, int days);
+
+signals:
+    void changed(const QString &kind, int days);
+    void lastRowRemoved();
+
+protected:
+    void paintEvent(QPaintEvent *e) override;
+
+private:
+    enum What { Kind, Modified };
+    struct Row {
+        QWidget *box = nullptr;
+        AquaPopup *what = nullptr;
+        AquaPopup *value = nullptr;
+    };
+    void addRow(What what);
+    void fillValues(const Row &row);
+    void tell();
+    QVBoxLayout *m_layout;
+    QVector<Row> m_rows;
+};

@@ -515,6 +515,10 @@ class simple_decoration_node_t : public wf::scene::node_t, public wf::pointer_in
         {
             return t * (2.0 - t);
         }
+        if (curve == "ease-in-out-sine")
+        {
+            return 0.5 - 0.5 * std::cos(M_PI * t);
+        }
         return (t < 0.5) ? (2.0 * t * t) : (1.0 - 2.0 * (1.0 - t) * (1.0 - t));
     }
 

@@ -1,0 +1,14 @@
+<?xml version="1.0"?>
+<wayfire>
+	<plugin name="program-rules">
+		<_short>Program Rules</_short>
+		<_long>Tells the dock which programs do not respond, and keeps programs on the desktops they are assigned to.</_long>
+		<category>Desktop</category>
+		<option name="windowless_desktops" type="int">
+			<_short>Desktops without windows</_short>
+			<_long>The first this many desktops of the row take no windows; one that opens there goes to the desktop shown before.</_long>
+			<default>0</default>
+			<min>0</min>
+		</option>
+	</plugin>
+</wayfire>

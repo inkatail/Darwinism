@@ -4,3 +4,7 @@
 
 based_on = "sea-lion"
 theme = "sea-lion-dark"
+
+# The dark bar is ProKit's picture, not the light one's glass (panel.glass).
+[blur]
+panel_opacity = 0.84

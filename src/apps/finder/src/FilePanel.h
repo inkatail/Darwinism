@@ -63,14 +63,18 @@ public:
         QString text;
         QVariant data;
         bool separator = false;
+        bool enabled = true;
     };
     explicit AquaPopup(QWidget *parent = nullptr);
     void setItems(const QVector<Item> &items, int current);
     int current() const { return m_current; }
     void setCurrent(int index);
     QVariant currentData() const { return m_items.value(m_current).data; }
+    Item item(int index) const { return m_items.value(index); }
     Item currentItem() const { return m_items.value(m_current); }
     QSize sizeHint() const override;
+    // Shows its first item whatever is chosen, and the others in its menu below it.
+    void setPullsDown(bool on) { m_pullsDown = on; }
 
 signals:
     void activated(int index);
@@ -82,6 +86,7 @@ private:
     void popup();
     QVector<Item> m_items;
     int m_current = -1;
+    bool m_pullsDown = false;
 };
 
 class TagField : public QWidget {

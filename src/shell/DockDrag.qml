@@ -13,6 +13,8 @@ PanelWindow {
 
     // pointX/pointY: where the icon's middle is on the screen.
     property string iconSource: ""
+    property bool showsIcon: iconSource !== ""
+    property real iconOpacity: 1
     property real iconSize: 0
     property real pointX: 0
     property real pointY: 0
@@ -31,7 +33,7 @@ PanelWindow {
 
     property bool showsEffect: false
 
-    visible: iconSource !== "" || showsEffect
+    visible: (showsIcon && iconSource !== "") || showsEffect
 
     anchors {
         left: true
@@ -46,13 +48,25 @@ PanelWindow {
     mask: Region {}
 
     Image {
-        visible: drag.iconSource !== ""
+        visible: drag.showsIcon && drag.iconSource !== ""
+        opacity: drag.iconOpacity
         x: Math.round(drag.pointX - width / 2)
         y: Math.round(drag.pointY - height / 2)
         width: drag.iconSize
         height: drag.iconSize
         source: drag.iconSource
         sourceSize: Qt.size(width * Screen.devicePixelRatio, height * Screen.devicePixelRatio)
+    }
+
+    // Beside the pointer, whose place this is, while letting go would take the
+    // tile out of the dock (dock.remove_pointer).
+    property bool wouldRemove: false
+    readonly property var pointerLooks: looks.remove_pointer ?? null
+    Image {
+        visible: drag.wouldRemove && drag.pointerLooks !== null && status === Image.Ready
+        x: Math.round(drag.pointX - (drag.pointerLooks?.hot_spot[0] ?? 0))
+        y: Math.round(drag.pointY - (drag.pointerLooks?.hot_spot[1] ?? 0))
+        source: drag.pointerLooks !== null ? "file://" + drag.themeDirectory + "/" + drag.pointerLooks.image : ""
     }
 
     // A strip of frames, one below the other (or side by side, as Mojave
