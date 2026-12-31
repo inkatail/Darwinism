@@ -82,6 +82,7 @@ What Linux cannot do, or what depends on a service that is gone, stays in the li
 - Tests must not depend on the computer: no particular graphics card, serial number or sound service, and not the desktop's own palette (set one in the test).
 - Fonts: know whether a function expects the regular or the small font. Scaling 11 pt by 11/13 again gave rows of 9 pt.
 - Qt: `setReadOnly(true)` alone leaves `Qt::TextSelectableByKeyboard` unset; `QTreeWidget::sortItems()` sorts children too; a widget must not delete itself in its own click, use `deleteLater()`.
+- Qt greys a window that loses the keyboard, though the compositor keeps it activated (`QWaylandDisplay::handleKeyboardFocusChanged`, 6.12). The plugin `src/compositor/window-stays-active/` tells the window that it still has the keyboard while it is dragged or a menu or overlay has it, so a window stays active as a whole, as in OS X.
 - Speech needs an engine that really starts (`flite`, `speechd`); Qt's `mock` engine is no speech.
 
 ## Text views' context menu

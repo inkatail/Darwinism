@@ -28,6 +28,7 @@ subdir('still-surfaces')
 subdir('touchpad-gestures')
 subdir('window-attention')
 subdir('window-pictures')
+subdir('window-stays-active')
 subdir('x11-settings')
 subdir('x11-windows')
 

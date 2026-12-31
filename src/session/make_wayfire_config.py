@@ -55,6 +55,7 @@ BASE_PLUGINS = [
     "desktop-focus",
     "desktop-aside",
     "window-attention",
+    "window-stays-active",
     "scroll-momentum",
     "game-keys",
     "x11-settings",
@@ -555,7 +556,7 @@ def screen_modes():
     if not isinstance(answer, dict):
         return {}
     modes = {}
-    for screen in answer.get("screens", []):
+    for screen in answer.get("screens", []) + answer.get("mirrored", []):
         current = screen.get("current", {})
         if screen.get("name") and current.get("width") and current.get("height"):
             modes[screen["name"]] = {"width": current["width"], "height": current["height"]}
@@ -679,7 +680,8 @@ def display_sections(config):
     while the session runs. Once a screen is to be wider or narrower than
     it is now, those places no longer fit and Wayfire places them anew; and
     screens the config places are moved to touch again (tidied). A screen to
-    be turned off (screens_off) gets only `mode = off`.
+    be turned off (screens_off) gets only `mode = off`, and one that shows
+    another's picture (mirror_source) only `mode = mirror NAME`.
     """
     wishes = config.get("display", {})
     general = wishes.get("scale", "auto")
@@ -738,9 +740,13 @@ def display_sections(config):
             for name in plugged_in:
                 places[name] = (places[name][0] + shift_x, places[name][1] + shift_y)
 
+    source = mirror_source(wishes, plugged_in)
     for name in names:
         if name in off:
             sections.append([f"[output:{name}]", "mode = off"])
+            continue
+        if source is not None and name in plugged_in and name != source:
+            sections.append([f"[output:{name}]", f"mode = mirror {source}"])
             continue
         own = single.get(name, {})
         scale = scales[name]
@@ -750,6 +756,10 @@ def display_sections(config):
                 lines.append(f"{key} = {own[key]}")
         if screen_vrr(name, own) == "always":
             lines.append("vrr = true")
+        profile = own.get("profile")
+        if profile and Path(profile).is_file():
+            # A bare # would begin a comment.
+            lines.append("icc_profile = " + str(profile).replace("#", "\\#"))
         if name in places and len(places[name]) == 2:
             lines.append(f"position = {places[name][0]},{places[name][1]}")
         elif "position" in own:
@@ -759,6 +769,22 @@ def display_sections(config):
             lines.append(f"custom_mode = {modeline}")
         sections.append(lines)
     return sections
+
+
+def mirror_source(wishes, plugged_in):
+    """The screen all others show the picture of ([display] mirror_displays),
+    the one with the menu bar; None if each shows its own."""
+    if not wishes.get("mirror_displays", False) or len(plugged_in) < 2:
+        return None
+    main = wishes.get("main_screen")
+    return main if main in plugged_in else plugged_in[0]
+
+
+def color_plugins(sections):
+    """What applies the screens' color profiles; Wayfire's usual renderer
+    can't. Loaded only for a session with such a profile."""
+    profiled = any(line.startswith("icc_profile = ") for section in sections for line in section)
+    return ["vk-color-management"] if profiled else []
 
 
 # [display.screens.NAME] vrr: never, while a full-screen window shows (the
@@ -1403,7 +1429,9 @@ def main():
     plugins += shake_to_find_plugins(config)
     sections.append(shake_to_find_section(config))
     sections.append(idle_section(config))
-    sections += display_sections(config)
+    screens = display_sections(config)
+    sections += screens
+    plugins += color_plugins(screens)
     vrr, vrr_plugins = game_vrr_section(config)
     if vrr:
         sections.append(vrr)

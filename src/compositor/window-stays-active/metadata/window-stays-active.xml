@@ -1,0 +1,8 @@
+<?xml version="1.0"?>
+<wayfire>
+	<plugin name="window-stays-active">
+		<_short>Window Stays Active</_short>
+		<_long>The active window keeps looking active while it is dragged, and while a menu or another part of the desktop has the keyboard.</_long>
+		<category>Desktop</category>
+	</plugin>
+</wayfire>
