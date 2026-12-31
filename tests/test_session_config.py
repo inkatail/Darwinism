@@ -8,6 +8,7 @@ Run by `meson test`, which says where the sources are (tests/meson.build).
 
 import configparser
 import contextlib
+import fnmatch
 import importlib.machinery
 import importlib.util
 import io
@@ -18,9 +19,11 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import textwrap
 import tomllib
 import unittest
 import unittest.mock
+import zipfile
 from pathlib import Path
 
 SESSION_SOURCE_DIR = Path(os.environ["SESSION_SOURCE_DIR"])
@@ -28,6 +31,7 @@ CONFIG_DIR = Path(os.environ["CONFIG_SOURCE_DIR"])
 THEMES_DIR = Path(os.environ["THEMES_SOURCE_DIR"])
 THEME_DOCS_DIR = Path(os.environ["THEME_DOCS_DIR"])
 LOOKS_DIR = Path(os.environ["LOOKS_SOURCE_DIR"])
+SHELL_SOURCE_DIR = Path(os.environ["SHELL_SOURCE_DIR"])
 
 # The desktops whose themes are shipped.
 DESKTOPS = ["plain"]
@@ -52,6 +56,7 @@ class SessionTestCase(unittest.TestCase):
         data.mkdir(parents=True)
         (data / "config").symlink_to(CONFIG_DIR)
         (data / "themes").symlink_to(THEMES_DIR)
+        (data / "shell").symlink_to(SHELL_SOURCE_DIR)
         subprocess.run([sys.executable, str(SESSION_SOURCE_DIR / "check_theme.py"), "--collect",
                         str(THEME_DOCS_DIR), str(data / "theme-keys.json")], check=True)
         paths = (SESSION_SOURCE_DIR / "paths.py.in").read_text()
@@ -369,12 +374,6 @@ class TestPickedDesktop(SessionTestCase):
 
         self.assertEqual(at(22), "sea-lion-dark")
         self.assertEqual(at(12), "sea-lion")
-        # One keeping its choices in a file of its own would not see the
-        # schedule and never switch back: passed over.
-        shutil.copy(CONFIG_DIR / "plain.toml", self.home / ".local" / "share" / "darwinism" / "config" / "mine.toml")
-        choices.write_text(json.dumps({"theme_schedule": {**TestThemeSchedule.SCHEDULE, "night": "mine"}}))
-        self.assertEqual(at(22), "sea-lion")
-        choices.write_text(json.dumps({"theme_schedule": TestThemeSchedule.SCHEDULE}))
         # A night desktop that cannot start is passed over.
         shutil.rmtree(self.home / ".local" / "share" / "darwinism" / "themes" / "sea-lion-dark")
         self.assertEqual(at(22), "sea-lion")
@@ -384,6 +383,901 @@ class TestPickedDesktop(SessionTestCase):
         self.assertEqual(self.picked(), "plain")
         self.choose("no-such-desktop")
         self.assertEqual(self.picked(), "plain")
+
+
+class TestFeatures(SessionTestCase):
+    """features.py: what a feature.toml may say, and which variant holds."""
+
+    def add_feature(self, name, text, **files):
+        folder = self.home / ".config" / "darwinism" / "features" / name
+        folder.mkdir(parents=True)
+        (folder / "feature.toml").write_text(text)
+        for file in files.values():
+            (folder / file).write_text("import QtQuick\nItem {}\n")
+
+    def write_choices(self, setup, choices):
+        path = self.home / ".config" / "darwinism" / f"{setup}.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(choices))
+
+    def features(self):
+        written = self.home / "plain.json"
+        self.run_script("make_shell_config.py", CONFIG_DIR / "plain.toml", written)
+        return json.loads(written.read_text())["features"]
+
+    def compositor(self):
+        written = self.home / "plain.ini"
+        self.run_script("make_wayfire_config.py", CONFIG_DIR / "plain.toml", written)
+        settings = configparser.ConfigParser(interpolation=None, strict=False)
+        settings.read(written)
+        return settings
+
+    def test_every_shipped_feature_is_whole(self):
+        shipped = {folder.name for folder in (SHELL_SOURCE_DIR / "features").iterdir()}
+        self.assertEqual(set(self.features()), shipped)
+
+    def test_a_variant_can_be_added_to_a_feature(self):
+        self.add_feature("mine", 'api = 1\nvariant_of = "notification_center"\n'
+                                 '[variants.mine]\ntitle = "Mine"\nfile = "Mine.qml"\n', a="Mine.qml")
+        variants = self.features()["notification_center"]["variants"]
+        self.assertEqual(list(variants), ["off", "list", "launcher", "today", "mine"])
+        self.assertTrue(Path(variants["mine"]["file"]).is_file())
+
+    def test_broken_features_are_left_out(self):
+        self.add_feature("no_file", 'api = 1\ntitle = "A"\ndefault = "a"\n[variants.a]\ntitle = "A"\nfile = "Gone.qml"\n')
+        self.add_feature("newer", 'api = 2\ntitle = "B"\ndefault = "b"\n[variants.b]\ntitle = "B"\noff = true\n')
+        self.add_feature("no_toml", "= broken")
+        self.add_feature("orphan", 'api = 1\nvariant_of = "nothing"\n[variants.a]\ntitle = "A"\noff = true\n')
+        found = self.features()
+        self.assertIn("notification_center", found)
+        self.assertFalse({"no_file", "newer", "no_toml", "orphan"} & set(found))
+
+    def test_values_of_the_wrong_kind_leave_a_feature_out(self):
+        # At login the desktop does not start if this ends in an exception.
+        wrong = ("5", "true", '["list"]', "{ a = 1 }")
+        own = 'api = 1\ntitle = "A"\n{key} = {value}\n{default}[variants.a]\ntitle = "A"\nset = {{ dock = {{ autohide = true }} }}\n'
+        for key in ("default", "summary", "area", "since"):
+            for number, value in enumerate(wrong):
+                self.add_feature(f"{key}_{number}", own.format(key=key, value=value, default=""))
+        added = 'api = 1\nvariant_of = {name}\n[variants.{variant}]\ntitle = "A"\noff = true\n{more}'
+        for number, value in enumerate(wrong):
+            self.add_feature(f"of_{number}", added.format(name=value, variant="x", more=""))
+            for key in ("requires_theme", "since", "needs"):
+                self.add_feature(f"with_{key}_{number}", added.format(
+                    name='"notification_center"', variant=f"x_{key}_{number}",
+                    more=f"{key} = {value}\n" if key != "needs" else f"needs = {{ features = {{ dock = [{value}] }} }}\n"))
+        found = self.features()
+        self.assertEqual(set(found), {folder.name for folder in (SHELL_SOURCE_DIR / "features").iterdir()})
+        self.assertEqual(list(found["notification_center"]["variants"]), ["off", "list", "launcher", "today"])
+        self.compositor()
+
+    def test_every_feature_with_files_has_a_place_in_the_shell(self):
+        places = set()
+        for path in SHELL_SOURCE_DIR.rglob("*.qml"):
+            places.update(re.findall(r'FeatureSlot \{[^{}]*?\bfeature: "(\w+)"', path.read_text()))
+        with_files = {name for name, feature in self.features().items()
+                      if any("file" in variant for variant in feature["variants"].values())}
+        self.assertEqual(with_files, places)
+
+    def test_a_new_feature_of_ones_own_is_made_of_settings(self):
+        self.add_feature("no_place", 'api = 1\ntitle = "A"\ndefault = "a"\n[variants.a]\ntitle = "A"\nfile = "A.qml"\n',
+                         a="A.qml")
+        self.add_feature("settings", 'api = 1\ntitle = "B"\n[variants.b]\ntitle = "B"\nset = { dock = { autohide = true } }\n')
+        found = self.features()
+        self.assertNotIn("no_place", found)
+        self.assertIn("settings", found)
+
+    def test_a_variant_of_a_theme_that_is_missing_is_not_offered(self):
+        self.add_feature("mine", 'api = 1\nvariant_of = "notification_center"\n[variants.mine]\ntitle = "Mine"\n'
+                                 'file = "Mine.qml"\nrequires_theme = "no-such-theme"\n', a="Mine.qml")
+        self.assertNotIn("mine", self.features()["notification_center"]["variants"])
+
+    def test_a_feature_that_is_off_takes_its_key_along(self):
+        choices = {"shortcuts": {"notification_list": "<super> KEY_N"}}
+        self.write_choices("plain", choices)
+        self.assertIn("binding_notification_list", self.compositor()["command"])
+        self.write_choices("plain", {**choices, "features": {"notification_center": "off"}})
+        self.assertNotIn("binding_notification_list", self.compositor()["command"])
+
+    def test_snapping_off_is_off_for_keys_too(self):
+        self.assertEqual(self.compositor()["snap-keys"]["left"], "<super> KEY_LEFT")
+        self.write_choices("plain", {"window": {"snap_to_edges": False, "snap_keys": False}})
+        settings = self.compositor()
+        self.assertEqual(settings["snap-keys"]["left"], "none")
+        self.assertEqual(settings["move"]["enable_snap"], "false")
+
+
+class TestSetups(SessionTestCase):
+    """setups.py and settle_choices.py: setups, each with its own choices."""
+
+    import_sea_lion = TestPickedDesktop.import_sea_lion
+
+    def setUp(self):
+        super().setUp()
+        self.choices = self.home / ".config" / "darwinism"
+        self.choices.mkdir(parents=True)
+        self.environment.pop("DESKTOP_SHELL_SETTINGS", None)
+
+    def setups(self, *arguments):
+        return json.loads(self.run_script("setups.py", *arguments))
+
+    def named(self, answer, name):
+        return next(setup for setup in answer["setups"] if setup["name"] == name)
+
+    def chosen(self, setup, feature):
+        return next(one["chosen"] for one in setup["features"] if one["name"] == feature)
+
+    def config_of(self, name):
+        for folder in (self.home / ".local" / "share" / "darwinism" / "config", CONFIG_DIR):
+            if (folder / f"{name}.toml").is_file():
+                return folder / f"{name}.toml"
+        raise AssertionError(name)
+
+    def settle(self, name):
+        self.run_script("settle_choices.py", self.config_of(name))
+
+    def held(self, name):
+        return json.loads((self.choices / f"{name}.json").read_text())
+
+    def test_only_what_can_start_is_offered(self):
+        self.assertEqual([setup["name"] for setup in self.setups("list")["setups"]], ["plain", "plain-remix"])
+        self.import_sea_lion()
+        answer = self.setups("list")
+        self.assertEqual([setup["name"] for setup in answer["setups"]],
+                         ["sea-lion", "sea-lion-classic", "sea-lion-remix"])
+        self.assertEqual([one["name"] for one in self.named(answer, "sea-lion")["appearances"]],
+                         ["sea-lion", "sea-lion-dark"])
+        self.assertEqual(self.chosen(self.named(answer, "sea-lion-classic"), "notification_center"), "off")
+        self.assertEqual(self.chosen(self.named(answer, "sea-lion-classic"), "window_snapping"), "off")
+
+    def test_a_choice_stays_with_its_setup(self):
+        self.setups("pick", "plain", "notification_center", "today")
+        answer = self.setups("pick", "plain", "window_snapping", "keys")
+        self.assertEqual(self.chosen(self.named(answer, "plain"), "notification_center"), "today")
+        self.assertEqual(self.chosen(self.named(answer, "plain"), "window_snapping"), "keys")
+        self.assertEqual(self.held("plain")["window"], {"snap_to_edges": False, "snap_keys": True})
+        self.assertFalse((self.choices / "plain-remix.json").exists())
+        self.assertIn("problem", self.setups("pick", "plain", "notification_center", "no-such"))
+
+    def test_choices_from_before_the_features_go_on_holding(self):
+        (self.choices / "plain.json").write_text(json.dumps({
+            "app_grid": {"layout": [{"type": "app", "id": "calculator"},
+                                    {"type": "folder", "id": "folder-1", "name": "Games", "apps": ["chess", 5]},
+                                    "damaged"],
+                         "linen_folders": True, "show_search": False},
+            "classic": {"mountain_lion_notifications": "true", "old_dock": True},
+            "window": {"green_button": "fullscreen", "fullscreen_spaces": False},
+        }))
+        (self.choices / "notification-today.json").write_text(json.dumps({"widgets": ["clock", "calendar"]}))
+        self.settle("plain")
+        held = self.held("plain")
+        self.assertEqual(held["app_grid"], {
+            "order": ["calculator", {"folder": "folder-1", "name": "Games", "apps": ["chess"]}], "search_field": False})
+        self.assertEqual(held["features"], {"notification_center": "launcher", "app_grid_folders": "linen"})
+        self.assertEqual(held["dock"], {"flat_shelf": True})
+        self.assertEqual(held["window"], {"maximize_button": "full_screen"})
+        self.assertEqual(held["desktops"], {"full_screen_apart": False})
+        self.assertEqual(held["notifications"], {"today_widgets": ["clock", "calendar"]})
+        self.assertNotIn("classic", held)
+        chosen = self.named(self.setups("list"), "plain")
+        self.assertEqual(self.chosen(chosen, "notification_center"), "launcher")
+        self.assertEqual(self.chosen(chosen, "app_grid_folders"), "linen")
+        self.assertEqual(self.chosen(chosen, "dock_shelf"), "flat")
+        # Once: what is chosen afterwards stays.
+        self.setups("pick", "plain", "dock_shelf", "theme")
+        self.settle("plain")
+        self.assertEqual(self.chosen(self.named(self.setups("list"), "plain"), "dock_shelf"), "theme")
+
+    def test_a_feature_is_named_with_the_setups_words(self):
+        areas = {one["name"]: one["area"] for one in self.setups("list")["setups"][0]["features"]}
+        self.assertEqual(areas["app_grid_search"], "App Grid")
+
+    def test_every_feature_has_a_variant_that_holds(self):
+        for one in self.setups("list")["setups"][0]["features"]:
+            self.assertNotEqual(one["original"], "", one["name"])
+
+    def test_a_new_setup_is_built_on_a_theme(self):
+        self.import_sea_lion()
+        self.setups("pick", "sea-lion", "notification_center", "today")
+        self.assertEqual([one["name"] for one in self.setups("list")["setups"] if one["base"]], ["sea-lion"])
+        answer = self.setups("create", "sea-lion", "My Mix")
+        made = self.named(answer, answer["created"])
+        self.assertEqual((made["name"], made["title"], made["own"]), ("my-mix", "My Mix", True))
+        # As the theme comes, not as the user changed that setup; light and dark.
+        self.assertEqual(self.chosen(made, "notification_center"), "list")
+        self.assertEqual([one["name"] for one in made["appearances"]], ["my-mix", "my-mix-dark"])
+        self.assertEqual(self.setups("create", "sea-lion", "My Mix")["created"], "my-mix-2")
+        self.assertIn("problem", self.setups("create", "sea-lion", "  "))
+        names = [one["name"] for one in self.setups("remove", "my-mix")["setups"]]
+        self.assertNotIn("my-mix", names)
+        self.assertFalse((self.home / ".local/share/darwinism/config/my-mix-dark.toml").exists())
+
+    def test_a_new_setup_can_start_as_an_older_version(self):
+        self.import_sea_lion()
+        answer = self.setups("create", "sea-lion", "Old", "10.6")
+        old = self.named(answer, "my-old")
+        self.assertEqual({name: self.chosen(old, name) for name in
+                          ("notification_center", "window_snapping", "app_grid_folders", "full_screen", "zoom_button")},
+                         {"notification_center": "off", "window_snapping": "off", "app_grid_folders": "off",
+                          "full_screen": "in_place", "zoom_button": "zoom"})
+        # That is how it came: nothing counts as changed.
+        self.assertFalse(old["changed"])
+        self.assertTrue(all(one["chosen"] == one["original"] for one in old["features"]))
+        answer = self.setups("create", "sea-lion", "New", "10.14")
+        self.assertEqual(self.chosen(self.named(answer, "my-new"), "notification_center"), "today")
+        self.assertIn("problem", self.setups("create", "sea-lion", "Odd", "9.1"))
+
+    def test_a_variant_without_what_it_needs_is_not_picked(self):
+        mine = self.choices / "features" / "mine"
+        mine.mkdir(parents=True)
+        (mine / "feature.toml").write_text('''
+            api = 1
+            variant_of = "app_grid_folders"
+            [variants.on]
+            title = "On"
+            file = "On.qml"
+            needs = { features = { notification_center = ["list", "today"] } }
+            [variants.glass]
+            title = "Glass"
+            file = "On.qml"
+            needs = { theme = { "dock.no_such" = true }, because = "No glass here." }
+        ''')
+        (mine / "On.qml").write_text("")
+        self.setups("pick", "plain", "notification_center", "off")
+        self.assertIn("needs", self.setups("pick", "plain", "app_grid_folders", "on")["problem"])
+        self.assertEqual(self.setups("pick", "plain", "app_grid_folders", "glass")["problem"], "No glass here.")
+        self.setups("pick", "plain", "notification_center", "list")
+        answer = self.setups("pick", "plain", "app_grid_folders", "on")
+        self.assertEqual(self.chosen(self.named(answer, "plain"), "app_grid_folders"), "on")
+
+    def test_a_setup_of_an_older_version_stays_so_when_features_come(self):
+        self.import_sea_lion()
+        self.setups("create", "sea-lion", "Old", "10.6")
+        self.setups("create", "sea-lion", "Plain Mix")
+        # What a later Darwinism might bring: on by default, unknown to 10.6.
+        later = self.choices / "features" / "later"
+        later.mkdir(parents=True)
+        (later / "feature.toml").write_text('''
+            api = 1
+            title = "Later"
+            [variants.off]
+            title = "Off"
+            set = { dock = { labels_later = false } }
+            usual_from = "10.0"
+            [variants.on]
+            title = "On"
+            set = { dock = { labels_later = true } }
+            usual_from = "10.8"
+        ''')
+        config = self.config_of("sea-lion")
+        config.write_text(config.read_text().replace("[dock]\n", "[dock]\nlabels_later = true\n", 1))
+        answer = self.setups("list")
+        self.assertEqual(self.chosen(self.named(answer, "my-plain-mix"), "later"), "on")
+        self.assertEqual(self.chosen(self.named(answer, "my-old"), "later"), "off")
+        self.assertFalse(self.named(answer, "my-old")["changed"])
+        # The shell and the dark look go by it too, and the user has the last word.
+        written = self.home / "old.json"
+        self.run_script("make_shell_config.py", self.config_of("my-old-dark"), written)
+        held = json.loads(written.read_text())["config"]
+        self.assertEqual((held["dock"]["labels_later"], held["features"]["notification_center"]), (False, "off"))
+        answer = self.setups("pick", "my-old", "later", "on")
+        self.assertEqual(self.chosen(self.named(answer, "my-old"), "later"), "on")
+
+    def test_a_setup_of_no_known_version_still_starts(self):
+        folder = self.home / ".local" / "share" / "darwinism" / "config"
+        folder.mkdir(parents=True)
+        (folder / "odd.toml").write_text('based_on = "plain"\n[setup]\ntitle = "Odd"\nbehaves_as = "old"\n')
+        self.assertEqual(self.chosen(self.named(self.setups("list"), "odd"), "notification_center"), "list")
+
+    def test_only_habits_are_shared_between_setups(self):
+        script = textwrap.dedent("""
+            import json, sys
+            sys.path.insert(0, sys.argv[1])
+            from features import load_features
+            from user_choices import shared_part
+            print(json.dumps([name for name, feature in load_features().items()
+                              for variant in feature["variants"].values() if shared_part(variant.get("set", {}))]))
+            print(len(load_features()))
+        """)
+        result = subprocess.run([sys.executable, "-c", script, str(SESSION_SOURCE_DIR)],
+                                env=self.environment, capture_output=True, text=True, check=True)
+        shared, count = result.stdout.splitlines()
+        self.assertEqual(sorted(set(json.loads(shared))), [
+            "app_grid_order", "dock_badges", "dock_click", "dock_hiding", "dock_magnification", "minimize_target",
+            "quit", "title_double_click"])
+        self.assertGreater(int(count), 0)
+        for shared_feature in set(json.loads(shared)):
+            # All of it, or a pick would be torn in two.
+            manifest = Path(os.environ["SHELL_SOURCE_DIR"]) / "features" / shared_feature / "feature.toml"
+            variants = tomllib.loads(manifest.read_text())["variants"]
+            for variant in variants.values():
+                self.assertEqual(sum(map(len, variant["set"].values())), 1)
+
+    def test_every_menu_bar_has_a_place_for_what_features_bring(self):
+        for config in [CONFIG_DIR / "plain.toml", *LOOKS_DIR.glob("*/*.toml")]:
+            listed = tomllib.loads(config.read_text()).get("panel", {}).get("right")
+            if listed is not None:
+                self.assertIn("notifications", listed, config.name)
+
+    def running(self, name):
+        file = self.home / "running.json"
+        file.write_text(json.dumps({"desktop": name}))
+        self.environment["DESKTOP_SHELL_SETTINGS"] = str(file)
+
+    def test_a_habit_picked_for_one_setup_holds_in_all(self):
+        self.settle("plain")
+        self.running("plain")
+        answer = self.setups("pick", "plain-remix", "dock_magnification", "off")
+        for name in ("plain", "plain-remix"):
+            self.assertEqual(self.chosen(self.named(answer, name), "dock_magnification"), "off")
+        self.assertEqual(self.held("plain"), {"dock": {"magnification": False}})
+        self.assertFalse((self.choices / "plain-remix.json").exists())
+        # What System Preferences writes shows in every setup too, over an older value there.
+        (self.choices / "plain-remix.json").write_text(json.dumps({"dock": {"magnification": False}}))
+        (self.choices / "plain.json").write_text(json.dumps({"dock": {"magnification": True}}))
+        self.assertEqual(self.chosen(self.named(self.setups("list"), "plain-remix"), "dock_magnification"), "on")
+        self.settle("plain-remix")
+        self.assertEqual(self.held("plain-remix"), {"dock": {"magnification": True}})
+
+    def test_habits_from_when_each_setup_had_its_own_are_gathered_once(self):
+        self.settle("plain")
+        self.settle("plain-remix")
+        (self.choices / "plain.json").write_text(json.dumps(
+            {"dock": {"magnification": True, "icon_size": 40, "window_reflections": True}, "input": {"mouse_speed": 1}}))
+        (self.choices / "plain-remix.json").write_text(json.dumps({"dock": {"icon_size": 60}}))
+        state = json.loads((self.choices / ".setups.json").read_text())
+        del state["shared_habits"]
+        (self.choices / ".setups.json").write_text(json.dumps(state))
+        self.settle("plain-remix")
+        self.assertEqual(self.held("plain-remix"), {"dock": {"icon_size": 60, "magnification": True}})
+        # Only once: taken back, it stays so.
+        (self.choices / "plain-remix.json").write_text("{}")
+        self.settle("plain")
+        self.assertEqual(self.held("plain"), {"dock": {"window_reflections": True}})
+
+    def test_reset_keeps_what_every_setup_shares(self):
+        (self.choices / "plain.json").write_text(json.dumps(
+            {"input": {"keyboard_layout": "de"}, "dock": {"groups": [["foot"]], "window_reflections": True}}))
+        answer = self.setups("reset", "plain")
+        self.assertFalse(self.named(answer, "plain")["changed"])
+        self.assertEqual(self.held("plain"), {"input": {"keyboard_layout": "de"}, "dock": {"groups": [["foot"]]}})
+
+    def test_shared_settings_go_along_and_others_stay(self):
+        (self.choices / "plain.json").write_text(json.dumps(
+            {"input": {"keyboard_layout": "de"}, "dock": {"groups": [["foot"]], "window_reflections": True}}))
+        self.settle("plain")
+        self.settle("plain-remix")
+        self.assertEqual(self.held("plain-remix"),
+                         {"input": {"keyboard_layout": "de"}, "dock": {"groups": [["foot"]]}})
+        # Changed there, it comes back; what was taken back there is gone here.
+        (self.choices / "plain-remix.json").write_text(json.dumps({"input": {"keyboard_layout": "us"}}))
+        self.settle("plain")
+        self.assertEqual(self.held("plain"), {"input": {"keyboard_layout": "us"}, "dock": {"window_reflections": True}})
+
+    def test_an_imported_desktop_goes_on_with_what_was_chosen_before_setups(self):
+        before = {"input": {"keyboard_layout": "de"}, "dock": {"magnification": True}, "desktop": {"picture": "a.jpg"}}
+        (self.choices / "plain.json").write_text(json.dumps(before))
+        self.import_sea_lion()
+        self.settle("sea-lion-dark")
+        self.assertEqual(self.held("sea-lion"), before)
+        self.assertEqual(self.held("plain"), before)
+
+    def test_a_file_from_before_is_added_to_and_kept(self):
+        self.settle("plain")
+        (self.choices / "plain.json").write_text(json.dumps({"input": {"keyboard_layout": "de"}}))
+        old = {"input": {"tap_to_click": False}, "window": {"snap_to_edges": False}}
+        (self.choices / "plain-remix.json").write_text(json.dumps(old))
+        self.settle("plain-remix")
+        self.assertEqual(self.held("plain-remix"),
+                         {"input": {"tap_to_click": False, "keyboard_layout": "de"}, "window": {"snap_to_edges": False}})
+        self.assertEqual(json.loads((self.choices / "plain-remix.json.before-setups").read_text()), old)
+
+    def test_a_damaged_file_is_never_written_over(self):
+        self.settle("plain-remix")
+        (self.choices / "plain.json").write_text("{ broken")
+        self.settle("plain")
+        self.assertIn("damaged", self.setups("pick", "plain", "window_snapping", "off")["problem"])
+        self.assertEqual((self.choices / "plain.json").read_text(), "{ broken")
+        self.assertTrue(self.named(self.setups("list"), "plain")["damaged"])
+
+    def test_a_setup_of_ones_own(self):
+        self.setups("pick", "plain", "notification_center", "off")
+        answer = self.setups("copy", "plain", "Büro & more")
+        name = answer["created"]
+        self.assertTrue(self.named(answer, name)["own"])
+        self.assertEqual(self.named(answer, name)["title"], "Büro & more")
+        self.assertEqual(self.chosen(self.named(answer, name), "notification_center"), "off")
+        self.run_script("make_shell_config.py", self.config_of(name), self.home / "own.json")
+        # On its own from then on.
+        answer = self.setups("pick", name, "notification_center", "list")
+        self.assertEqual(self.chosen(self.named(answer, "plain"), "notification_center"), "off")
+        self.assertIn("problem", self.setups("remove", "plain"))
+        self.assertNotIn(name, [setup["name"] for setup in self.setups("remove", name)["setups"]])
+        self.assertFalse((self.choices / f"{name}.json").exists())
+
+    def test_words_reach_the_texts(self):
+        answer = self.setups("strings", "plain", json.dumps({"about_computer": "About My Box", "trash": "Bin"}))
+        self.assertTrue(answer["restart"])
+        written = self.home / "plain.json"
+        self.run_script("make_shell_config.py", CONFIG_DIR / "plain.toml", written)
+        settings = json.loads(written.read_text())
+        self.assertEqual(settings["config"]["about"]["name"], "About My Box")
+        self.assertEqual(settings["default_config"]["dock"]["words"]["empty_trash"], "Empty Bin")
+        self.assertNotIn("{string:", written.read_text())
+        # "" is the setup's own again.
+        self.setups("strings", "plain", json.dumps({"trash": "", "about_computer": ""}))
+        self.assertEqual(self.held("plain"), {})
+
+    def test_words_go_through_a_file(self):
+        file = self.home / "words.toml"
+        self.setups("strings", "plain", json.dumps({"trash": "Bin"}))
+        self.setups("save-strings", "plain", file)
+        self.assertEqual(tomllib.loads(file.read_text())["strings"]["trash"], "Bin")
+        file.write_text('trash = "Rubbish"\nunknown = "x"\nsettings = 5\n')
+        self.setups("load-strings", "plain-remix", file)
+        self.assertEqual(self.held("plain-remix"), {"strings": {"trash": "Rubbish"}})
+        file.write_text("not toml at all")
+        self.assertIn("problem", self.setups("load-strings", "plain", file))
+
+    def test_every_place_for_a_word_names_one(self):
+        known = tomllib.loads((CONFIG_DIR / "plain.toml").read_text())["strings"]
+        for config in [*CONFIG_DIR.glob("*.toml"), *LOOKS_DIR.glob("*/*.toml")]:
+            for name in re.findall(r"\{string:([^}]*)\}", config.read_text()):
+                self.assertTrue(name in known or name == "NAME", f"{config.name} asks for {name}")
+
+
+PNG = b"\x89PNG\r\n\x1a\n" + b"picture"
+
+
+class SetupsTestCase(SessionTestCase):
+    """What tests of setups.py need, without TestSetups' own tests."""
+
+    import_sea_lion = TestPickedDesktop.import_sea_lion
+    setups = TestSetups.setups
+    named = TestSetups.named
+    config_of = TestSetups.config_of
+    settle = TestSetups.settle
+    held = TestSetups.held
+
+    def setUp(self):
+        super().setUp()
+        self.choices = self.home / ".config" / "darwinism"
+        self.choices.mkdir(parents=True)
+        self.environment.pop("DESKTOP_SHELL_SETTINGS", None)
+
+
+class TestSetupIcons(SetupsTestCase):
+    """The programs' icons and names, which are each setup's own."""
+
+    def test_icons_and_names_stay_with_their_setup(self):
+        self.settle("plain")
+        self.setups("app-icon", "plain", "firefox", "web-browser")
+        answer = self.setups("app-name", "plain", "firefox", "  The   Web ")
+        self.assertEqual(self.named(answer, "plain")["app_names"], {"firefox": "The Web"})
+        self.settle("plain-remix")
+        self.assertEqual(self.named(self.setups("list"), "plain-remix")["app_icons"], {})
+        answer = self.setups("icons-from", "plain-remix", "plain")
+        self.assertEqual(self.named(answer, "plain-remix")["app_icons"], {"firefox": "web-browser"})
+        # A copy: later changes stay where they are made.
+        self.setups("app-icon", "plain", "firefox", "")
+        self.setups("app-name", "plain", "firefox", "")
+        self.assertEqual(self.held("plain"), {})
+        self.assertEqual(self.held("plain-remix")["app_names"], {"firefox": "The Web"})
+
+    def test_everyones_icons_go_to_every_setup_once(self):
+        self.import_sea_lion()
+        icons = {"app_icons": {"firefox": "new"}, "app_names": {"firefox": "Web"}}
+        (self.choices / "sea-lion.json").write_text(json.dumps(icons))
+        (self.choices / "sea-lion-remix.json").write_text(json.dumps(
+            {"app_icons": {"firefox": "old", "gimp": "taken-back"}, "window": {"snap_to_edges": False}}))
+        (self.choices / ".setups.json").write_text(json.dumps(
+            {"last": "sea-lion", "known": ["sea-lion", "sea-lion-remix"]}))
+        self.settle("sea-lion-remix")
+        self.assertEqual(self.held("sea-lion-remix"), {**icons, "window": {"snap_to_edges": False}})
+        self.assertEqual(self.held("sea-lion-classic"), icons)
+        # Only once: what is changed after that stays.
+        self.setups("app-icon", "sea-lion-remix", "firefox", "")
+        self.settle("sea-lion")
+        self.settle("sea-lion-remix")
+        self.assertNotIn("app_icons", self.held("sea-lion-remix"))
+        self.assertEqual(self.held("sea-lion"), icons)
+
+    def test_an_icon_theme_for_one_setup(self):
+        answer = self.setups("icon-theme", "plain", "programs", "Papirus")
+        self.assertTrue(answer["restart"])
+        self.assertEqual(self.named(answer, "plain")["icon_themes"], {"programs": "Papirus", "dock_and_menu_bar": ""})
+        self.setups("icon-theme", "plain", "programs", "")
+        self.assertEqual(self.held("plain"), {})
+        self.assertIn("problem", self.setups("icon-theme", "plain", "other", "Papirus"))
+
+    def test_hidden_in_the_app_grid_is_hidden_in_every_setup(self):
+        self.assertEqual(self.setups("app-shown", "plain", "gimp", "no")["hidden_apps"], ["gimp"])
+        self.assertEqual(self.setups("app-shown", "plain", "gimp", "yes")["hidden_apps"], [])
+
+
+class TestBorrowedParts(SetupsTestCase):
+    """[parts]: a part of the look from another theme."""
+
+    def setUp(self):
+        super().setUp()
+        self.import_sea_lion()
+        self.lend("lender", "#aa0000", [14, 18])
+        configs = self.home / ".local" / "share" / "darwinism" / "config"
+        (configs / "lender.toml").write_text(
+            (CONFIG_DIR / "plain.toml").read_text().replace('theme = "plain"', 'theme = "lender"')
+            .replace('title = "Plain"', 'title = "Lender"'))
+
+    def lend(self, name, color, size):
+        """A theme whose close button is a picture called as any other's."""
+        folder = self.user_theme(name, f'''based_on = "plain"
+[window.buttons]
+size = {size}
+[window.buttons.close]
+normal = {{ image = "images/close-normal.png" }}
+hover = {{ color = "{color}" }}
+''')
+        (folder / "images").mkdir()
+        (folder / "images" / "close-normal.png").write_text(name)
+        (folder / "images" / "close-normal@2x.png").write_text(name)
+
+    def shell_settings(self, desktop):
+        written = self.home / "out" / f"{desktop}.json"
+        self.run_script("make_shell_config.py", self.config_of(desktop), written)
+        return json.loads(written.read_text())
+
+    def test_the_buttons_come_with_their_pictures_and_sizes(self):
+        own = Path(self.shell_settings("sea-lion")["theme_directory"])
+        (own / "images" / "close-normal.png").write_text("own")
+        answer = self.setups("part", "sea-lion", "window_buttons", "lender")
+        self.assertTrue(answer["restart"])
+        part = self.named(answer, "sea-lion")["parts"][0]
+        self.assertEqual((part["chosen"], part["original"]), ("lender", ""))
+        settings = self.shell_settings("sea-lion")
+        folder, buttons = Path(settings["theme_directory"]), settings["theme"]["window"]["buttons"]
+        self.assertEqual(buttons["size"], [14, 18])
+        picture = folder / buttons["close"]["normal"]["image"]
+        self.assertEqual(picture.read_text(), "lender")
+        self.assertTrue(picture.with_name("close-normal@2x.png").is_file())
+        self.assertEqual((folder / "images" / "close-normal.png").read_text(), "own")
+        # The compositor's frames are drawn from the same folder.
+        ini = self.home / "out" / "session.ini"
+        self.run_script("make_wayfire_config.py", self.config_of("sea-lion"), ini)
+        self.assertIn(f"theme = {folder}\n", ini.read_text())
+        # Writing it again leaves the folder a running desktop reads alone.
+        before = folder.stat().st_ino
+        self.shell_settings("sea-lion")
+        self.assertEqual(folder.stat().st_ino, before)
+
+    def test_dock_menu_bar_and_menus(self):
+        folder = self.user_theme("glass", '''based_on = "plain"
+[dock.shelf]
+background = { image = "images/shelf.png" }
+[dock.icons]
+"view-app-grid" = "images/lent.svg"
+[panel]
+text_color = "#010203"
+[menu]
+corner_radius = 7
+''')
+        (folder / "images").mkdir()
+        (folder / "images" / "shelf.png").write_text("glass")
+        configs = self.home / ".local" / "share" / "darwinism" / "config"
+        (configs / "glass.toml").write_text(
+            (CONFIG_DIR / "plain.toml").read_text().replace('theme = "plain"', 'theme = "glass"'))
+        own = self.shell_settings("lender")["theme"]
+        for part in ("dock", "menu_bar", "menus"):
+            answer = self.setups("part", "lender", part, "glass")
+        chosen = {part["name"]: part["chosen"] for part in self.named(answer, "lender")["parts"]}
+        self.assertEqual(chosen, {"window_buttons": "", "dock": "glass", "menu_bar": "glass", "menus": "glass"})
+        settings = self.shell_settings("lender")
+        mixed = settings["theme"]
+        shelf = Path(settings["theme_directory"]) / mixed["dock"]["shelf"]["background"]["image"]
+        self.assertEqual(shelf.read_text(), "glass")
+        self.assertEqual((mixed["panel"]["text_color"], mixed["menu"]["corner_radius"]), ("#010203", 7))
+        # The pictures for icons in the Dock stay the theme's own.
+        self.assertEqual(mixed["dock"]["icons"], own["dock"]["icons"])
+        self.assertEqual(mixed["window"]["buttons"], own["window"]["buttons"])
+        # A theme with no pictures of its own does not get the lender's.
+        self.setups("part", "sea-lion", "dock", "glass")
+        self.assertNotIn("lent.svg", json.dumps(self.shell_settings("sea-lion")["theme"]["dock"]))
+
+    def test_a_file_that_changed_is_read_again(self):
+        sys.path.insert(0, str(SESSION_SOURCE_DIR))
+        self.addCleanup(sys.path.remove, str(SESSION_SOURCE_DIR))
+        from toml_text import read_toml
+        file = self.home / "one.toml"
+        file.write_text("[a]\nb = 1\n")
+        read_toml(file)["a"]["b"] = 5
+        self.assertEqual(read_toml(file), {"a": {"b": 1}})
+        file.write_text("[a]\nb = 22\n")
+        self.assertEqual(read_toml(file), {"a": {"b": 22}})
+
+    def test_back_to_its_own(self):
+        self.setups("part", "sea-lion", "window_buttons", "lender")
+        answer = self.setups("part", "sea-lion", "window_buttons", "")
+        self.assertEqual(self.named(answer, "sea-lion")["parts"][0]["chosen"], "")
+        self.assertEqual(self.held("sea-lion"), {})
+        self.assertIn("problem", self.setups("part", "sea-lion", "window_buttons", "nowhere"))
+        self.assertIn("problem", self.setups("part", "sea-lion", "wheels", "lender"))
+
+    def test_a_dark_look_borrows_from_the_dark_look(self):
+        themes = self.home / ".local" / "share" / "darwinism" / "themes"
+        theme = themes / "sea-lion-dark" / "theme.toml"
+        theme.write_text(theme.read_text().replace("edge_inset = 6", "edge_inset = 61"))
+        configs = self.home / ".local" / "share" / "darwinism" / "config"
+        (configs / "lender-dark.toml").write_text('based_on = "lender"\nvariant_title = "Dark"\n')
+        self.setups("part", "lender", "window_buttons", "sea-lion")
+        self.assertEqual(self.shell_settings("lender")["theme"]["window"]["buttons"]["edge_inset"], 6)
+        self.assertEqual(self.shell_settings("lender-dark")["theme"]["window"]["buttons"]["edge_inset"], 61)
+
+    def test_a_theme_that_is_gone_does_not_stop_the_desktop(self):
+        self.setups("part", "sea-lion", "window_buttons", "lender")
+        shutil.rmtree(self.home / ".local" / "share" / "darwinism" / "themes" / "lender")
+        settings = self.shell_settings("sea-lion")
+        self.assertEqual(settings["theme"]["window"]["buttons"]["size"], [16, 16])
+        self.assertEqual(self.named(self.setups("list"), "sea-lion")["parts"][0]["chosen"], "")
+
+    def test_a_shared_setup_names_the_theme(self):
+        name = self.setups("create", "sea-lion", "Mix")["created"]
+        self.setups("part", name, "window_buttons", "lender")
+        file = self.home / "mix.toml"
+        self.setups("export", name, file)
+        self.assertEqual(tomllib.loads(file.read_text())["settings"]["parts"], {"window_buttons": "lender"})
+        answer = self.setups("import", file, "Again")
+        self.assertEqual(self.named(answer, answer["created"])["parts"][0]["chosen"], "lender")
+        shutil.rmtree(self.home / ".local" / "share" / "darwinism" / "themes" / "lender")
+        notes = self.setups("inspect", file)["offered"]["notes"]
+        self.assertTrue(any("lender" in note for note in notes), notes)
+        file.write_text(file.read_text().replace('"lender"', '"../../lender"'))
+        answer = self.setups("import", file, "Third")
+        self.assertEqual(self.named(answer, answer["created"])["parts"][0]["original"], "")
+
+
+class TestSharedSetups(SetupsTestCase):
+    """share_setups.py: a setup as a file for others."""
+
+    def setUp(self):
+        super().setUp()
+        self.file = self.home / "mix.zip"
+
+    def everything(self):
+        """Every file of the user's, to see that nothing was changed."""
+        return {path: path.read_bytes() for path in self.home.rglob("*")
+                if path.is_file() and path != self.file and ".cache" not in path.parts}
+
+    def shared(self, text, **pictures):
+        with zipfile.ZipFile(self.file, "w", zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("setup.toml", text)
+            for name, data in pictures.items():
+                archive.writestr(f"icons/{name}.png", data)
+
+    def refused(self, saying):
+        before = self.everything()
+        for command in (("inspect", self.file), ("import", self.file, "Mix")):
+            self.assertIn(saying, self.setups(*command).get("problem", ""), command)
+        self.assertEqual(self.everything(), before)
+
+    def make_mix(self):
+        self.import_sea_lion()
+        name = self.setups("create", "sea-lion", "Mix", "10.6")["created"]
+        picture = self.home / "Pictures" / "web.png"
+        picture.parent.mkdir()
+        picture.write_bytes(PNG)
+        (self.choices / f"{name}.json").write_text(json.dumps({
+            "features": {"notification_center": "today"}, "dock": {"magnification": True, "groups": [["private"]],
+                                                                   "trash_command": ["evil"]},
+            "commands": {"terminal": {"run": ["evil"]}}, "input": {"keyboard_layout": "de"},
+            "desktop": {"picture": "/home/me/secret.jpg"}, "strings": {"trash": "Bin"},
+            "app_icons": {"firefox": str(picture), "gimp": "web-browser", "gone": "/no/such.png"},
+            "app_names": {"firefox": "Web"}}))
+        return name
+
+    def test_there_and_back(self):
+        name = self.make_mix()
+        answer = self.setups("export", name, self.file, "pictures")
+        self.assertEqual(self.named(answer, name)["own_pictures"], 1)
+        self.assertEqual(len(answer["exported"]["notes"]), 2)
+        with zipfile.ZipFile(self.file) as archive:
+            self.assertEqual(sorted(archive.namelist()), ["icons/1.png", "setup.toml"])
+            text = archive.read("setup.toml").decode()
+        for private in ("private", "evil", "keyboard", "secret", str(self.home), "trash_command"):
+            self.assertNotIn(private, text)
+
+        offered = self.setups("inspect", self.file)["offered"]
+        self.assertEqual((offered["title"], offered["theme"], offered["icons"]), ("Mix 2", "Sea Lion", 2))
+        answer = self.setups("import", self.file, offered["title"])
+        made = self.named(answer, answer["created"])
+        self.assertEqual([one["name"] for one in made["appearances"]], ["my-mix-2", "my-mix-2-dark"])
+        chosen = {one["name"]: one["chosen"] for one in made["features"]}
+        mine = {one["name"]: one["chosen"] for one in self.named(answer, name)["features"]}
+        self.assertEqual(chosen, mine)
+        self.assertEqual((chosen["notification_center"], chosen["window_snapping"]), ("today", "off"))
+        self.assertEqual(made["strings"]["trash"]["text"], "Bin")
+        self.assertEqual((made["changed"], made["own"], made["app_names"]), (False, True, {"firefox": "Web"}))
+        # The picture is a copy of its own.
+        picture = Path(made["app_icons"]["firefox"])
+        self.assertEqual(picture.read_bytes(), PNG)
+        self.assertNotEqual(picture.parent, self.home / "Pictures")
+        # It stays while another setup uses it.
+        self.setups("icons-from", "sea-lion", made["name"])
+        self.setups("remove", made["name"])
+        self.assertTrue(picture.is_file())
+        again = self.setups("import", self.file, "Again")["created"]
+        self.assertEqual(len(list(picture.parent.parent.iterdir())), 2)
+        self.setups("remove", again)
+        self.assertEqual(list(picture.parent.parent.iterdir()), [picture.parent])
+
+    def test_icons_go_alone_into_any_setup(self):
+        name = self.make_mix()
+        notes = self.setups("export-icons", name, self.file, "pictures")["exported"]["notes"]
+        self.assertEqual(len(notes), 1, notes)
+        with zipfile.ZipFile(self.file) as archive:
+            held = tomllib.loads(archive.read("setup.toml").decode())
+        self.assertEqual(set(held), {"format", "holds", "title", "app_icons", "app_names"})
+        self.setups("app-icon", "sea-lion", "vlc", "video")
+        answer = self.setups("import-icons", "sea-lion", self.file)
+        self.assertEqual((answer["icons_added"]["icons"], answer["icons_added"]["names"]), (2, 1))
+        made = self.named(answer, "sea-lion")
+        self.assertEqual((made["app_icons"]["gimp"], made["app_icons"]["vlc"]), ("web-browser", "video"))
+        self.assertEqual(Path(made["app_icons"]["firefox"]).read_bytes(), PNG)
+        self.assertEqual(made["app_names"], {"firefox": "Web"})
+        # It is no setup; but a setup's file gives its icons.
+        self.assertIn("only app icons", self.setups("inspect", self.file)["problem"])
+        self.setups("export", name, self.file, "pictures")
+        self.assertEqual(self.setups("import-icons", "sea-lion-remix", self.file)["icons_added"]["icons"], 2)
+        # Nothing chosen, nothing to save.
+        self.assertIn("problem", self.setups("export-icons", "sea-lion-classic", self.file))
+        self.file.write_text("format = 1\nholds = \"icons\"\n")
+        self.assertIn("problem", self.setups("import-icons", "sea-lion", self.file))
+
+    def test_without_the_pictures_it_is_a_text(self):
+        name = self.make_mix()
+        file = self.home / "mix.toml"
+        notes = self.setups("export", name, file)["exported"]["notes"]
+        self.assertTrue(any("of your own was left out" in note for note in notes), notes)
+        self.assertEqual(tomllib.loads(file.read_text())["app_icons"], {"gimp": "web-browser"})
+        self.assertIn("created", self.setups("import", file, "Text"))
+
+    def test_a_themes_own_pictures_are_named_not_copied(self):
+        self.import_sea_lion()
+        theme = self.home / ".local" / "share" / "darwinism" / "themes" / "sea-lion"
+        (theme / "own.png").write_bytes(PNG)
+        self.setups("app-icon", "sea-lion", "firefox", theme / "own.png")
+        self.setups("export", "sea-lion", self.file, "pictures")
+        self.assertEqual(tomllib.loads(self.file.read_text())["app_icons"], {"firefox": "theme:sea-lion/own.png"})
+        answer = self.setups("import", self.file, "Named")
+        self.assertEqual(self.named(answer, answer["created"])["app_icons"], {"firefox": str(theme / "own.png")})
+
+    def test_a_missing_theme_ends_it_before_anything(self):
+        self.setups("list")
+        self.shared('format = 1\nbase = "sea-lion"\nbase_title = "Sea Lion"\n[app_icons]\na = "icons/a.png"\n', a=PNG)
+        self.refused("needs the theme “Sea Lion”")
+        self.shared('format = 1\nbase = "../../etc/passwd"\n')
+        self.refused("needs the theme")
+
+    def test_files_that_are_no_setups(self):
+        self.setups("list")
+        self.refused("There is no file")
+        for content in (b"", b"\x00\xff nothing", b"title = 5\n", b"[broken", PNG):
+            self.file.write_bytes(content)
+            self.refused("is not a setup")
+        self.shared('format = 2\nbase = "plain"\n')
+        self.refused("newer Darwinism")
+        with zipfile.ZipFile(self.file, "w") as archive:
+            archive.writestr("other.txt", "x")
+        self.refused("is not a setup")
+        self.shared('format = 1\nbase = "plain"\n', a=b"\0" * 10_000_001)
+        self.refused("too large")
+        self.shared('format = 1\nbase = "plain"\n' + "# long\n" * 200)
+        damaged = bytearray(self.file.read_bytes())
+        damaged[45:60] = b"\xff" * 15
+        self.file.write_bytes(damaged)
+        self.refused("damaged")
+        # No such kind of block, which every zlib refuses: the data starts after
+        # the entry's header (30 bytes) and name.
+        damaged[30 + len("setup.toml")] = 0x07
+        self.file.write_bytes(damaged)
+        self.refused("damaged")
+        with zipfile.ZipFile(self.file, "w", zipfile.ZIP_BZIP2) as archive:
+            archive.writestr("setup.toml", 'format = 1\nbase = "plain"\n')
+        self.refused("cannot be unpacked")
+
+    def test_a_strangers_file_brings_no_commands_and_no_other_files(self):
+        self.shared(textwrap.dedent("""
+            format = 1
+            title = "<img src='http://x'>Nice\\nname"
+            base = "plain"
+            theme = "other"
+            based_on = "other"
+            behaves_as = "10.6; rm"
+            [settings.commands.terminal]
+            run = ["evil"]
+            [settings.dock]
+            trash_command = ["evil"]
+            icon_size = 100000
+            magnification = 1
+            autohide = true
+            [settings.window]
+            button_side = "left\\n[command]\\nbinding_x = <super> KEY_X"
+            [settings.desktop]
+            picture = "../../../etc/passwd"
+            [settings.strings]
+            trash = "<b>Bin</b>"
+            unknown = "x"
+            [app_icons]
+            a = "/etc/passwd"
+            b = "theme:plain/../../x.png"
+            c = "icons/../../x.png"
+            d = "icons/d.png"
+            "../e" = "web-browser"
+            f = "web-browser"
+        """), d=b"#!/bin/sh")
+        with zipfile.ZipFile(self.file, "a") as archive:
+            archive.writestr("icons/../../x.png", PNG)
+            archive.writestr("/tmp/x.png", PNG)
+        offered = self.setups("inspect", self.file)["offered"]
+        self.assertEqual(offered["title"], "img src='http://x'Nice name")
+        answer = self.setups("import", self.file, "Odd")
+        config = tomllib.loads(self.config_of(answer["created"]).read_text())
+        self.assertEqual({key: value for key, value in config.items() if key != "setup"},
+                         {"based_on": "plain", "dock": {"autohide": True}, "strings": {"trash": "bBin/b"},
+                          "app_icons": {"f": "web-browser"}, "app_names": {}})
+        self.assertNotIn("behaves_as", config["setup"])
+        self.assertFalse((self.home / ".local/share/darwinism/setup-icons").exists())
+
+    def test_smaller_gaps_are_told(self):
+        self.shared(textwrap.dedent("""
+            format = 1
+            title = "Gaps"
+            base = "plain"
+            [settings.features]
+            notification_center = "mine"
+            no_such = "on"
+            [settings.icons]
+            programs = "No-Such-Icons"
+            [settings.sounds]
+            pack = "No-Such-Pack"
+            [app_names]
+            "no.such.app" = "Mine"
+        """))
+        notes = " ".join(self.setups("inspect", self.file)["offered"]["notes"])
+        for part in ("Notification Center", "No Such", "No-Such-Icons", "No-Such-Pack", "no.such.app"):
+            self.assertIn(part, notes)
+        answer = self.setups("import", self.file, "Gaps")
+        self.assertEqual(self.named(answer, answer["created"])["icon_themes"]["programs"], "")
+
+    def test_what_would_not_start_is_not_added(self):
+        self.setups("list")
+        self.shared('format = 1\nbase = "plain"\n[settings.window]\nbutton_side = "middle"\n')
+        before = self.everything()
+        self.assertIn("would not start here", self.setups("import", self.file, "Bad")["problem"])
+        self.assertEqual(self.everything(), before)
+
+
+class TestNoThemeInTheCode(unittest.TestCase):
+    """The code asks for a value or a feature's variant, never which theme it
+    is under (docs/features.md): else every new theme needs new code."""
+
+    NAMES = re.compile(r"sea[-_ ]?lion|mojave|mavericks|yosemite|snow[-_ ]?leopard", re.I)
+
+    def test_shell_session_and_compositor_name_no_theme(self):
+        source = SHELL_SOURCE_DIR.parent
+        found = []
+        for part in ("shell", "session", "compositor"):
+            for path in (source / part).rglob("*"):
+                if path.suffix not in (".qml", ".js", ".py", ".cpp", ".hpp") or not path.is_file():
+                    continue
+                text = path.read_text()
+                # Comments and docstrings may say where something comes from.
+                if path.suffix == ".py":
+                    text = re.sub(r'"""[\s\S]*?"""', lambda block: "\n" * block.group().count("\n"), text)
+                    text = re.sub(r"#.*", "", text)
+                else:
+                    text = re.sub(r"/\*[\s\S]*?\*/", lambda block: "\n" * block.group().count("\n"), text)
+                    text = re.sub(r"(?<!:)//.*", "", text)
+                found += [f"{path.relative_to(source)}:{number}: {line.strip()}"
+                          for number, line in enumerate(text.splitlines(), 1) if self.NAMES.search(line)]
+        self.assertEqual(found, [])
 
 
 class TestThemeSchedule(unittest.TestCase):
@@ -997,6 +1891,49 @@ class TestSeaLionMusic(unittest.TestCase):
                              set(self.make_theme.MUSIC_PICTURES))
 
 
+class TestEnlarge(unittest.TestCase):
+    """enlarge.py: the @2x pictures a look's own source does not have."""
+
+    def setUp(self):
+        sys.path.insert(0, str(LOOKS_DIR.parent))
+        self.addCleanup(sys.path.remove, str(LOOKS_DIR.parent))
+        import enlarge
+        from PIL import Image
+        self.enlarge, self.image = enlarge, Image
+
+    def test_halved_again_it_is_nearly_the_picture_it_came_from(self):
+        picture = self.image.new("RGBA", (12, 8), (0, 0, 0, 0))
+        picture.paste((40, 90, 200, 255), (3, 2, 9, 6))
+        larger = self.enlarge.doubled(picture)
+        self.assertEqual(larger.size, (24, 16))
+
+        def error(candidate):
+            halved = candidate.resize(picture.size, self.image.BOX).getchannel("A").tobytes()
+            return sum(abs(held - wanted) for held, wanted in zip(halved, picture.getchannel("A").tobytes(), strict=True))
+
+        self.assertLess(error(larger), error(picture.resize((24, 16), self.image.BICUBIC)) / 2)
+
+    def test_a_texture_still_joins_itself(self):
+        stripes = self.image.new("RGBA", (4, 4), (255, 255, 255, 255))
+        stripes.paste((200, 200, 200, 255), (0, 2, 4, 4))
+        larger = self.enlarge.doubled(stripes, repeating=True)
+        column = [larger.getpixel((3, y))[0] for y in range(8)]
+        # Mirrored about the middle of each stripe, also across the edge.
+        self.assertEqual(column[:4], column[:4][::-1])
+        self.assertEqual(column[4:], column[4:][::-1])
+
+    def test_a_real_double_size_picture_is_kept(self):
+        with tempfile.TemporaryDirectory() as folder:
+            self.image.new("RGBA", (4, 4)).save(Path(folder) / "a.png")
+            self.image.new("RGBA", (4, 4)).save(Path(folder) / "b.png")
+            self.image.new("RGBA", (8, 8), (1, 2, 3, 255)).save(Path(folder) / "a@2x.png")
+            subprocess.run([sys.executable, str(LOOKS_DIR.parent / "enlarge.py"), folder], check=True, capture_output=True)
+            self.assertEqual(sorted(path.name for path in Path(folder).iterdir()),
+                             ["a.png", "a@2x.png", "b.png", "b@2x.png"])
+            with self.image.open(Path(folder) / "a@2x.png") as kept:
+                self.assertEqual(kept.getpixel((0, 0)), (1, 2, 3, 255))
+
+
 class TestSeaLionIcons(unittest.TestCase):
     """make_icons.py reads only what the import takes from the installer, so
     every icon it names must be in needed-files.txt."""
@@ -1465,6 +2402,35 @@ class TestKdeColours(SessionTestCase):
                       (output / "xdg" / "gtk-3.0" / "settings.ini").read_text().splitlines())
 
 
+class TestTellCompositor(unittest.TestCase):
+    """tell_compositor.py: a changed settings file, over the control socket."""
+
+    def changes(self, before, now):
+        script = textwrap.dedent("""
+            import json, sys
+            sys.path.insert(0, sys.argv[1])
+            from tell_compositor import changes, read_settings
+            print(json.dumps(changes(read_settings(sys.argv[2]), read_settings(sys.argv[3]))))
+        """)
+        with tempfile.TemporaryDirectory() as folder:
+            files = [Path(folder) / "before.ini", Path(folder) / "now.ini"]
+            for file, text in zip(files, (before, now)):
+                file.write_text(text)
+            return json.loads(subprocess.run([sys.executable, "-c", script, str(SESSION_SOURCE_DIR), *map(str, files)],
+                                             check=True, capture_output=True, text=True).stdout)
+
+    def test_only_what_changed_is_told(self):
+        self.assertEqual(self.changes("[move]\nsnap = true\nsize = 3\n[keys]\nleft = A\n",
+                                      "[move]\nsnap = false\nsize = 3\n[output:X]\nscale = 2\n"),
+                         {"move/snap": "false", "keys/left": None})
+
+    def test_shortcuts_are_told_as_one_list(self):
+        lock = "binding_lock = L\ncommand_lock = run lock = now\n"
+        self.assertEqual(self.changes("[command]\n" + lock + "binding_grid = G\ncommand_grid = grid\n",
+                                      "[command]\n" + lock),
+                         {"command/bindings": {"lock": {"command": "run lock = now", "binding": "L"}}})
+
+
 class TestLogGuard(unittest.TestCase):
     """The shell's log keeps repeated lines short, and a shell stuck saying
     one line over and over is ended so keep-running starts it again."""
@@ -1488,12 +2454,19 @@ class TestLogGuard(unittest.TestCase):
         log = self.guard("same\n" * 3)
         self.assertEqual(log, "same\nlog_guard: the line above came 2 more times\n")
 
-    def test_stuck_shell_is_ended(self):
-        # A stand-in shell: a program named qs, as the real one is.
+    def start_fake_shell(self):
+        # A stand-in shell whose process name (/proc/<pid>/comm) is "qs". Do
+        # not copy `sleep`: Ubuntu 26.04 ships multi-call uutils coreutils,
+        # which rejects argv[0] == "qs".
         shell_program = Path(self.folder.name) / "qs"
-        shutil.copy(shutil.which("sleep"), shell_program)
-        shell = subprocess.Popen([shell_program, "60"])
+        shell_program.write_text(f"#!{sys.executable}\nimport time\ntime.sleep(60)\n")
+        shell_program.chmod(0o755)
+        shell = subprocess.Popen([shell_program])
         self.addCleanup(shell.kill)
+        return shell
+
+    def test_stuck_shell_is_ended(self):
+        shell = self.start_fake_shell()
         self.pid_file.write_text(f"{shell.pid}\n")
         log = self.guard("Invalid socket 285\n" * 6000)
         self.assertEqual(shell.wait(timeout=10), -15)
@@ -1501,10 +2474,7 @@ class TestLogGuard(unittest.TestCase):
         self.assertLess(len(log), 1000)
 
     def test_stuck_shell_saying_two_things_is_ended(self):
-        shell_program = Path(self.folder.name) / "qs"
-        shutil.copy(shutil.which("sleep"), shell_program)
-        shell = subprocess.Popen([shell_program, "60"])
-        self.addCleanup(shell.kill)
+        shell = self.start_fake_shell()
         self.pid_file.write_text(f"{shell.pid}\n")
         log = self.guard("Invalid socket 285\nInvalid socket 286\n" * 3000)
         self.assertEqual(shell.wait(timeout=10), -15)
@@ -1610,6 +2580,11 @@ class TestMojaveTheme(SessionTestCase):
         import installer_image
 
         listings = {
+            # A disc for PCs and Macs: the Mac's volume is one file in its list.
+            "disc.iso": [
+                installer_image.Member("Boot Camp/setup.exe", 1),
+                installer_image.Member("Mac_OS_X.hfs", 6000, installer_image.HYBRID_DISC_TYPE),
+            ],
             "mavericks.dmg": [
                 installer_image.Member("BaseSystem.dmg", 10),
                 installer_image.Member("Packages/Essentials.pkg", 20),
@@ -1636,8 +2611,47 @@ class TestMojaveTheme(SessionTestCase):
         self.assertEqual(import_theme.identify(dummy_dir / "mavericks.dmg", list_image=fake_list), "sea-lion")
         self.assertEqual(import_theme.identify(dummy_dir / "mojave-esd.dmg", list_image=fake_list), "mojave")
         self.assertEqual(import_theme.identify(dummy_dir / "Install-Mojave.iso", list_image=fake_list), "mojave")
+        self.assertEqual(import_theme.identify(dummy_dir / "disc.iso", list_image=fake_list), "snow-leopard")
         with self.assertRaises(installer_image.InstallerProblem):
             import_theme.identify(dummy_dir / "not-macos.iso", list_image=fake_list)
+
+    def test_every_looks_recipe_can_be_carried_out(self):
+        for look_file in sorted(LOOKS_DIR.glob("*/look.toml")):
+            look = tomllib.loads(look_file.read_text())
+            needed = [line.split("\t")[2] for line in (look_file.parent / "needed-files.txt").read_text().splitlines()
+                      if line.count("\t") == 2]
+            for step in look["decode"] + look["make"]:
+                self.assertTrue(any((folder / step["tool"]).is_file() for folder in (look_file.parent, LOOKS_DIR.parent)),
+                                step["tool"])
+            for step in look["decode"]:
+                self.assertTrue(any(fnmatch.fnmatch(step["file"], pattern) for pattern in needed), step["file"])
+            self.assertLessEqual({step["stage"] for step in look["make"]},
+                                 {"theme", "icons", "cursors", "sounds", "dark", "double-size"})
+
+    def test_a_look_can_bring_its_own_tool(self):
+        sys.path.insert(0, str(LOOKS_DIR.parent))
+        self.addCleanup(sys.path.remove, str(LOOKS_DIR.parent))
+        import import_theme
+
+        class Silent:
+            def __getattr__(self, name):
+                return lambda *arguments, **named: None
+
+        base = Path(self.folder.name) / "own"
+        for name in ("look", "root", "work", "themes"):
+            (base / name).mkdir(parents=True)
+        (base / "root/art.bin").write_text("art")
+        # It finds the shared tools, and its own come first.
+        (base / "look/make_theme.py").write_text(
+            "import sys, installer_image, pathlib\npathlib.Path(sys.argv[2]).write_text(sys.argv[1] + sys.argv[3])\n")
+        step = {"what": "x", "tool": "make_theme.py"}
+        look = {"name": "Own", "source": "a disc", "folder": base / "look", "must_have": [["none", "art.bin"]],
+                "decode": [{**step, "file": "missing.bin", "into": "{work}/a", "optional": True}],
+                "make": [{**step, "stage": "theme", "arguments": ["--flag", "{themes}/own", "{work}"]}]}
+        import_theme.run_steps(look, base / "root", base / "work", base / "themes", Silent())
+        self.assertEqual((base / "themes/own").read_text(), "--flag" + str(base / "work"))
+        with self.assertRaises(import_theme.InstallerProblem):
+            import_theme.run_steps({**look, "must_have": [["none"]]}, base / "root", base / "work", base / "themes", Silent())
 
     def test_generated_mojave_themes_pass_check_theme(self):
         from PIL import Image

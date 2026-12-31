@@ -42,7 +42,8 @@ PanelWindow {
     readonly property string themeDirectory: settings.theme_directory
     readonly property bool showGroupIcons: userChoices.value("window_overview", "show_group_icons") ?? true
     readonly property bool dashboardEnabled: userChoices.value("desktops", "dashboard") ?? (settings.config.desktops?.dashboard ?? true)
-    readonly property bool isSeaLion: themeDirectory.toLowerCase().includes("sea-lion")
+    // A dragged window shrinks as it nears the strip, not at once.
+    readonly property bool shrinksOnTheWay: looks.drag_shrinks_on_the_way ?? false
     readonly property int configuredDesktops: Math.max(1, userChoices.value("desktops", "count") ?? settings.config.desktops?.count ?? 1)
     readonly property int configuredSpaces: configuredDesktops + (dashboardEnabled ? 1 : 0)
     readonly property int firstMovableSpace: dashboardEnabled ? 1 : 0
@@ -503,6 +504,8 @@ PanelWindow {
     exclusionMode: ExclusionMode.Ignore
     // Above windows (including fullscreen) and below overlays such as menus.
     WlrLayershell.layer: WlrLayer.Overlay
+    // By this name the compositor puts it below the dock there.
+    WlrLayershell.namespace: "darwinism-window-overview"
     WlrLayershell.keyboardFocus: open ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
     color: "transparent"
 
@@ -607,10 +610,29 @@ PanelWindow {
             opacity: overview.shown
         }
         Rectangle {
-            visible: overview.looks.stage_veil !== undefined
+            visible: overview.looks.stage_veil !== undefined && overview.looks.stage_veil_edge === undefined
             anchors.fill: parent
             color: ThemeValues.color(overview.looks.stage_veil ?? "#00000000")
             opacity: overview.shown
+        }
+        // The same, from the middle to stage_veil_edge at the stage's sides.
+        Canvas {
+            visible: overview.looks.stage_veil !== undefined && overview.looks.stage_veil_edge !== undefined
+            anchors.fill: parent
+            opacity: overview.shown
+            readonly property var colors: [overview.looks.stage_veil, overview.looks.stage_veil_edge]
+            onColorsChanged: requestPaint()
+            onWidthChanged: requestPaint()
+            onHeightChanged: requestPaint()
+            onVisibleChanged: if (visible) requestPaint()
+            onPaint: {
+                const context = getContext("2d")
+                context.reset()
+                const veil = context.createRadialGradient(width / 2, height / 2, 0, width / 2, height / 2, width / 2)
+                colors.forEach((color, at) => veil.addColorStop(at, ThemeValues.color(color ?? "#00000000")))
+                context.fillStyle = veil
+                context.fillRect(0, 0, width, height)
+            }
         }
     }
 
@@ -1097,7 +1119,7 @@ PanelWindow {
                 return Math.max(0, Math.min(1, (startY - overview.dragCursor.y) / (startY - targetY)))
             }
             readonly property real targetScale: dragged
-                ? (overview.isSeaLion ? (grabScale + (thumbScale - grabScale) * dragProgress) : thumbScale)
+                ? (overview.shrinksOnTheWay ? (grabScale + (thumbScale - grabScale) * dragProgress) : thumbScale)
                 : overview.between(startScale, 1)
             property real shownDragScale: 1
             NumberAnimation {
@@ -1111,13 +1133,13 @@ PanelWindow {
                 if (dragged) {
                     shownDragScale = 1
                     dragScaleAnim.from = 1
-                    dragScaleAnim.to = overview.isSeaLion ? grabScale : thumbScale
-                    dragScaleAnim.duration = overview.isSeaLion ? 75 : 220
+                    dragScaleAnim.to = overview.shrinksOnTheWay ? grabScale : thumbScale
+                    dragScaleAnim.duration = overview.shrinksOnTheWay ? 75 : 220
                     dragScaleAnim.start()
                 }
             }
             onTargetScaleChanged: {
-                if (dragged && overview.isSeaLion) {
+                if (dragged && overview.shrinksOnTheWay) {
                     dragScaleAnim.stop()
                     dragScaleAnim.from = shownDragScale
                     dragScaleAnim.to = grabScale + (thumbScale - grabScale) * dragProgress

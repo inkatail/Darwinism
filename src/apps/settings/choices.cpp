@@ -1,6 +1,7 @@
 #include "choices.hpp"
 
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSaveFile>
@@ -40,20 +41,25 @@ Choices::Choices()
     }
 
     settings = QJsonDocument::fromJson(file.readAll()).object().toVariantMap();
+    settings_written = QFileInfo(path).lastModified();
     reload();
 }
 
-void Choices::reread()
+void Choices::followSwitch()
 {
-    QFile file(qEnvironmentVariable("DESKTOP_SHELL_SETTINGS"));
-    if (!file.open(QIODevice::ReadOnly))
+    const QString path = qEnvironmentVariable("DESKTOP_SHELL_SETTINGS");
+    const QDateTime written = QFileInfo(path).lastModified();
+    QFile file(path);
+    if (written == settings_written || !file.open(QIODevice::ReadOnly))
     {
         return;
     }
-    const QVariantMap fresh = QJsonDocument::fromJson(file.readAll()).object().toVariantMap();
-    if (!fresh.isEmpty())
+    // Being written just now, it may be cut short: then at the next change.
+    const QJsonObject held = QJsonDocument::fromJson(file.readAll()).object();
+    if (!held.isEmpty())
     {
-        settings = fresh;
+        settings = held.toVariantMap();
+        settings_written = written;
         reload();
     }
 }
@@ -89,6 +95,7 @@ QString Choices::write(const QJsonObject& held)
 
 QString Choices::remove(const QList<Key>& keys)
 {
+    followSwitch();
     QJsonObject held;
     QFile existing(userChoicesFile());
     if (existing.open(QIODevice::ReadOnly))
@@ -146,6 +153,7 @@ QVariant Choices::current(const QString& table, const QString& key) const
 
 QString Choices::set(const QString& table, const QString& key, const QVariant& value)
 {
+    followSwitch();
     QVariantMap changed_table = changed.value(table).toMap();
     changed_table.insert(key, value);
     changed.insert(table, changed_table);

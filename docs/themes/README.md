@@ -24,7 +24,7 @@ NAME/
     close@2x.png
 ```
 
-Programs that aren't part of the desktop, such as the apps of the App Store's mavernix-apps, look for their own pictures by name, not through `theme.toml`: `images/apps/APP/NAME.png`, with `NAME@2x.png` beside it for a double-size one (`images/apps/textedit/list.png`). The program draws a stand-in for a picture that isn't there, so a theme needn't have any. The Theme Installer puts Mavericks' into the Sea Lion themes.
+Programs that aren't part of the desktop, such as the apps of the App Store's mavernix-apps, look for their own pictures by name, not through `theme.toml`: `images/apps/APP/NAME.png`, with `NAME@2x.png` beside it for a double-size one (`images/apps/textedit/list.png`). The program draws a stand-in for a picture that isn't there, so a theme needn't have any. The Theme Installer puts Mavericks' into the Sea Lion themes (`APP_PICTURES` in `make_theme.py`) and Mojave's into the Mojave themes (`APP_PICTURES` in `make_mojave_theme.py`), and gives their icon themes Apple's icons under the names those apps' desktop entries use (`mavernix-textedit` and the others, in `make_icons.py`).
 
 ### Other colourings
 
@@ -71,6 +71,7 @@ This is the quickest way to start a new look: begin with `plain`, then replace o
 name = "Plain"
 description = "A flat, neutral desktop with no artwork."
 format = 0                # the version of this format
+fonts_left_out = ["other"] # optional: folders in ~/.local/share/fonts whose fonts share this theme's family names
 revision = 1              # optional: which update of its look the Theme Installer made it from
 updated_to = 2            # optional: the update whose settings it was last given at login
 ```
@@ -114,6 +115,10 @@ Any fill can also have an `overlay`. That's a picture tiled across the whole are
 ```toml
 background = { gradient = ["#f0f0f0", "#d0d0d0"], overlay = { image = "images/grain.png", opacity = 0.2, blend = "overlay" } }
 ```
+
+The shell (panel, menus, dialogs, Dock) draws only `"normal"` ones and leaves the others out: blending needs the pixels underneath, which only the window frame's painter has. A texture repeats from the top left and can have an `@2x` version. For fine stripes, a pattern that repeats every 4 pixels stays even at 125%, 150% and 175% too.
+
+Where a key is documented as a colour, but *or any fill* is written beside it, it takes one of the tables above instead.
 
 *Not settled yet:* whether the stretching middle repeats or scales, per picture.
 

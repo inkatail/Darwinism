@@ -9,6 +9,7 @@ panel = { family = "DejaVu Sans", size = 13 }
 [panel]
 height = 28                           # including the separator lines
 background = { color = "#e8e8e8" }    # any fill
+background_translucent = { color = "#ffffffc0" }   # optional: drawn instead while the menu bar is translucent
 # Optional one-pixel lines along the panel's inner edge, the one facing the
 # desktop. The first colour is the outermost line. The background fill
 # covers the rest of the height.
@@ -16,6 +17,7 @@ separator = ["#b0b0b0"]
 # Optional one-pixel lines along the panel's outer edge, the one at the
 # screen's edge, drawn over the fill. The first colour is the outermost.
 highlight = ["#ffffff80"]
+highlight_translucent = ["#ffffff20"]   # optional: while the bar is translucent
 text_color = "#202020"
 app_name_bold = false                 # whether the active application's name is bold
 title_emboss_color = "#ffffff66"      # optional: a light emboss one pixel under the
@@ -77,6 +79,7 @@ iterations = 2
 degrade = 3
 offset = 1.7
 saturation = 1.0
+most_saturation = 3 # what the user's own setting can't go over
 alpha_threshold = 0.5
 ```
 

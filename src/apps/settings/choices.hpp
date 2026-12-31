@@ -7,6 +7,7 @@
 
 #pragma once
 
+#include <QDateTime>
 #include <QJsonObject>
 #include <QList>
 #include <QString>
@@ -18,10 +19,6 @@ class Choices
   public:
     // Ends the program with a message if there is no settings file.
     Choices();
-
-    // Reads the session's file again, after the session has rewritten it.
-    // Leaves everything as it is if there is no such file any more.
-    void reread();
 
     // Invalid if the desktop does not set it.
     QVariant value(const QString& table, const QString& key) const;
@@ -58,6 +55,9 @@ class Choices
     QString extensionsFile() const;
     // Where the user's changes are kept, which the shell writes too.
     QString userChoicesFile() const;
+    // Another setup may run by now, with a choices file of its own: the
+    // session's file is read again if it was written since.
+    void followSwitch();
     QString themeDirectory() const;
     // The theme's own icon theme, before the user's pick; empty if it names none.
     QString themeIconTheme() const;
@@ -75,6 +75,7 @@ class Choices
     QString write(const QJsonObject& held);
 
     QVariantMap settings;
+    QDateTime settings_written;
     // What has been changed since the program started: { table: { key: value } }.
     QVariantMap changed;
 };

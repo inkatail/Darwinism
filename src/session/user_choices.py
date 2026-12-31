@@ -5,17 +5,58 @@ holding only what differs, shaped like the config:
 
     { "dock": { "groups": [["foot", "featherpad"]] } }
 
-A config with `based_on = "sea-lion"` is laid over sea-lion.toml and shares its
-choices file, so the user's settings survive switching between the two.
+A config with `based_on` is laid over another. If it has a [setup] table it is
+a setup (docs/features.md), with a choices file of its own; without one it is
+another appearance of the setup below it, such as the dark one, and shares
+that one's file. What is about the computer rather than a setup is the same
+in every file (SHARED_TABLES and SHARED_KEYS; settle_choices.py carries it).
 """
 
 import json
 import os
+import re
 import sys
 import tomllib
 from pathlib import Path
 
 from paths import CONFIG_DIR
+from themes import theme_available, theme_values
+from toml_text import read_toml
+
+# What every setup has in common: whole tables, and single keys of others.
+# The computer, and the person's habits; what a desktop looks like, and what
+# belongs to a time (a feature with `usual_from`), is each setup's own.
+SHARED_TABLES = {
+    "commands", "default_programs", "display", "energy", "extensions", "game_keys", "gestures", "idle", "input", "power",
+    "session", "shortcuts", "theme_schedule",
+}
+SHARED_KEYS = {
+    "app_grid": {"hidden", "order", "own_order"},
+    "desktop_files": {"places", "order", "show"},
+    "desktops": {"count", "drag_to_edge_ms", "swipe_fingers"},
+    "dock": {
+        "autohide", "badges", "click_minimizes", "groups", "icon_size", "largest_icon_size", "magnification",
+        "minimize_into_app_icon",
+    },
+    "notifications": {
+        "banner_seconds", "most_of_a_program", "order", "programs", "quiet_day", "quiet_from", "quiet_scheduled",
+        "quiet_to", "seen", "sort_manually", "today_widgets",
+    },
+    "panel": {"clock_analog", "clock_format", "hidden"},
+    "sounds": {"enabled", "volume_feedback"},
+    "window": {
+        "borderless_full_screen", "drag_key", "quit_closes_app", "resize_reach", "snap_distance", "switcher_windows",
+        "title_double_click",
+    },
+    "window_overview": {"show_group_icons"},
+}
+# Of the shared tables, what is a setup's own all the same: a feature.
+OWN_KEYS = {
+    "input": {"shake_to_find"},
+}
+
+# In a config's text, the word of [strings] called NAME.
+STRING_PLACE = re.compile(r"\{string:([a-z_]+)\}")
 
 
 def settings_home():
@@ -32,8 +73,7 @@ def default_desktop_path():
 def read_config_file(config_path):
     """One desktop config file, as it is written (without its base)."""
     try:
-        with open(config_path, "rb") as file:
-            return tomllib.load(file)
+        return read_toml(config_path)
     except OSError as error:
         sys.exit(f"user_choices: cannot read the desktop config {config_path}: {error.strerror}")
     except tomllib.TOMLDecodeError as error:
@@ -59,9 +99,24 @@ def find_desktop_config(name, beside=None):
     return None
 
 
+def can_start(name):
+    """Whether the desktop `name` has a config, and every config and theme it
+    builds on is there. The shipped setups made from an imported look are
+    not, until it is imported."""
+    config_path = find_desktop_config(name)
+    if config_path is None:
+        return False
+    try:
+        theme = load_desktop_config(config_path).get("theme")
+        return theme is not None and theme_available(theme)
+    except SystemExit:
+        return False
+
+
 def desktop_names():
-    """Every desktop there is a config for."""
-    return sorted({path.stem for folder in (user_config_dir(), CONFIG_DIR) for path in folder.glob("*.toml")})
+    """Every desktop that can start."""
+    names = {path.stem for folder in (user_config_dir(), CONFIG_DIR) for path in folder.glob("*.toml")}
+    return sorted(name for name in names if can_start(name))
 
 
 def base_of(config_path, config):
@@ -96,33 +151,124 @@ def load_desktop_config(config_path):
     config = read_config_file(config_path)
     base = base_of(config_path, config)
     own_keys = {key: value for key, value in config.items() if key != "based_on"}
-    if base is None:
-        return own_keys
-    return laid_over(load_desktop_config(base), own_keys)
+    if base is not None and "setup" not in config:
+        own_keys.setdefault("variant_title", "Dark")
+    below = load_desktop_config(base) if base is not None else {}
+    table = own_keys.get("setup")
+    if isinstance(table, dict) and "behaves_as" in table:
+        below = behaving_as(table["behaves_as"], laid_over(below, own_keys), below, config_path)
+    return laid_over(below, own_keys)
+
+
+def behaving_as(version, config, below, config_path):
+    """`below`, the settings under a setup's own, as a Mac of that version
+    had them ([setup] behaves_as). `config` is the two together."""
+    # Here, because features.py needs this module.
+    from features import VERSION, settings_as_in
+
+    try:
+        if not isinstance(version, str) or not VERSION.fullmatch(version):
+            raise ValueError('`behaves_as` must be a version such as "10.6"')
+        theme = theme_values(config["theme"])
+    except (KeyError, ValueError) as error:
+        print(f"user_choices: {config_path} behaves as its theme does: {error}", file=sys.stderr)
+        return below
+    return laid_over(below, settings_as_in(version, config, theme))
+
+
+def setup_config_path(config_path):
+    """The config of the setup that the one at `config_path` belongs to: the
+    first with a [setup] table going down through based_on, itself included,
+    else the one at the bottom."""
+    # Exits on a looping chain.
+    root_config_path(config_path)
+    path = Path(config_path)
+    while True:
+        config = read_config_file(path)
+        base = base_of(path, config)
+        if "setup" in config or base is None:
+            return path
+        path = base
+
+
+def setup_table(config_path):
+    """The [setup] table of the setup a config belongs to, {} without one."""
+    table = read_config_file(setup_config_path(config_path)).get("setup", {})
+    return table if isinstance(table, dict) else {}
 
 
 def choices_path(config_path):
-    """Where the user's changes to the desktop config at `config_path` are kept.
-
-    A desktop based on another keeps them in that other desktop's file.
-    """
-    return settings_home() / (root_config_path(config_path).stem + ".json")
+    """Where the user's changes to the desktop config at `config_path` are kept."""
+    return settings_home() / (setup_config_path(config_path).stem + ".json")
 
 
-def desktops_sharing_choices(config_path):
-    """The desktops that keep their user's changes in the same file as the
-    one at `config_path` (based on the same one), itself included; one with
-    a broken chain of based_on is left out."""
-    own = choices_path(config_path)
-    names = []
-    for name in desktop_names():
-        try:
-            path = find_desktop_config(name)
-            if path is not None and choices_path(path) == own:
-                names.append(name)
-        except SystemExit:
-            pass
-    return names
+def held_choices_path(config_path):
+    """The file to read those changes from: choices_path(), or, while a setup
+    that kept them in another one's file before 0.9 has none yet, that one."""
+    path = choices_path(config_path)
+    origin = setup_table(config_path).get("first_choices")
+    if origin and not path.exists():
+        return settings_home() / f"{Path(origin).name}.json"
+    return path
+
+
+def borrowed_parts(config):
+    """{part: theme} a desktop config borrows ([parts]). A dark desktop takes
+    a part from the dark look of that theme, if it has one."""
+    parts = config.get("parts")
+    if not isinstance(parts, dict):
+        return {}
+    looks = {}
+    title = config.get("variant_title")
+    if title is not None and any(parts.values()):
+        for desktop in desktop_names():
+            path = find_desktop_config(desktop)
+            own, setup = read_config_file(path), setup_config_path(path)
+            if path != setup and own.get("variant_title", "Dark") == title and "theme" in own:
+                looks.setdefault(read_config_file(setup).get("theme"), own["theme"])
+    return {part: looks.get(theme, theme) for part, theme in parts.items()}
+
+
+def is_shared(table, key):
+    if table in SHARED_TABLES:
+        return key not in OWN_KEYS.get(table, ())
+    return key in SHARED_KEYS.get(table, ())
+
+
+def split_choices(choices, shared):
+    """The shared part of a setup's choices, or the rest."""
+    part = {}
+    for table, held in choices.items():
+        if not isinstance(held, dict) or not held:
+            if (table in SHARED_TABLES) == shared:
+                part[table] = held
+            continue
+        kept = {key: value for key, value in held.items() if is_shared(table, key) == shared}
+        if kept:
+            part[table] = kept
+    return part
+
+
+def shared_part(choices):
+    """What of a setup's choices holds in every setup."""
+    return split_choices(choices, True)
+
+
+def without_shared(choices):
+    """What of a setup's choices is its own."""
+    return split_choices(choices, False)
+
+
+def with_strings(value, strings):
+    """`value`, a config or a part of one, with every {string:NAME} in its
+    texts replaced by that word of [strings]."""
+    if isinstance(value, dict):
+        return {key: with_strings(held, strings) for key, held in value.items()}
+    if isinstance(value, list):
+        return [with_strings(held, strings) for held in value]
+    if isinstance(value, str) and "{string:" in value:
+        return STRING_PLACE.sub(lambda place: str(strings.get(place.group(1), place.group(1))), value)
+    return value
 
 
 def laid_over(defaults, changes):
@@ -145,7 +291,7 @@ def with_user_choices(config, config_path):
 
     A damaged file is reported and skipped rather than stopping the desktop.
     """
-    path = choices_path(config_path)
+    path = held_choices_path(config_path)
     if not path.is_file():
         return config
     try:

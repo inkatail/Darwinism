@@ -1,5 +1,6 @@
 #include "settings-window.hpp"
 
+#include "classic-app-styles.hpp"
 #include "dock-menu.hpp"
 
 #include <QAbstractSpinBox>
@@ -70,12 +71,11 @@
 #include "extensions-pane.hpp"
 #include "general-pane.hpp"
 #include "theme-pane.hpp"
-#include "icons-pane.hpp"
 #include "mouse-pane.hpp"
+#include "moved-pane.hpp"
 #include "network-pane.hpp"
 #include "printers-pane.hpp"
 #include "trackpad-pane.hpp"
-#include "toolkits-pane.hpp"
 #include "update-pane.hpp"
 #include "users-pane.hpp"
 #include "windows-pane.hpp"
@@ -266,7 +266,7 @@ class TrafficLightsWidget : public QWidget
     int m_pressed = -1;
 };
 
-static QIcon navArrowIcon(bool forward, bool seaLion, const QColor& active, const QColor& disabled)
+static QIcon navArrowIcon(bool forward, bool engraved, const QColor& active, const QColor& disabled)
 {
     const int side = 16;
     QIcon icon;
@@ -278,7 +278,7 @@ static QIcon navArrowIcon(bool forward, bool seaLion, const QColor& active, cons
             pm.fill(Qt::transparent);
             QPainter painter(&pm);
             painter.setRenderHint(QPainter::Antialiasing);
-            if (seaLion)
+            if (engraved)
             {
                 painter.setPen(Qt::NoPen);
                 painter.setBrush(colour);
@@ -495,14 +495,12 @@ SettingsWindow::SettingsWindow(Choices& choices) : choices(choices)
     connect(resizing, &QVariantAnimation::valueChanged, this,
         [this](const QVariant& height) { setFixedHeight(height.toInt()); });
 
-    const bool seaLion = choices.runningDesktop().startsWith(QLatin1String("sea-lion"))
-        || choices.themeDirectory().section(QLatin1Char('/'), -1).startsWith(QLatin1String("sea-lion"));
     // A theme that draws the toolbar's own controls ([settings.toolbar]).
     const settings_toolbar::Looks toolbar_looks = settings_toolbar::looks_from(
         choices.themeTable(QStringLiteral("settings")).value(QStringLiteral("toolbar")).toMap(),
         choices.themeDirectory());
     const bool theme_toolbar = toolbar_looks.present;
-    if (!seaLion)
+    if (!theme_toolbar)
     {
         setWindowFlags(Qt::Window | Qt::FramelessWindowHint);
         setAttribute(Qt::WA_TranslucentBackground);
@@ -512,7 +510,7 @@ SettingsWindow::SettingsWindow(Choices& choices) : choices(choices)
     auto* tool_bar = addToolBar(QStringLiteral("navigation"));
     tool_bar->setMovable(false);
     tool_bar->setContextMenuPolicy(Qt::PreventContextMenu);
-    if (!seaLion)
+    if (!theme_toolbar)
     {
         tool_bar->setFixedHeight(38);
         tool_bar->setObjectName(QStringLiteral("unifiedToolbar"));
@@ -579,7 +577,7 @@ SettingsWindow::SettingsWindow(Choices& choices) : choices(choices)
     add_end_room();
 
     const bool dark = palette().window().color().lightness() < 128;
-    if (!seaLion)
+    if (!theme_toolbar)
     {
         place(new TrafficLightsWidget(choices.themeDirectory() + QStringLiteral("/images"), this));
         auto* gapLights = new QWidget;
@@ -605,13 +603,13 @@ SettingsWindow::SettingsWindow(Choices& choices) : choices(choices)
         forward_button = new QToolButton;
         const QColor navActive = back_button->palette().color(QPalette::ButtonText);
         const QColor navDisabled = back_button->palette().color(QPalette::Disabled, QPalette::ButtonText);
-        back_button->setIcon(navArrowIcon(false, seaLion, navActive, navDisabled));
-        forward_button->setIcon(navArrowIcon(true, seaLion, navActive, navDisabled));
+        back_button->setIcon(navArrowIcon(false, theme_toolbar, navActive, navDisabled));
+        forward_button->setIcon(navArrowIcon(true, theme_toolbar, navActive, navDisabled));
         back_button->setIconSize(QSize(16, 16));
         forward_button->setIconSize(QSize(16, 16));
         connect(back_button, &QToolButton::clicked, this, [this]() { stepInHistory(-1); });
         connect(forward_button, &QToolButton::clicked, this, [this]() { stepInHistory(1); });
-        if (!seaLion)
+        if (!theme_toolbar)
         {
             // tool-button.png carries transparent outer padding (2px dark, 1px light),
             // so position Back and Forward directly with the exact overlap that leaves
@@ -685,7 +683,7 @@ SettingsWindow::SettingsWindow(Choices& choices) : choices(choices)
     else
     {
         auto* show_all = new QToolButton;
-        if (seaLion)
+        if (theme_toolbar)
         {
             show_all->setText(showAllLabel);
         }
@@ -725,7 +723,7 @@ SettingsWindow::SettingsWindow(Choices& choices) : choices(choices)
         search = new QLineEdit;
         search->setPlaceholderText(words.value(QStringLiteral("search"), QStringLiteral("Search")).toString());
         search->setClearButtonEnabled(true);
-        const QColor phColor = seaLion
+        const QColor phColor = theme_toolbar
             ? QColor(125, 125, 130)
             : (dark ? QColor(154, 154, 158) : QColor(115, 115, 120));
         QPalette sp = search->palette();
@@ -735,7 +733,7 @@ SettingsWindow::SettingsWindow(Choices& choices) : choices(choices)
         const int search_width = 164;
         const int search_height = 22;
         search->setFixedSize(search_width, search_height);
-        if (seaLion)
+        if (theme_toolbar)
         {
             search->setStyleSheet(QStringLiteral(
                 "QLineEdit { background: #ffffff; border: 1px solid #9a9a9e;"
@@ -1015,17 +1013,10 @@ void SettingsWindow::restoreDefaults(const QString& name)
     {
         return;
     }
-    // The icon themes are the choices here that the session must rewrite its
-    // files for at once; the others are read at the next login or by the shell.
-    const QStringList icon_themes = icon_theme_choices(choices);
     const QString problem = choices.remove(pane_choices(name));
     if (!problem.isEmpty())
     {
         QMessageBox::warning(this, windowTitle(), problem);
-    }
-    if (icon_theme_choices(choices) != icon_themes)
-    {
-        apply_icon_theme(choices);
     }
     remakePane(name);
 }
@@ -1185,7 +1176,7 @@ QWidget* SettingsWindow::makePane(const QString& name)
     }
     if (name == QLatin1String("icons"))
     {
-        return new IconsPane(choices);
+        return new MovedPane(choices, name, QStringLiteral("icons"));
     }
     if (name == QLatin1String("general"))
     {
@@ -1237,7 +1228,14 @@ QWidget* SettingsWindow::makePane(const QString& name)
     }
     if (name == QLatin1String("toolkits"))
     {
-        return new ToolkitsPane(choices);
+        auto* pane = new QWidget;
+        auto* rows = new QVBoxLayout(pane);
+        rows->setContentsMargins(0, 0, 0, 0);
+        rows->setSpacing(pane_spacing_px);
+        rows->addWidget(new MovedPane(choices, name, QStringLiteral("style")));
+        // The desktop's own programs keep their designs in a file of their own.
+        rows->addWidget(classic_app_styles(), 0, Qt::AlignHCenter);
+        return pane;
     }
     if (name == QLatin1String("bluetooth"))
     {

@@ -326,6 +326,7 @@ void WindowPictures::takeOverview(int largestSide, const QString& appId)
                         {"height", place.value("height").toDouble()},
                         {"lastUsed", window.value("last-focus-timestamp").toDouble()},
                         {"desktop", desktop},
+                        {"fullscreen", window.value("fullscreen").toBool()},
                         {"picture", QStringLiteral("image://window-picture/%1?%2").arg(path).arg(this_overview)},
                     });
                 }

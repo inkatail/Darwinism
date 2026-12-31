@@ -172,12 +172,15 @@ ShellRoot {
         choices: userChoices
     }
 
+    readonly property bool doNotDisturb: banners.doNotDisturb
+
     Banners {
         id: banners
         screen: shell.mainScreen
         settings: shell.settings
         choices: userChoices
         sounds: sounds
+        keeps: !features.isOff("notification_center")
         onMinimizedWindowWanted: window => dock.bringBack(window)
         locked: lockScreen.locked
     }
@@ -216,103 +219,31 @@ ShellRoot {
         choices: userChoices
     }
 
-    NotificationList {
-        id: notificationList
-        screen: shell.mainScreen
+    Features {
+        id: features
         settings: shell.settings
-        banners: banners
-        classic: classic
-        choices: userChoices
-        roomBelow: (dock.sideways ? 0 : dock.exclusiveZone) + (shell.settings.theme.panel?.height ?? 0)
+        userChoices: userChoices
     }
 
-    NotificationEdge {
-        list: notificationList
-    }
-
-    // Click outside the Notification Center sidebar to dismiss it.
-    PanelWindow {
-        screen: shell.mainScreen
-        visible: notificationList.open
-        anchors {
-            top: true
-            bottom: true
-            left: true
-            right: true
-        }
-        margins.top: shell.settings.theme.panel?.height ?? 0
-        margins.right: notificationList.panelWidth
-        exclusionMode: ExclusionMode.Ignore
-        WlrLayershell.namespace: "darwinism-notifications-outside"
-        WlrLayershell.layer: WlrLayer.Overlay
-        color: "transparent"
-
-        MouseArea {
-            anchors.fill: parent
-            acceptedButtons: Qt.AllButtons
-            onPressed: notificationList.open = false
-        }
-    }
-
-    // Thin right-edge sensor for two-finger trackpad swipe left to pull the
-    // sidebar out 1:1.
-    PanelWindow {
-        screen: shell.mainScreen
-        visible: notificationList.isMojaveStyle && !notificationList.open
-        anchors {
-            top: true
-            bottom: true
-            right: true
-        }
-        margins.top: shell.settings.theme.panel?.height ?? 0
-        implicitWidth: 6
-        exclusionMode: ExclusionMode.Ignore
-        WlrLayershell.namespace: "darwinism-notifications-edge"
-        WlrLayershell.layer: WlrLayer.Overlay
-        color: "transparent"
-
-        Rectangle {
-            anchors.fill: parent
-            color: "#01000000"
-        }
-
-        WheelHandler {
-            enabled: notificationList.isMojaveStyle && !notificationList.open
-            onWheel: event => {
-                const dx = notificationList.fingerDeltaX(event)
-                if (dx === 0) {
-                    return
-                }
-                if (!notificationList.scrubbing) {
-                    if (dx >= 0) {
-                        return
-                    }
-                    notificationList.beginScrub(0)
-                }
-                notificationList.stepScrub(dx)
-                if (event.phase === Qt.ScrollEnd) {
-                    notificationEdgeScrubQuiet.stop()
-                    notificationList.endScrub()
-                } else {
-                    notificationEdgeScrubQuiet.restart()
-                }
-                event.accepted = true
-            }
-        }
-    }
-
-    Timer {
-        id: notificationEdgeScrubQuiet
-        interval: 120
-        onTriggered: notificationList.endScrub()
+    FeatureSlot {
+        id: notificationCenter
+        feature: "notification_center"
+        features: features
+        given: ({
+            screen: Qt.binding(() => shell.mainScreen),
+            settings: shell.settings,
+            banners: banners,
+            fullScreen: fullScreen,
+            choices: userChoices,
+            // For a list that ends at the dock.
+            roomBelow: Qt.binding(() => (dock.sideways ? 0 : dock.exclusiveZone) + (shell.settings.theme.panel?.height ?? 0))
+        })
     }
 
     Classic {
         id: classic
         userChoices: userChoices
         settings: shell.settings
-        shell: shell
-        screen: shell.mainScreen
     }
 
     UserChoices {
@@ -353,6 +284,13 @@ ShellRoot {
         outputVolume: outputVolume
     }
 
+    FullScreen {
+        id: fullScreen
+        screen: shell.mainScreen
+        settings: shell.settings
+        choices: userChoices
+    }
+
     Variants {
         id: panelVariants
         readonly property var rootShell: shell
@@ -360,6 +298,7 @@ ShellRoot {
         readonly property var rootConfirmDialog: confirmDialog
         readonly property var rootOutputVolume: outputVolume
         readonly property var rootExtensions: extensions
+        readonly property var rootFeatures: features
         model: Quickshell.screens
         Panel {
             required property var modelData
@@ -371,6 +310,7 @@ ShellRoot {
             outputVolume: panelVariants.rootOutputVolume
             shell: panelVariants.rootShell
             extensions: panelVariants.rootExtensions
+            features: panelVariants.rootFeatures
             choices: userChoices
             isActiveDisplay: panelVariants.rootShell.focusedScreenName === ""
                 ? (modelData === panelVariants.rootShell.mainScreen)
@@ -384,8 +324,10 @@ ShellRoot {
     AppGrid {
         screen: shell.mainScreen
         id: appGrid
+        fullScreen: fullScreen
         settings: shell.settings
         choices: userChoices
+        features: features
         desktopFill: shell.desktopFill
         onDragMoved: (entry, iconSource, screenX, screenY) =>
             dock.dragFromOutside(entry.id, iconSource, screenX, screenY)
@@ -442,6 +384,10 @@ ShellRoot {
     }
 
     function run(action) {
+        // A feature that is off took its actions with it.
+        if (features.missingActions.includes(action)) {
+            return
+        }
         if (action === "app_grid") {
             appGrid.toggle()
         } else if (action === "dashboard") {
@@ -461,9 +407,9 @@ ShellRoot {
         } else if (action === "lock") {
             lockScreen.lock()
         } else if (action === "notification_list") {
-            notificationList.toggle()
+            notificationCenter.item?.toggle()
         } else if (action === "do_not_disturb") {
-            notificationList.openAtQuietRow()
+            notificationCenter.item?.openAtQuietRow?.()
         } else if (action === "search") {
             searchBox.toggle()
         } else if (action === "window_overview") {
@@ -589,7 +535,7 @@ ShellRoot {
         confirmDialog: confirmDialog
         concealed: dashboard.coversScreen && dock.screen === shell.mainScreen
         // In front of overlays that reach down behind it.
-        raised: appGrid.open || (notificationList.showing && !notificationList.underDesktop) || windowOverview.showing
+        raised: appGrid.open || ((notificationCenter.item?.showing ?? false) && !(notificationCenter.item?.underDesktop ?? false)) || windowOverview.showing
     }
 
     // At a side the dock is at the far end of all the screens, and does not move.

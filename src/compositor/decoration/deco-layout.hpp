@@ -72,6 +72,8 @@ enum decoration_layout_action_t
     DECORATION_ACTION_TOGGLE_MAXIMIZE_VERTICAL = 6,
     DECORATION_ACTION_TOGGLE_MAXIMIZE_HORIZONTAL = 7,
     DECORATION_ACTION_TOGGLE_FULLSCREEN        = 8,
+    /* What the option "maximize_button" says, or with Alt held the other */
+    DECORATION_ACTION_MAXIMIZE_BUTTON          = 9,
 };
 
 class decoration_theme_t;
@@ -164,7 +166,6 @@ class decoration_layout_t
     wf::option_wrapper_t<std::string> button_side{"themed-decoration/button_side"};
     wf::option_wrapper_t<std::string> title_double_click{"themed-decoration/title_double_click"};
     /* "fullscreen": the green button puts the window full screen; "zoom": it enlarges it. */
-    wf::option_wrapper_t<std::string> green_button{"themed-decoration/green_button"};
 };
 }
 }

@@ -42,11 +42,6 @@ Item {
     property int wrongTries: 0
 
     // --- Touch ID / Fingerprint state (shared across all monitor surfaces) ----
-    readonly property string themeBase: {
-        const parts = themeDirectory.split("/")
-        return (parts[parts.length - 1] ?? "").toLowerCase()
-    }
-    readonly property bool isMacTheme: themeBase.startsWith("mojave") || themeBase.startsWith("sea-lion")
     readonly property bool fpSettingEnabled: wishes.touch_id ?? true
     readonly property string currentUser: user.name || Quickshell.env("USER") || Quickshell.env("LOGNAME") || ""
     property bool hasEnrolledFinger: false
@@ -62,8 +57,7 @@ Item {
         if (fpTransientHint && fpHintText !== "") {
             return fpHintText
         }
-        return wishes.fingerprint_prompt
-            ?? (isMacTheme ? "Touch ID or Enter Password" : "Use Fingerprint or Enter Password")
+        return wishes.fingerprint_prompt ?? "Use Fingerprint or Enter Password"
     }
 
     function lock() {

@@ -28,12 +28,15 @@ class ProgramShortcutDialog : public QDialog
     Q_OBJECT
 
   public:
-    // Returns false if the person cancelled. OK takes conflicting keys over.
-    static bool ask(
-        QWidget* parent, const QVariantMap& words, ProgramShortcut& made, const ConflictFinder& find_conflict);
+    // Returns false if the person cancelled. When `initial` is given, the
+    // dialog edits that shortcut instead of making a new one. OK takes
+    // conflicting keys over.
+    static bool ask(QWidget* parent, const QVariantMap& words, ProgramShortcut& made,
+        const ConflictFinder& find_conflict, const ProgramShortcut* initial = nullptr);
 
   private:
-    ProgramShortcutDialog(QWidget* parent, const QVariantMap& words, const ConflictFinder& find_conflict);
+    ProgramShortcutDialog(
+        QWidget* parent, const QVariantMap& words, const ConflictFinder& find_conflict, const ProgramShortcut* initial);
     void checkInput();
 
     QLineEdit* title_field;

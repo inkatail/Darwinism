@@ -2,10 +2,31 @@
 
 #include <QDBusArgument>
 #include <QDBusConnection>
+#include <QDBusConnectionInterface>
+#include <QDBusReply>
+#include <QFile>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QSaveFile>
+#include <QStandardPaths>
 
 namespace
 {
 const QString UNITY_IFACE = QStringLiteral("com.canonical.Unity.LauncherEntry");
+QString kept_path()
+{
+    const QString folder = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
+    return folder.isEmpty() ? QString() : folder + QStringLiteral("/darwinism-badges.json");
+}
+
+// Bus names count from one again on another bus, so what is kept names its bus.
+QString bus_id()
+{
+    const QDBusMessage question = QDBusMessage::createMethodCall(QStringLiteral("org.freedesktop.DBus"),
+        QStringLiteral("/org/freedesktop/DBus"), QStringLiteral("org.freedesktop.DBus"), QStringLiteral("GetId"));
+    const QDBusReply<QString> answer = QDBusConnection::sessionBus().call(question, QDBus::Block, 1000);
+    return answer.isValid() ? answer.value() : QString();
+}
 } // namespace
 
 LauncherBadges::LauncherBadges(QObject* parent) : QObject(parent)
@@ -16,6 +37,65 @@ LauncherBadges::LauncherBadges(QObject* parent) : QObject(parent)
     bus.connect(QStringLiteral("org.freedesktop.DBus"), QStringLiteral("/org/freedesktop/DBus"),
                 QStringLiteral("org.freedesktop.DBus"), QStringLiteral("NameOwnerChanged"), this,
                 SLOT(onNameOwnerChanged(QString, QString, QString)));
+    // After that, so that nobody leaves unnoticed.
+    busId = bus_id();
+    takeUp();
+}
+
+void LauncherBadges::takeUp()
+{
+    QFile file(kept_path());
+    if (file.fileName().isEmpty() || !file.open(QIODevice::ReadOnly))
+    {
+        return;
+    }
+    const QJsonObject kept = QJsonDocument::fromJson(file.readAll()).object();
+    if (busId.isEmpty() || kept.value(QStringLiteral("bus")).toString() != busId)
+    {
+        return;
+    }
+    const QStringList present = QDBusConnection::sessionBus().interface()->registeredServiceNames();
+    const QJsonObject held = kept.value(QStringLiteral("entries")).toObject();
+    for (auto one = held.begin(); one != held.end(); ++one)
+    {
+        const QJsonObject sent = one.value().toObject();
+        Entry entry;
+        entry.sender = sent.value(QStringLiteral("sender")).toString();
+        if (!present.contains(entry.sender))
+        {
+            continue;
+        }
+        entry.count = sent.value(QStringLiteral("count")).toInteger();
+        entry.visible = sent.value(QStringLiteral("visible")).toBool();
+        entry.counts = sent.value(QStringLiteral("counts")).toBool();
+        entry.menuPath = sent.value(QStringLiteral("menu")).toString();
+        entries.insert(one.key(), entry);
+        senderKeys[entry.sender].insert(one.key());
+    }
+}
+
+void LauncherBadges::keep() const
+{
+    QJsonObject held;
+    for (auto one = entries.begin(); one != entries.end(); ++one)
+    {
+        held.insert(one.key(), QJsonObject{{QStringLiteral("count"), one->count},
+                                   {QStringLiteral("visible"), one->visible}, {QStringLiteral("counts"), one->counts},
+                                   {QStringLiteral("menu"), one->menuPath}, {QStringLiteral("sender"), one->sender}});
+    }
+    QSaveFile file(kept_path());
+    if (!file.fileName().isEmpty() && file.open(QIODevice::WriteOnly))
+    {
+        file.write(QJsonDocument(QJsonObject{{QStringLiteral("bus"), busId}, {QStringLiteral("entries"), held}}).toJson());
+        file.commit();
+    }
+}
+
+void LauncherBadges::noteChange()
+{
+    keep();
+    currentRevision++;
+    emit changed();
 }
 
 QString LauncherBadges::normalizeKey(const QString& raw)
@@ -110,8 +190,7 @@ void LauncherBadges::onUpdate(const QDBusMessage& message)
         senderKeys[entry.sender].insert(key);
     }
 
-    currentRevision++;
-    emit changed();
+    noteChange();
 }
 
 void LauncherBadges::onNameOwnerChanged(const QString& name, const QString& oldOwner, const QString& newOwner)
@@ -129,6 +208,5 @@ void LauncherBadges::onNameOwnerChanged(const QString& name, const QString& oldO
             entries.remove(key);
         }
     }
-    currentRevision++;
-    emit changed();
+    noteChange();
 }

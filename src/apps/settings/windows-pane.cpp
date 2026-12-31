@@ -159,20 +159,20 @@ WindowsPane::WindowsPane(Choices& choices, QWidget* parent) : QWidget(parent), c
     });
 
     auto* green_button = new QComboBox;
-    green_button->addItem(word("windows_green_fullscreen", "enters Full Screen"), QStringLiteral("fullscreen"));
-    green_button->addItem(word("windows_green_zoom", "enlarges the window (Zoom)"), QStringLiteral("zoom"));
-    const QString chosen_green = choices.value(table, QStringLiteral("green_button")).toString();
-    green_button->setCurrentIndex(chosen_green == QLatin1String("zoom") ? 1 : 0);
+    green_button->addItem(word("windows_green_fullscreen", "enters Full Screen"), QStringLiteral("full_screen"));
+    green_button->addItem(word("windows_green_zoom", "enlarges the window (Zoom)"), QStringLiteral("maximize"));
+    const QString chosen_green = choices.value(table, QStringLiteral("maximize_button")).toString();
+    green_button->setCurrentIndex(chosen_green == QLatin1String("full_screen") ? 0 : 1);
     connect(green_button, &QComboBox::activated, this, [this, table, green_button](int index) {
-        this->choices.set(table, QStringLiteral("green_button"), green_button->itemData(index).toString());
+        this->choices.set(table, QStringLiteral("maximize_button"), green_button->itemData(index).toString());
     });
 
     auto* fullscreen_spaces =
         new QCheckBox(word("windows_fullscreen_spaces", "Open full-screen windows on a separate desktop"));
-    const QVariant spaces_val = choices.value(table, QStringLiteral("fullscreen_spaces"));
-    fullscreen_spaces->setChecked(!spaces_val.isValid() || spaces_val.toBool());
-    connect(fullscreen_spaces, &QCheckBox::toggled, this, [this, table](bool on) {
-        this->choices.set(table, QStringLiteral("fullscreen_spaces"), on);
+    const QVariant spaces_val = choices.value(QStringLiteral("desktops"), QStringLiteral("full_screen_apart"));
+    fullscreen_spaces->setChecked(spaces_val.toBool());
+    connect(fullscreen_spaces, &QCheckBox::toggled, this, [this](bool on) {
+        this->choices.set(QStringLiteral("desktops"), QStringLiteral("full_screen_apart"), on);
     });
 
     // Labels in one column, ending where the controls begin.

@@ -21,6 +21,7 @@ On a fresh install it looks pretty plain, and that's on purpose. The fun starts 
 |---|---|---|
 | macOS 10.14 Mojave | Mojave, light and dark | supported |
 | OS X 10.9.5 Mavericks | Sea Lion, light and dark | supported |
+| Mac OS X 10.6 Snow Leopard | Snow Leopard | supported |
 | Mac OS X 10.3 Panther | | soon |
 | Mac OS 9 | | soon |
 
@@ -47,7 +48,7 @@ Bug reports, themes and docs fixes are all welcome, and you don't need to know a
 
 ## Docs
 
-[Usage](docs/usage.md) · [Configuration](docs/configuration.md) · [Themes](docs/themes/README.md) · [Looks](docs/looks.md) · [Panel items](docs/panel-items.md) · [Extensions](docs/extensions.md) · [App Store](docs/app-store.md) · [Sound packs](docs/sound-packs.md) · [Architecture](docs/architecture.md) · [Mavericks porting](docs/mavericks-porting.md)
+[Usage](docs/usage.md) · [Configuration](docs/configuration.md) · [Features and setups](docs/features.md) · [Themes](docs/themes/README.md) · [Looks](docs/looks.md) · [Panel items](docs/panel-items.md) · [Extensions](docs/extensions.md) · [App Store](docs/app-store.md) · [Sound packs](docs/sound-packs.md) · [Architecture](docs/architecture.md) · [Mavericks porting](docs/mavericks-porting.md)
 
 ## Credits
 

@@ -1,6 +1,6 @@
 // The desktop's shadow on the notification list it uncovers
 // ([notifications.list] edge_shadow): a strip just past the screen's edge,
-// which the compositor moves along with the desktop (NotificationList.qml,
+// which the compositor moves along with the desktop (features/notification_center/List.qml,
 // underDesktop).
 
 import QtQuick

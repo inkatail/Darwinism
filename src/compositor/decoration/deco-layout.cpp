@@ -463,13 +463,12 @@ decoration_layout_t::action_response_t decoration_layout_t::handle_press_event(
                   case BUTTON_TOGGLE_MAXIMIZE:
                     if (button == BTN_LEFT)
                     {
-                        if (!theme.has_fullscreen_button() &&
-                            (fullscreen_mode || (std::string(green_button) == "fullscreen")))
+                        if (fullscreen_mode && !theme.has_fullscreen_button())
                         {
                             return {DECORATION_ACTION_TOGGLE_FULLSCREEN, 0};
                         }
 
-                        return {DECORATION_ACTION_TOGGLE_MAXIMIZE, 0};
+                        return {DECORATION_ACTION_MAXIMIZE_BUTTON, 0};
                     } else if (button == BTN_MIDDLE)
                     {
                         return {DECORATION_ACTION_TOGGLE_MAXIMIZE_VERTICAL, 0};

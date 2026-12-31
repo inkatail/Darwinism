@@ -8,25 +8,35 @@
 #   dev/run-in-container stop         stop it
 #   dev/run-in-container next-screen  show the other screen in the VNC window
 #
-# MAVERNIX_SCREENS=2 starts it with two virtual screens. The VNC window
+# DARWINISM_SCREENS=2 starts it with two virtual screens. The VNC window
 # shows one at a time, the one with the menu bar first.
 #
-# MAVERNIX_FEDORA=44 (or 45) uses Fedora instead of Arch Linux and runs the
+# DARWINISM_THEMES=1 lends it the themes you imported (read-only, copied inside),
+# so it can start those desktops too. DARWINISM_KEEP=1 keeps its home folder in
+# dev/out/home/ from one start to the next; delete that folder to start afresh.
+#
+# DARWINISM_FEDORA=44 (or 45) uses Fedora instead of Arch Linux and runs the
 # desktop from its packages (packaging/fedora), kept in dev/out/fedora-44/.
+# DARWINISM_UBUNTU=26.04 uses Ubuntu 26.04 instead and runs from .deb packages
+# (packaging/ubuntu), kept in dev/out/ubuntu-26.04/.
 #
 # Needs Podman, and TigerVNC's vncviewer for the window.
 set -euo pipefail
 
 source_dir=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
 out_dir=$source_dir/dev/out
-image=mavernix-dev
+image=darwinism-dev
 build_options=(--file "$source_dir/dev/Containerfile" "$source_dir/dev")
-if [[ -n ${MAVERNIX_FEDORA:-} ]]; then
-    image=mavernix-dev-fedora$MAVERNIX_FEDORA
-    build_options=(--build-arg "FEDORA=$MAVERNIX_FEDORA"
+if [[ -n ${DARWINISM_FEDORA:-} ]]; then
+    image=darwinism-dev-fedora$DARWINISM_FEDORA
+    build_options=(--build-arg "FEDORA=$DARWINISM_FEDORA"
         --file "$source_dir/dev/Containerfile.fedora" "$source_dir/packaging/fedora")
+elif [[ -n ${DARWINISM_UBUNTU:-} ]]; then
+    image=darwinism-dev-ubuntu$DARWINISM_UBUNTU
+    build_options=(--build-arg "UBUNTU=$DARWINISM_UBUNTU"
+        --file "$source_dir/dev/Containerfile.ubuntu" "$source_dir/packaging/ubuntu")
 fi
-container=${MAVERNIX_CONTAINER:-mavernix-dev}
+container=${DARWINISM_CONTAINER:-darwinism-dev}
 
 if [[ "${1:-}" == stop ]]; then
     podman stop "$container"
@@ -64,9 +74,31 @@ options=(
     # Starts as root to install, then runs as this user so dev/out/ is ours.
     --userns=keep-id --user root
     --env "DESKTOP_UID=$(id -u)" --env "DESKTOP_GID=$(id -g)"
-    --env "MAVERNIX_SCREENS=${MAVERNIX_SCREENS:-1}"
-    --env "MAVERNIX_FEDORA=${MAVERNIX_FEDORA:-}"
+    --env "DARWINISM_SCREENS=${DARWINISM_SCREENS:-1}"
+    --env "DARWINISM_FEDORA=${DARWINISM_FEDORA:-}"
+    --env "DARWINISM_UBUNTU=${DARWINISM_UBUNTU:-}"
 )
+themes=${XDG_DATA_HOME:-$HOME/.local/share}/darwinism
+if [[ -n ${DARWINISM_THEMES:-} ]]; then
+    if [[ ! -d $themes/themes ]]; then
+        echo "run-in-container: DARWINISM_THEMES is set, but there are no imported themes in $themes" >&2
+        exit 1
+    fi
+    options+=(--volume "$themes:/themes:ro")
+fi
+if [[ -n ${DARWINISM_KEEP:-} ]]; then
+    mkdir -p "$out_dir/home"
+    options+=(--volume "$out_dir/home:/home/desktop")
+fi
+# Without a file watcher (inotify) left, the container's compositor misses every
+# change to its settings: window frames, keys and snapping stay as they started.
+if ! python3 -c 'import ctypes, sys
+libc = ctypes.CDLL(None)
+sys.exit(any(libc.inotify_init() < 0 for _ in range(4)))'; then
+    echo "run-in-container: your programs use up nearly all file watchers of the system, so window frames," \
+        "keys and snapping may not follow a change. More until the next restart:" \
+        "sudo sysctl fs.inotify.max_user_instances=512" >&2
+fi
 # The host's GPU for rendering, if any; otherwise software rendering.
 if [[ -e /dev/dri/renderD128 ]]; then
     options+=(--device /dev/dri/renderD128)

@@ -1071,3 +1071,39 @@ darwinism-font-book = "Font Book"
 darwinism-messages = "Messages"
 darwinism-preview = "Preview"
 startup_disk = "Macintosh HD"
+
+# Launchpad's folders and the Today page under the keys the features' variants
+# read (docs/themes/overlays.md); the pictures are those already imported.
+[[update]]
+revision = 33
+
+[update.settings.theme]
+fonts_left_out = ["sea-lion", "lucida-grande"]
+
+[update.settings."app_grid.folder_icon"]
+color = "#c8c8cc62"
+
+[update.settings."notifications.list.today"]
+quiet_image = "images/notifications/dnd-moon.png"
+switch_on_image = "images/notifications/switch-on.png"
+switch_off_image = "images/notifications/switch-off.png"
+knob_image = "images/notifications/switch-knob.png"
+knob_pressed_image = "images/notifications/switch-knob-pressed.png"
+switch_width = 57
+switch_height = 21
+
+[[update]]
+revision = 34
+themes = ["mojave"]
+
+[update.settings."app_grid.folder_popup"]
+background = { color = "#ffffff48", radius = 28, border = { color = "#ffffff38", width = 1 } }
+duration_ms = 240
+
+[[update]]
+revision = 35
+themes = ["mojave-dark"]
+
+[update.settings."app_grid.folder_popup"]
+background = { color = "#1e1e2478", radius = 28, border = { color = "#ffffff38", width = 1 } }
+duration_ms = 240

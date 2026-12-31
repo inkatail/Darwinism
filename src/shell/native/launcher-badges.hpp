@@ -45,9 +45,16 @@ class LauncherBadges : public QObject
         QString sender;
     };
 
+    // Programs send a number once, but the shell starts anew with every switch
+    // of setups: what they sent is kept in a file for as long as the login.
+    void keep() const;
+    void takeUp();
+    void noteChange();
+
     static QString normalizeKey(const QString& raw);
 
     QHash<QString, Entry> entries;
     QHash<QString, QSet<QString>> senderKeys;
+    QString busId;
     int currentRevision = 0;
 };

@@ -248,6 +248,7 @@ Item {
         id: plainBox
         BoxFrame {
             looks: grid.plainBoxLooks
+            themeDirectory: grid.themeDirectory
             pointerX: grid.pointerX
             pointerSide: grid.pointerSide
             pointerY: grid.pointerY

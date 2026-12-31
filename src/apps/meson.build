@@ -41,6 +41,7 @@ endif
 subdir('theme-installer')
 subdir('settings')
 subdir('system-information')
+subdir('setups')
 subdir('about')
 subdir('app-store')
 subdir('installer')

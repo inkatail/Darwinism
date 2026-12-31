@@ -5,6 +5,7 @@
 
 import QtQuick
 import Quickshell
+import Quickshell.Io
 import Quickshell.Wayland
 import Quickshell.Services.Notifications
 import "ApplicationEntry.js" as ApplicationEntry
@@ -73,8 +74,20 @@ Scope {
         return arrivals[notification.id] ?? Date.now()
     }
 
+    // With no Notification Center there is no list to keep them for.
+    property bool keeps: true
+    onKeepsChanged: {
+        if (!keeps) {
+            dismissAll()
+        }
+    }
+
     // Leaves its program's list alone if the user wants it out of there.
     function keep(notification) {
+        if (!keeps) {
+            Qt.callLater(() => notification.dismiss())
+            return
+        }
         if (!(notification.fromShell ?? false) && !wishesFor(notification).in_list) {
             // Later: closing it takes away the banner this may be called from.
             Qt.callLater(() => notification.expire())
@@ -199,7 +212,8 @@ Scope {
     // --- Do Not Disturb -------------------------------------------------------
     // Switched by hand, it stays so until midnight; otherwise it follows the
     // hours chosen in the settings.
-    readonly property bool doNotDisturb: quiet.on
+    // Without a Notification Center nobody could switch it off.
+    readonly property bool doNotDisturb: keeps && quiet.on
     readonly property var quiet: NotificationPrograms.quietState(
         quietDay === today ? quietChosen : null, quietMirrored, quietScheduled, minute, quietFrom, quietTo)
     readonly property string quietWords: NotificationPrograms.quietWords(quiet.reason, minute, quietTo, wishes,
@@ -577,6 +591,10 @@ Scope {
                         duration: 150
                         easing.type: Easing.InCubic
                         onFinished: {
+                            if (!root.keeps) {
+                                banner.notification.dismiss()
+                                return
+                            }
                             root.keep(banner.notification)
                             // Last: this removes the banner.
                             root.remove(banner.notification)
@@ -607,7 +625,7 @@ Scope {
                         onTriggered: {
                             const notification = banner.notification
                             // A pressed banner is done with; an unanswered one goes to `kept`.
-                            if (banner.answered || banner.closed) {
+                            if (banner.answered || banner.closed || !root.keeps) {
                                 // Closing the notification removes this banner too.
                                 notification.dismiss()
                             } else {

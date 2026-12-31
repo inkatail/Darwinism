@@ -53,11 +53,11 @@ def apps_folder():
 
 def theme_installed(name):
     """Whether a theme called `name` is there: one the user imported or made
-    (in ~/.local/share/mavernix/themes/), or one that comes with the desktop
-    (in any share/mavernix/themes/ of XDG_DATA_DIRS)."""
+    (in ~/.local/share/darwinism/themes/), or one that comes with the desktop
+    (in any share/darwinism/themes/ of XDG_DATA_DIRS)."""
     system = os.environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share"
     folders = [data_folder()] + [Path(folder) for folder in system.split(":") if folder]
-    return any((folder / "mavernix" / "themes" / name / "theme.toml").is_file() for folder in folders)
+    return any((folder / "darwinism" / "themes" / name / "theme.toml").is_file() for folder in folders)
 
 
 def extensions_folder():

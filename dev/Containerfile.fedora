@@ -1,4 +1,4 @@
-# A Fedora image for MAVERNIX_FEDORA=44 dev/run-in-container, which builds the
+# A Fedora image for DARWINISM_FEDORA=44 dev/run-in-container, which builds the
 # Fedora packages (packaging/fedora, the build context) and runs the desktop
 # from them. Nothing is installed on the host.
 

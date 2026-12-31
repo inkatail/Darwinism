@@ -715,6 +715,7 @@ PanelWindow {
         }
         BoxFrame {
             looks: Object.assign({}, search.menuLooks, search.looks.box ?? ({}))
+            themeDirectory: search.themeDirectory
             squareTopLeft: !search.centered
             squareTopRight: !search.centered
         }

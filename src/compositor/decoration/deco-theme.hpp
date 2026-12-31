@@ -28,7 +28,7 @@ class decoration_theme_t
 {
   public:
     /** Loads the theme option's theme, or a plain built-in look if that fails. */
-    decoration_theme_t();
+    explicit decoration_theme_t(const std::string& style);
 
     /** The theme's values, for code that lays things out. */
     const themed::window_theme_t& values() const;
@@ -93,6 +93,7 @@ class decoration_theme_t
     void set_fullscreen_button_suppressed(bool suppressed);
     /** Mark this window as a utility panel (NSUtilityWindowMask). */
     void set_utility_window(bool utility);
+    const std::optional<themed::tool_bar_top_t>& get_tool_bar_top() const;
 
     /** @return The radius of the window's bottom corners, in logical pixels (0: square). */
     double get_bottom_corner_radius() const;

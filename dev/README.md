@@ -9,6 +9,8 @@
 | `re-tool` | Finds and reads what is known about OS X 10.9.5. |
 | `Containerfile`, `container-session.sh` | The container's image, and what runs inside it: build, install, start the session. |
 | `Containerfile.fedora` | The image for `DARWINISM_FEDORA=44 dev/run-in-container` (or 45): it builds the Fedora packages from `packaging/fedora` and runs the desktop from them. |
+| `DARWINISM_THEMES=1`, `DARWINISM_KEEP=1` | Set for `dev/run-in-container`: lends the container the themes you imported, and keeps its home folder in `dev/out/home/`. |
+| `Containerfile.ubuntu` | The image for `DARWINISM_UBUNTU=26.04 dev/run-in-container`: it builds the Ubuntu `.deb` packages from `packaging/ubuntu` and runs the desktop from them. |
 
 What the container writes (logs, the session's state, the VNC socket) goes into `dev/out/`, which git ignores.
 

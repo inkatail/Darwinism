@@ -29,10 +29,10 @@
 			<_long>What pressing a window's title bar twice in quick succession does: maximize (and back), minimize, or none.</_long>
 			<default>maximize</default>
 		</option>
-		<option name="green_button" type="string">
-			<_short>Green button</_short>
-			<_long>What the third (maximize) button does: fullscreen puts the window full screen (on a desktop of its own, with the fullscreen-spaces plugin), zoom enlarges it.</_long>
-			<default>zoom</default>
+		<option name="maximize_button" type="string">
+			<_short>Maximize button</_short>
+			<_long>What the button named maximize does: maximize (and back) or full_screen. With Alt held it does the other.</_long>
+			<default>maximize</default>
 		</option>
 		<option name="resize_grip" type="int">
 			<_short>Resize strip</_short>
@@ -58,6 +58,11 @@
 			<_short>Utility panel windows</_short>
 			<_long>Windows matching these criteria are utility panels (NSUtilityWindowMask, e.g. the classic About This Mac panel); the decoration draws a compact title bar with smaller traffic-light buttons when the theme provides utility metrics.</_long>
 			<default>none</default>
+		</option>
+		<option name="style_apps" type="string">
+			<_short>Window styles of programs</_short>
+			<_long>Which programs' windows take another of the theme's window styles: STYLE=APP_ID, more than one parted by semicolons.</_long>
+			<default></default>
 		</option>
 		<option name="forced_views" type="string">
 			<_short>Force decorations for specified window types</_short>

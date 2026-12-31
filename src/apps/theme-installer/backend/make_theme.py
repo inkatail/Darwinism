@@ -1887,12 +1887,12 @@ def make_volume_display_pictures(root, images_dir):
                                    images_dir / f"volume-display-{name}{suffix}.png", density)
 
 
-def make_status_pictures(root, images_dir):
+def make_status_pictures(root, images_dir, pictures=STATUS_PICTURES):
     """Writes the panel's status pictures; returns {icon name: theme path}."""
     status_dir = images_dir / "status"
     status_dir.mkdir(parents=True, exist_ok=True)
     icons = {}
-    for icon_name, source in STATUS_PICTURES.items():
+    for icon_name, source in pictures.items():
         file_name = Path(source).stem.lower().replace("_", "-") + ".png"
         for density, suffix in ((1, ""), (2, "@2x")):
             target = status_dir / file_name.replace(".png", f"{suffix}.png")
@@ -1928,7 +1928,7 @@ def make_status_pictures(root, images_dir):
     return icons
 
 
-def make_dialog_pictures(root, images_dir):
+def make_dialog_pictures(root, images_dir, sources=DIALOG_PICTURES):
     """Writes the dialogs' pictures; returns {icon name: theme path}.
 
     The 128-pixel picture serves dense screens; ordinary ones get it halved.
@@ -1936,7 +1936,7 @@ def make_dialog_pictures(root, images_dir):
     dialog_dir = images_dir / "dialog"
     dialog_dir.mkdir(parents=True, exist_ok=True)
     icons = {}
-    for icon_name, file_name in DIALOG_PICTURES.items():
+    for icon_name, file_name in sources.items():
         source = root / DIALOG_PICTURES_DIR / file_name
         if not source.is_file():
             fail(f"{source} is missing")
@@ -2226,32 +2226,6 @@ def copy_app_grid_pictures(resources_dir, images_dir):
             src = resources_dir / f"{src_stem}{suffix}.png"
             if src.is_file():
                 shutil.copyfile(src, target_dir / f"{dst_stem}{suffix}.png")
-
-        piece_names = [
-            "top_left", "top", "top_right",
-            "left", "center", "right",
-            "bottom_left", "bottom", "bottom_right",
-        ]
-        piece_paths = [resources_dir / f"ecap_{name}{suffix}.png" for name in piece_names]
-        if all(p.is_file() for p in piece_paths):
-            imgs = {name: Image.open(p).convert("RGBA") for name, p in zip(piece_names, piece_paths)}
-            w0, w1, w2 = imgs["top_left"].width, imgs["top"].width, imgs["top_right"].width
-            h0, h1, h2 = imgs["top_left"].height, imgs["left"].height, imgs["bottom_left"].height
-            canvas = Image.new("RGBA", (w0 + w1 + w2, h0 + h1 + h2), (0, 0, 0, 0))
-            positions = {
-                "top_left": (0, 0),
-                "top": (w0, 0),
-                "top_right": (w0 + w1, 0),
-                "left": (0, h0),
-                "center": (w0, h0),
-                "right": (w0 + w1, h0),
-                "bottom_left": (0, h0 + h1),
-                "bottom": (w0, h0 + h1),
-                "bottom_right": (w0 + w1, h0 + h1),
-            }
-            for name, pos in positions.items():
-                canvas.paste(imgs[name], pos)
-            canvas.save(target_dir / f"folder-open{suffix}.png")
 
 
 # The frames a Web Clip can have lie in its plugin.
@@ -2591,6 +2565,8 @@ def build_theme_text(picture_size, status_icons, dialog_icons, banner_background
 name = "Sea Lion"
 description = "The look of OS X 10.9 Mavericks."
 format = 0
+# Font folders of other looks, whose fonts go by the same family names.
+fonts_left_out = ["mojave"]
 
 [fonts]
 interface    = {{ family = "{UI_FONT_FAMILY}", size = {TITLE_FONT_SIZE} }}
@@ -2749,6 +2725,10 @@ color_inactive = "#00000068"
 blur_radius_inactive = 12
 offset_inactive = [0, 5]
 
+# No colours richer than they are through a blur, whatever is asked for.
+[blur]
+most_saturation = 1.0
+
 [panel]
 height = {PANEL_HEIGHT}
 
@@ -2757,6 +2737,7 @@ background = {{ image = "images/panel-background.png" }}
 separator = ["{PANEL_EDGE}"]
 
 highlight = ["{TOP_LINE}"]
+highlight_translucent = ["#ffffff20"]
 
 logo = "images/panel-logo.png"
 
@@ -2855,6 +2836,26 @@ button_default = {{ image = "images/controls/button-default.png", slice = {CONTR
 button_default_pressed = {{ image = "images/controls/button-default-pressed.png", slice = {CONTROL_BUTTON_SLICE} }}
 button_text_baseline_row = 19
 top_share = 0.22
+
+[dialog.authentication]
+background = "#ededed"
+border_color = "#8c8c8c"
+rim_color = "#ffffff99"
+corner_radius = 5
+badge = false
+text_color = "#1d1d1f"
+detail_color = "#3a3a3c"
+error_color = "#c92a2a"
+detail_bold = false
+field_color = "#ffffff"
+field_border_color = "#00000040"
+field_radius = 3
+focus_color = "#007aff"
+button_text_color = "#1d1d1f"
+button_default = {{ gradient = ["#80b8f7", "#4495f2", "#3a89e8"], radius = 4, border = {{ color = "#2b67b5", width = 1 }} }}
+button_default_pressed = {{ gradient = ["#5ca0ee", "#307cd8", "#2a6fc2"], radius = 4, border = {{ color = "#2b67b5", width = 1 }} }}
+button = {{ gradient = ["#f7f7f7", "#d8d8d8"], radius = 4, border = {{ color = "#9a9a9a", width = 1 }} }}
+button_pressed = {{ gradient = ["#dcdcdc", "#c5c5c5"], radius = 4, border = {{ color = "#9a9a9a", width = 1 }} }}
 
 [dialog.icons]
 {status_icon_lines(dialog_icons)}
@@ -3369,6 +3370,7 @@ icon_size = 96
 label_baseline = 114
 label_color = "#ffffff"
 label_shadow_color = "#000000a0"
+icon_shadow = {{ color = "#00000075", blur = 10, offset = 4 }}
 
 [app_grid.search]
 top = 25
@@ -3387,12 +3389,20 @@ center_above_bottom = 111
 color = "#ffffff"
 other_color = "#ffffff30"
 
-[app_grid.folder]
-icon_background = {{ image = "images/app_grid/folder-icon.png" }}
-open_background = {{ image = "images/app_grid/folder-open.png", slice = [40, 40, 40, 40] }}
+[app_grid.folder_icon]
+image = "images/app_grid/folder-icon.png"
+
+[app_grid.folder_drawer]
+color = "#00000048"
+others_opacity = 0.22
+duration_ms = 240
+curve = "ease-out"
+title_size = 18
+pictures = {{ band = "images/app_grid/folder-gradient.png", upper_edge = "images/app_grid/folder-border-top.png", arrow = "images/app_grid/folder-arrow-top.png", lower_edge = "images/app_grid/folder-border-bottom.png", notch = 22, foot = 22 }}
 
 [window_overview]
 drawn_by = "shell"
+drag_shrinks_on_the_way = true
 backdrop = {{ gradient = ["#46464e", "#37373d"] }}
 stage_scale = 0.697
 stage_top_share = 0.1775
@@ -3893,8 +3903,8 @@ duration_ms = 500
 scale_duration_ms = 250
 
 [animation.window_open]
-kind = "none"
-duration_ms = 0
+kind = "pop"
+duration_ms = 200
 curve = "ease-out"
 
 [animation.window_resize]

@@ -1,5 +1,6 @@
 """The Mavericks About window's artwork, made only from installer files."""
 
+import json
 import os
 import re
 import struct
@@ -424,6 +425,9 @@ class AboutThemeTest(unittest.TestCase):
         self.assertEqual(make_theme.ABOUT_BACKGROUND, "#f7f7f7")
 
         config = tomllib.loads((BACKEND / "looks/sea-lion/sea-lion.toml").read_text())
+        words = tomllib.loads((BACKEND.parents[3] / "data/config/plain.toml").read_text())["strings"]
+        words |= config["strings"]
+        config = json.loads(re.sub(r"\{string:(\w+)\}", lambda place: words[place[1]], json.dumps(config)))
         apple_about = config["panel"]["logo_menu"][0]
         self.assertEqual(apple_about["label"], "About This Mac")
         self.assertEqual(apple_about["command"], ["darwinism-about", "--classic"])

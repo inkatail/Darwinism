@@ -28,6 +28,7 @@ Item {
     property real foreignIconFill: 0
     // For a running program that has no desktop entry: its windows' app ID.
     property string appId: ""
+    // The number its program asks for; 0 for none.
     property int badgeCount: 0
     // Where the program's own menu for its icon is, { service, path }, and
     // that menu's items (application-menu.hpp).
@@ -283,32 +284,19 @@ Item {
         }
     }
 
-    Rectangle {
-        id: notificationBadge
-        visible: tile.showingTileIcon && tile.badgeCount > 0 && tile.iconSize >= 20
-        readonly property real badgeHeight: Math.max(16, Math.round(icon.height * 0.29))
-        height: badgeHeight
-        width: Math.max(badgeHeight, badgeLabel.implicitWidth + Math.round(badgeHeight * 0.52))
-        radius: badgeHeight / 2
-        x: icon.x + icon.width - width * 0.85
-        y: icon.y - height * 0.08
-        scale: icon.scale
+    property var badgeLooks: ({})
+    property string badgeFont: ""
+    property string themeDirectory: ""
+    DockBadge {
+        z: 1
+        count: tile.showingTileIcon ? tile.badgeCount : 0
+        iconSize: tile.iconSize
+        looks: tile.badgeLooks
+        themeDirectory: tile.themeDirectory
+        fontFamily: tile.badgeFont
+        x: icon.x + icon.width - width + tile.iconSize * 0.04
+        y: icon.y - tile.iconSize * 0.02
         opacity: icon.opacity
-        gradient: Gradient {
-            GradientStop { position: 0.0; color: "#ff453a" }
-            GradientStop { position: 1.0; color: "#d70015" }
-        }
-        border.width: Math.max(1, Math.round(badgeHeight * 0.06))
-        border.color: Qt.rgba(1, 1, 1, 0.25)
-
-        Text {
-            id: badgeLabel
-            anchors.centerIn: parent
-            text: tile.badgeCount > 999 ? "999+" : String(tile.badgeCount)
-            color: "#ffffff"
-            font.pixelSize: Math.max(10, Math.round(notificationBadge.badgeHeight * 0.62))
-            font.weight: Font.Bold
-        }
     }
 
     FolderStackIcon {

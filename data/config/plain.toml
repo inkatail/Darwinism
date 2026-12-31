@@ -3,14 +3,41 @@
 
 theme = "plain"
 
+# What makes this config a setup, one of those the Setups window offers, with
+# the user's changes in a file of its own (docs/features.md).
+[setup]
+title = "Plain"
+description = "An ordinary desktop that needs no import."
+order = 40
+
+# Which variant of each feature holds (docs/features.md). A feature whose
+# variants are ordinary settings, such as window snapping, is not here.
+[features]
+notification_center = "list"
+
+# The names of things, in one place: a text anywhere in a desktop config can
+# take one as {string:NAME}. They are neutral on purpose; the Setups window
+# changes them, or loads a file with others.
+[strings]
+about_computer = "About This Computer"
+settings = "Settings"
+app_store = "App Store"
+app_grid = "App Grid"
+window_overview = "All Windows"
+notifications = "Notifications"
+trash = "Wastebasket"
+
 [window]
 button_side = "right"
 button_order = ["minimize", "maximize", "close"]
 # Double click on a title bar: "maximize" (and back), "minimize" or "none".
 title_double_click = "maximize"
-# The third (maximize) button: "fullscreen" puts the window full screen, as on
-# macOS 10.7 and later; "zoom" enlarges it, as on Mavericks.
-green_button = "fullscreen"
+# Programs whose windows take another of the theme's window styles, if it
+# has one of that name:
+# style_apps = { metal = ["org.gnome.Nautilus"] }
+# The maximize button: "maximize" (and back) or "full_screen". With Alt held
+# it does the other.
+maximize_button = "maximize"
 # Windows that cannot go full screen: the decoration draws no fullscreen
 # button for them, though they stay resizable. Sea Lion lists darwinism-about
 # there, as 10.9.5's About This Mac has no such button.
@@ -20,15 +47,14 @@ no_fullscreen_button_apps = []
 # when the theme provides utility metrics. Sea Lion lists
 # darwinism-about-classic there, matching 10.9.5's classic About panel.
 utility_panel_apps = []
-# A full screen window gets a desktop of its own after the others, and leaves
-# it when it is no longer full screen.
-fullscreen_spaces = true
 
 # A window dragged to a side takes that half, to a corner that quarter, to
 # the top the whole screen. The distances are in pixels from the edge.
 snap_to_edges = false
 snap_distance = 12
 snap_corner_distance = 60
+# With `false`, the snap_ and tile_ keys under [shortcuts] do nothing.
+snap_keys = true
 # Held, lets a window be moved (main button) or resized (secondary button)
 # from anywhere on it. "" for no such key.
 drag_key = "<super>"
@@ -80,7 +106,7 @@ use_theme = true
 # Installed icon themes, by their folder names, in place of the theme's own:
 # one for programs (GTK, Qt and KDE alike), one for the Dock, the menu bar
 # and the rest of the desktop's own parts. Left out: the theme's [icons]
-# theme. Settings, App Style, picks them.
+# theme. Setups, Icons, picks them.
 # programs = "Papirus"
 # dock_and_menu_bar = "Papirus"
 
@@ -107,10 +133,10 @@ name = "Desktop"
 
 [[desktop_menus.menus]]
 entries = [
-    { label = "About This Computer", command = ["darwinism-about"] },
-    { label = "Settings…", command = ["darwinism-settings", "desktop"] },
+    { label = "{string:about_computer}", command = ["darwinism-about"] },
+    { label = "{string:settings}…", command = ["darwinism-settings", "desktop"] },
     { separator = true },
-    { label = "Empty Wastebasket…", action = "empty_trash" },
+    { label = "Empty {string:trash}…", action = "empty_trash" },
 ]
 
 [[desktop_menus.menus]]
@@ -132,13 +158,13 @@ entries = [
     { label = "Pictures", command = ["gio", "open", "~/Pictures"] },
     { separator = true },
     { label = "Applications", action = "app_grid" },
-    { label = "Wastebasket", command = ["gio", "open", "trash:///"] },
+    { label = "{string:trash}", command = ["gio", "open", "trash:///"] },
 ]
 
 [[desktop_menus.menus]]
 title = "Window"
 entries = [
-    { label = "All Windows", action = "window_overview" },
+    { label = "{string:window_overview}", action = "window_overview" },
 ]
 
 [status.volume]
@@ -226,7 +252,7 @@ show_percentage_label = "Show percentage"
 [status.session]
 icon = "system-shutdown"
 menu = [
-    { label = "Settings…", command = ["darwinism-settings"] },
+    { label = "{string:settings}…", command = ["darwinism-settings"] },
     { separator = true },
     { label = "Lock Screen", action = "lock" },
     { label = "Suspend", command = ["systemctl", "suspend"] },
@@ -313,6 +339,11 @@ next_desktop = "<ctrl> <alt> KEY_RIGHT"
 # Virtual desktops: how many there are, and the most allowed.
 count = 2
 most = 16
+# Give a full-screen window a desktop of its own, after the others.
+full_screen_apart = true
+# Let the menu bar and the dock come out over a full-screen window (but not
+# over the games of [game_keys]) when the pointer reaches their edge.
+full_screen_edges = true
 # A window held at a side moves to the next desktop after this long. Left
 # out: never.
 drag_to_edge_ms = 900
@@ -378,8 +409,19 @@ web = [
 [app_grid]
 # A program's menu (secondary click).
 open_label = "Open"
+search_label = "Search"
 keep_in_dock_label = "Keep in Dock"
-hide_label = "Hide from the App Grid"
+name = "{string:app_grid}"
+hide_label = "Hide from the {string:app_grid}"
+# The search field above the icons; without it, typing searches all the same.
+search_field = true
+# Icons stand where the user drags them; false: by name. The order and the
+# folders are kept as `order` (src/shell/AppGridOrder.js).
+own_order = true
+# What a new folder is called: by the first category (as in desktop entries)
+# of its programs that is listed here, or else folder_name.
+folder_name = "Folder"
+folder_names = { Game = "Games", Graphics = "Graphics", Development = "Developer", Office = "Productivity", Education = "Education", Science = "Science", AudioVideo = "Media", Audio = "Media", Video = "Media", Network = "Internet", Settings = "Settings", Utility = "Utilities", System = "Utilities" }
 # Desktop entry IDs the grid leaves out, such as "htop"; Settings, App
 # Icons shows them again.
 # hidden = []
@@ -389,7 +431,7 @@ clear_all_label = "Clear All"
 # Banner time, unless the sender asks for its own.
 banner_seconds = 5
 # Wording of the notification list; %1 is a number.
-list_title = "Notifications"
+list_title = "{string:notifications}"
 none_label = "No notifications"
 time_now = "now"
 time_minutes = "%1 min ago"
@@ -458,7 +500,7 @@ day_from = "07:00"
 warn_minutes = 5
 
 [theme_schedule.words]
-app_name = "Settings"
+app_name = "{string:settings}"
 # %1 is the desktop, %2 the time it comes.
 soon_title = "%1 at %2"
 soon_text = "Click to change it now. Open windows keep their look until reopened."
@@ -469,11 +511,15 @@ magnification = false
 autohide = false
 settings_command = ["darwinism-settings", "dock"]
 trash = true
-trash_label = "Wastebasket"
+trash_label = "{string:trash}"
 trash_command = ["gio", "open", "trash:///"]
 
 # Where it is: "bottom", "left" or "right".
 position = "bottom"
+
+# The light glass shelf of 10.6 instead of the theme's own; its pictures come
+# with an imported look.
+flat_shelf = false
 
 # A tile dragged this many times the dock's thickness away from it leaves the
 # dock when let go, but not this soon after the drag began.
@@ -509,6 +555,12 @@ login_command = ["darwinism-login-program"]
 # A click on the icon of the program in front minimizes its front window.
 click_minimizes = false
 
+# The number a program asks for on its icon, such as its unread messages.
+badges = true
+
+# Windows mirrored in the dock's shelf, if the theme's shelf is of glass.
+window_reflections = false
+
 # Minimised windows fold into their application's icon instead of becoming
 # a separate tile next to the trash. Off by default, as on macOS.
 minimize_into_app_icon = false
@@ -520,13 +572,13 @@ darwinism-settings = ["darwinism-settings", "--dock-menu"]
 
 [dock.trash_empty]
 command = ["gio", "trash", "--empty"]
-confirm = { title = "Delete everything in the wastebasket for good?", text = "This cannot be undone.", button = "Delete", cancel = "Cancel", icon = "user-trash-full" }
+confirm = { title = "Delete everything in the {string:trash} for good?", text = "This cannot be undone.", button = "Delete", cancel = "Cancel", icon = "user-trash-full" }
 
 # The same with the files overwritten first: the trash's menu offers it while
 # the Super (Command) key is held.
 [dock.trash_empty_securely]
 command = ["darwinism-file-action", "empty-trash-securely"]
-confirm = { title = "Overwrite and delete everything in the wastebasket?", text = "The files cannot be recovered.", button = "Delete", cancel = "Cancel", icon = "user-trash-full" }
+confirm = { title = "Overwrite and delete everything in the {string:trash}?", text = "The files cannot be recovered.", button = "Delete", cancel = "Cancel", icon = "user-trash-full" }
 
 # Wording of the dock's menus; %1 is a window's title.
 [dock.words]
@@ -552,8 +604,8 @@ show_all_windows = "Show all windows"
 hide = "Hide"
 hide_others = "Hide others"
 show = "Show"
-empty_trash = "Empty wastebasket"
-secure_empty_trash = "Overwrite and empty wastebasket"
+empty_trash = "Empty {string:trash}"
+secure_empty_trash = "Overwrite and empty {string:trash}"
 hiding_on = "Hide the dock"
 hiding_off = "Keep the dock in view"
 position = "Position on screen"
@@ -583,7 +635,7 @@ open_in_file_manager = "Open folder"
 more_in_file_manager = "%1 more"
 # The folder of all programs: its name when dragged in, and its last entry.
 programs_folder = "Programs"
-open_app_grid = "Open app grid"
+open_app_grid = "Open {string:app_grid}"
 # The dock's own menu (on the divider): folders it offers to add.
 add_to_dock = "Add to Dock"
 home_folder = "Home"
@@ -611,7 +663,7 @@ change_background = "Change Background…"
 open = "Open"
 duplicate = "Duplicate"
 rename = "Rename"
-trash = "Move to Wastebasket"
+trash = "Move to {string:trash}"
 # Entries left out here are not offered.
 clean_up = "Tidy Up"
 sort_by_name = "Sort by Name"
@@ -622,7 +674,7 @@ sort_by_added = "Sort by Date Added"
 [about]
 # The About This Computer window (darwinism-about). Its name is the window's
 # title and the program's name in the dock.
-name = "About This Computer"
+name = "{string:about_computer}"
 # In large type at the top, when the theme has no picture for the place.
 # In braces, facts about the machine: {os_name}, {os_version}, {kernel},
 # {host_name}, {computer}, {processor}, {memory}, {graphics},
@@ -661,11 +713,16 @@ update = "Update…"
 more = "More Info..."
 system_report = "System Report…"
 
+[setups]
+# The Setups window (darwinism-setups); its wording is in [setups.words],
+# which may replace any text in src/apps/setups/qml.
+name = "Setups"
+
 [app_store]
 # The App Store (darwinism-app-store): its name in the app grid and the dock,
 # and where it finds apps: the repositories of this GitHub organisation that
 # carry this topic (docs/app-store.md says how to publish one).
-name = "App Store"
+name = "{string:app_store}"
 organisation = "Mavernix"
 topic = "mavernix-app"
 # The organisation's repository whose releases offer extensions; empty for none.
@@ -1064,7 +1121,7 @@ enabled = []
 # some_setting = false
 
 [settings]
-name = "Settings"
+name = "{string:settings}"
 # The first page's panes in their groups ("categories") or by name
 # ("alphabetical"), and those left out of it. The View menu changes both.
 order = "categories"
@@ -1188,24 +1245,8 @@ keyboard_category_programs = "Programs"
 defaults_web = "Web browser:"
 defaults_mail = "Email:"
 icons_title = "App icons & names"
-icons_intro = "Give an application another icon, one of the icon theme's or a picture of your own, or another name. They are shown instead of the application's own wherever the desktop shows applications: the dock, the menu bar, the list of all applications, the program switcher and the search."
-icons_search = "Search"
-icons_group_own = "Changed by you"
-icons_group_all = "Applications"
-icons_none = "No applications are installed."
-icons_choose = "Choose icon…"
-icons_choose_heading = "Choose an icon for %1"
-icons_use_default = "Use original"
-icons_state_own = "The icon is the picture %1."
-icons_state_theme = "The icon is %1 from the icon theme."
-icons_state_default = "The icon is the application’s own."
-icons_picture_file = "Picture file…"
-icons_file_kind = "Pictures"
-icons_unreadable = "This file is not a picture that can be shown as an icon."
-icons_name_label = "Name:"
-icons_name_use_original = "Use original"
-icons_in_app_grid = "Show in the app grid"
-icons_hidden_in_app_grid = "Not in the app grid"
+icons_moved = "Each setup has its own icons and names for apps. You find them in Setups, under Icons."
+open_setups = "Open Setups…"
 bluetooth_title = "Bluetooth"
 bluetooth_on = "Bluetooth on"
 bluetooth_connected = "Connected"
@@ -1268,19 +1309,7 @@ windows_buttons = "Window buttons:"
 windows_buttons_left = "At the left"
 windows_buttons_right = "At the right"
 toolkits_title = "App Style"
-toolkits_icons = "Icons in programs:"
-toolkits_icons_desktop = "Icons in the Dock\nand menu bar:"
-toolkits_icons_own = "The theme's own"
-toolkits_icons_plasma = "used by Plasma"
-toolkits_icons_gnome = "used by GNOME"
-toolkits_icons_note = "GTK, Qt and KDE programs. Programs that are open keep theirs until they start again."
-toolkits_icons_desktop_note = "Also the app grid, the program switcher and the search."
-toolkits_gtk = "GTK programs:"
-toolkits_gtk_theme = "Drawn in the desktop's look"
-toolkits_gtk_theme_note = "These programs use the desktop's look after you log in again, so they match the rest."
-toolkits_qt = "Qt programs:"
-toolkits_qt_theme = "Drawn in the desktop's look"
-toolkits_qt_theme_note = "These programs use the desktop's look after you log in again, so they match the rest."
+toolkits_moved = "Each setup says what GTK and Qt programs look like. You find it in Setups, under App Style, and the icon themes under Icons."
 show_all = "All settings"
 done = "Done"
 about_version = "Version %1"
@@ -1384,6 +1413,8 @@ general_smoothing = "Use LCD font smoothing when available"
 theme_title = "Theme"
 theme_choice = "Theme:"
 theme_more = "Get more themes…"
+theme_setups = "Setups…"
+theme_setups_note = "Switch between whole desktops, and choose which features each one has."
 theme_schedule = "Schedule:"
 theme_night = "At night, use"
 theme_night_from = "from"
@@ -1602,13 +1633,11 @@ natural_scroll = false
 # Pasting the selected text with the middle button, in every program; takes
 # effect at the next login. Left out: true.
 # middle_click_paste = true
-# Shaking the pointer makes it big for a moment; how hard a shake must be,
-# from 1 (a little) to 5 (a lot). Left out: off, and 3.
-# shake_to_find = false
-# shake_sensitivity = 3
 # Shaking the pointer quickly back and forth makes it big for a moment, so
-# it's easy to find, as on El Capitan. Left out: false.
-# shake_to_find = false
+# it's easy to find, as on El Capitan; how hard a shake must be, from 1 (a
+# little) to 5 (a lot). Left out: 3.
+shake_to_find = false
+# shake_sensitivity = 3
 
 [game_keys]
 # The function keys among the shortcuts (F3, F4, F11 on Sea Lion), pressed
@@ -1623,6 +1652,7 @@ all_x11 = false
 # service.
 pam_service = "login"
 password_placeholder = "Password"
+fingerprint_prompt = "Use Fingerprint or Enter Password"
 
 [authentication]
 # Wording of the polkit password dialog.
@@ -1630,6 +1660,7 @@ password_placeholder = "Password"
 button = "OK"
 cancel = "Cancel"
 icon = "dialog-password"
+fingerprint_prompt = "Use fingerprint or enter your password to allow this."
 
 [idle]
 # Idle times before locking, screen blanking and sleep; 0 means never. Idle

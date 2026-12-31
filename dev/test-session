@@ -55,7 +55,7 @@ def parse_arguments():
     parser.add_argument("--build", type=Path, default=REPOSITORY / "build", help="Meson build folder")
     parser.add_argument("--shell", action="store_true", help="also start menu bar and Dock")
     parser.add_argument("--look", default="sea-lion", help="installed look, e.g. sea-lion, sea-lion-dark, plain")
-    parser.add_argument("--looks-from", type=Path, default=Path.home() / ".local/share/darwinism",
+    parser.add_argument("--looks-from", type=Path, default=Path(os.environ.get("DARWINISM_LOOKS_FROM") or Path.home() / ".local/share/darwinism"),
                         help="folder with the config/ and themes/ the Theme Installer made (only read)")
     parser.add_argument("--choice", action="append", default=[], metavar="TABLE.KEY=VALUE",
                         help="a user's setting, e.g. appearance.color=graphite; VALUE may be JSON")
@@ -259,6 +259,8 @@ class Session:
         if not config.exists():
             fail(f"no look {self.arguments.look!r} in {self.arguments.looks_from}/config")
         settings = Path(self.environment["DESKTOP_SHELL_SETTINGS"])
+        # As at login: gives the setup's own choices file its part.
+        self.generate("settle_choices.py", config)
         self.generate("make_shell_config.py", config, settings)
 
         theme = Path(json.loads(settings.read_text())["theme_directory"])

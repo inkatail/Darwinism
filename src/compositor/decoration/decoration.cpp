@@ -68,7 +68,31 @@ class wayfire_decoration : public wf::plugin_interface_t
     wf::option_wrapper_t<std::string> theme_directory{"themed-decoration/theme"};
     wf::option_wrapper_t<std::string> preferred_mode{"core/preferred_decoration_mode"};
     wf::option_wrapper_t<bool> force_preferred_mode{"workarounds/force_preferred_decoration_mode"};
-    std::string theme_in_use;
+    wf::option_wrapper_t<std::string> style_apps{"themed-decoration/style_apps"};
+    std::string looks_in_use;
+
+    /** What frames are made from: a change of it needs new ones. */
+    std::string wanted_looks()
+    {
+        return std::string(theme_directory) + "\n" + std::string(style_apps);
+    }
+
+    /** The style that `style_apps` ("STYLE=APP_ID;STYLE=APP_ID") gives a program's windows. */
+    std::string style_of(const std::string& app_id)
+    {
+        std::istringstream entries{std::string(style_apps)};
+        std::string entry;
+        while (std::getline(entries, entry, ';'))
+        {
+            const size_t equals = entry.find('=');
+            if ((equals != std::string::npos) && (entry.substr(equals + 1) == app_id))
+            {
+                return entry.substr(0, equals);
+            }
+        }
+
+        return "";
+    }
 
     wf::shared_data::ref_ptr_t<wf::ipc::method_repository_t> ipc_repo;
     std::vector<wf::ipc::client_interface_t*> watchers;
@@ -181,9 +205,9 @@ class wayfire_decoration : public wf::plugin_interface_t
     wf::signal::connection_t<wf::reload_config_signal> on_config_reloaded =
         [=] (wf::reload_config_signal*)
     {
-        if (std::string(theme_directory) != theme_in_use)
+        if (wanted_looks() != looks_in_use)
         {
-            theme_in_use = theme_directory;
+            looks_in_use = wanted_looks();
             redecorate_all_views();
         }
     };
@@ -287,7 +311,7 @@ class wayfire_decoration : public wf::plugin_interface_t
         wf::get_core().connect(&on_decoration_state_changed);
         wf::get_core().tx_manager->connect(&on_new_tx);
         wf::get_core().connect(&on_view_tiled);
-        theme_in_use = theme_directory;
+        looks_in_use = wanted_looks();
         wf::get_core().connect(&on_config_reloaded);
         wf::get_core().connect(&on_view_unmapped);
         ipc_repo->register_method("themed-decoration/watch", on_watch);
@@ -403,6 +427,7 @@ class wayfire_decoration : public wf::plugin_interface_t
             joined_views.matches(view) || app_asks_to_join(view->get_app_id()),
             no_fullscreen_views.matches(view),
             utility_views.matches(view),
+            style_of(view->get_app_id()),
             [this] (bool) { broadcast_hover_state(); }));
         auto deco     = toplevel->get_data<wf::simple_decorator_t>();
         auto& pending = toplevel->pending();

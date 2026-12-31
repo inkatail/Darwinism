@@ -160,6 +160,54 @@ class TestThemeFile : public QObject
         }
     }
 
+    void a_style_changes_only_what_it_names()
+    {
+        QTemporaryDir folder;
+        const QString theme = changed_plain_theme(folder, QStringLiteral("[window.buttons.close]\n"),
+            QStringLiteral("[window.styles.metal.titlebar]\nheight = 77\nbackground = { color = \"#112233\" }\n\n"
+                           "[window.buttons.close]\n"));
+        const auto ordinary = themed::load_window_theme(theme.toStdString());
+        const auto metal = themed::load_window_theme(theme.toStdString(), "metal");
+        const auto unknown = themed::load_window_theme(theme.toStdString(), "wood");
+        QVERIFY(ordinary.titlebar_height != 77);
+        QCOMPARE(metal.titlebar_height, 77);
+        QCOMPARE(metal.titlebar_background_joined.color.red, metal.titlebar_background.color.red);
+        QCOMPARE(metal.button_width, ordinary.button_width);
+        QCOMPARE(unknown.titlebar_height, ordinary.titlebar_height);
+    }
+
+    void a_misspelt_key_of_a_style_is_refused()
+    {
+        QTemporaryDir folder;
+        const QString theme = changed_plain_theme(folder, QStringLiteral("[window.buttons.close]\n"),
+            QStringLiteral("[window.styles.metal.titlebar]\nheigth = 77\n\n[window.buttons.close]\n"));
+        QVERIFY_THROWS_EXCEPTION(std::exception, themed::load_window_theme(theme.toStdString(), "metal"));
+    }
+
+    void a_tool_bar_is_known_by_its_first_row()
+    {
+        const auto plain = themed::load_window_theme(THEMES_DIR "/plain");
+        QVERIFY(plain.tool_bar_top.has_value());
+        QCOMPARE(qRound(plain.tool_bar_top->color.red * 255), 0xe4);
+        QCOMPARE(qRound(plain.tool_bar_top->color_inactive.red * 255), 0xe4);
+
+        QTemporaryDir folder;
+        const auto lined =
+            themed::load_window_theme(changed_plain_theme(folder, QStringLiteral("fill = [\"#e4e4e4\"]\n"),
+                QStringLiteral("fill = [\"#e4e4e4\"]\ntop_line = \"#102030\"\nfill_inactive = [\"#d0d0d0\"]\n"))
+                    .toStdString());
+        QCOMPARE(qRound(lined.tool_bar_top->color.blue * 255), 0x30);
+        QCOMPARE(qRound(lined.tool_bar_top->color_inactive.red * 255), 0xd0);
+    }
+
+    void a_tool_bar_in_the_windows_colour_is_not_looked_for()
+    {
+        QTemporaryDir folder;
+        const QString theme = changed_plain_theme(
+            folder, QStringLiteral("fill = [\"#e4e4e4\"]\n"), QStringLiteral("fill = [\"#efefef\"]\n"));
+        QVERIFY(!themed::load_window_theme(theme.toStdString()).tool_bar_top.has_value());
+    }
+
     void a_missing_theme_is_refused()
     {
         QVERIFY_THROWS_EXCEPTION(std::exception, themed::load_window_theme("/nonexistent"));

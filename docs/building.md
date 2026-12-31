@@ -47,6 +47,10 @@ The existing `PKGBUILD` and `PKGBUILD-git` remain the ways to build the publishe
 
 Fedora 44 and 45 have an older Wayfire and Quickshell than Darwinism needs, so `packaging/fedora` builds those too, as packages, along with Darwinism; [its README](../packaging/fedora/README.md) says how. There's no repository to install them from yet.
 
+## On Ubuntu
+
+Ubuntu 26.04 LTS (Resolute) ships older wlroots, wf-config, and Wayfire and does not package Quickshell, so `packaging/ubuntu` builds those four dependencies from their official upstream releases (SHA-256 verified, no third-party PPAs) along with Darwinism as `.deb` packages; [its README](../packaging/ubuntu/README.md) says how.
+
 ## What you need
 
 | What | Tested with | Arch package | What it's for |
@@ -86,7 +90,7 @@ These are optional. If one isn't installed, the desktop just does without it:
 | Package | For |
 |---|---|
 | `grim`, `slurp`, `wl-clipboard` | screenshots |
-| `brightnessctl`, `playerctl` | a laptop's brightness and media keys |
+| `libheif` (`heif-convert`) or `imagemagick` (`magick`) | the Mojave wallpapers, on an installer that has them only as HEIC pictures |
 | `network-manager-applet` | asking for a network password NetworkManager needs again, and networks that sign in with a user name or a certificate |
 | `dex` | starting the programs in `~/.config/autostart` |
 | `qt6-webengine` | the Dashboard's Web Clip. It must be there when building too. |

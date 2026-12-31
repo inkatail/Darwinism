@@ -122,6 +122,13 @@ struct shadow_t
     double offset_y    = 0.0;
 };
 
+/** The colour of a tool bar's first row, in the window in use and in others. */
+struct tool_bar_top_t
+{
+    rgba_t color;
+    rgba_t color_inactive;
+};
+
 /** Everything a theme says about window frames. Lengths are logical pixels. */
 struct window_theme_t
 {
@@ -146,6 +153,8 @@ struct window_theme_t
     fill_t titlebar_background_joined_inactive;
     std::vector<rgba_t> titlebar_separator_joined;
     std::vector<rgba_t> titlebar_separator_joined_inactive;
+    /** Empty if the theme has no tool bar, or one that starts in the windows' own colour. */
+    std::optional<tool_bar_top_t> tool_bar_top;
 
     /* Title text */
     rgba_t title_color;
@@ -236,8 +245,11 @@ const size_t RIM_COLOR_COUNT = 3;
 /**
  * Throws std::runtime_error naming the file, key and problem. Unknown keys
  * are an error, so that a misspelt key is noticed.
+ *
+ * @param style  A name from [window.styles], whose looks are laid over the
+ *   ordinary ones; empty, or a name the theme does not have, for none.
  */
-window_theme_t load_window_theme(const std::string& theme_directory);
+window_theme_t load_window_theme(const std::string& theme_directory, const std::string& style = "");
 
 /** A plain grey look that needs no files, for when the theme cannot be loaded. */
 window_theme_t fallback_window_theme();

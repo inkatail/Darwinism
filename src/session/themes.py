@@ -12,6 +12,10 @@ Tables are joined key by key; a value written inline (a fill, a font) is
 taken whole from the upper theme, or `{ image = … }` over `{ color = … }`
 would keep both. Which is which, TOML does not keep once read: the theme
 format's list of tables (theme-keys.json, made from docs/themes/) says.
+
+A desktop config may also borrow parts from other themes ([parts], docs/features.md):
+the borrowed table takes the place of the theme's own, and its pictures are
+found under parts/PART/, since themes name theirs alike.
 """
 
 import colorsys
@@ -24,7 +28,7 @@ import tomllib
 from pathlib import Path
 
 from paths import DATA_DIR, THEMES_DIR
-from toml_text import toml_text
+from toml_text import read_toml, toml_text
 
 THEME_FILE = "theme.toml"
 # A theme's other colourings, each a folder shaped like a theme that is laid
@@ -32,6 +36,13 @@ THEME_FILE = "theme.toml"
 APPEARANCES_FOLDER = "appearances"
 PLAIN_NAME = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 HEX_COLOR = re.compile(r"^#[0-9a-fA-F]{6}$")
+
+# What a desktop can borrow from another theme ([parts]): the table of the
+# theme format that is taken whole.
+PARTS = {"window_buttons": "window.buttons", "dock": "dock", "menu_bar": "panel", "menus": "menu"}
+# What stays the theme's own all the same: the Dock's pictures for icons go
+# with the icon theme, which is not borrowed.
+KEPT_OF_PARTS = {"dock": "icons"}
 FORMAT_KEYS_FILE = DATA_DIR / "theme-keys.json"
 
 # Icon themes tried, in order, when the one a theme names is not installed.
@@ -71,8 +82,7 @@ def theme_directory(name):
 
 def read_theme(folder):
     try:
-        with open(folder / THEME_FILE, "rb") as file:
-            return tomllib.load(file)
+        return read_toml(folder / THEME_FILE)
     except tomllib.TOMLDecodeError as error:
         fail(f"{folder / THEME_FILE}: {error}")
 
@@ -242,19 +252,22 @@ def highlight_changes(theme, highlight):
     return changes
 
 
-def find_theme(name, looks=None):
-    """The folder to read the theme called `name` from; ends the program if
-    the theme, or one it is based on, is missing.
-
-    `looks` is the config's [appearance]: which of the theme's colourings to
-    lay over it, and the highlight colour."""
-    looks = looks if isinstance(looks, dict) else {}
+def theme_layers(name, looks):
+    """(folders laid over each other for the theme called `name`, the one on
+    top first, and the folder of its colouring among them, or None)."""
     chain = theme_chain(name)
     appearance = appearance_folder(chain, looks.get("color"))
-    layers = [appearance, *chain] if appearance is not None else chain
-    if len(layers) == 1 and not highlight_changes(read_theme(chain[0]), looks.get("highlight")):
-        return chain[0]
+    return ([appearance, *chain] if appearance is not None else chain), appearance
 
+
+def theme_values(name, looks=None):
+    """The theme.toml's tables of the theme called `name`, with those it is
+    based on under them; unlike find_theme(), writes nothing. `looks` is as
+    for find_theme()."""
+    looks = looks if isinstance(looks, dict) else {}
+    layers, _ = theme_layers(name, looks)
+    if len(layers) == 1 and not looks.get("highlight"):
+        return read_theme(layers[0])
     tables = format_tables()
     theme = {}
     for folder in reversed(layers):
@@ -262,12 +275,112 @@ def find_theme(name, looks=None):
     changes = highlight_changes(theme, looks.get("highlight"))
     theme = joined(theme, changes, tables)
     theme.pop("based_on", None)
+    return theme
+
+
+def table_at(theme, dotted):
+    """The table of a theme at a path such as "window.buttons", or None."""
+    for key in dotted.split("."):
+        theme = theme.get(key) if isinstance(theme, dict) else None
+    return theme if isinstance(theme, dict) else None
+
+
+def with_pictures_under(value, folder, prefix):
+    """`value`, a part of the theme in `folder`, with `prefix` before every
+    file of that theme it names."""
+    if isinstance(value, dict):
+        return {key: with_pictures_under(held, folder, prefix) for key, held in value.items()}
+    if isinstance(value, list):
+        return [with_pictures_under(held, folder, prefix) for held in value]
+    if isinstance(value, str) and not value.startswith(("/", "#")) and (folder / value).is_file():
+        return f"{prefix}/{value}"
+    return value
+
+
+def find_theme(name, looks=None, parts=None):
+    """The folder to read the theme called `name` from. Ends the program if
+    the theme, or one it is based on, is missing.
+
+    `looks` is the config's [appearance]: which of the theme's colourings to
+    lay over it, and the highlight colour. `parts`, {part: theme}, is borrowed
+    from other themes, in the same colouring if they have it; a part that
+    cannot be had is the theme's own."""
+    looks = looks if isinstance(looks, dict) else {}
+    folder = find_whole_theme(name, looks)
+    lenders = {}
+    for part, lender in sorted((parts or {}).items()):
+        if not lender or lender == name:
+            continue
+        if part not in PARTS or not isinstance(lender, str) or not theme_available(lender):
+            print(f'themes: "{part}" cannot be taken from the theme "{lender}"; using the one of "{name}"',
+                  file=sys.stderr)
+            continue
+        lenders[part] = find_whole_theme(lender, looks)
+    return with_borrowed_parts(name, folder, lenders) if lenders else folder
+
+
+def with_borrowed_parts(name, folder, lenders):
+    """The folder of the theme in `folder` with the parts of `lenders`, {part:
+    folder of a theme}, in place of its own."""
+    theme = read_theme(folder)
+    links = {entry.name: entry.resolve() for entry in folder.iterdir() if entry.name not in (THEME_FILE, "parts")}
+    for part, lender in lenders.items():
+        table = table_at(read_theme(lender), PARTS[part])
+        if table is None:
+            continue
+        *above, last = PARTS[part].split(".")
+        place = theme
+        for key in above:
+            place = place.setdefault(key, {})
+        taken = with_pictures_under(table, lender, f"parts/{part}")
+        kept = KEPT_OF_PARTS.get(part)
+        if kept is not None:
+            taken.pop(kept, None)
+            if kept in place.get(last, {}):
+                taken[kept] = place[last][kept]
+        place[last] = taken
+        links[f"parts/{part}"] = lender.resolve()
+
+    # A folder for each mix and colouring, so that the compositor sees another
+    # path. The last part stays the theme's name: extensions keep their looks
+    # under it.
+    mix = "--".join(["parts", *(f"{part}--{lender.name}" for part, lender in lenders.items())])
+    colouring = folder.parent.name if folder.parent.name.startswith("with-") else ""
+    target = joined_themes_dir() / mix / colouring / name
+    text = toml_text(theme)
+    # Left alone while it is right: the running desktop reads from it.
+    try:
+        held = {link: (target / link).readlink() for link in links}
+        if held == links and (target / THEME_FILE).read_text() == text:
+            return target
+    except OSError:
+        pass
+    fresh = target.with_name(f"{target.name}.{os.getpid()}.new")
+    shutil.rmtree(fresh, ignore_errors=True)
+    (fresh / "parts").mkdir(parents=True)
+    for link, file in links.items():
+        (fresh / link).symlink_to(file)
+    (fresh / THEME_FILE).write_text(text)
+    shutil.rmtree(target, ignore_errors=True)
+    fresh.rename(target)
+    return target
+
+
+def find_whole_theme(name, looks):
+    """The folder of the theme called `name` in the colouring `looks` asks
+    for, put together if it is made of several."""
+    layers, appearance = theme_layers(name, looks)
+    if len(layers) == 1 and not highlight_changes(read_theme(layers[0]), looks.get("highlight")):
+        return layers[0]
+
+    theme = theme_values(name, looks)
+    coloured = appearance is not None or looks.get("highlight")
 
     # A folder of its own for each colouring, so the compositor sees another
     # path and reads the theme again. The last part stays the theme's name:
     # extensions keep their looks under it.
     folder = joined_themes_dir() / name
-    if appearance is not None or changes:
+    if coloured:
         folder = joined_themes_dir() / f"with-{appearance.name if appearance else 'highlight'}" / name
     # Made beside the old one and then put in its place, so a program that
     # reads the theme meanwhile finds the old one whole.

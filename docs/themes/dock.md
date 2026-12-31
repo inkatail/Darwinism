@@ -71,6 +71,13 @@ image = "images/dock-separator.png"   # a picture fitted into the box, or:
 color = "#ffffff40"       # an upright line
 line_width = 1
 
+[dock.badge]              # optional, as is each value: the number on an icon
+background = { gradient = ["#f2564b", "#cf1a12"] }  # any fill; round unless it has a radius
+share = 0.34              # its height, as a share of the icon's
+border_color = "#ffffff"
+border_share = 0.08       # the border's width, as a share of the badge's height; 0 for none
+text_color = "#ffffff"
+
 [dock.reflection]         # each icon mirrored in the shelf
 opacity = 0.315
 overlap = 5               # the reflection starts this far above the icon's lower edge
@@ -98,7 +105,7 @@ empty_icon = "user-trash"
 full_icon = "user-trash-full"
 
 [dock.label]              # optional: the name above the tile under the pointer; font: [fonts].dock_label
-background = "#1e1e1e99"  # a bubble with fully round ends
+background = "#1e1e1e99"  # optional: a bubble with fully round ends; only the text if left out
 text_color = "#ffffff"
 height = 20
 corner_radius = 5         # optional; height / 2 (round ends) if left out
@@ -108,7 +115,7 @@ pointer_height = 6
 gap = 28                  # from the tile's top up to the pointer's tip
 fade_out_ms = 167         # it appears instantly and fades away; in a dock that hides itself, as fast as that hides
 fade_out_curve = "ease-in-out-sine"   # optional; "linear" if left out
-text_shadow = { color = "#000000", offset_y = 1, blur = 2 }   # optional
+text_shadow = { color = "#000000", offset_y = 1, blur = 2 }   # optional: behind the text
 max_text_width = 600      # optional: a longer name is cut in its middle
 
 [dock.launch_bounce]      # while an application starts, or one of its windows asks for attention, its icon bounces up and falls back
@@ -299,6 +306,17 @@ clear_beside = 1          # columns left empty beside the front corners
 surface = ["#ffffffba", "#d7d7d7a6", "#aaaaaa8f"]
 face = ["#9c9c9ccc", "#d2d2d2db"]
 line = "#ffffffa6"
+
+# Optional: a picture on the surface instead of its colours, stretched from
+# end to end and from the back edge to the front one.
+surface_image = "images/dock-surface.png"
+
+# Optional: draws the shelf in perspective, with sharp corners. The back edge is
+# 1 / (1 + perspective * height) as wide as the front one, so a long dock's ends
+# lean more than a short one's. slant and the corner sizes are not used then,
+# and the surface reaches down to the bottom, under the face and the line.
+perspective = 0.00096
+front_image = "images/dock-front.png"   # optional, with perspective: a picture instead of the face and the line
 
 # Optional thin dark rim just outside the slab.
 outline = "#0000001f"

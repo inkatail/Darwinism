@@ -96,12 +96,28 @@ write_compositor_settings() {
     python3 "$session_dir/make_wayfire_config.py" "${arguments[@]}"
 }
 
+# The same for a compositor that runs: it also gets what changed directly.
+change_compositor_settings() {
+    local before="$compositor_settings.before"
+    cp "$compositor_settings" "$before"
+    write_compositor_settings
+    # Without it the compositor may still have followed the file.
+    python3 "$session_dir/tell_compositor.py" "$before" "$compositor_settings" || true
+}
+
+# One at a time, each from the choices as they are by then: of two changes in
+# a row, the later must not be written over by the earlier.
+take_turn() {
+    exec 9> "$state_dir/configure.lock"
+    flock 9
+}
+
 # Toolkit themes from the desktop theme (none without [controls]). Failing
 # here must not stop the desktop; applications then keep their own look.
 write_application_themes() {
     local theme_directory icon_theme
     theme_directory=$(setting theme_directory "")
-    # The icon theme picked for programs in Settings, App Style; empty for the theme's.
+    # The icon theme picked for programs in Setups, Icons; empty for the theme's.
     icon_theme=$(setting config icons programs "")
     rm -rf "$app_theme"
     if ! python3 "$session_dir/make_app_theme.py" "$theme_directory" "$app_theme" --icon-theme "$icon_theme"; then
@@ -180,6 +196,7 @@ write_program_entries() {
     write_program_entry settings Settings preferences-system "Settings;"
     write_program_entry theme-installer "Theme Installer" system-software-install "System;" \
         "application/x-apple-diskimage;application/x-iso9660-image;application/x-cd-image;" "%f"
+    write_program_entry setups "Setups" preferences-desktop-theme "Settings;"
     write_program_entry about "About This Computer" computer "System;"
     write_program_entry system-information "System Information" com.apple.SystemProfiler "System;"
     write_program_entry app-store "App Store" system-software-install "Settings;PackageManager;"
@@ -345,10 +362,23 @@ tell_services() {
     )
 }
 
+# The choices file of this setup, with what every setup shares carried over
+# from the one used last. A failure must not keep the desktop from starting.
+settle_choices() {
+    if ! python3 "$session_dir/settle_choices.py" "$config"; then
+        echo "configure-desktop: could not carry the shared settings over (message above)." >&2
+    fi
+}
+
 configure_everything() {
+    settle_choices
     write_shell_settings
     link_theme_files
-    write_compositor_settings
+    if [[ $verb == switch ]]; then
+        change_compositor_settings
+    else
+        write_compositor_settings
+    fi
     write_application_themes
     write_interface_settings
     write_default_programs
@@ -398,6 +428,7 @@ switch)
         echo "configure-desktop: there is no desktop \"$name\"; the desktops are the .toml files in $user_config_dir/ and $config_dir/" >&2
         exit 1
     fi
+    take_turn
     read_current
     config=$found
     write_current
@@ -411,7 +442,7 @@ switch)
     fi
     # On a scaled screen the compositor sizes the pointer for the new theme
     # only once the theme is in place; a second reload a moment later does.
-    ( sleep 1; write_compositor_settings > /dev/null 2>&1 ) &
+    ( exec 9>&-; sleep 1; take_turn; read_current; write_compositor_settings > /dev/null 2>&1 ) &
     ;;
 look)
     [[ $# -eq 2 ]] || usage
@@ -422,8 +453,9 @@ look)
     ;;
 choices)
     [[ $# -eq 2 ]] || usage
+    take_turn
     read_current
-    write_compositor_settings > /dev/null
+    change_compositor_settings > /dev/null
     # A fresh copy of the shell's settings; its own file stays as it started.
     current_settings=$(mktemp)
     trap 'rm -f "$current_settings"' EXIT

@@ -465,7 +465,7 @@ implemented in the port.)
   #c3c3c3/#b4b4b4 active, #fafafa/#e1e1e1 inactive, at positions
   1.0/0.5/0.25/0.0 and 1.0/0.0) **do not match this artwork** — those
   table entries belong to other theme parts. The CoreUI colour-table
-  extraction (`coreui_colors.py`) was removed from the import pipeline;
+  extraction (`coreui_colors.py`) is no step of Sea Lion's import (Snow Leopard's uses it);
   the titlebar no longer derives from it.
 - The earlier noise overlay (SArtFile entry 112 at 0.3, "overlay" blend)
   was an artifact of the misread stops: the pattern artwork carries no

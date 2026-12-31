@@ -24,9 +24,10 @@ import tomllib
 from itertools import takewhile
 from pathlib import Path
 
+from features import load_features, without_switched_off
 from paths import SESSION_DIR, SHELL_DIR
 from themes import find_theme
-from user_choices import load_desktop_config, settings_home, with_user_choices
+from user_choices import borrowed_parts, load_desktop_config, settings_home, with_user_choices
 
 # Plugins every session loads; the order has no meaning to Wayfire.
 BASE_PLUGINS = [
@@ -117,10 +118,8 @@ def blur_section(config, theme):
         if key in ("iterations", "degrade") and not isinstance(value, int):
             fail(f"blur.{key} must be a whole number")
         values[key] = value
-    # Pre-Yosemite Sea Lion should never inherit high-saturation vibrancy boosts.
-    theme_name = str(config.get("theme", "")).lower()
-    if theme_name.startswith("sea-lion"):
-        values["saturation"] = min(values["saturation"], 1.0)
+    # A look without vibrancy never inherits a boost from the user's settings.
+    values["saturation"] = min(values["saturation"], theme.get("blur", {}).get("most_saturation", 3))
     return ["[blur]", f"blur_by_default = {matcher}", "toggle = none", f"method = {method}",
             f"{method}_iterations = {values['iterations']}", f"{method}_degrade = {values['degrade']}",
             f"{method}_offset = {values['offset']}", f"saturation = {values['saturation']}",
@@ -153,9 +152,9 @@ def decoration_section(config, theme_dir):
         fail(f'window.title_double_click is "{double_click}"; '
              'it must be "maximize", "minimize" or "none"')
 
-    green = window.get("green_button", "fullscreen")
-    if green not in ("fullscreen", "zoom"):
-        fail(f'window.green_button is "{green}"; it must be "fullscreen" or "zoom"')
+    maximize_button = window.get("maximize_button", "maximize")
+    if maximize_button not in ("maximize", "full_screen"):
+        fail(f'window.maximize_button is "{maximize_button}"; it must be "maximize" or "full_screen"')
 
     # -1: the theme's own resize strip.
     resize_reach = int(window.get("resize_reach", -1))
@@ -183,6 +182,13 @@ def decoration_section(config, theme_dir):
             fail(f"window.utility_panel_apps holds {app_id!r}; it must list program ids as plain strings")
     utility_views = " | ".join(f'app_id is "{app_id}"' for app_id in utility_apps) or "none"
 
+    style_apps = []
+    for style, apps in window.get("style_apps", {}).items():
+        for app_id in apps:
+            if not isinstance(app_id, str) or any(sign in style + app_id for sign in ';="\n'):
+                fail(f"window.style_apps.{style} holds {app_id!r}; it must list program ids as plain strings")
+            style_apps.append(f"{style}={app_id}")
+
     title_font = str(config.get("fonts", {}).get("family", "")).strip()
 
     return [
@@ -192,11 +198,12 @@ def decoration_section(config, theme_dir):
         f"button_side = {side}",
         f"button_order = {' '.join(order)}",
         f"title_double_click = {double_click}",
-        f"green_button = {green}",
+        f"maximize_button = {maximize_button}",
         f"resize_grip = {resize_reach}",
         f"joined_views = {joined_views}",
         f"no_fullscreen_views = {no_fullscreen_views}",
         f"utility_views = {utility_views}",
+        f"style_apps = {';'.join(style_apps)}",
     ]
 
 
@@ -1037,6 +1044,19 @@ def with_quit_closing_app(config):
     return {**config, "shortcuts": shortcuts}
 
 
+def with_snap_keys(config):
+    """[window] snap_keys: with `false`, no key puts a window on a part of the screen."""
+    wanted = config.get("window", {}).get("snap_keys", True)
+    if not isinstance(wanted, bool):
+        fail("[window] snap_keys must be true or false")
+    if wanted:
+        return config
+    # Empty, not left out: left out, a plugin would take its own key.
+    shortcuts = {action: "" if action.startswith(("snap_", "tile_")) else key
+                 for action, key in config.get("shortcuts", {}).items()}
+    return {**config, "shortcuts": shortcuts}
+
+
 def shell_command(action):
     """The command that asks the running shell to do something."""
     return f"qs -p {SHELL_DIR} ipc call shell run {action}"
@@ -1206,11 +1226,18 @@ def desktop_sections(config, theme, key_lines):
         f"duration = {duration}",
         "wraparound = false",
     ]
-    sections = [vswitch]
+    # No window opens on the Dashboard.
+    sections = [vswitch, ["[program-rules]", "windowless_desktops = 1"]] if dashboard_enabled(config) else [vswitch]
     plugins = []
-    if dashboard_enabled(config):
-        # No window opens on the Dashboard.
-        sections.append(["[program-rules]", "windowless_desktops = 1"])
+    own_desktop = wishes.get("full_screen_apart", False)
+    if not isinstance(own_desktop, bool):
+        fail("[desktops] full_screen_apart must be true or false")
+    if own_desktop:
+        plugins.append("fullscreen-spaces")
+        zoom = theme.get("animation", {}).get("fullscreen", {})
+        if zoom:
+            curve = wayfire_curve(zoom.get("curve", "linear"), "animation.fullscreen.curve")
+            sections.append(["[fullscreen-spaces]", f"zoom = {zoom['duration_ms']}ms {curve}"])
 
     # still-surfaces keeps shell parts still while desktops slide, or slides
     # them "as two": the old desktop keeps a snapshot, the new one the live part.
@@ -1345,20 +1372,15 @@ def main():
     )
     arguments = parser.parse_args()
 
-    config = with_quit_closing_app(with_user_choices(load_desktop_config(arguments.config), arguments.config))
+    config = with_user_choices(load_desktop_config(arguments.config), arguments.config)
+    config = with_quit_closing_app(with_snap_keys(without_switched_off(config, load_features())))
     if "theme" not in config:
         fail(f"{arguments.config} does not name a theme")
-    theme_dir = find_theme(config["theme"], config.get("appearance"))
+    theme_dir = find_theme(config["theme"], config.get("appearance"), borrowed_parts(config))
     theme = load_toml(theme_dir / "theme.toml")
 
     plugins = list(BASE_PLUGINS)
     sections = [decoration_section(config, theme_dir)]
-    if config.get("window", {}).get("fullscreen_spaces", True):
-        plugins.append("fullscreen-spaces")
-        zoom = theme.get("animation", {}).get("fullscreen", {})
-        if zoom:
-            curve = wayfire_curve(zoom.get("curve", "linear"), "animation.fullscreen.curve")
-            sections.append(["[fullscreen-spaces]", f"zoom = {zoom['duration_ms']}ms {curve}"])
     blur, blur_plugins = blur_section(config, theme)
     if blur:
         sections.append(blur)
@@ -1435,6 +1457,9 @@ def main():
         "",
         "[core]",
         f"plugins = {' '.join(plugins)}",
+        # Tell clients that leave decoration mode unset (e.g. Qt 6.10) to use
+        # themed-decoration instead of drawing a fallback client-side bar.
+        "preferred_decoration_mode = server",
         *compositor_keys.get("core", []),
         "",
         "# Our shell replaces Wayfire's own panel and dock.",

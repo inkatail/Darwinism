@@ -14,6 +14,7 @@ import Quickshell.Io
 import Shell.Native
 import "ApplicationEntry.js" as ApplicationEntry
 import "DockLayout.js" as DockLayout
+import "SlabGeometry.js" as SlabGeometry
 import "DroppedFiles.js" as DroppedFiles
 import "NotificationPrograms.js" as NotificationPrograms
 import "PanelWindows.js" as PanelWindows
@@ -62,7 +63,7 @@ PanelWindow {
     property var classic: null
 
     readonly property var bottomLooks: classic !== null && typeof classic.dockLooks === "function"
-        ? classic.dockLooks(settings.theme.dock, settings.theme_directory)
+        ? classic.dockLooks(settings.theme.dock)
         : settings.theme.dock
     readonly property var looks: sideways ? DockLayout.sideLooks(bottomLooks) : bottomLooks
     readonly property var config: settings.config.dock
@@ -95,7 +96,9 @@ PanelWindow {
             height: dock.visible && dock.sunk < 1 ? Math.round(dock.shelfHeight) : 0,
             opacity: dock.choices.value("dock", "window_reflection_opacity") ?? 0.35,
             compression: dock.choices.value("dock", "window_reflection_compression") ?? 0.32,
-            slant: dock.looks.shelf.slant ?? 0.6,
+            slant: dock.shelfIsSlab
+                ? SlabGeometry.endSlant(dock.looks.shelf, dock.shelfEdges.right - dock.shelfEdges.left, dock.shelfHeight)
+                : 0.6,
             // A whole number: the compositor reads it as one.
             face: Math.round((dock.looks.shelf.face_height ?? 3) + (dock.looks.shelf.line_height ?? 1))
         })
@@ -561,8 +564,13 @@ PanelWindow {
         }
     }
 
+    // The number on a program's icon (DockBadge): the one it sent, or how many
+    // of its notifications wait. [dock] badges turns them off.
     function badgeCountFor(entry, appId) {
         launcherBadges.revision
+        if (!(choices.value("dock", "badges") ?? true)) {
+            return 0
+        }
         const entryId = entry?.id ?? ""
         if (banners !== null && !banners.wishesOf(NotificationPrograms.plainId(entryId !== "" ? entryId : appId)).badge) {
             return 0
@@ -1630,10 +1638,18 @@ PanelWindow {
     readonly property int hideDuration: hideMotion.step_ms !== undefined
         ? hideMotion.step_ms * Math.floor(Math.log(0.5 * restingHeight + 1) + 1)
         : (hideMotion.duration_ms ?? 220)
+    // Over a game, or with [desktops] full_screen_edges off, the pointer does
+    // not bring it out.
+    readonly property FullScreen fullScreen: FullScreen {
+        screen: dock.screen
+        settings: dock.settings
+        choices: dock.choices
+    }
     // What keeps the dock in view: the pointer, a menu or folder, a drag, a
     // resize, or the shell raising it.
     readonly property bool keptInView: !switchingScreen && !concealed && ((!hidesItself && !fullscreenApplication)
-        || pointerInside || atScreenEdge.hovered || edgeMouse.containsMouse
+        || ((!fullScreen.active || fullScreen.edgesReveal)
+            && (pointerInside || atScreenEdge.hovered || edgeMouse.containsMouse))
         || menuIndex >= 0 || folderIndex >= 0 || dragged !== null || draggedIconSize > 0 || raised)
     property bool inView: true
     onKeptInViewChanged: {
@@ -1990,6 +2006,7 @@ PanelWindow {
         id: slabShelf
         SlabShelf {
             surfaceOpacity: dock.shelfOpacity
+            themeDirectory: dock.themeDirectory
             looks: Object.assign({}, dock.looks.shelf, {
                 back_outline: dock.choices.value("dock", "rear_outline") ?? dock.looks.shelf.back_outline ?? true
             })
@@ -2273,6 +2290,8 @@ PanelWindow {
             maxIconSize: dock.magnifies ? dock.largestIconSize : 0
             name: {
                 if (place.isTrash) return dock.config.trash_label ?? ""
+                // Its own name now, not the one it had when it was put in the Dock.
+                if (custom?.shell === "app_grid") return dock.settings.config.app_grid?.name ?? custom.name
                 if (custom !== null) return custom.name ?? ""
                 const names = dock.settings.theme.apps?.names ?? ({})
                 const id = place.entry?.id ?? ""
@@ -2287,6 +2306,9 @@ PanelWindow {
             // window, which shows that window, not the program.
             wantsAttention: minimizedWindow === null && !windows.some(window => window.activated)
                             && windows.some(window => attention.asks(window.appId, attention.revision))
+            badgeLooks: dock.looks.badge ?? ({})
+            badgeFont: dock.settings.theme.fonts.interface.family
+            themeDirectory: dock.themeDirectory
             externallyLaunching: place.entry !== null && dock.launchingEntries[place.entry.id] !== undefined
             onMenuDragged: (windowX, windowY) => placeMenu.markAt(dock.toScreenX(windowX), dock.toScreenY(windowY))
             onMenuReleased: (windowX, windowY) => placeMenu.chooseAt(dock.toScreenX(windowX), dock.toScreenY(windowY))

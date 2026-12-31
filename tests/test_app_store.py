@@ -861,7 +861,7 @@ class TestRequiresTheme(AppStoreTestCase):
         os.environ["XDG_DATA_DIRS"] = str(Path(self.temporary.name) / "no-system-themes")
 
     def install_theme(self, name="sea-lion"):
-        folder = Path(os.environ["XDG_DATA_HOME"]) / "mavernix" / "themes" / name
+        folder = Path(os.environ["XDG_DATA_HOME"]) / "darwinism" / "themes" / name
         folder.mkdir(parents=True)
         (folder / "theme.toml").write_text("")
 
@@ -892,14 +892,14 @@ class TestRequiresTheme(AppStoreTestCase):
 
     def test_a_theme_folder_without_a_theme_in_it_is_not_a_theme(self):
         self.publish_apps_repository(index=self.NEEDS_SEA_LION)
-        (Path(os.environ["XDG_DATA_HOME"]) / "mavernix" / "themes" / "sea-lion").mkdir(parents=True)
+        (Path(os.environ["XDG_DATA_HOME"]) / "darwinism" / "themes" / "sea-lion").mkdir(parents=True)
         self.assertEqual(self.names(), ["tuner"])
 
     def test_a_theme_of_the_desktops_own_counts(self):
         self.publish_apps_repository(index=self.NEEDS_SEA_LION)
         system = Path(self.temporary.name) / "system"
-        (system / "mavernix" / "themes" / "sea-lion").mkdir(parents=True)
-        (system / "mavernix" / "themes" / "sea-lion" / "theme.toml").write_text("")
+        (system / "darwinism" / "themes" / "sea-lion").mkdir(parents=True)
+        (system / "darwinism" / "themes" / "sea-lion" / "theme.toml").write_text("")
         os.environ["XDG_DATA_DIRS"] = str(system)
         self.assertEqual(self.names(), ["metronome", "tuner"])
 
@@ -915,7 +915,7 @@ class TestRequiresTheme(AppStoreTestCase):
         self.install_theme()
         code, events = self.run_back_end("install", ORGANISATION, TOPIC, "metronome", "", APPS)
         self.assertEqual((code, events[-1]), (0, {"event": "done"}))
-        (Path(os.environ["XDG_DATA_HOME"]) / "mavernix" / "themes" / "sea-lion" / "theme.toml").unlink()
+        (Path(os.environ["XDG_DATA_HOME"]) / "darwinism" / "themes" / "sea-lion" / "theme.toml").unlink()
         code, events = self.run_back_end("catalog", ORGANISATION, TOPIC, "", APPS)
         metronome = {app["name"]: app for app in events[0]["apps"]}["metronome"]
         self.assertEqual(metronome["installed_version"], "0.4.1")

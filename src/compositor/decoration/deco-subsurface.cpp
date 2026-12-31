@@ -17,6 +17,7 @@
 #include <wayfire/nonstd/wlroots.hpp>
 #include <wayfire/output-layout.hpp>
 #include <wayfire/output.hpp>
+#include <wayfire/seat.hpp>
 #include <wayfire/opengl.hpp>
 #include <wayfire/core.hpp>
 #include <wayfire/render-manager.hpp>
@@ -124,6 +125,16 @@ class simple_decoration_node_t : public wf::scene::node_t, public wf::pointer_in
         bool drawn_active = false;
         bool drawn_square = false;
     } titlebar_texture;
+
+  public:
+    void set_tool_bar_joined(bool joined)
+    {
+        theme.set_tool_bar_joined(joined);
+        titlebar_texture.tex = {};
+        wf::scene::damage_node(shared_from_this(), get_bounding_box());
+    }
+
+  private:
 
     struct shadow_piece_t
     {
@@ -609,9 +620,10 @@ class simple_decoration_node_t : public wf::scene::node_t, public wf::pointer_in
         stop_animation();
     };
 
-    simple_decoration_node_t(wayfire_toplevel_view view, std::function<void(bool)> hover_cb = nullptr) :
+    simple_decoration_node_t(wayfire_toplevel_view view, const std::string& style,
+        std::function<void(bool)> hover_cb = nullptr) :
         node_t(false),
-        theme{},
+        theme{style},
         layout{theme, [=] (wf::geometry_t box)
         {
             wf::scene::damage_node(shared_from_this(), box + get_offset());
@@ -954,6 +966,8 @@ class simple_decoration_node_t : public wf::scene::node_t, public wf::pointer_in
         handle_action(layout.handle_press_event(ev.state == WL_POINTER_BUTTON_STATE_PRESSED, ev.button));
     }
 
+    wf::option_wrapper_t<std::string> maximize_button{"themed-decoration/maximize_button"};
+
     void toogle_maximize_all_edges(std::shared_ptr<wf::toplevel_view_interface_t> view,
         uint32_t edges_to_switch)
     {
@@ -1028,13 +1042,21 @@ class simple_decoration_node_t : public wf::scene::node_t, public wf::pointer_in
                 return toogle_maximize_all_edges(view, wf::TILED_EDGES_ALL);
 
               case wf::decor::DECORATION_ACTION_TOGGLE_FULLSCREEN:
-                if ((wf::get_core().seat->get_keyboard_modifiers() & WLR_MODIFIER_ALT) &&
-                    !view->toplevel()->pending().fullscreen)
-                {
-                    return toogle_maximize_all_edges(view, wf::TILED_EDGES_ALL);
-                }
                 return wf::get_core().default_wm->fullscreen_request(view, view->get_output(),
                     !view->toplevel()->pending().fullscreen);
+
+              case wf::decor::DECORATION_ACTION_MAXIMIZE_BUTTON:
+              {
+                const std::string wanted = maximize_button;
+                const bool other = wf::get_core().seat->get_keyboard_modifiers() & WLR_MODIFIER_ALT;
+                if ((wanted == "full_screen") != other)
+                {
+                    return wf::get_core().default_wm->fullscreen_request(view, view->get_output(),
+                        !view->pending_fullscreen());
+                }
+
+                return toogle_maximize_all_edges(view, wf::TILED_EDGES_ALL);
+              }
 
               case wf::decor::DECORATION_ACTION_TOGGLE_MAXIMIZE_VERTICAL:
                 return toogle_maximize_edges(view, WLR_EDGE_TOP | WLR_EDGE_BOTTOM);
@@ -1195,11 +1217,12 @@ class inner_rim_node_t : public wf::scene::node_t
 };
 
 wf::simple_decorator_t::simple_decorator_t(wayfire_toplevel_view view, bool tool_bar_joined,
-    bool fullscreen_suppressed, bool utility_window, std::function<void(bool)> hover_callback)
+    bool fullscreen_suppressed, bool utility_window, const std::string& style,
+    std::function<void(bool)> hover_callback)
 {
     this->view = view;
     view_while_alive = view->weak_from_this();
-    deco = std::make_shared<simple_decoration_node_t>(view, std::move(hover_callback));
+    deco = std::make_shared<simple_decoration_node_t>(view, style, std::move(hover_callback));
     deco->theme.set_tool_bar_joined(tool_bar_joined);
     deco->theme.set_fullscreen_button_suppressed(fullscreen_suppressed);
     deco->theme.set_utility_window(utility_window);
@@ -1216,6 +1239,12 @@ wf::simple_decorator_t::simple_decorator_t(wayfire_toplevel_view view, bool tool
     {
         inner_rim = std::make_shared<inner_rim_node_t>(deco);
         wf::scene::add_front(view->get_surface_root_node(), inner_rim);
+    }
+
+    if (!tool_bar_joined && deco->theme.get_tool_bar_top())
+    {
+        tool_bar_watch = std::make_unique<tool_bar_watch_t>(view, *deco->theme.get_tool_bar_top(),
+            [this] (bool joined) { deco->set_tool_bar_joined(joined); });
     }
 
     if (deco->theme.get_bottom_corner_radius() > 0)

@@ -24,17 +24,17 @@ separator_inactive  = ["#00000020"]
 highlight           = ["#ffffff60"]
 highlight_inactive  = ["#ffffff40"]
 # Optional, and each falls back to the plain key if left out. These are for
-# windows whose program draws its own tool bar right under the title bar
-# (the desktop config's joined_tool_bar_apps lists them), so the title bar
-# and tool bar look like one piece. A theme that bakes a separator row into
-# the plain `background` (as Sea Lion does, matching the 10.9.5 pattern
-# artwork) MUST also give `background_joined` without that row and empty
-# `separator_joined` — otherwise a joined window paints the regular bar's
-# dark bottom row as a line above its tool bar. Real 10.9.5 draws the
-# unified title+tool bar area from one smooth gradient artwork with no line
-# between (Extras2.rsrc 'pxm#' 5900/5910 — docs/re/RE_SPEC_Mavericks_Chrome.md
-# §7), so the app's tool bar gradient should continue `background_joined`'s
-# slope: see the [about] toolbar keys in docs/themes/programs.md.
+# windows with a tool bar right under the title bar, so the two look like one
+# piece. A window counts as one while its own top row has the first colour of
+# [controls.tool_bar], as in every Qt program with a tool bar on top; not if
+# that is the windows' own colour too. Programs that draw another tool bar are
+# listed in the desktop config's joined_tool_bar_apps.
+# A theme that bakes a separator row into the plain `background` (as Sea
+# Lion does, matching the 10.9.5 pattern artwork) MUST also give
+# `background_joined` without that row and empty `separator_joined`,
+# otherwise a joined window paints the regular bar's dark bottom row as a
+# line above its tool bar. The tool bar's gradient should continue the slope
+# of `background_joined`: see the [about] toolbar keys in docs/themes/programs.md.
 background_joined          = { gradient = ["#e8e8e8", "#d1d1d1"] }
 background_joined_inactive = { gradient = ["#f6f6f6", "#e8e8e8"] }
 separator_joined           = ["#00000000"]     # no line between bar and tool bar
@@ -165,7 +165,23 @@ offset = [0, 10]                  # moved right and down by this much
 color_inactive = "#00000040"
 blur_radius_inactive = 12
 offset_inactive = [0, 5]
+
+[window.styles]                   # any names; optional: other frames some programs' windows have
+metal = { titlebar = { background = { image = "images/metal.png" } } }
 ```
+
+A style is written like `[window]` itself, with only what is different:
+
+```
+[window.styles.metal.titlebar]
+height = 24
+background = { color = "#c0c0c0", overlay = { image = "images/metal.png" } }
+
+[window.styles.metal.frame]
+corner_radius = 6
+```
+
+Each key replaces the ordinary one as a whole, so a button (`[window.styles.metal.buttons.close]`) is given with all its states. A new title bar background is also used under a joined tool bar, unless the style has a `background_joined` of its own. Which programs' windows take a style is behaviour, so it's in the config (`style_apps` under `[window]`, [configuration.md](../configuration.md)); a style your theme doesn't have looks like the ordinary frame.
 
 ## Utility panel windows
 

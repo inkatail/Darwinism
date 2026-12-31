@@ -310,7 +310,7 @@ void GeneralPane::lookApplied()
         return;
     }
     // This window follows too: the style reads its theme when it is made.
-    choices.reread();
+    choices.followSwitch();
     mark_color = ring_color(choices);
     QApplication::setStyle(QApplication::style()->name());
     showHighlight();

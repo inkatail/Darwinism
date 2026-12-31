@@ -146,6 +146,15 @@ shade_image = "images/switch-shade.png"  # drawn over it
 knob_image = "images/switch-knob.png"
 knob_pressed_image = "images/switch-knob-pressed.png"
 slide_ms = 250                           # optional
+
+[notifications.list.today]               # optional: the switch on the Today page; without it a tick box
+quiet_image = "images/moon.png"          # before the row's name
+switch_on_image = "images/switch-on.png"
+switch_off_image = "images/switch-off.png"
+knob_image = "images/switch-knob.png"
+knob_pressed_image = "images/switch-knob-pressed.png"
+switch_width = 57
+switch_height = 21
 ```
 
 ## Volume display
@@ -255,6 +264,7 @@ icon_size = 64
 label_baseline = 84            # how far below an icon's top its name's baseline sits
 label_color = "#ffffff"
 label_shadow_color = "#000000a0"   # optional: a dark edge under the names
+icon_shadow = { color = "#00000075", blur = 10, offset = 4 }   # optional: under icons and folders
 
 [app_grid.search]              # the field at the top; typing narrows the icons
 top = 40
@@ -266,16 +276,30 @@ icon_inset = [8, 5]            # the icon's distance from the left and the top
 text_left = 12
 text_color = "#ffffff"
 
+[app_grid.folder_icon]         # optional: any fill, behind the small icons of a folder; round unless it has a radius
+color = "#ffffff40"
+
+[app_grid.folder_drawer]       # optional, as is each value: an open folder as a drawer between the rows
+color = "#15181dcc"            # with pictures: a veil under them
+edge_color = "#ffffff40"
+duration_ms = 260
+curve = "ease-in-out"
+title_size = 20
+others_opacity = 0.45          # of the other icons while it is open
+# Pictures in place of the colours: the band (stretched), its upper and lower edge, the part of the upper edge that
+# points at the folder, and how many points of the edges lie outside the band.
+pictures = { band = "…", upper_edge = "…", arrow = "…", lower_edge = "…", notch = 22, foot = 22 }
+
+[app_grid.folder_popup]        # optional, as is each value: an open folder as a pane in front of the icons
+background = { color = "#ffffff38", radius = 26 }   # any fill
+duration_ms = 220
+
 [app_grid.page_dots]           # one dot per page
 size = 8
 pitch = 18
 center_above_bottom = 100
 color = "#ffffff"              # the current page's dot
 other_color = "#ffffff50"
-
-[app_grid.folder]              # optional: folder tile and open folder sheet
-icon_background = { image = "images/app_grid/folder-icon.png" }                  # optional: any fill behind the 3x3 miniature
-open_background = { image = "images/app_grid/folder-open.png", slice = [40, 40, 40, 40] }  # optional: any fill for the opened folder panel
 ```
 
 The dock tile that opens the grid asks for the icon the config names for it. A theme can give its own picture for an icon name on tiles like that:
@@ -293,6 +317,7 @@ This shows all windows side by side so you can pick one. It's the compositor's s
 [window_overview]
 drawn_by = "shell"             # who draws it: "shell" (the fields under "The shell's overview" below) or
                                # "compositor" (the default; the compositor's own, with the fields here)
+drag_shrinks_on_the_way = false # the shell's: a window dragged to the strip shrinks as it nears it, not at once
 spacing = 30                   # between windows
 outer_margin = 30              # between the windows and the screen's edges
 other_windows_opacity = 0.85   # windows that are not the active one
@@ -316,6 +341,7 @@ stage_top_share = 0.1                 # optional: where the stage's top is, as a
 stage_shadow = { color = "#00000080", blur = 14 }   # optional (drawn when stage_scale < 1)
 stage_blur = 14                       # optional: cached Gaussian blur radius over the stage wallpaper
 stage_veil = "#0000002e"              # optional: colour veil over the stage wallpaper
+stage_veil_edge = "#000000bd"         # optional: the veil runs from stage_veil in the middle to this at the sides
 windows_top_share = 0.12              # the area the windows lie in: its top and bottom as shares of the
 windows_bottom_share = 0.84           # screen's height, and its distance from the screen's sides
 windows_side_margin = 40

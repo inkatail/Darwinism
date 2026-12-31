@@ -329,6 +329,7 @@ PanelWindow {
 
             BoxFrame {
                 looks: overlay.looks
+                themeDirectory: overlay.settings.theme_directory
                 squareTopLeft: overlay.squareTop
                 squareTopRight: overlay.squareTop
             }

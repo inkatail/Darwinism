@@ -38,6 +38,8 @@ Copy one of the config files into `~/.local/share/darwinism/config/` under a new
 
 You don't have to copy everything. A config that says `based_on = "NAME"` is that desktop with your own keys laid on top. So a tiny file can change just one thing about a desktop you like.
 
+With a `[setup]` table it shows up in the Setups window, with a choices file of its own; without one it is another appearance of that desktop and shares its choices. See [features and setups](features.md).
+
 ### Appearance and highlight color
 
 ```toml
@@ -299,11 +301,13 @@ Holding Control and Shift over the dock turns magnification the other way for as
 
 A click on a program's icon brings it to the front, as on OS X. With `[dock] click_minimizes = true` (Settings, Dock & Menu Bar), a click on the icon of the program already in front minimizes its front window instead.
 
+A program's icon carries the number the program asks for, such as its unread messages (`[dock] badges`, on at first). Programs tell it with the `com.canonical.Unity.LauncherEntry` signal, as many mail and chat programs do; it goes away with the program.
+
 ## Applications' icons and names
 
-Settings, App Icons & Names, gives an application another icon or another name, for example Bandstand the name "iTunes". The desktop then shows them instead of the application's own: in the dock, the menu bar, the app grid, the program switcher, the window overview and the search. The search still finds it by its own name too. What the application shows itself, like its window title or its About box, stays its own.
+Setups, Icons, gives an application another icon or another name, for example Bandstand the name "iTunes". The desktop then shows them instead of the application's own: in the dock, the menu bar, the app grid, the program switcher, the window overview and the search. The search still finds it by its own name too. What the application shows itself, like its window title or its About box, stays its own.
 
-Both are kept by desktop entry ID, so they belong to a desktop like everything else you change (a desktop based on another one shares them):
+Both are kept by desktop entry ID, for each setup by itself:
 
 ```toml
 [app_icons]
@@ -313,13 +317,17 @@ Both are kept by desktop entry ID, so they belong to a desktop like everything e
 "bandstand" = "iTunes"
 ```
 
-An empty value, or Use Original, brings back the application's own.
+An empty value, or Original, brings back the application's own.
 
-To take an application out of the app grid, right-click it there and choose Hide from the App Grid, or untick Show in the app grid in Settings, App Icons & Names. That's also where you bring it back. The search and the dock's Programs folder still list it. It's saved as `[app_grid] hidden = ["htop", ...]`, by desktop entry ID.
+A window that goes full screen gets a desktop of its own after the others, and is back where it was when it leaves full screen (Setups, Windows, Full Screen; `[desktops] full_screen_apart`). The menu bar and the dock come out over it when the pointer reaches their edge, except over the games of `[game_keys]`; `full_screen_edges = false` keeps them away altogether. The button at that menu bar's right end takes the window out of full screen. `[window] maximize_button = "full_screen"` (Setups, Windows, Zoom Button) has the maximize button lead there; with Alt held it does the other.
+
+In the app grid, drag an app to its place, or onto another app to put both in a folder; the icons give way when the pointer rests. A click on an open folder's name changes it, and an app dragged out of the folder leaves it. The order and the folders are the same in every setup. Setups, App Grid picks how folders open (or none) and whether the apps stand by name instead (`[app_grid] own_order = false`).
+
+To take an application out of the app grid, right-click it there and choose Hide from the App Grid, or untick In the app grid in Setups, Icons. That's also where you bring it back. The search and the dock's Programs folder still list it. It's saved as `[app_grid] hidden = ["htop", ...]`, by desktop entry ID.
 
 ## The icon theme
 
-Every theme brings an icon theme (its `[icons]` table, see [other applications](themes/other-applications.md#icons)). Settings, App Style, picks other ones from those installed, for example Papirus or Breeze: one for programs, and one for the dock, the menu bar and the rest of the desktop's own parts (the app grid, the program switcher, the search). So Dolphin can show Papirus while the dock keeps Sea Lion's icons. The lists mark the one you picked in Plasma (`~/.config/kdeglobals`) or GNOME (dconf), if it's installed, so you can find yours again. Each is saved by the icon theme's folder name:
+Every theme brings an icon theme (its `[icons]` table, see [other applications](themes/other-applications.md#icons)). Setups, Icons, picks other ones from those installed, for example Papirus or Breeze: one for programs, and one for the dock, the menu bar and the rest of the desktop's own parts (the app grid, the program switcher, the search). So Dolphin can show Papirus while the dock keeps Sea Lion's icons. The lists mark the one you picked in Plasma (`~/.config/kdeglobals`) or GNOME (dconf), if it's installed, so you can find yours again. Each is saved by the icon theme's folder name:
 
 ```toml
 [icons]
@@ -327,7 +335,7 @@ programs = "Papirus"            # GTK, Qt and KDE programs alike
 dock_and_menu_bar = "SeaLion"   # the desktop's own parts
 ```
 
-Icons you gave single applications in App Icons & Names still win in the dock. Choosing it rewrites the desktop's settings the way switching desktops does: the dock and menu bar start again, and programs that are open keep their icons until you start them again. If a picked icon theme is uninstalled later, the desktop uses one that's there (Adwaita, Breeze, Papirus or hicolor).
+Icons you gave single applications still win in the dock. Choosing it rewrites the desktop's settings the way switching desktops does: the dock and menu bar start again, and programs that are open keep their icons until you start them again. If a picked icon theme is uninstalled later, the desktop uses one that's there (Adwaita, Breeze, Papirus or hicolor).
 
 KDE programs such as Dolphin read their icon theme from `kdeglobals`. If you ever used Plasma, yours in `~/.config/kdeglobals` names Plasma's icon theme. So the session's own `kdeglobals` locks the choice (`[Icons][$i]`), and KDE programs show the same icons as other programs. That lock only applies inside this session; Plasma keeps its own choice.
 
@@ -461,7 +469,7 @@ updates_available = "{count} Updates Available"
 Some settings are stored per user rather than per desktop. Without some care, another desktop's choices would show up here too: Plasma's dark colours, its icons and font in GTK programs, KDE's background modules and their notifications. So the session keeps its own copies, without touching the other desktop's:
 
 - **GTK's settings store** (dconf): the session has its own database, `~/.config/dconf/darwinism`, next to the usual `user` one. The theme's light or dark mode, icon theme and font are written into it every time the desktop starts.
-- **A settings folder for the session**, listed in `XDG_CONFIG_DIRS` after your own. It holds the desktop portal's choice of helpers, and a `kded6rc` that switches off Plasma's own modules in KDE's background service while you're here. Your own settings for a module still win.
+- **A settings folder for the session**, listed in `XDG_CONFIG_DIRS` after your own. It holds the desktop portal's choice of helpers, and a `kded6rc` that switches off Plasma's own modules in KDE's background service while you're here. Your own settings for a module still win. It also holds the menu file (`menus/applications.menu`) KDE programs need to list your programs under "Open With".
 - **KDE's wallet**: when the login screen started the wallet, the session hands it your login, so it doesn't ask for your password.
 
 Services that start on demand learn about all of this at login. When the session ends, a small service takes it all back out, so a Plasma session you start next doesn't inherit any of it.

@@ -3,7 +3,7 @@
 %global wayfire_version 0.11.0
 
 Name:           darwinism
-Version:        0.6.2
+Version:        0.8.2
 Release:        1%{?dist}
 Summary:        A lightweight Wayland desktop session with a classic look
 
@@ -76,6 +76,7 @@ Recommends:     xorriso
 Recommends:     avahi-tools
 Recommends:     brightnessctl
 Recommends:     playerctl
+Recommends:     libheif-tools
 Recommends:     dex-autostart
 Recommends:     hwdata
 Recommends:     xdg-desktop-portal-gtk

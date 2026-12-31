@@ -24,6 +24,7 @@ install_data(
 install_data(
     'at_login.py',
     'check_theme.py',
+    'features.py',
     'log_guard.py',
     'make_app_theme.py',
     'make_default_programs.py',
@@ -33,11 +34,16 @@ install_data(
     'refresh_desktops.py',
     'refresh_extensions.py',
     'refresh_themes.py',
+    'settle_choices.py',
+    'setups.py',
+    'share_setups.py',
+    'tell_compositor.py',
     'theme_schedule.py',
     'themes.py',
     'toml_text.py',
     'user_choices.py',
     'write_interface_settings.py',
+    'applications.menu',
     'kded6rc',
     install_dir: session_dir,
 )
@@ -47,7 +53,7 @@ install_data('bin/darwinism-dock-geometry', 'bin/darwinism-switch', 'bin/darwini
     'bin/darwinism-keep-in-dock', 'bin/darwinism-switch-user', 'bin/darwinism-today-events', 'bin/darwinism-wifi',
     install_dir: session_dir / 'bin', install_mode: 'rwxr-xr-x')
 install_data('notice/shell.qml', install_dir: session_dir / 'notice')
-install_data('portals/wayfire-portals.conf', install_dir: session_dir / 'portals')
+install_data('portals/darwinism-portals.conf', install_dir: session_dir / 'portals')
 
 # The login screen's entry.
 configure_file(

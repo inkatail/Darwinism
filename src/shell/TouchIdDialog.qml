@@ -2,12 +2,13 @@
 // Matches the Mojave dark Touch ID dialog: frosted rounded card, centered
 // Touch ID circle icon with optional action badge, bold title, subtitle,
 // Touch ID line, and stacked full-width primary + Cancel buttons.
-// On Sea-Lion the Touch ID icon is omitted and an opaque classic card is used.
+// Theme: [dialog.authentication]; every value has a fallback, light or dark.
 
 import QtQuick
 import QtQuick.Effects
 import Quickshell
 import Quickshell.Wayland
+import "ThemeValues.js" as ThemeValues
 
 PanelWindow {
     id: overlay
@@ -22,13 +23,7 @@ PanelWindow {
     readonly property var frame: theme.window ?? ({ frame: { corner_radius: 10 } })
     readonly property var fonts: theme.fonts ?? ({ interface: { family: "sans-serif", size: 13 } })
     readonly property string themeDirectory: settings.theme_directory ?? ""
-    readonly property string themeName: {
-        const parts = themeDirectory.split("/")
-        return (parts[parts.length - 1] ?? "").toLowerCase()
-    }
-    readonly property bool isSeaLion: themeName.startsWith("sea-lion")
-    readonly property bool isMojave: themeName.startsWith("mojave")
-    readonly property bool isDark: (theme.appearance ?? "") === "dark" || themeName.endsWith("-dark")
+    readonly property bool isDark: (theme.theme?.dark ?? false)
         || (theme.dialog?.background !== undefined && isDarkHex(theme.dialog.background))
 
     function isDarkHex(hex) {
@@ -178,29 +173,26 @@ PanelWindow {
     readonly property string fontFamily: (fonts.dialog_title?.family ?? fonts.interface?.family ?? "sans-serif")
     readonly property int baseFontSize: fonts.interface?.size ?? 13
 
-    // Palette matching macOS Mojave Dark / Light and Sea-Lion classic.
-    readonly property color cardColor: isSeaLion
-        ? "#ededed"
-        : (isDark ? Qt.rgba(0.24, 0.24, 0.26, 0.94) : Qt.rgba(0.95, 0.95, 0.96, 0.95))
-    readonly property color outerBorderColor: isSeaLion
-        ? "#8c8c8c"
-        : (isDark ? Qt.rgba(0, 0, 0, 0.55) : Qt.rgba(0, 0, 0, 0.22))
-    readonly property color innerRimColor: isSeaLion
-        ? Qt.rgba(1, 1, 1, 0.6)
-        : (isDark ? Qt.rgba(1, 1, 1, 0.22) : Qt.rgba(1, 1, 1, 0.72))
-    readonly property color primaryTextColor: isDark && !isSeaLion ? "#f5f5f7" : "#1d1d1f"
-    readonly property color secondaryTextColor: isDark && !isSeaLion ? "#e5e5e7" : "#3a3a3c"
-    readonly property color errorTextColor: isDark && !isSeaLion ? "#ff6961" : "#c92a2a"
-    readonly property color primaryBtnColor: isDark && !isSeaLion ? "#0a84ff" : "#007aff"
-    readonly property color primaryBtnPressedColor: isDark && !isSeaLion ? "#0064cc" : "#0060cc"
-    readonly property color secondaryBtnColor: isSeaLion
-        ? "#d6d6d6"
-        : (isDark ? Qt.rgba(0.56, 0.56, 0.58, 0.85) : Qt.rgba(0.84, 0.84, 0.86, 0.95))
-    readonly property color secondaryBtnPressedColor: isSeaLion
-        ? "#c4c4c4"
-        : (isDark ? Qt.rgba(0.46, 0.46, 0.48, 0.9) : Qt.rgba(0.76, 0.76, 0.78, 0.98))
-    readonly property color secondaryBtnTextColor: isDark && !isSeaLion ? "#ffffff" : "#1d1d1f"
-    readonly property real cardRadius: isSeaLion ? (frame.frame?.corner_radius ?? 5) : 10
+    readonly property var looks: theme.dialog?.authentication ?? ({})
+    function look(key, dark, light) {
+        return ThemeValues.color(looks[key] ?? (isDark ? dark : light))
+    }
+    readonly property color cardColor: look("background", "#3d3d42f0", "#f2f2f5f2")
+    readonly property color outerBorderColor: look("border_color", "#0000008c", "#00000038")
+    readonly property color innerRimColor: look("rim_color", "#ffffff38", "#ffffffb8")
+    readonly property color primaryTextColor: look("text_color", "#f5f5f7", "#1d1d1f")
+    readonly property color secondaryTextColor: look("detail_color", "#e5e5e7", "#3a3a3c")
+    readonly property color errorTextColor: look("error_color", "#ff6961", "#c92a2a")
+    readonly property color focusColor: look("focus_color", "#0a84ff", "#007aff")
+    readonly property real cardRadius: looks.corner_radius ?? 10
+    readonly property bool showsBadge: looks.badge ?? true
+    // Any fills, as the other dialogs' buttons.
+    readonly property var buttonFills: ({
+        button_default: looks.button_default ?? { color: isDark ? "#0a84ff" : "#007aff", radius: 6 },
+        button_default_pressed: looks.button_default_pressed ?? { color: isDark ? "#0064cc" : "#0060cc", radius: 6 },
+        button: looks.button ?? { color: isDark ? "#8f8f94d9" : "#d6d6dbf2", radius: 6 },
+        button_pressed: looks.button_pressed ?? { color: isDark ? "#75757ae6" : "#c2c2c7fa", radius: 6 }
+    })
 
     Item {
         id: card
@@ -230,7 +222,7 @@ PanelWindow {
         RectangularShadow {
             anchors.fill: parent
             radius: overlay.cardRadius
-            color: Qt.rgba(0, 0, 0, overlay.isDark && !overlay.isSeaLion ? 0.58 : 0.34)
+            color: Qt.rgba(0, 0, 0, overlay.isDark ? 0.58 : 0.34)
             blur: 32
             spread: 1
             offset: Qt.vector2d(0, 12)
@@ -245,7 +237,7 @@ PanelWindow {
             border.color: overlay.outerBorderColor
         }
 
-        // Crisp 1px inner hairline highlight (Mojave double-hairline frame)
+        // Crisp 1px inner hairline highlight (a double-hairline frame)
         Rectangle {
             anchors.fill: parent
             anchors.margins: 1
@@ -265,9 +257,9 @@ PanelWindow {
             anchors.rightMargin: 18
             spacing: 0
 
-            // Touch ID / fingerprint badge — omitted on Sea-Lion
+            // Touch ID / fingerprint badge
             Item {
-                visible: !overlay.isSeaLion
+                visible: overlay.showsBadge
                 width: 68
                 height: 68
                 anchors.horizontalCenter: parent.horizontalCenter
@@ -394,7 +386,7 @@ PanelWindow {
             }
 
             Item {
-                visible: !overlay.isSeaLion
+                visible: overlay.showsBadge
                 width: 1
                 height: 14
             }
@@ -446,16 +438,15 @@ PanelWindow {
                         return "Checking password…"
                     }
                     if (!overlay.passwordMode && (overlay.request?.fingerprintAvailable ?? false)) {
-                        return overlay.isMojave || overlay.isSeaLion
-                            ? "Touch ID or enter your password to allow this."
-                            : "Use fingerprint or enter your password to allow this."
+                        return overlay.settings.config.authentication?.fingerprint_prompt
+                            ?? "Use fingerprint or enter your password to allow this."
                     }
                     return overlay.request?.infoText ?? ""
                 }
                 color: overlay.secondaryTextColor
                 font.family: overlay.fontFamily
                 font.pixelSize: Math.max(11, overlay.baseFontSize - 1)
-                font.bold: !overlay.isSeaLion
+                font.bold: overlay.looks.detail_bold ?? true
                 lineHeightMode: Text.ProportionalHeight
                 lineHeight: 1.25
             }
@@ -472,12 +463,12 @@ PanelWindow {
                 visible: overlay.passwordMode
                 width: parent.width
                 height: 28
-                radius: overlay.isSeaLion ? 3 : 6
-                color: overlay.isDark && !overlay.isSeaLion ? Qt.rgba(0.11, 0.11, 0.12, 0.9) : "#ffffff"
+                radius: overlay.looks.field_radius ?? 6
+                color: overlay.look("field_color", "#1c1c1fe6", "#ffffff")
                 border.width: passwordField.activeFocus ? 2 : 1
                 border.color: passwordField.activeFocus
-                    ? overlay.primaryBtnColor
-                    : (overlay.isDark && !overlay.isSeaLion ? Qt.rgba(1, 1, 1, 0.22) : Qt.rgba(0, 0, 0, 0.25))
+                    ? overlay.focusColor
+                    : overlay.look("field_border_color", "#ffffff38", "#00000040")
 
                 Text {
                     visible: passwordField.text === ""
@@ -485,7 +476,7 @@ PanelWindow {
                     anchors.left: parent.left
                     anchors.leftMargin: 9
                     text: overlay.request?.placeholder ?? "Password"
-                    color: overlay.isDark && !overlay.isSeaLion ? Qt.rgba(1, 1, 1, 0.42) : Qt.rgba(0, 0, 0, 0.42)
+                    color: Qt.alpha(overlay.primaryTextColor, 0.42)
                     font: passwordField.font
                 }
 
@@ -519,25 +510,13 @@ PanelWindow {
                 spacing: 8
 
                 // Primary blue button ("Use Password…" or "OK")
-                Rectangle {
+                Fill {
                     id: primaryButton
                     width: parent.width
                     height: 28
-                    radius: overlay.isSeaLion ? 4 : 6
-                    color: primaryArea.pressed && primaryArea.containsMouse
-                        ? overlay.primaryBtnPressedColor
-                        : overlay.primaryBtnColor
+                    themeDirectory: overlay.themeDirectory
+                    fill: overlay.buttonFills[primaryArea.pressed && primaryArea.containsMouse ? "button_default_pressed" : "button_default"]
                     opacity: overlay.waitingForSubmit ? 0.65 : 1.0
-
-                    gradient: overlay.isSeaLion ? seaLionPrimaryGrad : null
-                    Gradient {
-                        id: seaLionPrimaryGrad
-                        GradientStop { position: 0.0; color: primaryArea.pressed ? "#5ca0ee" : "#80b8f7" }
-                        GradientStop { position: 0.5; color: primaryArea.pressed ? "#307cd8" : "#4495f2" }
-                        GradientStop { position: 1.0; color: primaryArea.pressed ? "#2a6fc2" : "#3a89e8" }
-                    }
-                    border.width: overlay.isSeaLion ? 1 : 0
-                    border.color: "#2b67b5"
 
                     Text {
                         anchors.centerIn: parent
@@ -559,28 +538,17 @@ PanelWindow {
                 }
 
                 // Secondary grey button ("Cancel")
-                Rectangle {
+                Fill {
                     id: cancelButton
                     width: parent.width
                     height: 28
-                    radius: overlay.isSeaLion ? 4 : 6
-                    color: cancelArea.pressed && cancelArea.containsMouse
-                        ? overlay.secondaryBtnPressedColor
-                        : overlay.secondaryBtnColor
-
-                    gradient: overlay.isSeaLion ? seaLionCancelGrad : null
-                    Gradient {
-                        id: seaLionCancelGrad
-                        GradientStop { position: 0.0; color: cancelArea.pressed ? "#dcdcdc" : "#f7f7f7" }
-                        GradientStop { position: 1.0; color: cancelArea.pressed ? "#c5c5c5" : "#d8d8d8" }
-                    }
-                    border.width: overlay.isSeaLion ? 1 : 0
-                    border.color: "#9a9a9a"
+                    themeDirectory: overlay.themeDirectory
+                    fill: overlay.buttonFills[cancelArea.pressed && cancelArea.containsMouse ? "button_pressed" : "button"]
 
                     Text {
                         anchors.centerIn: parent
                         text: overlay.request?.cancel ?? "Cancel"
-                        color: overlay.secondaryBtnTextColor
+                        color: overlay.look("button_text_color", "#ffffff", "#1d1d1f")
                         font.family: overlay.fontFamily
                         font.pixelSize: overlay.baseFontSize
                         font.bold: true

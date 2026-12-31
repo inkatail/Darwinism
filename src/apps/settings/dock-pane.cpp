@@ -1,5 +1,4 @@
 #include "dock-pane.hpp"
-#include "classic-desktop-choices.hpp"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -101,26 +100,13 @@ DockPane::DockPane(Choices& choices, QWidget* parent) : QWidget(parent), choices
 
     form->addRow(QString(), hides);
 
-    if (classic_desktop::installed(choices))
-    {
-        auto* snow_leopard = new QCheckBox(word("dock_snow_leopard", "Snow Leopard Dock"));
-        const QVariant chosen_look =
-            classic_desktop::setting(choices, QStringLiteral("snow_leopard_dock"), false);
-        snow_leopard->setChecked(chosen_look.toBool() || chosen_look.toString() == QLatin1String("true"));
-        connect(snow_leopard, &QCheckBox::toggled, this, [this](bool on) {
-            classic_desktop::set(this->choices, QStringLiteral("snow_leopard_dock"), on);
-        });
-        form->addRow(QString(), snow_leopard);
-    }
-
     click_minimizes =
         new QCheckBox(word("dock_click_minimizes", "Click the front program's icon to minimize its window"));
     connect(click_minimizes, &QCheckBox::toggled, this,
         [this](bool on) { this->choices.set(QStringLiteral("dock"), QStringLiteral("click_minimizes"), on); });
     form->addRow(QString(), click_minimizes);
 
-    minimize_into_icon =
-        new QCheckBox(word("dock_minimize_into_app_icon", "Minimize windows into application icon"));
+    minimize_into_icon = new QCheckBox(word("dock_minimize_into_app_icon", "Minimize windows into application icon"));
     connect(minimize_into_icon, &QCheckBox::toggled, this,
         [this](bool on) { this->choices.set(QStringLiteral("dock"), QStringLiteral("minimize_into_app_icon"), on); });
     form->addRow(QString(), minimize_into_icon);
@@ -272,10 +258,12 @@ DockPane::DockPane(Choices& choices, QWidget* parent) : QWidget(parent), choices
 
     // The folder is watched too, for a choices file replaced whole or not
     // there yet (as in the Extensions pane).
-    const QString choices_file = choices.userChoicesFile();
     watcher = new QFileSystemWatcher(this);
-    watcher->addPath(QFileInfo(choices_file).absolutePath());
-    auto follow = [this, choices_file]() {
+    watcher->addPath(QFileInfo(choices.userChoicesFile()).absolutePath());
+    auto follow = [this]() {
+        // Another setup's file, if the desktop was switched meanwhile.
+        this->choices.followSwitch();
+        const QString choices_file = this->choices.userChoicesFile();
         if (QFileInfo::exists(choices_file) && !watcher->files().contains(choices_file))
         {
             watcher->addPath(choices_file);

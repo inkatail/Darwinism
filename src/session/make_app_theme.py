@@ -419,7 +419,9 @@ def write_kvantum_theme(theme, theme_directory, output_directory):
         text_color = kvantum_color(controls.get("text_color", "#000000"))
         for state in ("normal", "focus", "press"):
             section[f"text.{state}.color"] = text_color
-        section["text.toggle.color"] = kvantum_color(tabs.get("selected_text_color", controls.get("text_color", "#000000")))
+        selected_text_color = kvantum_color(tabs.get("selected_text_color", controls.get("text_color", "#000000")))
+        section["text.toggle.color"] = selected_text_color
+        section["text.toggle.inactive.color"] = selected_text_color
         section["text.bold"] = "false"
 
         general = settings["%General"]
@@ -1156,18 +1158,11 @@ def write_gtk_settings(theme, output_directory):
 
 
 def write_fontconfig_isolation(theme, output_directory):
-    """Prevents inactive macOS theme fonts (e.g. sea-lion's LucidaGrande.ttc)
-    from colliding with the active theme's 'System Font' family (SFNSText/SFNSDisplay)."""
+    """Keeps the fonts of other imported looks, which share the active one's
+    family names ("System Font"), away from its programs: the theme names their
+    folders under [theme] fonts_left_out."""
     fonts_root = Path(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")) / "fonts"
-    theme_name = str(theme.get("theme", {}).get("name", "")).lower()
-    active_family = ""
-    if "mojave" in theme_name:
-        active_family = "mojave"
-    elif "sea lion" in theme_name or "sea-lion" in theme_name or "mavericks" in theme_name:
-        active_family = "sea-lion"
-    reject_dirs = [fonts_root / name for name in ("mojave", "sea-lion") if name != active_family]
-    if active_family == "mojave":
-        reject_dirs.append(fonts_root / "lucida-grande")
+    reject_dirs = [fonts_root / Path(name).name for name in theme.get("theme", {}).get("fonts_left_out", [])]
     globs = "\n".join(f"      <glob>{d}/*</glob>" for d in reject_dirs if d.exists())
     if not globs:
         return

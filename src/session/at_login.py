@@ -312,11 +312,9 @@ def deduplicate_legacy_desktop_entries():
     if changed and shutil.which("update-desktop-database") is not None:
         subprocess.run(["update-desktop-database", user_apps], capture_output=True)
 
-    # Migrate any legacy ~/.config/xdg-desktop-portal/*portals.conf from mavernix -> darwinism,
-    # and ensure wayfire-portals.conf exists on fresh installs so it overrides /usr/share/xdg-desktop-portal/wayfire-portals.conf.
+    # Migrate the user's own ~/.config/xdg-desktop-portal/*portals.conf from mavernix -> darwinism.
     config_home = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
     portal_dir = os.path.join(config_home, "xdg-desktop-portal")
-    os.makedirs(portal_dir, exist_ok=True)
     if os.path.isdir(portal_dir):
         for fname in os.listdir(portal_dir):
             if not fname.endswith("portals.conf"):
@@ -330,14 +328,6 @@ def deduplicate_legacy_desktop_entries():
                 if "FileChooser=mavernix" in text:
                     with open(pconf, "w", encoding="utf-8") as f:
                         f.write(text.replace("FileChooser=mavernix", "FileChooser=darwinism"))
-            except OSError:
-                pass
-    wf_portal = os.path.join(portal_dir, "wayfire-portals.conf")
-    if not os.path.exists(wf_portal):
-        src_portal = os.path.join(os.path.dirname(os.path.abspath(__file__)), "portals", "wayfire-portals.conf")
-        if os.path.isfile(src_portal):
-            try:
-                shutil.copyfile(src_portal, wf_portal)
             except OSError:
                 pass
 

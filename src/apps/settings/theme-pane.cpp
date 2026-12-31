@@ -22,6 +22,8 @@
 static const QString switch_command = QStringLiteral("darwinism-switch");
 // The program that makes more looks (src/apps/theme-installer/).
 static const QString installer_command = QStringLiteral("darwinism-theme-installer");
+// The gallery of whole desktops and their features (src/apps/setups/).
+static const QString setups_command = QStringLiteral("darwinism-setups");
 
 // The desktop named in the file that holds the user's choice; empty if
 // there is no such file.
@@ -365,6 +367,16 @@ ThemePane::ThemePane(Choices& choices, QWidget* parent) : QWidget(parent)
     connect(day_from, &QTimeEdit::timeChanged, this,
         [=](const QTime& time) { save("day_from", time.toString(time_format)); });
 
+    auto* setups = new QPushButton(word("theme_setups", "Setups…"));
+    setups->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+    connect(setups, &QPushButton::clicked, this, []() { QProcess::startDetached(setups_command, {}); });
+    auto* setups_note = new QLabel;
+    setups_note->setText(
+        in_lines_of(word("theme_setups_note", "Switch between whole desktops, and choose which features each one has."),
+            setups_note->fontMetrics(), note_width));
+
+    form->addRow(QString(), setups);
+    form->addRow(QString(), setups_note);
     form->addRow(QString(), more);
     form->addRow(QString(), more_note);
     form->addRow(word("theme_schedule", "Schedule:"), night_row);
@@ -387,29 +399,4 @@ ThemePane::ThemePane(Choices& choices, QWidget* parent) : QWidget(parent)
         scroll_note->fontMetrics(), note_width));
     form->addRow(word("scroll_bars", "Show scroll bars:"), scroll_bars);
     form->addRow(QString(), scroll_note);
-
-    const QString grid_title = choices.themeTable(QStringLiteral("app_grid")).value(QStringLiteral("title")).toString();
-    const QString grid_label = grid_title.isEmpty() ? QStringLiteral("App Grid") : grid_title;
-    auto* show_grid_search = new QCheckBox(
-        word("app_grid_show_search", "Show search bar in %1").arg(grid_label));
-    const QVariant cur_show_search = choices.value(QStringLiteral("app_grid"), QStringLiteral("show_search"));
-    show_grid_search->setChecked(cur_show_search.isValid() ? cur_show_search.toBool() : true);
-    connect(show_grid_search, &QCheckBox::toggled, this,
-        [&choices](bool checked) {
-            choices.set(QStringLiteral("app_grid"), QStringLiteral("show_search"), checked);
-        });
-    form->addRow(QString(), show_grid_search);
-
-    if (choices.themeDirectory().section(QLatin1Char('/'), -1).toLower().startsWith(QLatin1String("sea-lion")))
-    {
-        auto* linen_folders = new QCheckBox(
-            word("app_grid_linen_folders", "Use linen backdrop for %1 folders (Mountain Lion)").arg(grid_label));
-        const QVariant cur_linen = choices.value(QStringLiteral("app_grid"), QStringLiteral("linen_folders"));
-        linen_folders->setChecked(cur_linen.isValid() ? cur_linen.toBool() : false);
-        connect(linen_folders, &QCheckBox::toggled, this,
-            [&choices](bool checked) {
-                choices.set(QStringLiteral("app_grid"), QStringLiteral("linen_folders"), checked);
-            });
-        form->addRow(QString(), linen_folders);
-    }
 }

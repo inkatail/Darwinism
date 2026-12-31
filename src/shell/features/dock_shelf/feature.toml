@@ -1,0 +1,14 @@
+api = 1
+title = "Shelf"
+summary = "What the Dock's icons stand on."
+area = "Dock"
+
+[variants.theme]
+title = "The theme's own"
+set = { dock = { flat_shelf = false } }
+
+[variants.flat]
+title = "Flat glass"
+summary = "A light glass shelf, as in 10.6."
+since = "10.6"
+set = { dock = { flat_shelf = true } }

@@ -65,8 +65,12 @@ STAGES = [
     ("cursors", "Drawing the mouse pointers", 2),
     ("sounds", "Converting the sounds", 2),
     ("dark", "Building the dark theme", 3),
+    ("double-size", "Enlarging pictures for dense screens", 2),
     ("install", "Installing", 2),
 ]
+
+# The others are there when the look has a [[make]] step in them.
+STAGES_OF_EVERY_LOOK = {"open", "unpack", "decode", "install"}
 
 # What the import needs on this machine: (program, Arch package, what for).
 REQUIRED_PROGRAMS = [
@@ -88,6 +92,9 @@ THEME_SPACE_BYTES = 500_000_000
 # How many images' lists of files are kept (listings/), so that the import
 # does not read an image again only to list it.
 KEPT_LISTINGS = 4
+
+# Counted up when list_image finds more in an image than it did.
+LISTING_VERSION = 2
 
 # The least time between two progress reports.
 REPORT_INTERVAL_S = 0.2
@@ -126,8 +133,11 @@ class Report:
             self.log.write(f"{stamp} {line}\n")
         self.log.flush()
 
-    def plan(self):
-        self.send(event="plan", stages=[{"id": i, "label": label, "weight": w} for i, label, w in STAGES])
+    def plan(self, look=None):
+        """The stages to come; for a known look, without those it does not have."""
+        made = {step["stage"] for step in look["make"]} if look else None
+        self.send(event="plan", stages=[{"id": i, "label": label, "weight": w} for i, label, w in STAGES
+                                        if made is None or i in made or i in STAGES_OF_EVERY_LOOK])
 
     def stage(self, stage_id):
         self.part_range = (0.0, 1.0)
@@ -218,10 +228,10 @@ def holds(paths, suffix):
 def look_image(source, look):
     """The image of `look`'s installer in SOURCE: SOURCE, or the image inside
     a program folder."""
-    return source / look["inside_program"] if source.is_dir() else source
+    return source / look.get("inside_program", "") if source.is_dir() else source
 
 
-def identify(source, list_image=installer_image.list_archive):
+def identify(source, list_image=installer_image.list_image):
     """The id of the look whose installer SOURCE is. Reads only the image's
     list of files (with `list_image`)."""
     source = Path(source)
@@ -252,7 +262,7 @@ def identify(source, list_image=installer_image.list_archive):
         if not image.is_file():
             continue
         paths = get_paths(image)
-        if holds(paths, look["wrapped_in"]):
+        if "wrapped_in" in look and holds(paths, look["wrapped_in"]):
             wrapped_matches.append((look_id, look, paths))
 
     if len(wrapped_matches) == 1:
@@ -293,7 +303,7 @@ def listing_file(image):
     path, size and time of change, so a changed image is listed anew."""
     image = Path(image).resolve()
     status = image.stat()
-    key = f"{image}\0{status.st_size}\0{status.st_mtime_ns}"
+    key = f"{LISTING_VERSION}\0{image}\0{status.st_size}\0{status.st_mtime_ns}"
     return listings_dir() / (hashlib.sha256(key.encode(errors="surrogateescape")).hexdigest() + ".json")
 
 
@@ -305,7 +315,7 @@ def known_listing(image):
     """The kept list of files of `image`, or None."""
     try:
         with open(listing_file(image)) as file:
-            return [installer_image.Member(path, size) for path, size in json.load(file)]
+            return [installer_image.Member(*member) for member in json.load(file)]
     except (OSError, ValueError):
         return None
 
@@ -324,16 +334,18 @@ def keep_listing(image, members):
     folder.mkdir(parents=True, exist_ok=True)
     target = listing_file(image)
     partial = target.with_suffix(".partial")
-    partial.write_text(json.dumps([[member.path, member.size] for member in members]))
+    partial.write_text(json.dumps([[member.path, member.size, member.archive_type] for member in members]))
     partial.rename(target)
     for old in sorted(folder.glob("*.json"), key=lambda path: path.stat().st_mtime_ns, reverse=True)[KEPT_LISTINGS:]:
         old.unlink(missing_ok=True)
 
 
-def run_tool(tool, *arguments):
-    """Runs one of the decoders or generators beside this file."""
-    result = subprocess.run([sys.executable, str(BACKEND_DIR / tool), *map(str, arguments)],
-                            capture_output=True, text=True, cwd=BACKEND_DIR)
+def run_tool(tool, *arguments, look_dir):
+    """Runs a decoder or generator: the look's own, or one beside this file.
+    A look's own can import those beside this file."""
+    script = look_dir / tool if (look_dir / tool).is_file() else BACKEND_DIR / tool
+    result = subprocess.run([sys.executable, str(script), *map(str, arguments)], capture_output=True, text=True,
+                            cwd=BACKEND_DIR, env={**os.environ, "PYTHONPATH": str(BACKEND_DIR)})
     if result.returncode != 0:
         # The whole message goes to the log (the outer process keeps this
         # one's error output); the window shows its end.
@@ -387,7 +399,7 @@ def unpack(archive, parts, work, look_dir, report, check, look=None):
         else:
             copies.update(installer_image.copy_members(src_arch, arch_members, work / "parts", report))
 
-    for nested_name in ("InstallESD.dmg", "BaseSystem.dmg"):
+    for nested_name in {Path((look or {}).get("wrapped_in", "InstallESD.dmg")).name, "BaseSystem.dmg"}:
         nested = work / nested_name
         if nested.exists():
             nested.unlink()
@@ -401,12 +413,13 @@ def unpack(archive, parts, work, look_dir, report, check, look=None):
         want_files = list(files.get(name, {}))
         if want_files:
             report.detail(f"Taking the theme's files from {part_file.name}")
-            if name == "BaseSystem":
+            if part_file.suffix == ".dmg":
                 installer_image.take_files_from_base_system(part_file, want_files, root, report)
             else:
                 installer_image.take_files_from_package(part_file, want_files, root, report)
             if check:
-                differing += installer_image.differing_files(files.get(name, {}), root)
+                differing += installer_image.differing_files(
+                    files.get(name, {}), root, (look or {}).get("source", "the installer"))
         part_file.unlink()
         done += sizes[name]
     shutil.rmtree(work / "parts", ignore_errors=True)
@@ -434,89 +447,49 @@ def fingerprint(source, work):
                 print(f"{part}\t{installer_image.file_checksum(resolved)}\t{path}")
 
 
-def build_sea_lion(root, work, staging, report):
-    """Builds Sea Lion (light + dark) from OS X 10.9.5 artwork."""
-    report.stage("decode")
-    frameworks = root / "System/Library/PrivateFrameworks"
-    coreui = frameworks / "CoreUI.framework/Versions/A"
-    artwork = work / "artwork"
-    itunes = root / "Applications/iTunes.app/Contents/Resources"
-    decoders = [
-        ("the controls' artwork", "artfile.py", coreui / "Resources/ArtFile.bin", artwork / "artfile-1x"),
-        ("the controls' artwork at double density", "artfile.py", coreui / "Resources/ArtFile200.bin", artwork / "artfile-2x"),
-        ("the shared artwork", "sartfile.py", coreui / "Resources/SArtFile.bin", artwork / "sartfile"),
-        ("iTunes' pictures", "rsrcfile.py", itunes / "iTunes.rsrc", artwork / "itunes/iTunes"),
-        ("iTunes' pictures at double density", "rsrcfile.py", itunes / "Images.rsrc", artwork / "itunes/Images"),
-        ("more of iTunes' pictures at double density", "rsrcfile.py", itunes / "Images2.rsrc", artwork / "itunes/Images2"),
-        ("the dark look's artwork", "carfile.py", frameworks / "ProKit.framework/Versions/A/Resources/ProThemeBits.car", artwork / "prokit"),
-    ]
-    for number, (what, tool, source_file, output) in enumerate(decoders):
-        report.detail(f"Reading {what}")
-        run_tool(tool, source_file, output)
-        report.fraction((number + 1) / len(decoders))
-
-    light, dark = staging / "sea-lion", staging / "sea-lion-dark"
-    for stage_id, detail, tool, arguments in [
-        ("theme", "Window frames, the panel, the dock, menus and the programs", "make_theme.py", [work, light]),
-        ("icons", "Icons for files, folders and programs", "make_icons.py", [work, light]),
-        ("cursors", "The arrow, the text beam, the hands and the other pointers", "make_cursors.py", [work, light]),
-        ("sounds", "The alert and event sounds", "make_sounds.py", [work, light]),
-        ("dark", "The dark variant", "make_dark_theme.py", [work, light, dark]),
-    ]:
-        report.stage(stage_id)
-        report.detail(detail)
-        run_tool(tool, *arguments)
-        report.fraction(1)
-
-
-def build_mojave(root, work, staging, report):
-    """Builds Mojave (light + dark) from macOS 10.14 artwork."""
-    report.stage("decode")
-    # Its files are not checked against checksums (needed-files.txt), and
-    # 10.15's installer holds the same kind of files: the version decides.
+def check_source(look, root):
+    """Refuses an installer of another version than the look is made for, or
+    one without the files it cannot do without."""
+    title = f"{look['name']} look"
+    wanted = look.get("version")
     version_file = root / "System/Library/CoreServices/SystemVersion.plist"
-    if version_file.is_file():
+    if wanted and version_file.is_file():
         with open(version_file, "rb") as file:
             version = str(plistlib.load(file).get("ProductVersion", ""))
-        if version != "10.14" and not version.startswith("10.14."):
-            raise InstallerProblem(f"This is the installer of macOS {version}; the Mojave look is made from "
-                                   "macOS 10.14 Mojave's installer.")
-    appearance = root / "System/Library/CoreServices/SystemAppearance.bundle/Contents/Resources"
-    has_dark = (appearance / "DarkAquaAppearance.car").is_file() or (appearance / "DarkAppearance.car").is_file()
-    if not (appearance / "SystemAppearance.car").is_file() or not has_dark:
-        raise InstallerProblem("This image does not contain macOS 10.14 Mojave's SystemAppearance.car and DarkAquaAppearance.car.")
+        if version != wanted and not version.startswith(wanted + "."):
+            raise InstallerProblem(f"This is the installer of version {version}; the {title} is made from "
+                                   f"{look['source']}.")
+    for choices in look.get("must_have", []):
+        if not any((root / path).is_file() for path in choices):
+            names = " or ".join(Path(path).name for path in choices)
+            raise InstallerProblem(f"This image does not contain {names}, which the {title} is made from.")
 
-    artwork = work / "artwork"
-    car_targets = [
-        ("light appearance artwork", appearance / "SystemAppearance.car", artwork / "system-appearance"),
-        ("dark mode artwork", appearance / "DarkAquaAppearance.car", artwork / "dark-aqua-appearance"),
-        ("dark vibrancy artwork", appearance / "DarkAppearance.car", artwork / "dark-appearance"),
-        ("vibrant light artwork", appearance / "VibrantLightAppearance.car", artwork / "vibrant-light"),
-        ("system assets artwork", appearance / "Assets.car", artwork / "assets"),
-        ("Dock artwork", root / "System/Library/CoreServices/Dock.app/Contents/Resources/Assets.car", artwork / "dock"),
-    ]
-    available = [(label, src_file, out) for label, src_file, out in car_targets if src_file.is_file()]
-    for number, (label, src_file, out_dir) in enumerate(available):
-        report.detail(f"Reading {label}")
-        run_tool("carfile.py", src_file, out_dir)
-        report.fraction((number + 1) / len(available))
 
-    light, dark = staging / "mojave", staging / "mojave-dark"
-    for stage_id, detail, tool, arguments in [
-        ("theme", "Window frames, panel, flat dock, menus and slide-over notifications",
-         "make_mojave_theme.py", [work, light, "--variant", "light"]),
-        ("icons", "Icons for files, folders and programs",
-         "make_icons.py", [work, light, "--theme-name", "Mojave", "--allow-missing"]),
-        ("cursors", "The arrow, the text beam, the hands and the other pointers",
-         "make_cursors.py", [work, light, "--theme-name", "Mojave", "--allow-missing"]),
-        ("sounds", "The alert and event sounds",
-         "make_sounds.py", [work, light, "--theme-name", "Mojave", "--allow-missing"]),
-        ("dark", "The Mojave Dark variant",
-         "make_mojave_theme.py", [work, dark, "--variant", "dark", "--light-theme", light]),
-    ]:
-        report.stage(stage_id)
-        report.detail(detail)
-        run_tool(tool, *arguments)
+def filled_in(argument, work, staging):
+    """An argument of look.toml: "{work}/NAME" and "{themes}/NAME" are places
+    of this import, anything else is passed on as it is."""
+    for word, folder in (("{work}", work), ("{themes}", staging)):
+        if argument == word or argument.startswith(word + "/"):
+            return folder / argument[len(word) + 1:]
+    return argument
+
+
+def run_steps(look, root, work, staging, report):
+    """Carries out the look's own recipe (docs/looks.md): its [[decode]]
+    steps read Apple's artwork files, its [[make]] steps make the themes."""
+    report.stage("decode")
+    check_source(look, root)
+    decoders = [step for step in look["decode"]
+                if not step.get("optional", False) or (root / step["file"]).is_file()]
+    for number, step in enumerate(decoders):
+        report.detail(f"Reading {step['what']}")
+        run_tool(step["tool"], root / step["file"], filled_in(step["into"], work, staging), look_dir=look["folder"])
+        report.fraction((number + 1) / len(decoders))
+    for step in look["make"]:
+        report.stage(step["stage"])
+        report.detail(step["what"])
+        run_tool(step["tool"], *(filled_in(argument, work, staging) for argument in step["arguments"]),
+                 look_dir=look["folder"])
         report.fraction(1)
 
 
@@ -534,13 +507,7 @@ def build(source, work, staging, look_dir, report):
     report.stage("unpack")
     root = unpack(archive, parts, work, look_dir, report, check=True, look=look)
 
-    look_id = look_dir.name
-    if look_id == "sea-lion":
-        build_sea_lion(root, work, staging, report)
-    elif look_id == "mojave":
-        build_mojave(root, work, staging, report)
-    else:
-        raise InstallerProblem(f"Unknown look '{look_id}'.")
+    run_steps(look, root, work, staging, report)
 
 
 def check_themes(staging, look, report):
@@ -708,7 +675,7 @@ def identify_outside(source):
     answer = json.loads(answer)
     for image, members in answer.pop("listings", {}).items():
         try:
-            keep_listing(image, [installer_image.Member(path, size) for path, size in members])
+            keep_listing(image, [installer_image.Member(*member) for member in members])
         except OSError as problem:
             print(f"import_theme: could not keep the list of files of {image}: {problem}", file=sys.stderr)
     return answer
@@ -720,8 +687,8 @@ def identify_inside(source):
     listings = {}
 
     def list_image(image):
-        members = installer_image.list_archive(image)
-        listings[str(Path(image).resolve())] = [[member.path, member.size] for member in members]
+        members = installer_image.list_image(image)
+        listings[str(Path(image).resolve())] = [[member.path, member.size, member.archive_type] for member in members]
         return members
 
     try:
@@ -751,6 +718,7 @@ def import_installer(source, report):
         if "problem" in identified:
             raise InstallerProblem(identified["problem"])
         look = read_looks()[identified["look"]]
+        report.plan(look)
         if not relay_inside(["build", source, work, staging, look["folder"]], [work, staging],
                             [source, listings_dir()], report):
             return False

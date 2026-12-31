@@ -22,13 +22,16 @@ PanelWindow {
     // The shell's root, which items can ask to `run(action)`.
     property var shell: null
     property var extensions: null
+    // The shell's Features: an item of one that is off is left out; may be null.
+    property var features: null
     // The shell's UserChoices, for what the user changes from the panel; may be null.
     property var choices: null
     property bool isActiveDisplay: true
     // A panel end's items: the config's, with extensions' items added on the
     // inner side; an item the config lists itself stays where it is.
     // Items the person hid in the settings (Dock & Menu Bar) are left out.
-    readonly property var hiddenItems: choices?.value("panel", "hidden") ?? layout.hidden ?? []
+    readonly property var hiddenItems:
+        (choices?.value("panel", "hidden") ?? layout.hidden ?? []).concat(features?.missingPanelItems ?? [])
     function itemsAt(end) {
         const listed = (layout[end] ?? []).filter(name => !hiddenItems.includes(name))
         const added = (extensions?.panelItems(end) ?? []).filter(name => !listed.includes(name))
@@ -67,10 +70,8 @@ PanelWindow {
     readonly property var separatorColors: looks.separator ?? []
 
     // One-pixel lines along the outer edge, over the fill (panel.highlight).
-    readonly property bool isSeaLion: themeDirectory.toLowerCase().includes("sea-lion")
-    readonly property var highlightColors: (isSeaLion && translucentMenuBar)
-        ? (looks.highlight ?? []).map(c => c === "#ffffff4d" ? "#ffffff20" : c)
-        : (looks.highlight ?? [])
+    readonly property var highlightColors: (translucentMenuBar ? looks.highlight_translucent : undefined)
+        ?? looks.highlight ?? []
 
     readonly property bool atBottom: layout.position === "bottom"
 
@@ -163,8 +164,17 @@ PanelWindow {
     readonly property var hideMotion: Object.assign({}, (settings?.theme?.animation ?? ({})).dock_hide ?? ({}),
                                                      (settings?.theme?.animation ?? ({})).panel_hide ?? ({}))
     readonly property bool anyTitleHovered: titles.some(t => t.hovered)
+    // Over a game, or with [desktops] full_screen_edges off, the pointer does
+    // not bring it out.
+    readonly property FullScreen fullScreen: FullScreen {
+        screen: panel.screen
+        settings: panel.settings
+        choices: panel.choices
+    }
+    readonly property bool pointerKeepsIt: (!fullScreen.active || fullScreen.edgesReveal)
+        && (panelHover.hovered || anyTitleHovered || atScreenEdge.hovered || edgeMouse.containsMouse || desktops.titlebarHovered)
     readonly property bool keptInView: !hidesInFullscreen
-        || (!concealed && (panelHover.hovered || anyTitleHovered || atScreenEdge.hovered || edgeMouse.containsMouse || desktops.titlebarHovered || menuShowing || openTitle !== null))
+        || (!concealed && (pointerKeepsIt || menuShowing || openTitle !== null))
     property bool inView: !hidesInFullscreen
     onVisibleChanged: {
         if (visible && hidesInFullscreen) {

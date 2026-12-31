@@ -42,6 +42,7 @@ tests = {
     },
     'keyboard': {
         'sources': [
+            test_sources / 'apps/settings/command-text.cpp',
             test_sources / 'apps/settings/shortcut-keys.cpp',
             test_sources / 'apps/settings/keyboard-layouts.cpp',
         ],
@@ -54,8 +55,8 @@ tests = {
         'dependencies': [],
     },
     'icon-theme-names': {
-        'sources': [test_sources / 'apps/settings/icon-theme-names.cpp'],
-        'include': test_sources / 'apps/settings',
+        'sources': [test_sources / 'apps/setups/icon-theme-names.cpp'],
+        'include': test_sources / 'apps/setups',
         'dependencies': [qt_widgets],
     },
     'screen-layout': {
@@ -123,6 +124,11 @@ foreach name, test_parts : tests
     test(name, executable_file)
 endforeach
 
+node = find_program('node', required: false)
+if node.found()
+    test('app-grid-order', node, args: [files('test_app_grid_order.js', '../src/shell/AppGridOrder.js')])
+endif
+
 python = find_program('python3')
 test(
     'session-config',
@@ -130,11 +136,14 @@ test(
     args: [files('test_session_config.py')],
     env: {
         'SESSION_SOURCE_DIR': meson.project_source_root() / 'src' / 'session',
+        'SHELL_SOURCE_DIR': meson.project_source_root() / 'src' / 'shell',
         'CONFIG_SOURCE_DIR': meson.project_source_root() / 'data' / 'config',
         'THEMES_SOURCE_DIR': meson.project_source_root() / 'data' / 'themes',
         'THEME_DOCS_DIR': meson.project_source_root() / 'docs' / 'themes',
         'LOOKS_SOURCE_DIR': meson.project_source_root() / 'src' / 'apps' / 'theme-installer' / 'backend' / 'looks',
     },
+    # Half a minute on a fast machine, which is meson's default limit.
+    timeout: 180,
 )
 
 test(

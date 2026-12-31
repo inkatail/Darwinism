@@ -1,5 +1,7 @@
 #include "theme-file.hpp"
 
+#include <algorithm>
+#include <cmath>
 #include <set>
 #include <sstream>
 #include <stdexcept>
@@ -362,6 +364,65 @@ button_theme_t read_button(const toml::table& buttons, const std::string& name,
     return button;
 }
 
+/**
+ * [window] with one of its styles laid over it. Each key of a style replaces
+ * the ordinary one whole, so a button is given with all its states.
+ */
+toml::table window_in_style(const toml::table& window, const std::string& style)
+{
+    toml::table result = window;
+    result.erase("styles");
+    const toml::table *changes = window["styles"][style].as_table();
+    if (changes == nullptr)
+    {
+        return result;
+    }
+
+    const std::string key = "window.styles." + style;
+    reject_unknown_keys(*changes, key, {"titlebar", "buttons", "frame", "shadow"});
+    for (const char *part : {"titlebar", "buttons", "frame", "shadow"})
+    {
+        if (!changes->contains(part))
+        {
+            continue;
+        }
+
+        const toml::table& changed = require_table(*changes, part, key);
+        if (!result.contains(part))
+        {
+            result.insert(part, toml::table{});
+        }
+
+        toml::table *looks = result[part].as_table();
+        if (looks == nullptr)
+        {
+            throw problem(std::string("window.") + part, "must be a table");
+        }
+
+        // The ordinary bar's joined look does not go with another bar.
+        if (part == std::string("titlebar"))
+        {
+            for (const char *name : {"background", "separator"})
+            {
+                for (const char *state : {"", "_inactive"})
+                {
+                    if (changed.contains(std::string(name) + state))
+                    {
+                        looks->erase(std::string(name) + "_joined" + state);
+                    }
+                }
+            }
+        }
+
+        for (const auto& [name, value] : changed)
+        {
+            looks->insert_or_assign(name, value);
+        }
+    }
+
+    return result;
+}
+
 title_align_t parse_align(const std::string& text)
 {
     if (text == "left")
@@ -425,7 +486,55 @@ button_state_t button_state_for(bool enabled, bool pressed, bool hovered, bool w
     return window_active ? button_state_t::NORMAL : button_state_t::INACTIVE;
 }
 
-window_theme_t load_window_theme(const std::string& theme_directory)
+// How far a tool bar must be from the windows' colour to be told from it.
+const double LEAST_TOOL_BAR_CONTRAST = 9.0 / 255;
+
+static std::optional<tool_bar_top_t> read_tool_bar_top(const toml::table& document)
+{
+    const toml::table *controls = document["controls"].as_table();
+    const toml::table *bar = controls ? (*controls)["tool_bar"].as_table() : nullptr;
+    if (bar == nullptr)
+    {
+        return {};
+    }
+
+    // Its line on top, or else its fill's first colour.
+    auto first_color = [bar] (const std::string& state) -> std::optional<rgba_t>
+    {
+        const auto line = (*bar)["top_line" + state].value<std::string>();
+        const auto fill = (*bar)["fill" + state][0].value<std::string>();
+        const auto& first = line ? line : fill;
+        if (!first)
+        {
+            return {};
+        }
+
+        return parse_color(*first, "controls.tool_bar");
+    };
+
+    const auto color = first_color("");
+    if (!color)
+    {
+        return {};
+    }
+
+    const auto window_color = (*controls)["window_color"].value<std::string>();
+    if (window_color)
+    {
+        const rgba_t window = parse_color(*window_color, "controls.window_color");
+        const double apart  = std::max({std::abs(window.red - color->red),
+            std::abs(window.green - color->green), std::abs(window.blue - color->blue)});
+        // Any window's top would look like a tool bar.
+        if (apart < LEAST_TOOL_BAR_CONTRAST)
+        {
+            return {};
+        }
+    }
+
+    return tool_bar_top_t{*color, first_color("_inactive").value_or(*color)};
+}
+
+window_theme_t load_window_theme(const std::string& theme_directory, const std::string& style)
 {
     const std::string file_path = theme_directory + "/theme.toml";
 
@@ -477,7 +586,7 @@ window_theme_t load_window_theme(const std::string& theme_directory)
         }
     }
 
-    const toml::table& window = require_table(document, "window", "");
+    const toml::table window = window_in_style(require_table(document, "window", ""), style);
     // "snap_preview" is not the frame's: the session reads it for the
     // outline a dragged window shows at the screen's side.
     reject_unknown_keys(window, "window", {"titlebar", "buttons", "frame", "shadow", "snap_preview"});
@@ -531,6 +640,7 @@ window_theme_t load_window_theme(const std::string& theme_directory)
     theme.titlebar_separator_joined_inactive = titlebar.contains("separator_joined_inactive") ?
         read_color_list(titlebar, "separator_joined_inactive", "window.titlebar") :
         theme.titlebar_separator_inactive;
+    theme.tool_bar_top = read_tool_bar_top(document);
     theme.title_color = require_color(titlebar, "title_color", "window.titlebar");
     theme.title_color_inactive =
         require_color(titlebar, "title_color_inactive", "window.titlebar");

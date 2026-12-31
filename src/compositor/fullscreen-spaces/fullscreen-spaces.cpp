@@ -3,6 +3,8 @@
 // no longer full screen (or is closed), that space goes and the window is back
 // on its origin desktop (or the nearest desktop if that one was closed).
 //
+// It also keeps the dock in front of the shell's overlays over such a window.
+//
 // Also exposes IPC methods so the shell's Mission Control can identify
 // fullscreen spaces, close normal desktops cleanly, and reorder spaces:
 //   - "fullscreen-spaces/watch"
@@ -14,6 +16,7 @@
 #include <cmath>
 #include <functional>
 #include <memory>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -29,6 +32,8 @@
 #include <wayfire/plugins/ipc/ipc-method-repository.hpp>
 #include <wayfire/render-manager.hpp>
 #include <wayfire/render.hpp>
+#include <wayfire/scene.hpp>
+#include <wayfire/scene-operations.hpp>
 #include <wayfire/scene-render.hpp>
 #include <wayfire/seat.hpp>
 #include <wayfire/signal-definitions.hpp>
@@ -36,6 +41,8 @@
 #include <wayfire/txn/transaction-manager.hpp>
 #include <wayfire/util.hpp>
 #include <wayfire/util/duration.hpp>
+#include <wayfire/view.hpp>
+#include <wayfire/view-helpers.hpp>
 #include <wayfire/view-transform.hpp>
 #include <wayfire/workspace-set.hpp>
 #include <wlr/types/wlr_pointer.h>
@@ -556,6 +563,46 @@ class instance_t : public wf::per_output_plugin_instance_t
         }
         output->render->schedule_redraw();
     }
+
+    // Over a full-screen window the shell's overlays share the overlay layer
+    // with the dock, which has to stay in front of them.
+    // Surfaces come there by being mapped or, mapped already, by changing
+    // their layer, which only the scene tells.
+    void put_below_dock() const
+    {
+        const auto layer = output->node_for_layer(wf::scene::layer::OVERLAY);
+        // The front one first, up to the dock.
+        std::vector<wf::scene::node_ptr> above;
+        for (const auto& node : layer->get_children())
+        {
+            const auto surface = wf::node_to_view(node);
+            const std::string name = surface ? surface->get_app_id() : "";
+            if (name == "darwinism-dock")
+            {
+                for (const auto& one : above)
+                {
+                    wf::scene::readd_back(layer, one);
+                }
+                return;
+            }
+            if ((name == "darwinism-app-grid") || (name == "darwinism-window-overview") ||
+                (name == "desktop-notifications"))
+            {
+                above.push_back(node);
+            }
+        }
+    }
+
+    wf::wl_idle_call order_soon;
+    // Not at once: the scene is still being changed.
+    wf::signal::connection_t<wf::scene::root_node_update_signal> on_scene_changed =
+        [=] (wf::scene::root_node_update_signal *ev)
+    {
+        if (ev->flags & wf::scene::update_flag::CHILDREN_LIST)
+        {
+            order_soon.run_once([=] () { put_below_dock(); });
+        }
+    };
 
     wf::signal::connection_t<wf::view_geometry_changed_signal> on_geom_changed =
         [=] (wf::view_geometry_changed_signal *ev)
@@ -1195,6 +1242,7 @@ class instance_t : public wf::per_output_plugin_instance_t
         output->connect(&on_unmapped);
         output->connect(&on_workspace_changed);
         output->connect(&on_geom_changed);
+        wf::get_core().scene()->connect(&on_scene_changed);
         output->connect(&on_tile_request);
         output->connect(&on_fullscreen_request);
         output->connect(&on_move_request);
@@ -1243,6 +1291,8 @@ class instance_t : public wf::per_output_plugin_instance_t
         on_move_request.disconnect();
         on_fullscreen_request.disconnect();
         on_tile_request.disconnect();
+        on_scene_changed.disconnect();
+        order_soon.disconnect();
         on_geom_changed.disconnect();
         on_workspace_changed.disconnect();
         on_fullscreen.disconnect();

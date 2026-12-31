@@ -31,8 +31,10 @@ std::map<std::string, cached_theme_t>& loaded_themes()
 }
 
 /** Every window has its own decoration_theme_t; the parsed theme is shared. */
-std::shared_ptr<const themed::window_theme_t> shared_theme(const std::string& directory)
+std::shared_ptr<const themed::window_theme_t> shared_theme(const std::string& directory,
+    const std::string& style)
 {
+    const std::string key = directory + "\n" + style;
     auto& loaded = loaded_themes();
 
     // The Theme Installer writes theme.toml last, after its pictures, so its
@@ -41,7 +43,7 @@ std::shared_ptr<const themed::window_theme_t> shared_theme(const std::string& di
     std::error_code stat_error;
     const auto stamp = std::filesystem::last_write_time(directory + "/theme.toml", stat_error);
 
-    auto found = loaded.find(directory);
+    auto found = loaded.find(key);
     if (found != loaded.end())
     {
         // Without a readable theme.toml there is nothing new to read; a
@@ -55,7 +57,7 @@ std::shared_ptr<const themed::window_theme_t> shared_theme(const std::string& di
     std::shared_ptr<const themed::window_theme_t> theme;
     try
     {
-        theme = std::make_shared<themed::window_theme_t>(themed::load_window_theme(directory));
+        theme = std::make_shared<themed::window_theme_t>(themed::load_window_theme(directory, style));
         LOGI("themed-decoration: loaded theme from ", directory);
     } catch (const std::exception& error)
     {
@@ -68,7 +70,7 @@ std::shared_ptr<const themed::window_theme_t> shared_theme(const std::string& di
     // A failure is remembered too, so the error is logged only once; it is
     // remembered under the mtime that was read, so a theme.toml still being
     // written (an earlier mtime) is tried again on the next window.
-    loaded[directory] = {theme, stat_error ? std::filesystem::file_time_type::min() : stamp};
+    loaded[key] = {theme, stat_error ? std::filesystem::file_time_type::min() : stamp};
     return theme;
 }
 
@@ -115,8 +117,8 @@ void forget_shared_themes()
     loaded_themes().clear();
 }
 
-decoration_theme_t::decoration_theme_t() :
-    theme(shared_theme(theme_directory))
+decoration_theme_t::decoration_theme_t(const std::string& style) :
+    theme(shared_theme(theme_directory, style))
 {}
 
 const themed::window_theme_t& decoration_theme_t::values() const
@@ -459,6 +461,11 @@ void decoration_theme_t::set_fullscreen_button_suppressed(bool suppressed)
 void decoration_theme_t::set_utility_window(bool utility)
 {
     utility_window = utility;
+}
+
+const std::optional<themed::tool_bar_top_t>& decoration_theme_t::get_tool_bar_top() const
+{
+    return theme->tool_bar_top;
 }
 
 void decoration_theme_t::set_buttons(button_type_t flags)

@@ -1,5 +1,123 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Snow Leopard: the Theme Installer makes a theme and a desktop from a disk image of the Mac OS X 10.6 install disc, with Aqua buttons, the translucent menu bar and the glass Dock. It behaves as 10.6 did.
+- Setups: a window with whole desktops to switch between, each with changes of its own. Build your own on a theme you imported, pick what it does feature by feature, and go back to the original, whole or one feature at a time.
+- Eight more features to pick per setup: badges, hiding, window reflections and the click on the front app's icon in the Dock, the translucent menu bar, the search field above the apps, what Quit closes, and shaking the mouse to find the pointer.
+- A window that goes full screen gets a desktop of its own, as on macOS from 10.7, to swipe to and from; it is named after its program in the window overview. Each setup can also keep it over the desktop it is on.
+- A new setup can start with the habits of a version from 10.5 to 10.14, whatever its theme looks like: no Notification Center in 10.6, for one. It keeps them when a later Darwinism brings more features.
+- A setup can borrow parts of its look from another theme you imported: the window buttons, the Dock, the menu bar and the menus. Pick them in Setups, Customize…, Parts.
+- Setups can be shared: Export… writes one to a file, with your own icon pictures if you like, and Import… adds one. A file never brings commands or shortcuts, and what is missing on your computer is listed before anything is added.
+- Every setup has its own icons: the icon themes, and the icons and names of single apps, now under Icons in Setups. Take over those of another setup with Use Icons From…, or save them to a file of their own with Export Icons…
+- A setup you changed can be had once more as its theme brought it, beside your own: New From Original… in Setups.
+- What a theme cannot do, such as reflections in a Dock without glass, is grey in the Setups window, with the reason.
+- Do Not Disturb in the plain Notification Center: scroll the list down to its switch. Banners stay away, notifications are kept, and the icon in the menu bar is faint meanwhile.
+- The Notification Center opens in front of a full-screen window.
+- Fixed: the first page of the Theme Installer ran over its buttons. It now only lists the looks and whether each is installed, and scrolls when there are more than fit.
+- Fixed: some mice could not scroll the shell's lists.
+- The title bar of any Qt program runs on into its tool bar, without a line between them. Before, only listed programs had that.
+- The green button zooms the window or takes it to full screen, as each setup picks; with Alt held it does the other. The menu bar over a full-screen window has a button that leads back.
+- Over a full-screen window, the menu bar and the Dock come out when the pointer reaches their edge (never over games), and the app grid and window overview open in front of it.
+- Folders in the app grid: drop one app on another. They open as a drawer between the rows, as on OS X 10.9, or in front of the apps, as on macOS 10.14; each setup picks one, or none.
+- The app grid keeps your own order: drag an app to its place, to the screen's edge for the next page. Or have it by name.
+- Badges: the Dock shows the number of unread messages on a program's icon, for programs that report one.
+- The Notification Center can be off, a list, or have a Today view with a calendar, a calculator and a world clock (from Darwinism, by Davit-2100).
+- Window snapping can be off, or work with the keys only.
+- The names of a few things, such as "About This PC", can be changed in Setups or loaded from a file.
+- Packages for Ubuntu 26.04 (packaging/ubuntu).
+- More to pick per setup: the Notification Center as a list with a button for a program of yours, linen behind the app grid's folders, and a flat glass shelf for the Dock. They were check boxes in System Preferences; what you chose there goes on holding.
+
+### Changed
+
+- App Icons & Names and App Style moved from System Preferences to Setups. Your icons and names go to every setup you have, and from then on each keeps its own.
+- Every setup keeps its settings in a file of its own. The keyboard, the pointer, screens, the Dock's programs, size, magnification and hiding, the items in the menu bar and the like are the same in all of them, whether you change them in System Preferences or in Setups.
+
+### Fixed
+
+- A message with markup in it could have the Notification Center fetch a picture from the network. Messages are now shown as plain text.
+- Do Not Disturb stays on when you switch to another setup, until you log out.
+- The Dock's glass could be missing after login until the pointer was over it.
+- Window snapping, shortcuts and other window settings take hold at once even when your programs use up all of Linux's file watchers. Before, such a session kept them as they were at login.
+- Minimizing a window no longer ends the session on a machine without OpenGL, such as some virtual machines.
+- Of two settings changed right after each other, the first could be left standing.
+- The shell used up over half of the file watchers the system allows a user, one set for every place with icons; it now needs one.
+- Themes can lay a repeating picture, such as stripes, over menus, dialogs, bars and the Dock, not only over title bars.
+- A theme can have more than one window frame, such as a metal one, and the config says which programs' windows take it.
+- Dock labels without a bubble, and a default button that pulses, for themes that want them.
+- "Open With" in Dolphin and other KDE programs lists the installed programs without Plasma too; the list was empty.
+
+## 0.8.2 (2026-12-13)
+
+### Fixed
+
+- The App Store's apps show your system's icon for their kind of program (a text editor, a terminal, a calendar ...) where the theme has no Apple icon for them, not one drawn for them.
+
+### Added
+
+- An App Store listing can name more icons to fall back on (`fallback_icon_names`; docs/app-store.md).
+- iCal (from the App Store) offers its Mountain Lion design again, with leather and torn-off pages.
+
+## 0.8.1 (2026-12-13)
+
+### Fixed
+
+- The App Store's apps draw with Apple's own pictures where 0.8.0 left them blank or drew stand-ins: Mail's mailboxes, marks and toolbar, Preview's toolbar, Font Book's sidebar, view buttons and font check, Notes' paper, Activity Monitor's Quit and Sample buttons, and iCal's leather in its Mountain Lion design. The Sea Lion themes cut them from your Mavericks installer, the Mojave themes cut Mojave's from your Mojave installer.
+- The App Store's apps wear Apple's icons in the App Store, the Dock and the app grid: TextEdit's, Mail's, Calendar's for iCal and so on, from the installer you imported. Without them, each app shows an icon of its own, not a plain program.
+- The App Store's apps show up with the Mojave theme too, not only with Sea Lion.
+
+A theme you already have gets the pictures and icons with a new import, which the Theme Installer offers. Log out and back in once after updating.
+
+### Added
+
+- An App Store listing can name its icon in the icon theme (`icon_name`), so the theme's icon shows where it has one and the listing's where it doesn't (docs/app-store.md).
+
+## 0.8.0 (2026-12-13)
+
+### Added
+
+- Ten apps made for the Sea Lion look in the App Store, by TJDownchurch (GPL-3.0-or-later, from [darwinism-apps](https://github.com/Davit-2100/Darwinism-apps)): TextEdit, Activity Monitor, Font Book, Stickies, Notes, iCal, Mail, Terminal, QuickTime Player and Preview. They show up once the Sea Lion theme is imported.
+- The App Store can offer many apps from one repository, the way it offers extensions (`apps_repository` under `[app_store]`; docs/app-store.md).
+- An app can say which theme it needs (`requires_theme`), and the App Store leaves it out until that theme is installed.
+- The Sea Lion themes carry Mavericks' own toolbar buttons for TextEdit, Activity Monitor, Font Book and Preview, cut from your installer. A Sea Lion theme you already have gets them with a new import, which the Theme Installer offers.
+
+Log out and back in once after updating.
+
+## 0.7.1 (2026-12-10)
+
+### Fixed
+
+- At scales that don't divide the screen evenly, such as 150% on a 2560×1600 screen, no stray line shows along the bottom and right edges.
+- In Mojave, an icon dragged off the Dock goes up in Apple's poof cloud, not in squashed grey slices. A Mojave theme you already have plays its placeholder correctly, and the Theme Installer offers to import it again for the real cloud.
+
+Log out and back in once after updating.
+
+## 0.7.0 (2026-12-10)
+
+### Added
+
+- A new look, Mojave, light and dark, built from your own macOS 10.14 Mojave installer (an .iso, InstallESD.dmg or Install macOS Mojave.app): its San Francisco fonts, wallpapers, icons, cursors and sounds, its Spotlight, lock screen, volume display and Notification Center banners.
+- The Apple menu has Dock, Recent Items and Force Quit… (Alt+Super+Esc). Force Quit asks before it quits a program.
+- Mission Control follows three- and four-finger trackpad swipes, keeps windows in their places, and shows a window's title on hover. The icons under the windows can be turned off. In Mojave, the Spaces bar stays small until the pointer is over it.
+- Two-finger scrolling on a trackpad keeps going after the fingers lift, in programs that don't do it themselves (Qt, Electron and X11 programs).
+- Minimize windows into application icon: Settings, Dock & Menu Bar (toggleable, off by default).
+- The brightness keys show a display and no longer need brightnessctl. The media keys reach players without playerctl.
+- The Dock bounces programs started from the app grid, the search, folders and the menu bar. A folder's fan holds up to 16 items.
+- GTK programs that draw their own title bars get the look's traffic lights, on the left. GTK 4 and libadwaita programs get the look's controls and colours.
+- Notification banners play the look's notification sound, and GTK and KDE programs use the look's sounds.
+
+### Fixed
+
+- GTK 4 programs had half-drawn buttons, checkboxes and sliders in Sea Lion.
+- Dragging something over the Dock or the desktop no longer freezes the shell.
+- Mission Control opens faster, and its gestures no longer stutter or blink.
+- Blurred surfaces no longer have hollow edges, and no blur stays behind on the screen.
+- Dock labels are no longer cut off when an icon bounces with magnification on.
+
+Log out and back in once after updating.
+
 ## 0.6.2 (2026-11-08)
 
 ### Added

@@ -65,6 +65,7 @@ VARIANT_DEFAULTS = {
         "wallpaper": "Mojave Day.jpg",
         "kvantum_base": "KvMojaveLight",
         "dark": False,
+        "app_grid_folder": "#ffffff48",
         "accent": "#0a60ff",
         "accent_inactive": "#808080",
         "accent_text": "#ffffff",
@@ -150,6 +151,7 @@ VARIANT_DEFAULTS = {
         "wallpaper": "Mojave Night.jpg",
         "kvantum_base": "KvMojave",
         "dark": True,
+        "app_grid_folder": "#1e1e2478",
         "accent": "#0a84ff",
         "accent_inactive": "#525255",
         "accent_text": "#ffffff",
@@ -1486,6 +1488,8 @@ def build_theme_text(variant, palette, font_family, button_size, status_icons, d
 name = "{palette["theme_name"]}"
 description = "{palette["description"]}"
 format = 0
+# Font folders of other looks, whose fonts go by the same family names.
+fonts_left_out = ["sea-lion", "lucida-grande"]
 
 [fonts]
 interface    = {{ family = "{font_family}", size = 13 }}
@@ -1896,6 +1900,16 @@ entry_bottom_padding = 8
 divider_color = "{palette["menu_sep"]}"
 empty_text_top = 280
 
+# The Do Not Disturb row of the Today page.
+[notifications.list.today]
+quiet_image = "images/notifications/dnd-moon.png"
+switch_on_image = "images/notifications/switch-on.png"
+switch_off_image = "images/notifications/switch-off.png"
+knob_image = "images/notifications/switch-knob.png"
+knob_pressed_image = "images/notifications/switch-knob-pressed.png"
+switch_width = 57
+switch_height = 21
+
 # On macOS 10.14 Mojave, Notification Center slides on top of the desktop.
 [animation.notification_list]
 kind = "slide"
@@ -1954,7 +1968,12 @@ center_above_bottom = 111
 color = "#ffffff"
 other_color = "#ffffff38"
 
-[app_grid.folder]
+[app_grid.folder_icon]
+color = "#c8c8cc62"
+
+[app_grid.folder_popup]
+background = {{ color = "{palette["app_grid_folder"]}", radius = 28, border = {{ color = "#ffffff38", width = 1 }} }}
+duration_ms = 240
 
 [window_overview]
 drawn_by = "shell"
@@ -2099,6 +2118,10 @@ pointer_width = 12
 pointer_height = 6
 gap = 6
 fade_out_ms = 140
+
+[dock.badge]
+background = {{ color = "#ff3b30" }}
+border_share = 0
 
 [dock.launch_bounce]
 half_period_ms = 345
@@ -2323,8 +2346,8 @@ kind = "genie"
 duration_ms = 450
 
 [animation.window_open]
-kind = "none"
-duration_ms = 0
+kind = "pop"
+duration_ms = 200
 curve = "ease-out"
 
 [animation.window_resize]

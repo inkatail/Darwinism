@@ -4,6 +4,7 @@
 #
 #   /src  the source tree, read-only
 #   /out  dev/out/ on the host: logs, the session's state and the VNC socket
+#   /themes  with DARWINISM_THEMES, the themes imported on the host, read-only
 set -euo pipefail
 
 desktop=${1:-}
@@ -11,8 +12,10 @@ desktop=${1:-}
 # Build and install as root, then re-run as the host user's ID: Wayfire
 # refuses to run as root, and /out must stay writable.
 if [[ $(id -u) == 0 ]]; then
-    if [[ -n $DARWINISM_FEDORA ]]; then
+    if [[ -n ${DARWINISM_FEDORA:-} ]]; then
         /src/packaging/fedora/build-rpms "/out/fedora-$DARWINISM_FEDORA" > /out/build.log 2>&1
+    elif [[ -n ${DARWINISM_UBUNTU:-} ]]; then
+        /src/packaging/ubuntu/build-debs "/out/ubuntu-$DARWINISM_UBUNTU" > /out/build.log 2>&1
     else
         meson setup /build /src --prefix=/usr > /out/build.log 2>&1
         meson compile -C /build >> /out/build.log 2>&1
@@ -23,6 +26,25 @@ if [[ $(id -u) == 0 ]]; then
     chown "$DESKTOP_UID:$DESKTOP_GID" /home/desktop
     exec setpriv --reuid="$DESKTOP_UID" --regid="$DESKTOP_GID" --clear-groups \
         env HOME=/home/desktop "$0" "$desktop"
+fi
+
+# The host's imported themes: as copies, since the session brings
+# them up to date.
+if [[ -d /themes/themes ]]; then
+    own=$HOME/.local/share/darwinism
+    mkdir -p "$own/themes" "$own/config"
+    for theme in /themes/themes/*/; do
+        [[ -e $own/themes/$(basename "$theme") ]] || cp -R --no-preserve=mode "$theme" "$own/themes/"
+    done
+    # The Theme Installer puts a theme's fonts where programs look for them.
+    mkdir -p "$HOME/.local/share/fonts"
+    for theme in /themes/themes/*/; do
+        [[ ! -d $theme/fonts || -e $HOME/.local/share/fonts/$(basename "$theme") ]] ||
+            cp -R --no-preserve=mode "$theme/fonts" "$HOME/.local/share/fonts/$(basename "$theme")"
+    done
+    for config in /themes/config/*.toml /themes/config/.*.installed; do
+        [[ ! -f $config || -e $own/config/$(basename "$config") ]] || cp "$config" "$own/config/"
+    done
 fi
 
 # Wayland needs a private runtime folder.
@@ -62,17 +84,19 @@ fi
 
 export DESKTOP_STATE_DIR=/out/state
 export DESKTOP_EXTRA_INI=/out/screen.ini
-# Fedora's packages keep it in /usr/lib64.
+# Fedora's packages keep it in /usr/lib64; Ubuntu's use the multiarch libdir.
 session_dir=/usr/lib/darwinism/session
-if [[ -n $DARWINISM_FEDORA ]]; then
+if [[ -n ${DARWINISM_FEDORA:-} ]]; then
     session_dir=/usr/lib64/darwinism/session
+elif [[ -n ${DARWINISM_UBUNTU:-} ]]; then
+    session_dir=/usr/lib/$(dpkg-architecture -qDEB_HOST_MULTIARCH)/darwinism/session
 fi
 "$session_dir/start-desktop" ${desktop:+"$desktop"} &
 session=$!
 
 # wayvnc is a Wayland client, so wait for the compositor's socket.
 for _ in $(seq 50); do
-    if compgen -G "$XDG_RUNTIME_DIR/wayland-*" > /dev/null; then
+    if compgen -G "$XDG_RUNTIME_DIR/wayland-[0-9]" > /dev/null; then
         break
     fi
     sleep 0.2
