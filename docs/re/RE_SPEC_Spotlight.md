@@ -4,6 +4,18 @@ From `Search.bundle` (x86_64, decompiled; class and method names are its own) an
 2x screenshots of 10.9. Points, not pixels. Everything is [VERIFIED] in the code
 unless marked. Databases and decompiled output stay outside git.
 
+## Status and gaps
+
+Level 2 (see [PARITY.md](PARITY.md)). Not compared in Graphite.
+
+- No Look Up (Command-L, -D), as there is no dictionary, nor help and menu actions.
+- Contents come from Baloo's index if it is on, else from small text files read
+  on the spot. No messages, contacts or events, and no indexing dot.
+- The preview has pictures, thumbnails other programs made, the start of a text, or
+  the icon with name, size and date. It isn't Quick Look: nothing plays or scrolls.
+  Its size and shade are [INFERRED].
+- The web search opens the address in the config, not a system-wide choice.
+
 ## Layout
 
 - The box is 430 wide, its strip 31 high. The heading column is
@@ -45,13 +57,3 @@ the first exact name, else the first whose name matches. It is marked at first.
 marked, on the box's left (`setPreferredEdge: 0`); at once while one is showing and the
 mark stays within the same kind. Applications, preference panes and sums have none
 (`-[MDNode _isBubbleWorthyIfSnippetShown:]` @0xadb0).
-
-## Where the port still differs
-
-- No Look Up (Command-L, -D), as there is no dictionary, nor help and menu actions.
-- Contents come from Baloo's index if it is on, else from small text files read
-  on the spot. No messages, contacts or events, and no indexing dot.
-- The preview has pictures, thumbnails other programs made, the start of a text, or
-  the icon with name, size and date. It isn't Quick Look: nothing plays or scrolls.
-  Its size and shade are [INFERRED].
-- The web search opens the address in the config, not a system-wide choice.

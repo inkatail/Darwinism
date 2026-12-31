@@ -11,6 +11,15 @@
 
 ---
 
+## Status and gaps
+
+Level 2 (see [PARITY.md](PARITY.md)). This spec is the window; panes have their own.
+
+- Not built: opening a search result at its place inside a pane (6.6).
+- [UNKNOWN] The exact style mask, some constants of the overview's grid, the tool bar's height from the code (§11).
+
+What was found and done is in §10.
+
 ## 1. Application Identity & Lifecycle [VERIFIED]
 
 ### 1.1 Info.plist
@@ -368,7 +377,7 @@ seconds = max(250, trunc(80 * ln(|new height - old height| * 0.25 + 1))) / 1000
 | 150 pt | 292 ms | 227 ms |
 | 300 pt | 346 ms | 269 ms |
 
-The first pass's 155 ms was 200 ms * 0.777, with AppKit's 0.2 s for 150 points assumed for the framework's own time. That would only hold if `NSWindowResizeTime` were set to 0.2; whether AppKit registers a default for it is [UNKNOWN].
+The first pass's 155 ms was 200 ms * 0.777, with AppKit's 0.2 s for 150 points assumed for the framework's own time. That would only hold if `NSWindowResizeTime` were set to 0.2; AppKit registers none and uses its own formula, with a velocity of 750 instead of 150 / that value [VERIFIED, AppKit 0x37b692; [shared facts](APPKIT_FACTS.md)].
 
 **Curve** [VERIFIED — timer callback at `0x6c0d`-`0x6cb8`]: `percent = (sin((2t - 1) * sPI) + 1) * 0.5`, ease-in-out sine; `sPI` is pi/2, stored at `0x6313`-`0x631d` (`0x3ff921fb54442d18`). The same `percent` drives the frame and the crossfade.
 
@@ -491,7 +500,7 @@ Not done: going to a result's place inside its pane (6.6).
 
 3. **Toolbar height exact value** — `heightOfToolbar` @ `0x100010fd3` disassembly was partial; the exact return value needs completion. Theme config uses 32pt which matches the visual layout.
 
-4. **`NSWindowResizeTime` system default** — whether AppKit registers one. Without it the framework uses the formula in 7.2. [UNKNOWN — AppKit internal]
+4. **`NSWindowResizeTime` system default** — solved: AppKit registers none [VERIFIED, 0x37b692], so the framework uses the formula in 7.2.
 
 ---
 

@@ -7,6 +7,17 @@
 > read-only Mavericks reference captures. Section 12 was read from the Finder
 > executable itself and **wins wherever the two differ**.
 
+## Status and gaps
+
+Level 1 (see [PARITY.md](PARITY.md)). Menus and their actions, tool bar artwork and tabs are built; Preferences and the side bar have specs of their own.
+
+- Next, in the order of §7: the tool bar's remaining states, the views, panels and dialogs.
+- [UNKNOWN] tool bar: inactive, Graphite, pressed; see §10.
+- No reference for a plain List view, context menus, View Options or Graphite (§6).
+- Entries Mavericks never had (Run, Extract, Convert, New Terminal …) are optional (§8).
+
+§12, read from the program itself, wins over the sections before it.
+
 ## 1. Evidence roots and integrity
 
 Read-only installer:

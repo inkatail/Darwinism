@@ -1,0 +1,152 @@
+#!/usr/bin/env python3
+"""Compares many parts of Darwinism with their reference screenshots at once.
+
+  dev/compare-all                  everything in dev/comparisons.toml
+  dev/compare-all settings menu    only those whose name has one of the words
+  dev/compare-all --keep ...       and remember the results to compare with later
+
+Every part runs in a dev/test-session of its own, three at a time. The pictures
+(reference, Darwinism, difference) go to RE-WORKSPACE/comparisons/. It ends
+with 1 when something failed or differs more than at the last --keep.
+Build first: Meson's build/, and build-apps/ and build-finder/ made by CMake.
+Look at the pictures: a small number is not yet the same picture. Parts without
+a reference, such as those in Graphite, are only captured, to look at.
+"""
+
+import argparse
+import concurrent.futures
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tomllib
+from pathlib import Path
+
+REPOSITORY = Path(__file__).resolve().parent.parent
+WORKSPACE = Path(os.environ.get("DARWINISM_RE_WORKSPACE", REPOSITORY.parent / "re-workspace"))
+SCREENSHOTS = WORKSPACE / "mavericks-screenshots"
+RESULTS = WORKSPACE / "comparisons"
+KEPT = RESULTS / "kept.json"
+KNOWN_KEYS = {"reference", "program", "shell", "choice", "do", "ref", "ours", "differs"}
+# Clocks and antialiasing change this much from run to run, in percent of the pixels.
+SMALL_CHANGE = 0.3
+SCALE = 2
+
+
+def window_in(picture):
+    """The window's X,Y,W,H in a picture of one window: its shadow is not opaque."""
+    from PIL import Image
+
+    with Image.open(picture) as opened:
+        solid = opened.convert("RGBA").getchannel("A").point(lambda alpha: 255 * (alpha == 255))
+        box = solid.getbbox()
+        if box in (None, (0, 0, *opened.size)):
+            return None
+    return [box[0], box[1], box[2] - box[0], box[3] - box[1]]
+
+
+def driver_of(case):
+    lines = ["from session_driver import *"]
+    if "program" in case:
+        lines += ["w = wait_window('', 20)", "settle()", "g = window()['geometry']",
+                  "g = (g['x'], g['y'], g['width'], g['height'])"]
+    lines += case.get("do", "").splitlines()
+    place = repr(tuple(case["ours"])) if "ours" in case else "g"
+    return "\n".join([*lines, f"shot('compared', {place})", ""])
+
+
+def compare(name, case, folders):
+    """Percent of differing pixels (-1: no reference) and a note, or None and what went wrong."""
+    reference = ref = None
+    if "reference" in case:
+        reference = SCREENSHOTS / f"10-9-Mavericks-{case['reference']}.png"
+        if not reference.is_file():
+            return None, f"no {reference.name}"
+        ref = case.get("ref") or window_in(reference)
+        if not ref:
+            return None, "the reference shows more than a window: it needs ref"
+    program = [word.format(**folders) for word in case.get("program", [])]
+    if program and not Path(program[0]).is_file():
+        return None, f"not built: {program[0]}"
+    driver = RESULTS / f"{name}.py"
+    driver.write_text(driver_of(case))
+    log = RESULTS / f"{name}.log"
+    command = [REPOSITORY / "dev/test-session", "--name", f"compare-{name}", "--build", folders["build"],
+               "--scale", str(SCALE), *(["--shell"] if case.get("shell") else []),
+               *(f"--choice={choice}" for choice in case.get("choice", [])), driver,
+               *(["--", *program] if program else [])]
+    capture = WORKSPACE / f"sessions/compare-{name}/out/compared.png"
+    ran = subprocess.run(command, capture_output=True, text=True)
+    log.write_text(ran.stdout + ran.stderr)
+    if ran.returncode or not capture.is_file():
+        return None, f"the session failed; see {log}"
+    if not reference:
+        shutil.copy(capture, RESULTS / f"{name}.png")
+        return -1.0, "no reference: look at it"
+    compared = subprocess.run(
+        [REPOSITORY / "dev/compare-images", reference, capture, RESULTS / f"{name}.png",
+         "--ref", ",".join(map(str, ref)), "--align", "2"],
+        capture_output=True, text=True)
+    log.write_text(log.read_text() + compared.stdout + compared.stderr)
+    share = re.search(r"([\d.]+)% of pixels", compared.stdout)
+    if not share:
+        return None, compared.stderr.strip()[-200:]
+    sizes = re.search(r"reference (\S+), ours ([^\s;]+)", compared.stdout)
+    return float(share[1]), f"size {sizes[2]}, not {sizes[1]}" if sizes else ""
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("words", nargs="*")
+    parser.add_argument("--keep", action="store_true")
+    parser.add_argument("--list", type=Path, default=REPOSITORY / "dev/comparisons.toml", help="another list")
+    parser.add_argument("--build", type=Path, default=REPOSITORY / "build")
+    parser.add_argument("--apps", type=Path, default=REPOSITORY / "build-apps")
+    parser.add_argument("--finder", type=Path, default=REPOSITORY / "build-finder")
+    arguments = parser.parse_args()
+    cases = tomllib.loads(arguments.list.read_text())
+    for name, case in cases.items():
+        if unknown := set(case) - KNOWN_KEYS:
+            sys.exit(f"compare-all: [{name}] has unknown {', '.join(sorted(unknown))}")
+        if not ("program" in case or "ours" in case):
+            sys.exit(f"compare-all: [{name}] needs program or ours")
+    names = [name for name in cases if not arguments.words or any(word in name for word in arguments.words)]
+    if not names:
+        sys.exit("compare-all: nothing has that name; known are " + ", ".join(cases))
+    if not SCREENSHOTS.is_dir():
+        sys.exit(f"compare-all: {SCREENSHOTS} not found")
+    RESULTS.mkdir(exist_ok=True)
+    kept = json.loads(KEPT.read_text()) if KEPT.exists() else {}
+    folders = {key: str(getattr(arguments, key).resolve()) for key in ("build", "apps", "finder")}
+
+    bad = False
+    with concurrent.futures.ThreadPoolExecutor(3) as pool:
+        running = {name: pool.submit(compare, name, cases[name], folders) for name in names}
+        for name, result in running.items():
+            share, note = result.result()
+            if share is None:
+                bad = True
+                print(f"{name:24} FAILED  {note}", flush=True)
+                continue
+            if share < 0:
+                print(f"{name:24} captured {note}", flush=True)
+                continue
+            before = kept.get(name)
+            change = "" if before is None else f"{share - before:+.2f}"
+            if before is not None and share > before + SMALL_CHANGE:
+                bad = True
+                change += " WORSE"
+            told = "; ".join(filter(None, [note, cases[name].get("differs") and f"expected: {cases[name]['differs']}"]))
+            print(f"{name:24} {share:6.2f}% {change:12} {told}", flush=True)
+            if arguments.keep:
+                kept[name] = share
+    if arguments.keep:
+        KEPT.write_text(json.dumps(kept, indent=1, sort_keys=True))
+    print(f"pictures in {RESULTS}")
+    sys.exit(bad)
+
+
+if __name__ == "__main__":
+    main()

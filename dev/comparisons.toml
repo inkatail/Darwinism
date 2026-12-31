@@ -1,0 +1,80 @@
+# What dev/compare-all compares with a reference screenshot. Numbers and names
+# only: the pictures stay in the RE workspace.
+#
+# [NAME]
+# reference   the picture, without "10-9-Mavericks-" and ".png"; none: only captured
+# program     as after "--" of dev/test-session; {build}, {apps}, {finder} are build folders
+# shell       true: with menu bar and Dock; without them, programs show their menus in their window
+# choice      settings of the desktop, as --choice of dev/test-session
+# do          Python lines before the capture (dev/session_driver.py); g is the window's place
+# ref         X,Y,W,H in the reference's pixels; without it, the window in a picture of one window
+# ours        X,Y,W,H of the screen in points; without it, the program's window
+# differs     what cannot be equal, such as names and dates
+
+[apple-menu]
+reference = "Apple-Menu"
+shell = true
+do = "click(20, 11); move(60, 37); time.sleep(0.5)"
+ref = [0, 0, 600, 500]
+ours = [0, 0, 300, 250]
+differs = "the front program's name and what is behind the menu"
+
+[calculator]
+reference = "Calculator"
+shell = true
+do = """
+press("ctrl+2"); time.sleep(1)
+g = window()["geometry"]; g = (g["x"], g["y"], g["width"], g["height"])
+"""
+program = ["{apps}/calculator/darwinism-calculator"]
+
+[finder-home]
+reference = "Finder-Home"
+shell = true
+program = ["{finder}/darwinism-finder"]
+differs = "the folders, the sidebar's disks and computers"
+
+[settings]
+reference = "System-Preferences-0"
+shell = true
+program = ["{build}/src/apps/settings/darwinism-settings"]
+
+[settings-displays]
+reference = "System-Preferences-Displays"
+shell = true
+program = ["{build}/src/apps/settings/darwinism-settings", "displays"]
+differs = "the display's picture and name"
+
+[settings-general]
+reference = "System-Preferences-General"
+shell = true
+program = ["{build}/src/apps/settings/darwinism-settings", "general"]
+
+[settings-notifications]
+reference = "System-Preferences-Notifications"
+shell = true
+program = ["{build}/src/apps/settings/darwinism-settings", "notifications"]
+differs = "the programs"
+
+[settings-sound]
+reference = "System-Preferences-Sounds"
+shell = true
+program = ["{build}/src/apps/settings/darwinism-settings", "sound"]
+differs = "the sound devices"
+
+[settings-general-graphite]
+program = ["{build}/src/apps/settings/darwinism-settings", "general"]
+shell = true
+choice = ["appearance.color=graphite"]
+
+[system-information]
+reference = "System-Information"
+program = ["{build}/src/apps/system-information/darwinism-system-information"]
+shell = true
+differs = "the computer's parts and values"
+
+[textedit]
+reference = "TextEdit"
+program = ["{apps}/textedit/darwinism-textedit"]
+shell = true
+differs = "the text and the window's size"

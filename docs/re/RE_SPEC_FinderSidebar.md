@@ -1,9 +1,18 @@
 # Finder sidebar — Mavericks 10.9.5 REA
 
 Scope: clean-room verification of the Finder sidebar artwork and General's
-Sidebar icon size setting. The Finder executable is encrypted at rest; no code
-paths were decrypted or guessed. Evidence below comes from unencrypted AppKit,
-Finder/CoreTypes resources and the reference screenshot.
+Sidebar icon size setting. Most evidence below comes from AppKit,
+Finder/CoreTypes resources and the reference screenshot. The Finder executable
+is encrypted on disk and is read in IDA since December 2026: see "The code".
+
+## Status and gaps
+
+Level 2 (see [PARITY.md](PARITY.md)). Row and icon sizes, artwork, Eject and the icons of other computers (by their model, `ComputerKind.h`) are built and tested.
+
+- Not built: hover and pressed pictures of Eject (entries 259 and 260, small ones 261 to 264).
+- [UNKNOWN] Whether Trash has a side bar picture. There is no `SidebarTrash.icns`; without one the Finder draws the ordinary icon as a template.
+- Only Eject at the Medium size was compared with a reference; Small and Large come from the code.
+- After importing a theme again, restart the Finder: its pictures are cached by path.
 
 ## Sources
 
@@ -201,8 +210,9 @@ reference's `(76,78,80)`. The Time Machine row starts at y=706 and its main
 edge and AppKit's -3 pt cell margin imply an 8 pt cell-frame inset from the
 sidebar's right edge.
 
-[INFERRED] Small and Large reference screenshots are unavailable and Finder's
-cell implementation is encrypted. NSNavCell sizes the button from the regular
+Small and Large reference screenshots are unavailable. The Finder's own cell
+gives the button the same 16 pt frame at every size (see "The code") [VERIFIED].
+NSNavCell sizes the button from the regular
 image independently of table row height, so the port keeps the regular 18 pt
 Eject canvas centred in all three row modes rather than inventing 16/32 pt
 variants. The native `normalSelected` mapping is verified; no selected-sidebar
@@ -274,28 +284,53 @@ verification results are recorded below.
   Eject's origin is 58 px (29 pt) from the right edge in every mode, matching
   the Medium reference's right-margin geometry.
 
-## Open details — do not guess
+## The code
 
-- [UNKNOWN] Which Trash resource Finder chooses for a user-added Trash sidebar
-  row, and its exact selected-state treatment. No `SidebarTrash.icns` exists in
-  the inspected payload; Finder's executable is encrypted.
-- [INFERRED] Eject remains the regular 18 pt NSNavEjectButton canvas in Small
-  and Large; only Medium has a direct reference-pixel verification. The old
-  `EjectMediaIcon.icns` source and fixed 16×16 port box are disproved for
-  Medium.
-- [VERIFIED] The reference Shared rows match MacMini/Laptop/iMac/Laptop
-  artwork, while the port's generic GVFS→network mapping does not reproduce
-  them. [UNKNOWN] Finder's exact model-detection algorithm and the metadata
-  needed to choose those resources on Linux. Generic GVFS names alone are not
-  proof of model and the reference hostnames must not be hardcoded.
-- [KNOWN LIMITATION] The sidebar image cache is keyed by theme path/design, not
-  asset mtime, and the theme directory has no content watcher. Restart Finder
-  after an in-place re-import so pre-revision-41 images cannot remain cached.
-- [KNOWN LIMITATION] This fix uses native normal/normalSelected Eject artwork.
-  Pressed/rollover entries 259/260 and the small series 261–264 are verified
-  sources, but hover/pressed tracking was not added.
-- [UNKNOWN] Finder's private cell-drawing code and any additional per-mode font
-  metrics, because the executable is encrypted at rest.
+[VERIFIED — IDA, x86_64 slices, unless marked]
+
+**Picture of a row** (Finder 0x1000a413c, 0x1000a5506). The Finder asks the item's
+node in `DesktopServicesPriv` for its sidebar icon (property `sbic`), then:
+
+1. selected: its variant `slct`, if there is one;
+2. not selected, enabled and at 1x: its variant `sbpp`, if there is one, drawn as it is;
+3. else the icon itself.
+
+1 and 3 are drawn as templates. Tags are drawn dots, in pictures of 12 / 14 / 20 pt
+for Small / Medium / Large. AirDrop is `AirDrop-sidebarOn-OuterCircle` while it
+searches, with a turning radar of 120 frames. Drop Box pictures of 16, 18 and 32
+replace the icon only in the tags' section's path of the code [INFERRED: unused].
+
+**Shared computers.** The type is chosen in `Sharing` (`NetworkNode::loadCurrentInfo`
+0x8a0c), and `DesktopServicesPriv` (0x15830) takes the type's sidebar icon from
+Launch Services:
+
+| What is known of the computer | Type |
+|---|---|
+| a model code, such as `Macmini6,2` | the type Launch Services has for the code (CoreTypes' `Info.plist`); `com.apple.mac` if it has none |
+| no model, found by Bonjour | `com.apple.mac` |
+| no model, found as a Windows computer | `public.generic-pc` |
+| a person | `com.apple.user` |
+| Remote Disc | `public.optical-storage-media` |
+| all of the network | `com.apple.network-neighborhood` |
+| anything else | `com.apple.mac` |
+
+`Sharing` and `sharingd` look for the Bonjour service `_device-info._tcp.` and read
+`model` and `osxvers`; [INFERRED] from its TXT record. On Linux `avahi-browse -rt _device-info._tcp` shows the same record.
+
+The port's rule is `finder/src/ComputerKind.h` (test `finder-computer-kind`), with the
+pictures from revision 66 of the look on; older imports show the ordinary Mac. A model
+newer than Mavericks gets its family's picture, as `Macmini7,1`; that Launch Services
+does the same is [INFERRED] from the bare family codes it lists.
+
+**Trash.** The Trash's node has the system icon `trsh` of creator `macs`
+(DesktopServicesPriv 0xaecdd), not a picture for sidebars.
+
+**Button at the right** (0x1000ac3dc, 0x10007ba1a, 0x10030eda3). 1 is Eject, 2 is Burn,
+3 is a turning progress picture. Eject's frame is 16 x 16, 1 pt from the cell's right edge
+and centered in the row, whatever the row's height. Its picture is
+`NSNavEjectButton.normal`, `.normalSelected` in a selected row, `.pressed` while pressed
+and `.rollover` under the pointer. A row with a button is wider by 6 + the button + 2
+(0x10007db80), which counts for the sidebar's best width.
 
 ## Menu audit
 

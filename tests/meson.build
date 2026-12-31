@@ -124,6 +124,15 @@ test(
     },
 )
 
+test(
+    'dev-tools',
+    python,
+    args: [files('test_dev_tools.py')],
+    env: {
+        'DEV_TOOLS_DIR': meson.project_source_root() / 'dev',
+    },
+)
+
 # Written for pytest.
 pytest = import('python').find_installation('python3', modules: ['pytest'], required: false)
 if pytest.found()

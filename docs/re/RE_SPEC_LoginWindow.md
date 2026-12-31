@@ -2,6 +2,13 @@
 
 Source: `LoginUIKit.framework` and its `LoginUICore.framework` (BaseSystem.dmg, `/System/Library/PrivateFrameworks`), `loginwindow` (Essentials.pkg). x86_64 slice; addresses are in LoginUIKit. Lengths are points, y grows upwards as in AppKit unless said otherwise. Style 0 is the login window, 1 the screen lock, 2 the logged-in user switch panel, 3 the grey window.
 
+## Status and gaps
+
+Level 2 (see [PARITY.md](PARITY.md)).
+
+- To check: the name and password panel for "Other…" and Option-Return, against "Which password panel" below.
+- Stays: SDDM has a list of sessions; Mavericks has nothing like it.
+
 ## Backdrop [VERIFIED]
 `-[LUIBackgroundView setGradientEnabled:]` 0x6cd3, `_updateLayers` 0x6209.
 - Style 0: one radial `CAGradientLayer`, `(0.387, 0.394, 0.431)` to `(0.205, 0.208, 0.229)`, start point (0.5, 0.7), end point (1.0, 1.0). The layer is a square of the screen's longer side, centred on the screen. There is no picture and no linen. In sRGB: `#767881` to `#44454b`.
@@ -39,6 +46,8 @@ Source: `LoginUIKit.framework` and its `LoginUICore.framework` (BaseSystem.dmg, 
 ## Top right [VERIFIED]
 `LUIStatusViewController` 0x8351: right to left clock, Wi-Fi, battery, input menu, Safe Boot, information; 8 apart, 10 from the right edge, 22 high, touching the top. 14 pt menu bar font, white 55 %, shadow black 40 % (0, -1) blur 2; status pictures white 65 %. Clicking the clock goes through more information about the computer.
 
-## Differences that stay
-- [VERIFIED] SDDM has a list of sessions; Mavericks has nothing like it.
-- [UNKNOWN] Which of the two password panel styles the login process asks for: that call is made outside loginwindow.
+## Which password panel [VERIFIED]
+The login process is `CoreServices/SecurityAgentPlugins/loginwindow.bundle` (not encrypted); addresses are in it.
+- Panel style 0 is the password alone, style 1 is name and password.
+- Someone chosen from the list gets style 0 (`_focusOnUser:` 0x15fa4), also after a wrong password (`_loginFailed:` 0x16bfb) and in the user switch panel (0x17da8). A smart card user's field says "PIN".
+- "Other…" gets style 1 (0x15fa4), and so do Option-Return in the list (`_optionReturnPressed` 0x13653) and a login window that shows no list (`_showNameAndPassword` 0x1784e, without a picture).

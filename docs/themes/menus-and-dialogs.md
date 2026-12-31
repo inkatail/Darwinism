@@ -97,10 +97,10 @@ The tick on a checked item and the arrow on an item with a submenu are plain cha
 ```toml
 [menu]
 # A triangle pointing to the item's end. You set its size, its colour while
-# the item isn't selected (the item's text colour if left out), how far
-# before the menu's edge its point ends, and how far above the label's
-# baseline its middle sits.
-submenu_arrow_shape = { width = 7, height = 9, color = "#404040", end_inset = 13, middle_above_baseline = 5 }
+# the item isn't selected (the item's text colour if left out), and how far
+# before the menu's edge its point ends. It is centred in the item's row,
+# as 10.9.5 centres its arrow image there.
+submenu_arrow_shape = { width = 8, height = 10, color = "#404040", end_inset = 13 }
 # A tick made of two strokes, from `start` to `bend` to `end`, inside a box
 # of `width` by `height` that starts `left_inset` from the menu's edge.
 check_mark_shape = { width = 10, height = 11, left_inset = 6, stroke = 2, color = "#404040", start = [0.5, 5.0], bend = [4.5, 9.5], end = [9.2, 0.3], middle_above_baseline = 4 }
@@ -145,3 +145,5 @@ top_share = 0.35               # how much of the free height lies above the dial
 A button's fill can be a picture with empty room around the visible button (for its shadow). In that case, sizes and insets count the whole picture, and two such buttons touch.
 
 The dialog's words, its icon and whether it counts down are set in the desktop config, along with the menu entry that opens it. The icon is given by name: your theme's own picture from `[dialog.icons]` if there is one, otherwise the icon theme's.
+
+An application that paints its own dialog (the settings program's display-mode confirmation sheet) reads the same table: its buttons use the `[dialog]` `button*` fills (the default button's glow included) and `button_text_baseline_row`, while its body colour comes from `[controls]` `window_color`, its bottom corner radius and edge hairline from `[window.frame]` (`bottom_corner_radius`, `rim` — one hairline just outside the edge, a list colouring the edge above, beside and below), and the shadow it casts on the content under it from `[menu]` `shadow`.

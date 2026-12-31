@@ -1,0 +1,1498 @@
+#!/usr/bin/env python3
+"""Finds and reads what is already known about OS X 10.9.5.
+
+Start here:
+  dev/re-tool find TEXT             what exists already: databases, decompiled code,
+                                    screenshots, specs, and the files of 10.9.5 itself
+  dev/re-tool inventory APP         everything a port of APP has to cover: windows, menus,
+                                    preferences, settings, document types, parts, specs
+  dev/re-tool menus APP             every menu of APP with keys, tags and actions
+Search all of 10.9.5:
+  dev/re-tool objc TEXT             which program has a class or method: a class's methods with
+                                    addresses, or every class and method whose name has TEXT
+  dev/re-tool text TEXT             where a text on the screen comes from: English .strings
+                                    files and nibs, with their keys
+  dev/re-tool art WORD...           pictures, by words of their path or tags and by size
+                                    (18x18), also those packed in ArtFile.bin and .car files
+  dev/re-tool art --sheet OUT.png WORD...    the same, drawn on one sheet to look at
+  dev/re-tool unknowns [TEXT]       open questions in docs/re, only those with TEXT
+Read one thing:
+  dev/re-tool nib APP               the nibs of APP
+  dev/re-tool nib APP/NAME...       a nib's menus, views, frames and actions; also a path
+  dev/re-tool plist APP...          its Info.plist; also the path of a .plist or .strings file
+  dev/re-tool decompile APP NAME... functions whose name contains NAME, or at 0xADDRESS, from
+                                    APP's IDA database (a copy is opened)
+  dev/re-tool asm APP NAME...       the same in assembly, with the constants it loads
+  dev/re-tool callers APP NAME...   who uses a function, selector or string
+Make what is missing:
+  dev/re-tool analyze APP...        make an IDA database and decompiled code of a program
+  dev/re-tool analyze --parts APP   the same, with the plug-ins and frameworks inside it
+  dev/re-tool index                 rescan the RE workspace, and all of 10.9.5
+
+APP is a bundle's or tool's full name: TextEdit.app, Sound.prefPane, AppKit.framework.
+Lists stop after 20 lines; --all shows every one. Nothing found ends with 1.
+
+The installed system is unpacked in the RE workspace's system/ folder; what
+analyze makes is in ida/. The RE workspace is ../re-workspace beside the repository, or
+$DARWINISM_RE_WORKSPACE. IDA is ~/ida-pro-9.3, or $IDA_DIR.
+"""
+
+import hashlib
+import json
+import multiprocessing
+import os
+import plistlib
+import re
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+REPOSITORY = Path(__file__).resolve().parent.parent
+WORKSPACE = Path(os.environ.get("DARWINISM_RE_WORKSPACE", REPOSITORY.parent / "re-workspace"))
+IDA = Path(os.environ.get("IDA_DIR", Path.home() / "ida-pro-9.3")) / "idat"
+INVENTORY = WORKSPACE / "inventory.tsv"
+PACKAGES = WORKSPACE / "pkg-inventory/index.tsv"
+SYSTEM = WORKSPACE / "system"
+# What only the installer's own system has: OS X Installer.app, Language Chooser.
+RECOVERY = WORKSPACE / "recovery"
+DATABASES = WORKSPACE / "ida"
+SCREENSHOTS = WORKSPACE / "mavericks-screenshots"
+# IDA settings with the key to Apple's encrypted programs. They stay out of git.
+DECRYPTING = WORKSPACE / "ida-user"
+OBJC = WORKSPACE / "objc.tsv"
+TEXTS = WORKSPACE / "texts.tsv"
+ART = WORKSPACE / "art.tsv"
+# The pictures out of the files that hold many.
+UNPACKED_ART = WORKSPACE / "art"
+DECODERS = REPOSITORY / "src/apps/theme-installer/backend"
+PICTURES = (".png", ".tiff", ".tif", ".icns", ".jpg", ".gif", ".pdf")
+MOST_ON_SHEET = 120
+
+# Magic numbers of thin 64- and 32-bit and of universal Mach-O files.
+MACH_O_64, MACH_O_32 = b"\xcf\xfa\xed\xfe", b"\xce\xfa\xed\xfe"
+MACH_O = {MACH_O_64, MACH_O_32, b"\xca\xfe\xba\xbe"}
+MOST_LINES = 20
+LC_SEGMENT = 0x1
+LC_SEGMENT_64 = 0x19
+LC_UUID = 0x1B
+SEGMENT_IS_PROTECTED = 0x8
+
+IDA_SCRIPT = """
+import struct
+import ida_bytes, ida_funcs, ida_hexrays, idautils, idc
+with open(idc.ARGV[1]) as file:
+    mode, *wanted = file.read().splitlines()
+starts = {int(word, 16) for word in wanted if word.startswith("0x")}
+names = [word for word in wanted if not word.startswith("0x")]
+if names:
+    starts.update(start for start, name in idautils.Names() if any(word in name for word in names))
+    # Methods can lack a name in a database that IDA had not finished.
+    starts.update(start for start in idautils.Functions() if any(word in idc.get_func_name(start) for word in names))
+
+def assembly(start, out):
+    for line in idautils.FuncItems(start):
+        text = idc.generate_disasm_line(line, 0)
+        size = {"ss": 4, "sd": 8, "ps": 16, "pd": 16, "qa": 16}.get(idc.print_insn_mnem(line)[-2:], 0)
+        for data in idautils.DataRefsFrom(line) if size else ():
+            raw = ida_bytes.get_bytes(data, size) or b""
+            # A variable on the stack has no value here.
+            if len(raw) == size and ida_bytes.is_loaded(data):
+                double = idc.print_insn_mnem(line).endswith("d")
+                values = struct.unpack("<%d%s" % (size // (8 if double else 4), "d" if double else "f"), raw)
+                text += "   ; = " + ", ".join("%g" % value if value == value else "bits " + raw[::-1].hex() for value in values)
+        out.write("%#x  %s\\n" % (line, text))
+
+def callers(start, out):
+    for use in idautils.XrefsTo(start):
+        if ida_funcs.get_func(use.frm):
+            out.write("%#x  in %s\\n" % (use.frm, idc.get_func_name(use.frm)))
+        else:
+            # Through a table, such as the selector references of Objective-C.
+            for deeper in idautils.XrefsTo(use.frm):
+                if ida_funcs.get_func(deeper.frm):
+                    out.write("%#x  in %s\\n" % (deeper.frm, idc.get_func_name(deeper.frm)))
+
+if mode == "decompile":
+    ida_hexrays.init_hexrays_plugin()
+with open(idc.ARGV[2], "w") as out:
+    for start in sorted(starts):
+        if mode == "callers":
+            out.write("// uses of %#x %s\\n" % (start, idc.get_name(start) or idc.get_func_name(start)))
+            callers(start, out)
+            continue
+        # A database may have been saved before IDA found every function. Names
+        # of data also match; making a function of those would give nonsense.
+        if not ida_funcs.get_func(start):
+            if not idc.get_segm_name(start).endswith("text") or not ida_funcs.add_func(start):
+                continue
+        start = ida_funcs.get_func(start).start_ea
+        out.write("// %#x %s\\n" % (start, idc.get_func_name(start)))
+        try:
+            if mode == "asm":
+                assembly(start, out)
+            else:
+                out.write(str(ida_hexrays.decompile(start) or "// not decompiled") + "\\n")
+        except Exception as problem:
+            out.write("// not read: %s\\n" % problem)
+idc.qexit(0)
+"""
+
+
+# Decompiling all of a big framework takes hours; `decompile` does single functions.
+ANALYZE_SCRIPT = """
+import ida_auto, ida_hexrays, idautils, idc
+ida_auto.auto_wait()
+ida_hexrays.init_hexrays_plugin()
+functions = list(idautils.Functions())
+if len(functions) <= 20000:
+    with open(idc.ARGV[1], "w") as out:
+        for start in functions:
+            out.write("// %#x %s\\n" % (start, idc.get_func_name(start)))
+            try:
+                out.write(str(ida_hexrays.decompile(start) or "// not decompiled") + "\\n")
+            except Exception as problem:
+                out.write("// not decompiled: %s\\n" % problem)
+with open(idc.ARGV[2], "w") as out:
+    out.write(str(len(functions)))
+idc.qexit(0)
+"""
+
+
+def print_some(lines, what):
+    print(f"== {what}: {len(lines)}")
+    for line in lines[:MOST_LINES]:
+        print(line)
+    if len(lines) > MOST_LINES:
+        print(f"... {len(lines) - MOST_LINES} more; use a longer TEXT, or --all")
+    return len(lines)
+
+
+def nothing(advice):
+    sys.exit(f"re-tool: nothing found. {advice}")
+
+
+def checksum(path):
+    with open(path, "rb") as file:
+        return hashlib.file_digest(file, "sha256").hexdigest()
+
+
+def scan_workspace():
+    """Writes the inventory: kind, SHA-256 (binaries), size, path."""
+    rows = []
+    for folder, folders, files in os.walk(WORKSPACE):
+        # Its files are in the package index; hashing them again takes long.
+        if Path(folder) == WORKSPACE:
+            folders[:] = [name for name in folders if name not in (SYSTEM.name, RECOVERY.name, UNPACKED_ART.name, "sessions", "comparisons")
+                          and not name.startswith("re-tool-")]
+        # A CMake or Meson build folder holds our own programs, not Apple's.
+        if "build.ninja" in files or "CMakeCache.txt" in files:
+            folders.clear()
+            continue
+        for name in files:
+            path = Path(folder, name)
+            if path.is_symlink() or not path.is_file():
+                continue
+            size = path.stat().st_size
+            if name.endswith(".c.txt") or name.endswith(".c") and "decomp" in Path(folder).name:
+                rows.append(("code", "-", size, path))
+            elif name.endswith((".i64", ".gpr")):
+                rows.append(("database", "-", size, path))
+            elif size > 4096:
+                with open(path, "rb") as file:
+                    magic = file.read(4)
+                if magic in MACH_O:
+                    rows.append(("binary", checksum(path), size, path))
+    rows.sort(key=lambda row: (row[0], str(row[3])))
+    with open(INVENTORY, "w") as out:
+        for kind, digest, size, path in rows:
+            print(kind, digest, size, path.relative_to(WORKSPACE), sep="\t", file=out)
+    print(f"{len(rows)} entries in {INVENTORY}")
+
+
+def find(text):
+    if not INVENTORY.exists():
+        scan_workspace()
+    wanted = text.lower()
+    found = 0
+    known = {"database": [], "binary": [], "code": []}
+    for line in INVENTORY.read_text().splitlines():
+        kind, digest, _, path = line.split("\t")
+        if wanted in path.lower() and (WORKSPACE / path).exists():
+            known[kind].append(f"{WORKSPACE / path}" + (f"  {digest[:12]}" if kind == "binary" else ""))
+    # A running "analyze" of many programs writes the inventory only at its end.
+    for kind, ending in (("database", ".i64"), ("code", ".c.txt")):
+        made = [str(path) for path in sorted(DATABASES.glob(f"*{ending}")) if wanted in path.name.lower()]
+        known[kind] += [path for path in made if path not in known[kind]]
+    found += print_some(known["database"], "IDA and Ghidra databases")
+    found += print_some(known["binary"], "extracted binaries (path, start of SHA-256)")
+    found += print_some(known["code"], "code already decompiled, to grep")
+    if PACKAGES.exists():
+        with open(PACKAGES, errors="replace") as lines:
+            held = [line.split("\t") for line in lines if wanted in line.split("\t")[0].lower()]
+        # A program itself is wanted more often than its many resources.
+        held.sort(key=lambda row: (".lproj/" in row[0], "/MacOS/" not in row[0], len(row[0])))
+        rows = [str(SYSTEM / row[0]) if os.path.lexists(SYSTEM / row[0]) else f"{row[2]}: {row[0]}" for row in held]
+        found += print_some(rows, "files of 10.9.5")
+    if RECOVERY.is_dir():
+        rows = [str(path) for path in RECOVERY.rglob("*")
+                if wanted in str(path.relative_to(RECOVERY)).lower() and not path.is_dir()]
+        rows.sort(key=lambda path: (".lproj/" in path, "/MacOS/" not in path, len(path)))
+        found += print_some(rows, "files of the installer's own system")
+    if SCREENSHOTS.is_dir():
+        # "TextEdit" is also spelled "Text-Edit" there.
+        plain = wanted.replace("-", "").replace(" ", "").removesuffix(".app")
+        found += print_some(
+            [str(path) for path in sorted(SCREENSHOTS.iterdir()) if plain in path.name.lower().replace("-", "")],
+            "reference screenshots")
+    specs = [
+        path.name for path in sorted((REPOSITORY / "docs/re").glob("*.md")) if wanted in path.read_text().lower()
+    ]
+    found += print_some(specs, "pages in docs/re that mention it")
+    if not found:
+        nothing("Try one word of the name; for a class or method use objc, for a text on the screen text.")
+
+
+def database_of(name):
+    """The database at a path, or of a program such as TextEdit.app."""
+    if Path(name).suffix == ".i64" and Path(name).is_file():
+        return Path(name)
+    if (DATABASES / f"{name}.i64").is_file():
+        return DATABASES / f"{name}.i64"
+    near = [path.stem for path in sorted(DATABASES.glob("*.i64")) if name.lower() in path.name.lower()]
+    sys.exit(f"re-tool: no IDA database {name!r}. "
+             + ("Similar: " + ", ".join(near[:MOST_LINES]) if near else f'Make it: dev/re-tool analyze "{name}"'))
+
+
+def ask_database(mode, database, names):
+    """Decompiled code, assembly or callers. Without IDA's own analysis: the database has it already, and on one the
+    size of AppKit it would start over and take many minutes."""
+    database = database_of(database)
+    if not IDA.exists():
+        sys.exit(f"re-tool: {IDA} not found; set IDA_DIR")
+    # IDA locks and rewrites the database it opens, and others may be using it.
+    with tempfile.TemporaryDirectory(prefix="re-tool-", dir=WORKSPACE) as folder:
+        copy = shutil.copy(database, folder)
+        script = Path(folder, "script.py")
+        script.write_text(IDA_SCRIPT)
+        out = Path(folder, "out.c")
+        # In a file: IDA splits its script's arguments at spaces, as in -[Class method].
+        wanted = Path(folder, "wanted.txt")
+        wanted.write_text("\n".join([mode, *names]))
+        log = Path(folder, "ida.log")
+        subprocess.run(
+            [IDA, "-A", f"-L{log}", f'-S"{script}" "{wanted}" "{out}"', copy],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=300,
+        )
+        if not out.exists():
+            sys.exit("re-tool: IDA wrote nothing\n" + log.read_text(errors="replace")[-2000:] if log.exists() else "")
+        text = out.read_text()
+    if not text:
+        nothing("The database may lack the name: look it up with objc and give its 0xADDRESS.")
+    print(text)
+
+
+def label_of(program):
+    """The name of a program's database. A bundle's main program has the
+    bundle's name, with the app around it; "Info" or "Main" alone would be
+    many programs. Frameworks have names of their own."""
+    bundles = [
+        folder for folder in reversed(program.parents)
+        if folder.is_relative_to(WORKSPACE) and re.fullmatch(r"\.[A-Za-z]\w*", folder.suffix) and folder.suffix != ".lproj"
+    ]
+    if not bundles:
+        return program.name
+    label = bundles[-1].name
+    if len(bundles) > 1 and bundles[-2].suffix != ".framework":
+        label = f"{bundles[-2].name} {label}"
+    if program != main_program(bundles[-1]):
+        label += f" {program.name}"
+    return label
+
+
+def main_program(bundle):
+    names = [f"Contents/MacOS/{bundle.stem}", bundle.stem]
+    try:
+        names.insert(0, "Contents/MacOS/" + read_plist(bundle / "Contents/Info.plist")["CFBundleExecutable"])
+    except (OSError, KeyError, ValueError):
+        pass
+    return next(((bundle / name).resolve() for name in names if (bundle / name).is_file()), None)
+
+
+def bundle_program(name):
+    """(database name, program) of a file, or of a bundle or tool in 10.9.5."""
+    if Path(name).is_file():
+        program = Path(name).resolve()
+        return label_of(program), program
+    if Path(name).is_dir():
+        found = [Path(name).resolve()]
+    else:
+        found = [path for path in SYSTEM.glob(f"System/Library/*/{name}")]
+        for folder in ("Applications", "Applications/Utilities", "System/Library/CoreServices",
+                       "System/Library/CoreServices/Menu Extras"):
+            found += SYSTEM.glob(f"{folder}/{name}")
+    # Some places hold only the languages of a program that is elsewhere.
+    if not any(main_program(path) for path in found) and PACKAGES.exists():
+        # Anywhere else, such as a framework inside a framework: the shortest path.
+        with open(PACKAGES, errors="replace") as lines:
+            paths = [line.split("\t")[0] for line in lines if f"/{name}" in line]
+        inside = {path[:path.index(f"/{name}/") + len(name) + 1] for path in paths if f"/{name}/" in path}
+        inside |= {path for path in paths if path.endswith(f"/{name}")}
+        found += [SYSTEM / path for path in sorted(inside, key=len)]
+    inner = re.match(r"(.+?\.[A-Za-z]\w*) (.+)", name)
+    if not found and inner:
+        # The name of a part's database: "Disk Utility.app Erase.dumodule".
+        try:
+            outer = bundle_program(inner[1])[1]
+        except ValueError:
+            outer = None
+        if outer:
+            found = [path for label, path in parts_of(outer) if label == name]
+        else:
+            # CoreTypes.bundle, for one, has parts but no program of its own.
+            label, path = bundle_program(inner[2])
+            found = [path] if label == name else []
+    found += RECOVERY.rglob(name) if not found else []
+    for path in found:
+        if path.is_file() and is_mach_o(path):
+            return label_of(path.resolve()), path.resolve()
+        program = main_program(path)
+        if program:
+            return label_of(program), program
+    raise ValueError(f"no program {name!r}; give a path or a full name, such as TextEdit.app or screencapture")
+
+
+def is_mach_o(path):
+    with open(path, "rb") as file:
+        return file.read(4) in MACH_O
+
+
+def parts_of(program):
+    """Names and programs of the bundles inside the bundle of a program: Disk
+    Utility has a plug-in for each of its tabs, and little code of its own."""
+    bundle = next((folder for folder in program.parents if folder.parent.name != "Contents" and folder.suffix), None)
+    if bundle is None or bundle.suffix == ".framework":
+        return []
+    return [
+        (label_of(path), path) for path in sorted(bundle.rglob("*"))
+        if path != program and not path.is_symlink() and path.is_file() and is_mach_o(path)
+    ]
+
+
+def thin_program(path, or_32_bit=False):
+    """The x86_64 part of a Mach-O file; the i386 part of the few programs that
+    have no other, such as DVD Player, when asked for."""
+    data = path.read_bytes()
+    parts = {}
+    if data[:4] == b"\xca\xfe\xba\xbe":
+        for index in range(struct.unpack(">I", data[4:8])[0]):
+            _, _, offset, size, _ = struct.unpack(">5I", data[8 + 20 * index:28 + 20 * index])
+            parts[data[offset:offset + 4]] = data[offset:offset + size]
+    else:
+        parts[data[:4]] = data
+    if MACH_O_64 in parts:
+        return parts[MACH_O_64]
+    if or_32_bit and MACH_O_32 in parts:
+        return parts[MACH_O_32]
+    raise ValueError(f"{path} is not a 64-bit Mach-O program")
+
+
+def load_commands(data):
+    """(command, its bytes) of a thin Mach-O file."""
+    offset = 32 if data[:4] == MACH_O_64 else 28
+    for _ in range(struct.unpack("<I", data[16:20])[0]):
+        command, size = struct.unpack("<2I", data[offset:offset + 8])
+        yield command, data[offset:offset + size]
+        offset += size
+
+
+def is_protected(data):
+    """Whether Apple stores the code encrypted: IDA would analyze noise."""
+    marked = any(
+        command == LC_SEGMENT_64 and struct.unpack("<I", body[68:72])[0] & SEGMENT_IS_PROTECTED
+        for command, body in load_commands(data))
+    # A decrypted copy can still have the mark. In real code nearly every
+    # function starts with these instructions; in noise they never appear.
+    return marked and data.count(b"\x55\x48\x89\xe5") < 10
+
+
+def uuid_of(data):
+    return next((body[8:24] for command, body in load_commands(data) if command == LC_UUID), None)
+
+
+def rows_of_code(path):
+    """The lines of the class index, from the names in a decompiled program."""
+    classes = {}
+    with open(path) as lines:
+        for line in lines:
+            method = re.match(r"// (0x[0-9a-f]+) ([-+])\[(\S+) (\S+)\]$", line)
+            if method:
+                address, sign, name, selector = method.groups()
+                classes.setdefault(name, []).append(f"M\t{sign}{selector}\t{address}")
+    return [row for name, methods in classes.items() for row in (f"C\t{name}", *methods)]
+
+
+class ObjectiveC:
+    """Classes, categories and methods of a thin 64-bit program."""
+
+    def __init__(self, data):
+        self.data = data
+        self.segments, self.sections = [], {}
+        for command, body in load_commands(data):
+            if command != LC_SEGMENT_64:
+                continue
+            address, _, offset, size = struct.unpack("<4Q", body[24:56])
+            self.segments.append((address, offset, size))
+            for start in range(72, len(body) - 79, 80):
+                name = body[start:start + 16].rstrip(b"\0").decode()
+                self.sections[name] = struct.unpack("<2Q", body[start + 32:start + 48])
+
+    def read(self, address, form):
+        for start, offset, size in self.segments:
+            if start <= address < start + size:
+                return struct.unpack_from("<" + form, self.data, offset + address - start)
+        raise ValueError("address outside the file")
+
+    def string(self, address):
+        for start, offset, size in self.segments:
+            if start <= address < start + size:
+                at = offset + address - start
+                return self.data[at:self.data.index(b"\0", at)].decode(errors="replace")
+        return "?"
+
+    def pointers(self, section):
+        address, size = self.sections.get(section, (0, 0))
+        return self.read(address, f"{size // 8}Q") if size else ()
+
+    def methods(self, address, sign):
+        if not address:
+            return
+        size, count = self.read(address, "2I")
+        for index in range(count):
+            name, _, code = self.read(address + 8 + index * (size & ~3), "3Q")
+            yield f"{sign}{self.string(name)}", code
+
+    def class_part(self, address):
+        """(name, address of the methods) of a class or metaclass."""
+        details = self.read(address + 32, "Q")[0] & ~7
+        name, methods = self.read(details + 24, "2Q")
+        return self.string(name), methods
+
+    def classes(self):
+        for address in self.pointers("__objc_classlist"):
+            name, methods = self.class_part(address)
+            _, own = self.class_part(self.read(address, "Q")[0])
+            yield name, [*self.methods(own, "+"), *self.methods(methods, "-")]
+        for address in self.pointers("__objc_catlist"):
+            name, target, methods, own = self.read(address, "4Q")
+            # The class of another program is only known when it is loaded.
+            target = self.class_part(target)[0] if target else "?"
+            yield f"{target}({self.string(name)})", [*self.methods(own, "+"), *self.methods(methods, "-")]
+
+
+class ObjectiveC32(ObjectiveC):
+    """The same of an i386 program, which describes its classes differently."""
+
+    def __init__(self, data):
+        self.data = data
+        self.segments, self.sections = [], {}
+        for command, body in load_commands(data):
+            if command != LC_SEGMENT:
+                continue
+            address, _, offset, size = struct.unpack("<4I", body[24:40])
+            self.segments.append((address, offset, size))
+            for start in range(56, len(body) - 67, 68):
+                name = body[start:start + 16].rstrip(b"\0").decode()
+                self.sections[name] = struct.unpack("<2I", body[start + 32:start + 40])
+
+    def methods(self, address, sign):
+        # A class without methods has 0 or -1 here.
+        if address in (0, 0xFFFFFFFF):
+            return
+        _, count = self.read(address, "2I")
+        for index in range(count):
+            name, _, code = self.read(address + 8 + index * 12, "3I")
+            yield f"{sign}{self.string(name)}", code
+
+    def classes(self):
+        address, size = self.sections.get("__module_info", (0, 0))
+        for module in range(address, address + size, 16):
+            table = self.read(module + 12, "I")[0]
+            if not table:
+                continue
+            _, _, classes, categories = self.read(table, "2I2H")
+            defined = self.read(table + 12, f"{classes + categories}I")
+            for each in defined[:classes]:
+                meta, _, name = self.read(each, "3I")
+                yield self.string(name), [*self.methods(self.read(meta + 28, "I")[0], "+"),
+                                          *self.methods(self.read(each + 28, "I")[0], "-")]
+            for each in defined[classes:]:
+                name, target, methods, own = self.read(each, "4I")
+                yield (f"{self.string(target)}({self.string(name)})",
+                       [*self.methods(own, "+"), *self.methods(methods, "-")])
+
+
+def objc_rows(path):
+    """The lines of the class index for one program."""
+    try:
+        data = thin_program(path, or_32_bit=True)
+        uuid = uuid_of(data)
+        if is_protected(data):
+            return path, uuid, None, "encrypted"
+        rows = []
+        for name, methods in (ObjectiveC if data[:4] == MACH_O_64 else ObjectiveC32)(data).classes():
+            rows.append(f"C\t{name}")
+            rows += [f"M\t{selector}\t{code:#x}" for selector, code in methods]
+        return path, uuid, rows, ""
+    except (ValueError, struct.error, IndexError) as problem:
+        return path, None, None, str(problem)
+
+
+def read_plist(path):
+    """A property list or .strings file in any of its three formats."""
+    data = Path(path).read_bytes()
+    try:
+        return plistlib.loads(data)
+    except (plistlib.InvalidFileException, ValueError, OverflowError, IndexError) as problem:
+        error = problem
+    except Exception as problem:  # expat's error has no public name in plistlib
+        error = problem
+    wide = data[:2] in (b"\xff\xfe", b"\xfe\xff")
+    text = data.decode("utf-16" if wide else "utf-8", errors="replace")
+    text = re.sub(r"/\*.*?\*/|^\s*//[^\n]*", "", text, flags=re.S | re.M)
+    word = r'"((?:[^"\\]|\\.)*)"'
+    pairs = re.findall(rf"(?:{word}|([\w.\-]+))\s*=\s*(?:{word}|([\w.\-]+))\s*;", text, flags=re.S)
+    if not pairs and text.strip("\ufeff \n\r\t"):
+        raise ValueError(f"{path} is not a property list: {error}")
+    return {key or bare: value or plain for key, bare, value, plain in pairs}
+
+
+def print_plist(path):
+    def show(value, depth):
+        if isinstance(value, dict | list):
+            for key, item in value.items() if isinstance(value, dict) else enumerate(value):
+                deep = isinstance(item, dict | list) and item
+                print("  " * depth + f"{key}:" + ("" if deep else f" {item!r}"))
+                if deep:
+                    show(item, depth + 1)
+        else:
+            print("  " * depth + repr(value))
+
+    try:
+        show(read_plist(path), 1)
+    except (OSError, ValueError) as problem:
+        sys.exit(f"re-tool: {problem}")
+
+
+NIB_TEXTS = ("NSContents", "NSAlternateContents", "NSPlaceholderString", "NSTitle", "NSWindowTitle", "NSToolTip",
+             "NSToolbarItemLabel", "NSMarker", "NSLabel")
+
+
+def text_rows(path):
+    """The lines of the text index for one .strings file or nib."""
+    rows = []
+    try:
+        if path.suffix != ".nib":
+            strings = read_plist(path)
+            rows = [(key, value) for key, value in strings.items() if isinstance(value, str)]
+            rows += [(key, part) for key, value in strings.items() if isinstance(value, dict)
+                     for part in value.values() if isinstance(part, str)]
+        else:
+            if (path / "objects.nib").exists() and not (path / "keyedobjects.nib").exists():
+                archive = OldArchive((path / "objects.nib").read_bytes())
+                texts = [old_text(thing) for thing in archive.objects]
+                return path, sorted(f"NSString\t{clean}" for clean in {
+                    re.sub(r"\s+", " ", text) for text in texts if text and text.strip()}), ""
+            nib = Nib(path)
+            for thing in nib.objects:
+                if not isinstance(thing, dict):
+                    continue
+                kind = nib.kind(thing)
+                # A connection's label is a selector.
+                rows += [(f"{kind}.{key}", nib.text(thing[key])) for key in NIB_TEXTS
+                         if key in thing and not (key in ("NSLabel", "NSMarker") and "Connector" in kind)]
+    except (OSError, ValueError, KeyError, IndexError, TypeError) as problem:
+        return path, [], str(problem)
+    clean = {(key, value) for key, value in rows if isinstance(value, str) and value.strip()}
+    return path, sorted("\t".join(re.sub(r"\s+", " ", part) for part in row) for row in clean), ""
+
+
+def index_system():
+    """Writes the indexes of classes and of English texts."""
+    programs, texts = [], []
+    for root in (SYSTEM, RECOVERY):
+        for folder, folders, files in os.walk(root):
+            if folder.endswith(".lproj") and Path(folder).stem not in ("English", "en", "Base"):
+                folders.clear()
+                continue
+            if folder.endswith(".nib"):
+                texts.append(Path(folder))
+                continue
+            for name in files:
+                path = Path(folder, name)
+                if path.is_symlink():
+                    continue
+                if name.endswith((".strings", ".nib", ".stringsdict")):
+                    texts.append(path)
+                elif path.stat().st_size > 4096 and is_mach_o(path):
+                    programs.append(path)
+    problems = {}
+    # Beside other work: another agent may be building.
+    with multiprocessing.Pool(3, os.nice, (10,)) as pool:
+        seen, classes = set(), 0
+        with open(f"{OBJC}.new", "w") as out:
+            for path, uuid, rows, problem in pool.imap(objc_rows, programs, 16):
+                code = DATABASES / f"{label_of(path)}.c.txt"
+                if problem == "encrypted" and code.exists():
+                    rows, problem = rows_of_code(code), ""
+                if problem:
+                    problems.setdefault(problem.replace(str(path), "").strip(), []).append(path)
+                # The recovery system repeats programs of the installed one.
+                if rows and uuid not in seen:
+                    seen.add(uuid)
+                    classes += sum(row.startswith("C") for row in rows)
+                    print(f"P\t{path.relative_to(WORKSPACE)}", *rows, sep="\n", file=out)
+        os.replace(f"{OBJC}.new", OBJC)
+        print(f"{classes} classes and categories of {len(seen)} programs in {OBJC}")
+        count = 0
+        with open(f"{TEXTS}.new", "w") as out:
+            for path, rows, problem in pool.imap(text_rows, texts, 16):
+                if problem:
+                    problems.setdefault("text not read", []).append(path)
+                count += len(rows)
+                for row in rows:
+                    print(path.relative_to(WORKSPACE), row, sep="\t", file=out)
+        os.replace(f"{TEXTS}.new", TEXTS)
+        print(f"{count} texts of {len(texts)} files in {TEXTS}")
+    for problem, paths in problems.items():
+        print(f"{len(paths)} not indexed ({problem}), such as {paths[0].relative_to(WORKSPACE)}")
+
+
+def picture_sizes(path):
+    """Sizes in pixels of the pictures in a file, as "18x18 36x36"."""
+    from PIL import Image
+
+    try:
+        if path.suffix.lower() == ".pdf":
+            box = re.search(rb"/MediaBox\s*\[\s*([\d.-]+)\s+([\d.-]+)\s+([\d.-]+)\s+([\d.-]+)", path.read_bytes())
+            left, bottom, right, top = map(float, box.groups()) if box else (0, 0, 0, 0)
+            sizes = [(round(right - left), round(top - bottom))] if box else []
+        else:
+            with Image.open(path) as picture:
+                if path.suffix.lower() == ".icns":
+                    sizes = {(width * scale, height * scale) for width, height, scale in picture.info["sizes"]}
+                else:
+                    sizes = []
+                    for number in range(min(getattr(picture, "n_frames", 1), 8)):
+                        picture.seek(number)
+                        sizes.append(picture.size)
+    except (OSError, SyntaxError, ValueError, KeyError):
+        return "?"
+    return " ".join(f"{width}x{height}" for width, height in sorted(set(sizes))) or "?"
+
+
+def unpack_art(path):
+    """Writes the pictures of an ArtFile.bin, SArtFile.bin or .car file into the RE workspace, once."""
+    folder = UNPACKED_ART / "-".join([*(part for part in path.parts if part.endswith((".app", ".framework"))), path.name])
+    if (folder / "index.json").exists():
+        return folder
+    decoder = "carfile" if path.suffix == ".car" else "sartfile" if path.name.startswith("S") else "artfile"
+    done = subprocess.run([sys.executable, DECODERS / f"{decoder}.py", path, folder], capture_output=True, text=True)
+    if done.returncode:
+        print(f"re-tool: {path.name} not unpacked: {done.stderr.strip()[-200:]}", file=sys.stderr)
+        return None
+    return folder
+
+
+def described_pictures(folder):
+    """What an unpacked file's index says of each picture that its name does not."""
+    index = json.loads((folder / "index.json").read_text())
+    said = {}
+    for one in index.get("renditions", []) if isinstance(index, dict) else []:
+        if one.get("file"):
+            words = [str(one[key]) for key in ("element", "part", "appearance") if one.get(key)]
+            words += [f"{key}={one[key]}" for key in ("state", "value") if one.get(key)]
+            said[one["file"]] = " ".join(words)
+    return said
+
+
+def index_art():
+    """Writes the index of pictures: path in the workspace, sizes, description."""
+    files, packed = [], []
+    for folder, _, names in os.walk(SYSTEM):
+        for name in names:
+            path = Path(folder, name)
+            if path.is_symlink():
+                continue
+            if name.lower().endswith(PICTURES):
+                files.append((path, ""))
+            elif name.endswith(".car") or re.fullmatch(r"S?ArtFile\d*\.bin", name):
+                packed.append(path)
+    with multiprocessing.Pool(3, os.nice, (10,)) as pool:
+        for folder in filter(None, pool.map(unpack_art, packed)):
+            said = described_pictures(folder)
+            files += [(path, said.get(str(path.relative_to(folder)), "")) for path in sorted(folder.rglob("*.png"))]
+        sizes = pool.map(picture_sizes, [path for path, _ in files], 64)
+    with open(f"{ART}.new", "w") as out:
+        for (path, said), size in sorted(zip(files, sizes, strict=True)):
+            print(path.relative_to(WORKSPACE), size, said, sep="\t", file=out)
+    os.replace(f"{ART}.new", ART)
+    print(f"{len(files)} pictures, {len(packed)} files with many, in {ART}")
+
+
+def find_art(words, sheet=None):
+    if not ART.exists():
+        if not SYSTEM.is_dir():
+            sys.exit(f"re-tool: {SYSTEM} not found")
+        index_art()
+    rows = [line.split("\t") for line in ART.read_text().splitlines()]
+    for word in words:
+        if re.fullmatch(r"\d+x\d+", word):
+            rows = [row for row in rows if word in row[1].split()]
+        else:
+            rows = [row for row in rows if word.lower() in f"{row[0]} {row[2]}".lower()]
+    # A program's own pictures before the many of printers and web pages.
+    rows.sort(key=lambda row: (".lproj/" in row[0], len(row[0])))
+    print_some([f"{WORKSPACE / path}  {size}" + (f"  {said}" if said else "") for path, size, said in rows], "pictures")
+    if not rows:
+        nothing("Use fewer words. Controls may be named by tags, as pushbutton, or only numbered (SArtFile).")
+    if sheet and rows:
+        draw_sheet(rows, Path(sheet))
+
+
+def draw_sheet(rows, out):
+    """The pictures on grey, with names: white and black glyphs both show on it."""
+    from PIL import Image, ImageDraw
+
+    out = out.resolve()
+    if out.is_relative_to(REPOSITORY):
+        sys.exit("re-tool: the sheet would have Apple's pictures; put it outside the repository")
+    side, label, columns = 128, 26, 10
+    shown = rows[:MOST_ON_SHEET]
+    height = -(-len(shown) // columns) * (side + label)
+    page = Image.new("RGB", (min(len(shown), columns) * side, height), "#9a9a9a")
+    draw = ImageDraw.Draw(page)
+    for number, (path, size, _) in enumerate(shown):
+        x, y = number % columns * side, number // columns * (side + label)
+        draw.text((x + 3, y + side), f"{Path(path).stem[-20:]}\n{size[:20]}", fill="black", spacing=0)
+        try:
+            with Image.open(WORKSPACE / path) as picture:
+                picture = picture.convert("RGBA")
+        except (OSError, SyntaxError, ValueError):
+            draw.text((x + 3, y + 50), "not drawn", fill="#602020")
+            continue
+        most = side - 8
+        if max(picture.size) > most:
+            picture.thumbnail((most, most))
+        elif (times := most // max(picture.size)) > 1:
+            times = min(times, 3)
+            picture = picture.resize((picture.width * times, picture.height * times), Image.Resampling.NEAREST)
+        page.paste(picture, (x + (side - picture.width) // 2, y + (side - picture.height) // 2), picture)
+    page.save(out)
+    print(f"{out}: {len(shown)} of {len(rows)}")
+
+
+def find_objc(text):
+    if not OBJC.exists():
+        index_system()
+    wanted = text.lower()
+    exact, classes, methods = [], [], []
+    program = name = ""
+    with open(OBJC) as lines:
+        for line in lines:
+            kind, value, *address = line.rstrip("\n").split("\t")
+            if kind == "P":
+                program = value
+            elif kind == "C":
+                name = value
+                if value.lower() == wanted:
+                    exact.append(f"{WORKSPACE / program}")
+                elif wanted in value.lower():
+                    classes.append(f"{value}  {program}")
+            elif name.lower() == wanted:
+                exact.append(f"  {address[0]}  {value}")
+            elif wanted in value.lower():
+                methods.append(f"{value[0]}[{name} {value[1:]}]  {address[0]}  {program}")
+    if exact:
+        print(f"== class {text}")
+        print("\n".join(exact))
+    # Methods that are exactly this come before those that only contain it.
+    methods.sort(key=lambda method: method.split()[1].rstrip("]").lower() != wanted)
+    if not print_some(classes, "classes and categories") + print_some(methods, "methods") and not exact:
+        nothing("C functions and strings are not in this index: grep ida/*.c.txt in the RE workspace.")
+
+
+def find_text(text):
+    if not TEXTS.exists():
+        index_system()
+    wanted = text.lower()
+    rows = []
+    with open(TEXTS) as lines:
+        for line in lines:
+            path, key, value = line.rstrip("\n").split("\t")
+            # A menu item's ellipsis is typed as three dots by most people.
+            if wanted in value.lower() or wanted in value.lower().replace("…", "..."):
+                rows.append((len(value), f"{value[:160]!r}  {key[:80]}  {path}"))
+    if not print_some([row for _, row in sorted(rows)], "texts"):
+        nothing("The program may build it from parts: search one word of it.")
+
+
+def analyze(names, with_parts=False):
+    if not IDA.exists():
+        sys.exit(f"re-tool: {IDA} not found; set IDA_DIR")
+    failed = False
+    DATABASES.mkdir(exist_ok=True)
+    wanted = []
+    for name in names:
+        # One wrong name must not stop a long list.
+        try:
+            wanted.append(bundle_program(name))
+        except ValueError as problem:
+            print(f"re-tool: {problem}")
+            failed = True
+            continue
+        parts = parts_of(wanted[-1][1])
+        if with_parts:
+            wanted += parts
+        elif parts:
+            print(f"{name} has other programs inside, not analyzed without --parts: "
+                  + ", ".join(label.removeprefix(name).strip() or label for label, _ in parts))
+    for label, path in wanted:
+        try:
+            database = DATABASES / f"{label}.i64"
+            data = thin_program(path, or_32_bit=True)
+            if database.exists():
+                program = DATABASES / label
+                same = not program.exists() or program.read_bytes() == data
+                print(f"{database} exists already" + ("" if same else f", but of another program than {path}"))
+                failed |= not same
+                continue
+        except ValueError as problem:
+            print(f"re-tool: {problem}")
+            failed = True
+            continue
+        settings = {}
+        if is_protected(data):
+            if not (DECRYPTING / "cfg/macho.cfg").exists():
+                print(f"{path} is stored encrypted, and IDA has no key for it in {DECRYPTING}")
+                failed = True
+                continue
+            # Your own folder first: it has the license and the choice of Python.
+            settings = {"IDAUSR": f"{os.environ.get('IDAUSR', Path.home() / '.idapro')}:{DECRYPTING}"}
+        # Made aside and moved when complete, so that nobody opens half of one.
+        with tempfile.TemporaryDirectory(prefix="re-tool-", dir=WORKSPACE) as folder:
+            folder = Path(folder)
+            program, script = folder / label, folder / "script.py"
+            code, done, log = folder / "code", folder / "done", folder / "ida.log"
+            script.write_text(ANALYZE_SCRIPT)
+            program.write_bytes(data)
+            subprocess.run(
+                ["nice", IDA, "-A", "-c", f"-L{log}", f"-o{folder / 'new.i64'}", f'-S"{script}" "{code}" "{done}"',
+                 program],
+                env=os.environ | settings,
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            )
+            if not done.exists() or not (folder / "new.i64").exists():
+                print(f"{label}: IDA failed\n" + (log.read_text(errors="replace")[-1500:] if log.exists() else ""))
+                failed = True
+                continue
+            shutil.move(program, DATABASES / label)
+            if code.exists():
+                shutil.move(code, DATABASES / f"{label}.c.txt")
+            shutil.move(folder / "new.i64", database)
+            print(f"{database}: {done.read_text()} functions" + ("" if (DATABASES / f'{label}.c.txt').exists()
+                  else "; too many to decompile all, use re-tool decompile"), flush=True)
+    return not failed
+
+
+class Nib:
+    """The objects of a keyed nib, by reference."""
+
+    def __init__(self, path):
+        path = Path(path)
+        if path.is_dir():
+            path = path / "keyedobjects.nib"
+        try:
+            with open(path, "rb") as file:
+                self.objects = plistlib.load(file)["$objects"]
+        except (OSError, plistlib.InvalidFileException, KeyError) as problem:
+            raise ValueError(f"{path} is not a keyed nib: {problem}") from problem
+
+    def get(self, value):
+        return self.objects[value.data] if isinstance(value, plistlib.UID) else value
+
+    def kind(self, value):
+        value = self.get(value)
+        if not isinstance(value, dict) or "$class" not in value:
+            return ""
+        if "NSClassName" in value:
+            return str(self.text(value["NSClassName"]))
+        return self.get(value["$class"]).get("$classname", "")
+
+    def text(self, value):
+        value = self.get(value)
+        if isinstance(value, dict):
+            for key in ("NS.string", "NS.bytes", "NSString", "NSContents", "NSTitle"):
+                if key in value:
+                    return self.text(value[key])
+            return ""
+        if isinstance(value, bytes):
+            return value.decode(errors="replace")
+        return "" if value is None or value == "$null" else value
+
+    def items(self, value):
+        value = self.get(value)
+        return [self.get(item) for item in value.get("NS.objects", [])] if isinstance(value, dict) else []
+
+    def actions(self):
+        """{id of the sender: selector} from the nib's connections."""
+        found = {}
+        for thing in self.objects:
+            if isinstance(thing, dict) and "NSLabel" in thing and "Control" in self.kind(thing):
+                found[id(self.get(thing.get("NSSource")))] = self.text(thing["NSLabel"])
+        return found
+
+
+class OldArchive:
+    """Reads NSArchiver's format, used by nibs from before keyed archives. The
+    values have no names, only their order. An object is a list: its class,
+    then its values."""
+
+    NEW, NIL, END, FLOAT, TWO, FOUR = 0x84, 0x85, 0x86, 0x83, 0x81, 0x82
+    FIRST_REFERENCE = 0x92
+
+    def __init__(self, data):
+        self.data, self.at = data, 1
+        self.strings, self.objects = [], []
+        order = self.take(self.integer())
+        if order not in (b"typedstream", b"streamtyped"):
+            raise ValueError("not an NSArchiver file")
+        self.order = ">" if order == b"typedstream" else "<"
+        self.integer()
+        self.values = []
+        while self.at < len(data):
+            self.values += self.group()
+
+    def take(self, size):
+        self.at += size
+        if self.at > len(self.data):
+            raise ValueError("the archive ends too early")
+        return self.data[self.at - size:self.at]
+
+    def integer(self):
+        head = self.take(1)[0]
+        if head in (self.TWO, self.FOUR):
+            form = "h" if head == self.TWO else "i"
+            return struct.unpack(self.order + form, self.take(struct.calcsize(form)))[0]
+        return head - 256 if head > 127 else head
+
+    def reference(self, table, head):
+        self.at -= 1
+        number = self.integer()
+        return table[number - (self.FIRST_REFERENCE - 256)]
+
+    def shared(self):
+        head = self.take(1)[0]
+        if head == self.NIL:
+            return b""
+        if head != self.NEW:
+            return self.reference(self.strings, head)
+        self.strings.append(self.take(self.integer()))
+        return self.strings[-1]
+
+    def class_name(self):
+        head = self.take(1)[0]
+        if head == self.NIL:
+            return ""
+        if head != self.NEW:
+            return self.reference(self.objects, head)
+        name = self.shared().decode()
+        self.integer()
+        self.objects.append(name)
+        self.class_name()  # the class above it
+        return name
+
+    def group(self):
+        return self.typed(self.shared().decode())
+
+    def typed(self, form):
+        values, at = [], 0
+        while at < len(form):
+            kind = form[at]
+            if kind in "[{":
+                close, depth = at, 0
+                while True:
+                    depth += {"[": 1, "{": 1, "]": -1, "}": -1}.get(form[close], 0)
+                    if not depth:
+                        break
+                    close += 1
+                inside, at = form[at + 1:close], close + 1
+                if kind == "{":
+                    values.append(tuple(self.typed(inside.partition("=")[2])))
+                    continue
+                count, inside = re.match(r"(\d+)(.*)", inside, re.S).groups()
+                if inside in ("c", "C"):
+                    values.append(self.take(int(count)))
+                else:
+                    values.append([value for _ in range(int(count)) for value in self.typed(inside)])
+                continue
+            values.append(self.value(kind))
+            at += 1
+        return values
+
+    def value(self, kind):
+        if kind in "cCB":
+            return self.take(1)[0]
+        if kind in "sSiIlLqQ":
+            return self.integer()
+        if kind in "fd":
+            if self.data[self.at] != self.FLOAT:
+                return self.integer()
+            self.at += 1
+            return struct.unpack(self.order + kind, self.take(4 if kind == "f" else 8))[0]
+        if kind in "%:":
+            return self.shared().decode(errors="replace")
+        if kind == "+":
+            return self.take(self.integer()).decode(errors="replace")
+        if kind == "#":
+            return self.class_name()
+        if kind not in "@*":
+            raise ValueError(f"unknown type {kind!r}")
+        head = self.take(1)[0]
+        if head == self.NIL:
+            return None
+        if head != self.NEW:
+            return self.reference(self.objects, head)
+        if kind == "*":
+            self.objects.append(None)
+            place = len(self.objects) - 1
+            self.objects[place] = self.shared().decode(errors="replace")
+            return self.objects[place]
+        thing = []
+        self.objects.append(thing)
+        thing.append(self.class_name())
+        while self.data[self.at] != self.END:
+            thing += self.group()
+        self.at += 1
+        return thing
+
+
+def old_text(thing):
+    """The text of an archived string, or None."""
+    if isinstance(thing, list) and thing[0] in ("NSString", "NSMutableString") and len(thing) > 1:
+        return thing[1]
+    return None
+
+
+def print_old_nib(folder):
+    """A nib from before keyed archives: each object with its values in the
+    order it was archived, a view's or window's frame among them."""
+    print(f"== {folder} (old format: values without names)")
+    if (folder / "classes.nib").exists():
+        for thing in read_plist(folder / "classes.nib").get("IBClasses", []):
+            print(f"class {thing.get('CLASS')} : {thing.get('SUPERCLASS')}")
+            for kind in ("ACTIONS", "OUTLETS"):
+                if thing.get(kind):
+                    print(f"  {kind.lower()}: " + ", ".join(thing[kind]))
+    numbers = {}
+
+    def show(thing, depth):
+        if id(thing) in numbers:
+            print("  " * depth + f"{thing[0]} #{numbers[id(thing)]} (above)")
+            return
+        numbers[id(thing)] = len(numbers) + 1
+        words, inner = [], []
+        for value in thing[1:]:
+            if old_text(value) is not None:
+                words.append(repr(old_text(value)))
+            elif isinstance(value, list) and value and isinstance(value[0], str):
+                inner.append(value)
+            elif isinstance(value, float):
+                words.append(f"{value:g}")
+            elif value is not None and not isinstance(value, bytes):
+                words.append(str(value))
+        print("  " * depth + f"{thing[0]} #{numbers[id(thing)]} " + " ".join(words))
+        for value in inner:
+            show(value, depth + 1)
+
+    for value in OldArchive((folder / "objects.nib").read_bytes()).values:
+        if isinstance(value, list):
+            show(value, 1)
+
+
+def bundle_of(name):
+    """The folder of a program's bundle in 10.9.5."""
+    program = bundle_program(name)[1]
+    for folder in program.parents:
+        if folder.suffix and folder.suffix != ".lproj" and main_program(folder) == program:
+            return folder
+    raise ValueError(f"{name!r} is a tool without a bundle: {program}")
+
+
+def nibs_of(bundle):
+    """Its nibs, also of the parts inside it; of the languages only English."""
+    return [
+        path for path in sorted(bundle.rglob("*.nib"))
+        if path.parent.suffix != ".nib" and not any(
+            part.endswith(".lproj") and Path(part).stem not in ("English", "en", "Base") for part in path.parts)
+    ]
+
+
+def nib_paths(name):
+    """A nib by its path, or as TextEdit.app/Edit."""
+    if Path(name).exists() and Path(name).suffix == ".nib":
+        return [Path(name)]
+    app, _, wanted = name.partition("/")
+    nibs = nibs_of(bundle_of(app))
+    found = [path for path in nibs if path.stem.lower() == wanted.lower()]
+    if not found:
+        raise ValueError(f"{app} has no nib {wanted!r}; it has " + ", ".join(sorted({path.stem for path in nibs})))
+    return found
+
+
+def list_nibs(app):
+    bundle = bundle_of(app)
+    nibs = nibs_of(bundle)
+    print(f"== nibs of {app}: {len(nibs)}, in {bundle}")
+    for path in nibs:
+        print(f"{path.relative_to(bundle)}  {', '.join(windows_in(path))}")
+
+
+def windows_in(path):
+    """The windows of a nib with their sizes, or what else it is for."""
+    try:
+        nib = Nib(path)
+    except ValueError:
+        return ["old format"]
+    found = [
+        f"{nib.kind(thing) or 'window'} {nib.text(thing.get('NSWindowTitle'))!r}"
+        f" {' x '.join(re.findall(r'[0-9.]+', str(nib.text(thing['NSWindowRect'])))[2:])}"
+        for thing in nib.objects if isinstance(thing, dict) and "NSWindowRect" in thing
+    ]
+    if not found and any(isinstance(thing, dict) and "NSMenuItems" in thing for thing in nib.objects):
+        found = ["menus"]
+    return found or ["views"]
+
+
+def print_menus(app):
+    """Every menu of a program, from all its nibs."""
+    bundle, count = bundle_of(app), 0
+    for path in nibs_of(bundle):
+        try:
+            has_menu = any(isinstance(thing, dict) and "NSMenuItems" in thing for thing in Nib(path).objects)
+        except ValueError:
+            print(f"== {path}: old format, see dev/re-tool nib")
+            continue
+        if has_menu:
+            print_nib(path, only_menus=True)
+            count += 1
+    if not count:
+        nothing("It has no menus in nibs: look for initWithTitle:action:keyEquivalent: in its code.")
+    print("Items added or renamed while it runs are not here: look for validateMenuItem:, menuNeedsUpdate:"
+          " and addItemWithTitle: in its code.")
+
+
+def code_words(code, app):
+    """Names of settings and the methods that decide about menus, from decompiled code. [INFERRED]: a key of
+    another dictionary can look the same."""
+    if not code.exists():
+        return None, None
+    settings, deciders = set(), set()
+    # A call and its arguments can take several lines.
+    text = code.read_text(errors="replace")
+    asked = r'"(?:bool|integer|float|double|string|array|dictionary|object|data|URL)ForKey:",\s*CFSTR\("([^"\n]+)"\)'
+    for function in re.split(r"\n(?=// 0x)", text):
+        if "NSUserDefaults" in function or "standardUserDefaults" in function:
+            settings.update(re.findall(asked, function))
+            settings.update(re.findall(r'"set\w*:forKey:",[^;]*?CFSTR\("([^"\n]+)"\)\s*\)', function))
+        settings.update(re.findall(r'CFPreferences(?:Get|Set|Copy)\w+\(\s*CFSTR\("([^"\n]+)"\)', function))
+        name = re.match(r"// 0x\w+ (-\[\S+ (?:validate(?:MenuItem|UserInterfaceItem|ToolbarItem)|menuNeedsUpdate"
+                        r"|applicationDockMenu|menuForEvent):\])", function)
+        if name:
+            deciders.add(name[1])
+    return sorted(settings), sorted(deciders)
+
+
+def inventory(app):
+    """What a port has to cover, as Markdown to start the spec's lists from."""
+    program = bundle_program(app)[1]
+    bundle = bundle_of(app)
+    try:
+        about = read_plist(next(path for path in (bundle / "Contents/Info.plist", bundle / "Resources/Info.plist",
+                                                  bundle / "Versions/A/Resources/Info.plist") if path.exists()))
+    except (StopIteration, ValueError):
+        about = {}
+    print(f"# {app}: what a port has to cover\n\nA start, not the end: what the code makes itself is not in any file."
+          ' Go on with "What to check: the whole app" in docs/mavericks-porting.md.\n')
+    print(f"- {about.get('CFBundleIdentifier')} {about.get('CFBundleShortVersionString')}"
+          f" ({about.get('CFBundleVersion')}), `{program.relative_to(WORKSPACE)}`\n- SHA-256 `{checksum(program)}`")
+
+    print("\n## Files and services")
+    for kind in about.get("CFBundleDocumentTypes", []):
+        types = kind.get("LSItemContentTypes") or kind.get("CFBundleTypeExtensions") or []
+        print(f"- [ ] {kind.get('CFBundleTypeRole')}: {kind.get('CFBundleTypeName')} ({', '.join(types)})")
+    for scheme in about.get("CFBundleURLTypes", []):
+        print(f"- [ ] addresses: {', '.join(scheme.get('CFBundleURLSchemes', []))}")
+    for service in about.get("NSServices", []):
+        print(f"- [ ] service: {service.get('NSMenuItem', {}).get('default')}")
+
+    print("\n## Windows, panels, sheets and views (every nib)")
+    nibs = nibs_of(bundle)
+    for path in nibs:
+        print(f"- [ ] `{path.relative_to(bundle)}`: {', '.join(windows_in(path))}")
+
+    print(f"\n## Menus\n- [ ] all of `dev/re-tool menus \"{app}\"`")
+    code = DATABASES / f"{label_of(program)}.c.txt"
+    settings, deciders = code_words(code, app)
+    for name in deciders or []:
+        print(f"- [ ] items decided in `{name}`")
+
+    print("\n## Preferences and other settings")
+    wanted = re.compile(r"pref|setting|option", re.IGNORECASE)
+    for path in nibs:
+        if wanted.search(path.stem):
+            print(f"- [ ] every control of `{path.stem}`")
+    for path in sorted(bundle.rglob("*efault*.plist")):
+        try:
+            keys = read_plist(path)
+        except (OSError, ValueError):
+            continue
+        if isinstance(keys, dict):
+            print(f"- [ ] defaults in `{path.relative_to(bundle)}`: {', '.join(sorted(map(str, keys)))}")
+    if settings is None:
+        print(f'- the code is not decompiled: dev/re-tool analyze "{app}"')
+    elif settings:
+        print(f"- [ ] keys asked for in the code [INFERRED]: {', '.join(settings)}")
+
+    print("\n## Parts, each with nibs and code of its own")
+    for label, path in parts_of(program):
+        known = "" if (DATABASES / f"{label}.i64").exists() else " (no database: analyze --parts)"
+        print(f"- [ ] `{path.relative_to(bundle)}`{known}")
+
+    print("\n## What exists")
+    base = app.split(".")[0].lower()
+    plain = re.sub(r"[^a-z0-9]", "", base)
+    pages = [path.name for path in sorted((REPOSITORY / "docs/re").glob("RE_SPEC_*.md"))
+             if plain in path.stem.lower().replace("_", "")]
+    pictures = [path.name for path in sorted(SCREENSHOTS.glob("*"))
+                if plain in re.sub(r"[^a-z0-9]", "", path.stem.lower())] if SCREENSHOTS.is_dir() else []
+    ports = [str(path.relative_to(REPOSITORY)) for folder in ("src/apps", "src/apps/darwin-apps", "src/shell")
+             for path in sorted((REPOSITORY / folder).glob("*"))
+             if path.is_dir() and re.sub(r"[^a-z0-9]", "", path.name.lower()) == plain]
+    sounds = [path for path in bundle.rglob("*") if path.suffix.lower() in (".aif", ".aiff", ".caf", ".wav", ".m4a")]
+    print(f"- spec: {', '.join(pages) or 'none, copy docs/re/SPEC_TEMPLATE.md'}")
+    print(f"- port: {', '.join(ports) or 'none found by its name'}")
+    print(f"- reference pictures: {', '.join(pictures) or 'none'}")
+    print(f"- code: {code if code.exists() else 'not decompiled'}")
+    print(f'- sounds: {len(sounds)}; pictures: dev/re-tool art "/{bundle.name}/"')
+
+
+def print_nib(path, only_menus=False):
+    path = Path(path)
+    if path.is_dir() and not (path / "keyedobjects.nib").exists() and (path / "objects.nib").exists():
+        print_old_nib(path)
+        return
+    nib = Nib(path)
+    actions = nib.actions()
+    print(f"== {path}")
+
+    def print_menu(menu, depth):
+        for item in nib.items(menu.get("NSMenuItems")):
+            if item.get("NSIsSeparator"):
+                print("  " * depth + "---")
+                continue
+            key, mask = nib.text(item.get("NSKeyEquiv")), item.get("NSKeyEquivModMask", 0)
+            words = [repr(nib.text(item.get("NSTitle")))]
+            if key:
+                words.append(f"key={key!r} mask={mask:#x}")
+            if item.get("NSTag"):
+                words.append(f"tag={item['NSTag']}")
+            if item.get("NSIsAlternate"):
+                words.append("alternate")
+            words.append(actions.get(id(item), ""))
+            print("  " * depth + " ".join(words))
+            submenu = nib.get(item.get("NSSubmenu"))
+            if isinstance(submenu, dict):
+                print_menu(submenu, depth + 1)
+
+    def print_view(view, depth):
+        cell = nib.get(view.get("NSCell"))
+        cell = cell if isinstance(cell, dict) else {}
+        words = [nib.kind(view), str(nib.text(view.get("NSFrame") or view.get("NSFrameSize")))]
+        label = nib.text(cell.get("NSContents")) or nib.text(view.get("NSTitle"))
+        if label:
+            words.append(repr(label))
+        font = nib.get(cell.get("NSSupport"))
+        if isinstance(font, dict) and "NSSize" in font:
+            words.append(f"{nib.text(font.get('NSName'))} {font['NSSize']:g}")
+        for key, name in (("NSPlaceholderString", "placeholder"), ("NSAlternateContents", "alternate")):
+            if nib.text(cell.get(key)):
+                words.append(f"{name}={nib.text(cell[key])!r}")
+        if nib.text(view.get("NSToolTip")):
+            words.append(f"tip={nib.text(view['NSToolTip'])!r}")
+        if "NSControlSize" in cell:
+            words.append(f"size={cell['NSControlSize']}")
+        if "NSvFlags" in view:
+            words.append(f"flags={view['NSvFlags']:#x}")
+        words.append(actions.get(id(view), ""))
+        print("  " * depth + " ".join(words))
+        menu = nib.get(cell.get("NSMenu"))
+        if isinstance(menu, dict):
+            print_menu(menu, depth + 2)
+        for column in nib.items(view.get("NSTableColumns")):
+            header = nib.get(column.get("NSHeaderCell")) or {}
+            print("  " * (depth + 1) + f"column {nib.text(column.get('NSIdentifier'))!r}"
+                  f" {nib.text(header.get('NSContents'))!r} width={column.get('NSWidth')}"
+                  f" min={column.get('NSMinWidth')} max={column.get('NSMaxWidth')}")
+        for page in nib.items(view.get("NSTabViewItems")):
+            print("  " * (depth + 1) + f"tab {nib.text(page.get('NSLabel'))!r}")
+            if isinstance(nib.get(page.get("NSView")), dict):
+                print_view(nib.get(page["NSView"]), depth + 2)
+        for child in nib.items(view.get("NSSubviews")):
+            # A tab view's page is both a subview and its item's view.
+            if id(child) not in pages:
+                print_view(child, depth + 1)
+
+    pages = {
+        id(nib.get(thing["NSView"])) for thing in nib.objects
+        if isinstance(thing, dict) and nib.kind(thing) == "NSTabViewItem" and "NSView" in thing
+    }
+    submenus = {
+        id(nib.get(thing["NSSubmenu"])) for thing in nib.objects if isinstance(thing, dict) and "NSSubmenu" in thing
+    } | {
+        id(nib.get(thing["NSMenu"])) for thing in nib.objects
+        # A menu item's NSMenu is the menu it is in; a cell's is its pop-up.
+        if isinstance(thing, dict) and "NSMenu" in thing and "NSKeyEquiv" not in thing
+    }
+    children = {
+        id(child) for thing in nib.objects if isinstance(thing, dict) and "NSSubviews" in thing
+        for child in nib.items(thing["NSSubviews"])
+    }
+    # Scroll views and boxes have some of their views only under other keys.
+    inside = children | pages | {
+        id(nib.get(value)) for thing in nib.objects if isinstance(thing, dict) and "NSvFlags" in thing
+        for key, value in thing.items() if key not in ("NSSuperview", "NSNextResponder", "NSNextKeyView", "NSWindow")
+    }
+    for thing in nib.objects:
+        if not isinstance(thing, dict):
+            continue
+        if "NSMenuItems" in thing and id(thing) not in submenus:
+            print(f"menu {nib.text(thing.get('NSTitle'))!r}")
+            print_menu(thing, 1)
+        elif only_menus:
+            cell = thing if "NSMenu" in thing and "NSKeyEquiv" not in thing else {}
+            menu = nib.get(cell.get("NSMenu"))
+            if isinstance(menu, dict) and nib.items(menu.get("NSMenuItems")):
+                print(f"menu of a {nib.kind(thing)} {nib.text(menu.get('NSTitle'))!r}")
+                print_menu(menu, 1)
+        elif "NSWindowRect" in thing:
+            print(
+                f"window {nib.text(thing.get('NSWindowTitle'))!r} {nib.text(thing['NSWindowRect'])}"
+                f" style={thing.get('NSWTFlags', 0):#x}/{thing.get('NSWindowStyleMask', 0)}"
+            )
+        elif ("NSSubviews" in thing or "NSFrame" in thing or "NSFrameSize" in thing) and id(thing) not in inside:
+            print_view(thing, 1)
+    # Often all there is in a nib that only connects objects.
+    custom = sorted({nib.text(thing["NSClassName"]) for thing in nib.objects
+                     if isinstance(thing, dict) and "NSClassName" in thing} - {"NSApplication", "NSObject"})
+    if custom and not only_menus:
+        print("classes: " + ", ".join(custom))
+
+
+def unknowns(text):
+    """Lines with [UNKNOWN], and their section, straight from the specs."""
+    found = False
+    for page in sorted((REPOSITORY / "docs/re").glob("RE_SPEC_*.md")):
+        section = ""
+        for number, line in enumerate(page.read_text().splitlines(), 1):
+            if line.startswith("#"):
+                section = line.lstrip("# ")
+            # "~~text~~ RESOLVED" keeps the old question for the record.
+            if "[UNKNOWN" not in line or "~~" in line:
+                continue
+            if text.lower() in f"{page.name} {section} {line}".lower():
+                line = re.sub(r"\s+", " ", line.strip(" -|"))
+                print(f"docs/re/{page.name}:{number}: ({section[:50]}) {line[:220]}")
+                found = True
+    if not found:
+        print(f"no open question{f' with {text!r}' if text else ''} is marked in docs/re")
+
+
+def usage(command):
+    """How one command is called, from the text at the top; all of it for a wrong command."""
+    lines = __doc__.splitlines()
+    own = [number for number, line in enumerate(lines) if line.startswith(f"  dev/re-tool {command} ")]
+    if not command or not own:
+        return __doc__
+    shown = []
+    for number in own:
+        shown.append(lines[number])
+        while (number := number + 1) < len(lines) and lines[number].startswith("       "):
+            shown.append(lines[number])
+    return "\n".join(shown)
+
+
+def main():
+    global MOST_LINES
+    command, *words = sys.argv[1:] or [""]
+    if command in ("-h", "--help", "help") or {"-h", "--help"} & set(words):
+        print(usage("" if command.startswith("-") or command == "help" else command))
+        return
+    if "--all" in words:
+        words.remove("--all")
+        MOST_LINES = sys.maxsize
+    try:
+        done = run(command, words)
+    except (OSError, ValueError) as problem:
+        sys.exit(f"re-tool: {problem}")
+    if done is None:
+        sys.exit(f"re-tool: called wrongly. Usage:\n{usage(command)}")
+    sys.exit(not done)
+
+
+def run(command, words):
+    """Whether it worked, or None when the words do not fit the command."""
+    if command in ("find", "objc", "text") and words:
+        # Quotes around several words are easily forgotten.
+        {"find": find, "objc": find_objc, "text": find_text}[command](" ".join(words))
+    elif command == "art" and words:
+        sheet = words[1] if words[0] == "--sheet" and len(words) > 2 else None
+        if words[0].startswith("--") and not sheet:
+            return None
+        find_art(words[2:] if sheet else words, sheet)
+    elif command == "analyze" and words and words != ["--parts"]:
+        done = analyze([word for word in words if word != "--parts"], "--parts" in words)
+        scan_workspace()
+        return done
+    elif command == "index" and not words:
+        scan_workspace()
+        index_system()
+        index_art()
+    elif command in ("inventory", "menus") and len(words) == 1:
+        {"inventory": inventory, "menus": print_menus}[command](words[0])
+    elif command == "plist" and words:
+        for path in words:
+            if not Path(path).is_file():
+                path = next((found for found in bundle_of(path).rglob("Info.plist")), path)
+            print(f"== {path}")
+            print_plist(path)
+    elif command in ("decompile", "asm", "callers") and len(words) >= 2:
+        ask_database(command, words[0], words[1:])
+    elif command == "nib" and words:
+        for name in words:
+            if Path(name).suffix != ".nib" and "/" not in name:
+                list_nibs(name)
+                continue
+            for path in nib_paths(name):
+                print_nib(path)
+    elif command == "unknowns":
+        unknowns(" ".join(words))
+    else:
+        return None
+    return True
+
+
+if __name__ == "__main__":
+    main()

@@ -2,6 +2,16 @@
 
 Source: `Dock` (the Dashboard lives in it) from Essentials.pkg, the widgets in AdditionalEssentials.pkg (`/Library/Widgets`), reference `10-9-Mavericks-Dashboard.png` (1440 x 900 at 2x). Lengths are points, y grows downwards.
 
+## Status and gaps
+
+Level 2 (see [PARITY.md](PARITY.md)). What differs stays so, since it depends on services that are gone or on Linux:
+
+- The services the widgets asked are gone or closed. Weather and Ski Report: Open-Meteo, so no trails or lifts (a dash) and snow by the model. Stocks: Yahoo's charts, without market value, P/E and yield. Unit Converter: the European Central Bank's rates. Dictionary: Free Dictionary API and Wiktionary, no Apple dictionary. Translation: MyMemory.
+- Flight Tracker finds a flight by its number only; no timetables, no gates.
+- Movies: Apple's list of films by country with trailers; no theatres and showtimes.
+- Contacts reads vCard files.
+- Web Clip is made in the widget (address, then place and size), not from Safari. Its page is drawn by `darwinism-web-clip`, a program of its own: Qt WebEngine cannot run within Quickshell (it ends it). Clicks reach the page, typing does not; there is no sound.
+
 ## Backdrop [VERIFIED]
 `-[DBSpringboard newDesktopLayer]` 0x10020e28f, the same picture is given to the space by `DPDesktopPictureManager` 0x10000de8f.
 - The space: `-[DPTiledPictureInfo gradientLayer]` @0x1000151c1, a radial `CAGradientLayer` from grey 0.284 to 0.147. The widget picker: `(0.251, 0.254, 0.284)` to `(0.132, 0.132, 0.147)`. Both start at (0.5, 0.6) and end at (1.2, 1.5) in the screen's unit square (y upwards).
@@ -55,10 +65,3 @@ Drawn by code: a circle in (2, 2, 32, 32), black 50 %, its line 2.5 wide in whit
 - **Movies**: 246 high, unfolded 418 in four steps of 400 ms (Shift: seven times as long); posters each 154, 1 px in 29 ms. The trailer lies under the lists; the widget is then its height + 214, changing in 300 ms, 418 for up to 204.
 - **Contacts**: 88 high folded, 400 unfolded, at least 145, in 400 ms.
 - **Web Clip** (`WebClip.plugin`): the frame is a window over the page (`-[Theme drawsInAttachedWindow]`; Torn Edge masks the page instead). The page's distance from the left, top, right and bottom: Glass 11, 6, 12, 16; Black Edge 18, 12, 18, 22; Vintage Corners 30 all round; Deckled Edge 27, 18, 27, 36; Pegboard 20, 14, 25, 26; Torn Edge 0. The pictures' places are from each `drawThemeInRect:`; `[INFERRED]` the lower row of Deckled Edge and the width of Pegboard's shine.
-
-## Differences that stay
-- The services the widgets asked are gone or closed. Weather and Ski Report: Open-Meteo, so no trails or lifts (a dash) and snow by the model. Stocks: Yahoo's charts, without market value, P/E and yield. Unit Converter: the European Central Bank's rates. Dictionary: Free Dictionary API and Wiktionary, no Apple dictionary. Translation: MyMemory.
-- Flight Tracker finds a flight by its number only; no timetables, no gates.
-- Movies: Apple's list of films by country with trailers; no theatres and showtimes.
-- Contacts reads vCard files.
-- Web Clip is made in the widget (address, then place and size), not from Safari. Its page is drawn by `darwinism-web-clip`, a program of its own: Qt WebEngine cannot run within Quickshell (it ends it). Clicks reach the page, typing does not; there is no sound.

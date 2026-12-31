@@ -1,107 +1,55 @@
-# Menu bar glass and Apple logo shaders — 10.9.5 CoreGraphics, verbatim recovery
+# Menu bar glass and Apple logo shaders — 10.9.5 CoreGraphics, what the shaders do
 
 Target: `CoreGraphics` (x86_64) from the OS X 10.9.5 BaseSystem, SHA-256
 `2f672d67cce1c8c0fd3e80f774c526c5f35d51dcdbfde2a9ebb8558e53a5b5bf`
 (external copy: `/mnt/ziom2/re-workspace/menubar-rea/bin/CoreGraphics64`).
 All addresses unslid. Labels follow the repo REA policy.
 
+## Status and gaps
+
+Level 2 (see [PARITY.md](PARITY.md)). Shaders, textures, geometry and all their values are recovered and built.
+
+- The desktop below is averaged on a grid, not from the original's pyramid of textures.
+- [UNKNOWN] Whether a single space can have other values.
+
 ## The three fragment shaders [VERIFIED]
 
-`gl_composite_layer` (0x2f7ef2) builds its programs from GLSL source strings
-embedded in `__TEXT`. The complete sources, extracted byte-for-byte from the
-binary (c.strings at the given addresses, referenced from the program-creation
-calls in `gl_composite_layer`):
+`gl_composite_layer` (0x2f7ef2) makes its programs from GLSL sources in `__TEXT`:
+the bar at 0x835d70, the active logo at 0x836180, the inactive logo at 0x836480.
+What they calculate, in our words. *Lightness* is the mean of red, green and blue,
+*height* goes from 1 at the top of the bar (or logo) to 0 at its bottom, and "from
+a to b by lightness" is a linear blend.
 
-### Bar glass — c.string at 0x835d70 [VERIFIED]
+### Bar
 
-```glsl
-#version 120
-uniform sampler2DRect tex0;
-uniform sampler2DRect tex1;
-uniform vec2 whiteP;
-uniform vec4 color;
-uniform float gradientAlpha;
-uniform float menuBarHigh;
-const vec4 rampP = vec4(0.35, 0.15, 0, 0.75);
-const float top_line = 0.5;
+Inputs: the desktop behind each pixel, and one blurred color of the desktop
+(texel 0, 0 of the second texture) whose lightness steers the rest.
 
-void main() {
-  vec4 p = texture2DRect(tex1, vec2(0.0, 0.0));
-  vec4 b = texture2DRect(tex0, gl_TexCoord[0].xy);
-  float l = dot(p.rgb, vec3(0.333333));
-  vec4 w = vec4(mix(whiteP.x, whiteP.y, l));
-  w = (1 - color.a) * w + color.bbba;
-  vec4 r = (1 - w.a) * b + w;
-  float yp = 1 - (gl_TexCoord[0].y / menuBarHigh);
-  float ramp = pow(yp, rampP.w);
-  ramp = mix(rampP.z, 1, ramp);
-  float tmpf = mix(rampP.x, rampP.y, l);
-  ramp = 1.0/(-tmpf * ramp + 1);
-  r *= ramp;
-  vec2 tmpvec = clamp(vec2(1.5 - gl_TexCoord[0].y, (-menuBarHigh + 1.5) + gl_TexCoord[0].y), 0.0, 1.0);
-  tmpvec.x *= top_line;
-  r = (1.0 - tmpvec.x) * r + tmpvec.x;
-  r = mix(gradientAlpha * r, b * vec4(color.r, color.r, color.r, 1.0), tmpvec.y);
-  gl_FragColor = mix(r, vec4(0.5, 0.5, 0.5, 1.0), mix(0.0, color.g, l));
-}
-```
+1. White veil: strength `whiteP.x` to `whiteP.y` by lightness, scaled by
+   `1 - color.a`, plus `color.b` (`color.a` for its alpha). It is laid over the desktop as a premultiplied color.
+2. Brightening towards the top: divide by `1 - s * r`, where s goes from 0.35 to 0.15
+   by lightness and r is height to the power 0.75.
+3. Top line: the first pixel row is blended half way (0.5) to white. Rows are weighted by
+   `1.5 - y`, limited to 0..1, so the edge stays smooth at any scale.
+4. Bottom line: the last row, weighted alike from the other end, is the plain desktop
+   times `color.r`. The rest is multiplied by `gradientAlpha`.
+5. Grey: at the end everything moves towards opaque middle grey (0.5) by
+   `color.g` times lightness. This is what makes an inactive bar pale.
 
-### Apple logo, active — c.string at 0x836180 [VERIFIED]
+### Logo, active
 
-```glsl
-#version 120
-uniform sampler2DRect tex0;
-uniform sampler2DRect tex1;
-uniform vec2 blackP;
-uniform float gradientAlpha;
-uniform float appleLogoHeight;
-const vec2 rampP = vec2(0.75, 0.5);
-const vec2 shineP = vec2(0.6, 0.85);
-const float bezelAmt = 0.6;
+Inputs: the mask (red = shine, green = darkening, blue = rim, alpha = shape) and one
+blurred color of the desktop, at texel (1024, 12).
 
-void main() {
-  vec4 b = texture2DRect(tex1, vec2(1024, 12));
-  vec4 msk = texture2DRect(tex0, gl_TexCoord[0].xy);
-  float yp = 1 - (gl_TexCoord[0].y / appleLogoHeight);
-  float l = dot(b.rgb, vec3(0.333333));
-  b.rgb *= mix(blackP.x, blackP.y, l);
-  float ramp = mix(rampP.x, rampP.y, l);
-  ramp *= 0.42 * yp + 0.59;
-  b.rgb *= 1.0/(1.0 - ramp);
-  ramp = mix(shineP.x, shineP.y, l);
-  b.rgb += msk.r * ramp;
-  b.rgb *= msk.g;
-  b *= msk.a;
-  gl_FragColor = (msk.b * bezelAmt * gradientAlpha) * (1.0 - b.a) + b;
-}
-```
+1. Multiply the color by `blackP.x` to `blackP.y` by lightness.
+2. Divide by `1 - s * (0.42 * height + 0.59)`, s from 0.75 to 0.5 by lightness.
+3. Add the mask's red times 0.6 to 0.85 by lightness.
+4. Multiply by the mask's green, then color and alpha by the mask's alpha.
+5. Lay it over a white rim of strength blue * 0.6 * `gradientAlpha`.
 
-### Apple logo, inactive — c.string at 0x836480 [VERIFIED]
+### Logo, inactive
 
-```glsl
-#version 120
-uniform sampler2DRect tex0;
-uniform sampler2DRect tex1;
-uniform vec2 blackP;
-uniform float gradientAlpha;
-uniform float appleLogoHeight;
-const vec2 rampP = vec2(0.75, 0.5);
-const float bezelAmt = 0.6;
-
-void main() {
-  vec4 b = texture2DRect(tex1, vec2(1024, 12));
-  vec4 msk = texture2DRect(tex0, gl_TexCoord[0].xy);
-  float l = dot(b.rgb, vec3(0.333333));
-  b.rgb *= mix(blackP.x, blackP.y, l);
-  b.rgb = clamp(b.rgb, vec3(0.06, 0.06, 0.06), vec3(1.0));
-  float yp = 1 - (gl_TexCoord[0].y / appleLogoHeight);
-  float ramp = mix(rampP.x, rampP.y, l);
-  ramp *= 0.42 * yp + 0.59;
-  b.rgb *= 1.0/(1.0 - ramp);
-  b *= msk.a;
-  gl_FragColor = (msk.b * bezelAmt * gradientAlpha * 0.5) * (1.0 - b.a) + b;
-}
-```
+The same without steps 3 and the green of step 4.
 
 Differences active vs inactive [VERIFIED]: the inactive variant clamps
 `b.rgb` to [0.06, 1.0] immediately after the black-point multiply, has no
@@ -148,13 +96,13 @@ Set per draw from the menu-bar layer property struct (r15 in
 
 | Uniform | Source | Values |
 |---|---|---|
-| bar `whiteP` | struct +32, +36 | runtime (server-set) |
+| bar `whiteP` | struct +32, +36 | (0.6, 0.25), see below |
 | bar `color` | literals + struct +48, +52 | active: (0.59, 0.0, b, a); inactive: (0.795, 0.3, b, a) — floats verified at 0x55a8ac = 0.59, 0x834bf0 = 0.795, 0x55a8b0 = 0.3 |
-| bar `gradientAlpha` | struct +64 | runtime (server-set) |
+| bar `gradientAlpha` | struct +64 | 1, see below |
 | bar `menuBarHigh` | strip height in device px | runtime |
-| logo `blackP` active | struct +56, +60 | runtime (server-set) |
+| logo `blackP` active | struct +56, +60 | (0.3, 0.075), see below |
 | logo `blackP` inactive | literals | (0.4, 0.2) — floats at 0x82d0f4, 0x834b90 |
-| logo `gradientAlpha` | struct +64 | runtime (server-set) |
+| logo `gradientAlpha` | struct +64 | 1, see below |
 | logo `appleLogoHeight` | literal | 22.0 * scale |
 | active flag | struct +68 (byte) | selects active vs inactive logo program and the two bar `color` variants |
 
@@ -195,17 +143,24 @@ bezel x 0.5.
 - [INFERRED] tex1(0,0) (the bar's `p`) is the end of the same halving chain:
   one average-ish color for the whole strip.
 
-## Server-set unknowns [UNKNOWN]
+## Values set by the window server [VERIFIED]
 
-`whiteP`, active `blackP`, bar `color.b`/`color.a`, and the typical value of
-`gradientAlpha` are written by the WindowServer process when it creates the
-menu-bar layer; they are not statically recoverable from the CoreGraphics
-binary (no WindowServer binary was available in the RE workspace). The
-port's theme values for these (`white = [0.6, 0.25]`, `ink = [0.3, 0.075]`,
-no `color.b`/`color.a` keys, no `gradientAlpha` key) are kept as-is; their
-provenance is undocumented. `gradientAlpha` scales the glass in the bar's
-bottom-row mix and the logo rim; the port applies panel fade through
-`qt_Opacity` instead — equivalent while gradientAlpha = 1.
+The `WindowServer` program only calls `CGXServer` in CoreGraphics, so the server's
+code is in this binary. `rebuild_menu_bars_passing_test` (block 0x3b41d3) hands a
+table of nine floats to `CGXNewMenuBarFilter` (0x329533, called at 0x3b53bf), which
+fills the struct above. The table is the constant `kDefaultFilterParams` at 0x903760:
+
+| Uniform | Value |
+|---|---|
+| `whiteP` | (0.6, 0.25) |
+| logo `blackP`, active | (0.3, 0.075) |
+| bar `color`, of which b and a are used | (0, 0, 0, 0) |
+| `gradientAlpha` | 1 |
+
+The port's `white = [0.6, 0.25]` and `ink = [0.3, 0.075]` are therefore right, and it
+needs no keys for the rest: with b = a = 0 the color does nothing. The port applies
+panel fade through `qt_Opacity`, which is equivalent while `gradientAlpha` is 1.
+[UNKNOWN] Whether anything in 10.9.5 changes the table for a single space.
 
 ## Port mapping (src/shell/shaders/, src/shell/PanelGlass.qml)
 
@@ -215,11 +170,11 @@ bottom-row mix and the logo rim; the port applies panel fade through
 | bar top_line 0.5 | `panel.glass.top_line = 0.5` |
 | bar color.r 0.59 / 0.795 | `panel.glass.bottom_line = 0.59`, `inactive.bottom_line = 0.795` |
 | bar color.g 0.0 / 0.3 | `panel.glass.inactive.grey = 0.3` (active 0) |
-| bar whiteP | `panel.glass.white = [0.6, 0.25]` (server-set, provenance unknown) |
+| bar whiteP | `panel.glass.white = [0.6, 0.25]` (`kDefaultFilterParams`) |
 | logo rampP (0.75, 0.5) | `panel.glass.logo.ramp = [0.75, 0.5]` |
 | logo shineP (0.6, 0.85) | `panel.glass.logo.shine = [0.6, 0.85]` |
 | logo bezelAmt 0.6, inactive x 0.5 | `panel.glass.logo.bezel = 0.6`, `inactive.bezel = 0.3` |
-| logo blackP active / inactive (0.4, 0.2) | `panel.glass.logo.ink = [0.3, 0.075]` (server-set), `inactive.ink = [0.4, 0.2]` |
+| logo blackP active / inactive (0.4, 0.2) | `panel.glass.logo.ink = [0.3, 0.075]` (`kDefaultFilterParams`), `inactive.ink = [0.4, 0.2]` |
 | logo quad 24x22 at +17 | mask drawn 24x22 at the item origin (item starts at `edge_padding = 17`); layout reserve stays theme `width = 22` (HIToolbox title metrics, verified separately) |
 | inactive clamp + no shine + bezel/2 | shader branch on a new `active` uniform (this spec's fixup) |
 | tex1 single-color inputs | per-draw constant `desk` varying (all vertices average the same `looked` region) |
@@ -262,13 +217,14 @@ Pixel probes (numpy on the captures vs `10-9-Mavericks-Apple-Menu.png` /
   236 px — the 14 px label delta fully accounts for the 12 px width delta
   (menus are content-sized). Right-aligned elements keep the same insets
   from the menu's right edge.
-- **Known delta — submenu arrow** [VERIFIED, documented, not fixed]:
-  reference arrow ink 16 device px wide (8 pt) vs port 13 px (theme key
-  `submenu_arrow_shape.width = 7`); port arrow ~0.75 pt lower relative to
-  identical row text. REA of the original (HIToolbox `pxm#' 250
-  "MenuHierarchicalArrow"`, an 8×10 CoreUI image centred in the row, left
-  edge at itemRight − 21) is recorded in RE_SPEC_Dock_MenuBar.md "The
-  submenu arrow is a CoreUI image".
+- **Submenu arrow** [VERIFIED fixed 2026-12-30]: the theme key is now
+  `submenu_arrow_shape = { width = 8, height = 10, color = "#404040",
+  end_inset = 13 }` and MenuBox.qml places it at `x = row width − 21`
+  (unrounded) and `y = floor((row height − height) / 2)`; a 2x capture
+  measures the port's arrow ink at rows 236..255 device px and 41 px left of
+  the menu's interior right edge — identical to the reference. Only the
+  tip's rasterisation differs (bitmap vs vector point). REA in
+  RE_SPEC_Dock_MenuBar.md "The submenu arrow is a CoreUI image".
 
 Expected differences (documented, not fixed): user name "inkatail" vs
 "shackett" (drives the menu width), clock time, desktop icons present in

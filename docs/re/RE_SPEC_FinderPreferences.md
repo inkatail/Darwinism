@@ -2,7 +2,19 @@
 
 Clean-room notes for the Finder Preferences window. No Apple artwork is stored
 in git. The Finder executable's `__TEXT` is a protected segment (`flags 0x8`);
-it was not decrypted, so controller code is `[UNKNOWN]`.
+since December 2026 it is read in IDA. Its addresses below are of the x86_64 slice.
+
+## Status and gaps
+
+Level 2 (see [PARITY.md](PARITY.md)). The panes, their defaults and the spring delay follow the code.
+
+- Not built: the animation between panes.
+- The black-framed box of the Sidebar pane is not checked.
+- No capture of the Sidebar pane or of Advanced was found.
+- `[INFERRED]` Colour menu on a tag's dot, "Keep" giving the new name with the old
+  extension, and the order in which a tag's box changes.
+- Back to My Mac is listed but greyed: the service no longer exists. Bonjour
+  computers needs `avahi-browse`.
 
 ## Sources
 
@@ -134,6 +146,37 @@ Important. Fill and edge of the seven colours:
 - An unchecked small box is ArtFile's *clear* picture; the *blue* "off" one is not used.
 - Extension alerts: `RN8`, `RN9`, `RN12`, `RN14`; buttons `RN19`–`RN22`, `RN30`.
 
+## Controller code
+
+`[VERIFIED — IDA]`
+
+- **Spring delay**: the seven ticks 0–6 are `167 + 167 tick` ms: 167, 334, 501, 668,
+  835, 1002, 1169 (0x1000ca4a0, 0x10022d24e, 0x1001c11ee). Default 668, on. Stored for all
+  programs as `com.apple.springing.delay` = `(ms - 167) / 1002`, with
+  `com.apple.springing.enabled`; a change is announced as
+  `com.apple.springing.prefchanged`. The slider is off while springing is. The folder
+  blinks every 0.084 s before it opens.
+- **Defaults** (`sub_1000093A4`, table 0x1005BBDF0):
+
+  | On | Off |
+  |---|---|
+  | hard disks, external disks and removable media on the desktop | connected servers on the desktop |
+  | warn before changing an extension, warn before emptying the Trash | show all extensions, empty securely |
+  | folders open in tabs, spring loading, sounds, sidebar and all its sections open | tab bar, path bar, status bar, path in the title, hidden files, Quit in the menu |
+
+  New windows open the home folder (`NewWindowTargetIsHome`). Search looks in This Mac
+  (`SCev`; `SCcf` is the current folder, `SCsp` the previous scope). The last pane is
+  remembered; General at first.
+- **Pane change** (0x1001c14ac): the old view goes, the window grows or shrinks with its
+  top edge in place, then the new view appears. Time and curve are AppKit's, see
+  [shared facts](APPKIT_FACTS.md). The first time the window opens 10 pt from the left
+  and the top of the visible screen (0x1001bf870).
+- **Sidebar pane**: `TSidebarPrefsBG` (0x1001c3f2a) is a 1 pt black frame filled with
+  `sourceListBackgroundColor`, and is drawn again when the window's key state changes.
+  An item has a 16 pt icon, 4 pt from the check box and 4 pt before the name
+  (0x1001c42cf, 0x1001c44e0), drawn as the sidebar draws its own.
+- **A tag's box** (0x1001c57f0) is on, off or mixed.
+
 ## In Darwinism
 
 `src/apps/finder/src/Preferences.cpp`, for the Mavericks look only. Others keep the
@@ -143,7 +186,7 @@ older window in `Panels.cpp`, with the options Mavericks never had.
 |---|---|
 | desktop items | `General/ShowHardDisksOnDesktop`, `ShowExternalDisksOnDesktop`, `ShowRemovableMediaOnDesktop`, `ShowServersOnDesktop` |
 | new windows | `General/NewWindowPath`: a path, `computer:` or `recents:` |
-| spring delay | `General/SpringDelay`: 150, 300, 450, 650, 900, 1200, 1500 ms |
+| spring delay | `General/SpringDelay`, `SpringLoading`: the seven ticks above |
 | tags | `Tags/List` (`colour:name`), `Tags/Favorites`, `Sidebar/Tags`, `Sidebar/ShowTags` |
 | devices | `Sidebar/ShowComputer`, `ShowRootDisk`, `ShowExternal`, `ShowRemovableMedia` |
 | Advanced | `Advanced/ShowExtensions`, `WarnExtensionChange`, `WarnEmptyTrash`, `EmptyTrashSecurely`, `SearchScope` |
@@ -152,15 +195,3 @@ Desktop items are `.desktop` files marked `X-Darwinism-Volume=`; only marked fil
 ever removed. "Empty Trash securely" overwrites each file once; it can't reach older
 copies on flash storage, copy-on-write file systems or snapshots, and it leaves files
 with another hard link alone. The Dock's own Empty Trash doesn't read this setting.
-
-## Still open
-
-- `[INFERRED]` Sidebar pane: icons beside the names, small check boxes and the plain
-  box. No capture of this pane or of Advanced was found.
-- `[INFERRED]` Colour menu on a tag's dot, "Keep" giving the new name with the old
-  extension, and the order in which a tag's box changes.
-- `[UNKNOWN]` (protected code) the delay of each tick, the defaults, the animation
-  between panes, and what `TSidebarPrefsBG` draws. The delays above are Darwinism's own;
-  the three new desktop items start off for the same reason.
-- Back to My Mac is listed but greyed: the service no longer exists. Bonjour
-  computers needs `avahi-browse`.

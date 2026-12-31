@@ -1,0 +1,123 @@
+#!/usr/bin/env python3
+"""Puts a reference picture and a capture side by side, and measures the difference.
+
+  dev/compare-images REFERENCE CAPTURE OUT.png [--ref X,Y,W,H] [--ours X,Y,W,H]
+                     [--ref-scale 2] [--ours-scale 2] [--zoom 4] [--align 6]
+
+Regions are in each picture's own pixels. Pictures of different scale are
+brought to the larger one with nearest-neighbour. --align moves our region by
+up to N pixels to where it fits best, and prints the shift it found. OUT has
+the reference on the left, ours in the middle, the difference on the right.
+"""
+
+import argparse
+import sys
+from pathlib import Path
+
+import numpy
+from PIL import Image, ImageDraw
+
+REPOSITORY = Path(__file__).resolve().parent.parent
+LABEL_HEIGHT = 24
+GAP = 12
+# A channel may differ by this much from antialiasing alone.
+SMALL_DIFFERENCE = 16
+
+
+def region(text):
+    numbers = [int(number) for number in text.split(",")]
+    if len(numbers) != 4 or min(numbers[2:]) <= 0:
+        raise argparse.ArgumentTypeError("want X,Y,W,H")
+    return numbers
+
+
+def load(path, scale, scale_wanted):
+    """The picture on white: window captures are transparent outside the window."""
+    picture = Image.open(path).convert("RGBA")
+    white = Image.new("RGBA", picture.size, "white")
+    picture = Image.alpha_composite(white, picture).convert("RGB")
+    if scale != scale_wanted:
+        size = [round(side * scale_wanted / scale) for side in picture.size]
+        picture = picture.resize(size, Image.Resampling.NEAREST)
+    return picture
+
+
+def crop(picture, box, factor):
+    if box is None:
+        return 0, 0, *picture.size
+    x, y, width, height = (round(number * factor) for number in box)
+    if x < 0 or y < 0 or x + width > picture.width or y + height > picture.height:
+        sys.exit(f"compare-images: region {box} is outside the picture")
+    return x, y, width, height
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("reference", type=Path)
+    parser.add_argument("capture", type=Path)
+    parser.add_argument("out", type=Path)
+    parser.add_argument("--ref", type=region)
+    parser.add_argument("--ours", type=region)
+    parser.add_argument("--ref-scale", type=float, default=2)
+    parser.add_argument("--ours-scale", type=float, default=2)
+    parser.add_argument("--zoom", type=int, default=1)
+    parser.add_argument("--align", type=int, default=0)
+    arguments = parser.parse_args()
+    if arguments.out.resolve().is_relative_to(REPOSITORY):
+        sys.exit("compare-images: write outside the repository; the reference is Apple's artwork")
+
+    scale = max(arguments.ref_scale, arguments.ours_scale)
+    reference = load(arguments.reference, arguments.ref_scale, scale)
+    ours = load(arguments.capture, arguments.ours_scale, scale)
+    ref_x, ref_y, ref_width, ref_height = crop(reference, arguments.ref, scale / arguments.ref_scale)
+    our_x, our_y, our_width, our_height = crop(ours, arguments.ours, scale / arguments.ours_scale)
+    width, height = min(ref_width, our_width), min(ref_height, our_height)
+    if (ref_width, ref_height) != (our_width, our_height):
+        print(f"sizes differ: reference {ref_width}x{ref_height}, ours {our_width}x{our_height};"
+              f" comparing the top left {width}x{height}")
+
+    left = numpy.asarray(reference.crop((ref_x, ref_y, ref_x + width, ref_y + height))).astype(int)
+    everything = numpy.asarray(ours).astype(int)
+
+    def difference(shift_x, shift_y):
+        x, y = our_x + shift_x, our_y + shift_y
+        if x < 0 or y < 0 or x + width > ours.width or y + height > ours.height:
+            return None
+        return numpy.abs(everything[y:y + height, x:x + width] - left)
+
+    shifts = range(-arguments.align, arguments.align + 1)
+    fits = [
+        (found.mean(), abs(x) + abs(y), x, y)
+        for x in shifts for y in shifts if (found := difference(x, y)) is not None
+    ]
+    if not fits:
+        sys.exit("compare-images: the regions do not fit in the pictures")
+    mean, _, shift_x, shift_y = min(fits)
+    differing = difference(shift_x, shift_y)
+    share = (differing.max(axis=2) > SMALL_DIFFERENCE).mean()
+    if arguments.align:
+        print(f"best fit: ours moved by {shift_x},{shift_y} px")
+    print(f"mean difference {mean:.2f} of 255; {share:.2%} of pixels differ by more than {SMALL_DIFFERENCE};"
+          f" largest {differing.max()}")
+
+    x, y = our_x + shift_x, our_y + shift_y
+    parts = [
+        ("OS X 10.9.5 reference", Image.fromarray(left.astype("uint8"))),
+        ("Darwinism", ours.crop((x, y, x + width, y + height))),
+        ("difference", Image.fromarray(differing.astype("uint8"))),
+    ]
+    width, height = width * arguments.zoom, height * arguments.zoom
+    sheet = Image.new("RGB", (3 * width + 2 * GAP, height + LABEL_HEIGHT), "white")
+    draw = ImageDraw.Draw(sheet)
+    for index, (label, picture) in enumerate(parts):
+        across = index * (width + GAP)
+        draw.text((across + 4, 6), label, fill="black")
+        sheet.paste(picture.resize((width, height), Image.Resampling.NEAREST), (across, LABEL_HEIGHT))
+    arguments.out.parent.mkdir(parents=True, exist_ok=True)
+    sheet.save(arguments.out)
+    print(arguments.out)
+
+
+if __name__ == "__main__":
+    main()

@@ -2,8 +2,10 @@
 paths:
   - "src/compositor/**"
 ---
-# Wayfire Compositor & Window Chrome Rules (10.9.5)
-- Never cache theme-dependent metrics (`get_title_height()`, `get_border_size()`, corner radius, button sizes) in `decoration_layout_t` constructors — `set_utility_window()` and `set_joined_tool_bar()` run *after* construction, so `resize()`/layout passes must re-read them dynamically.
-- Regular Aqua windows (`NSWindow`) vs Utility panels (`NSPanel` / `NSUtilityWindowMask`) have distinct metrics (e.g., 22pt vs 16pt bar, regular vs utility button artwork, corner radius, enabled close-only vs full buttons).
-- For unified/joined toolbars, avoid Mach-band seams by keeping titlebar + toolbar gradient slopes continuous without baking a bottom separator row on joined windows.
-- Always check `docs/themes/window-frame.md` and `docs/re/RE_SPEC_Mavericks_Chrome.md` before adding new `[themed-decoration]` config keys or matchers.
+# Compositor & Window Frame Rules (10.9.5)
+- **Metrics are not final in the constructor.** `simple_decorator_t` calls `set_tool_bar_joined()`, `set_fullscreen_button_suppressed()` and `set_utility_window()` on the theme *after* `decoration_layout_t` is constructed. Read title bar height, border size, corner radius and button sizes in `resize()`/layout or render passes, as `decoration_layout_t::resize()` does.
+- **Two window kinds.** Regular windows (`NSWindow`) and utility panels (`NSPanel` with `NSUtilityWindowMask`) differ in bar height (22pt / 16pt), button artwork, corner radius and enabled buttons. Check both, active and inactive, at 1x and 2x.
+- **Joined title bar and tool bar.** The app's tool bar gradient must continue `background_joined` with no visible step, and `separator_joined` stays empty: a joined window has no line between the two.
+- **No look values in C++.** Colors, sizes and timings come from the theme. Read `docs/themes/window-frame.md` and `docs/re/RE_SPEC_Mavericks_Chrome.md` before adding a theme key or a `[themed-decoration]` matcher.
+- **Formatting.** `decoration/` and `minimize/` keep Wayfire's own layout and are excluded from `clang-format`. Do not reformat them.
+- **Testing.** Plugins load only into the exact Wayfire version they were built against. Test in the isolated headless session (`AGENTS.md` §7), never by reloading the user's compositor.

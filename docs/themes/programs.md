@@ -21,6 +21,31 @@ darwinism-about-classic = "About This Computer"
 startup_disk = "Startup Disk"
 ```
 
+## Terminal settings profiles
+
+The Terminal program (`src/apps/darwin-apps/terminal/`) reads its settings profiles from the theme when it has them, and falls back to its built-in approximations without them. The Theme Installer writes these tables from Terminal.app's `Initial Settings` `.terminal` files, decoding the archived colors and fonts, so an imported theme carries the original's exact values (docs/re/RE_SPEC_Terminal.md).
+
+```toml
+[terminal]
+# The profile new windows use when the user has not chosen one.
+default_profile = "Basic"
+
+[terminal.profiles] # any names: one table per profile, named after it; the keys inside are written by the Theme Installer and not checked
+# background = "#ffffff"     # colors as #rrggbb, with an optional
+# background_alpha = 0.85    #   separate alpha when the original is translucent
+# text = "#000000"
+# bold_text = "#000000"
+# selection = "#b5d5ff"
+# cursor = "#929292"
+# font = { family = "Menlo", size = 11 }
+# antialias = true
+# blink_cursor = false
+# cursor_shape = 0           # 0 block, 1 underline, 2 vertical bar
+# rows = 24
+# columns = 80
+# on_exit = 1                # 0 close always, 1 close if clean, 2 don't close
+```
+
 ## Settings window
 
 The settings window (`src/apps/settings/`) is built from the toolkit's controls, so your theme's `[controls]` table dresses it. Its first page is its own, though. It shows the panes as icons with their names, in groups stacked as stripes one under the other. The config says which panes go in which group.
@@ -154,6 +179,54 @@ green = "#c8eca0"
 purple = "#e4c8f0"
 other = "#909090"
 ```
+
+The Displays pane's picture of the display itself. The Theme Installer writes
+these from the installer's `Displays/Overrides/Icons.plist`, mirroring the
+fallback chain IOKit walks for the display's `display-icon` property
+(docs/re/RE_SPEC_DisplaysPane.md §10): the pane reads the screen's EDID
+manufacturer and product ids and takes `picture_products`"vendor:product",
+else `picture_vendors`"vendor", else `picture`. Without the table (a theme
+imported before it existed) the picture's reserve stays empty; on the
+built-in Retina panels the original hides the picture and so does the pane:
+
+```toml
+[settings.display]
+picture = "images/display-picture-public.generic-lcd.png"   # the global fallback, drawn picture_size square
+picture_size = 226                                          # Display.nib's _displayImage frame
+picture_vendors = { "610" = "images/display-picture-com.apple.cinema-display.png" }
+picture_products = { "610:9226" = "images/display-picture-com.apple.led-cinema-display-27.png" }
+```
+
+The Notifications pane:
+
+```toml
+[settings.notifications]
+quiet_icon = "images/settings/notifications-quiet.png"                 # 32 by 32, Do Not Disturb in the list; the icon theme's if left out
+quiet_sample = "images/settings/notifications-quiet-sample.png"        # 103 by 61, beside its settings
+quiet_sample_text_color = "#6080b0"                                    # "Do Not Disturb" on it
+style_none = "images/settings/notifications-style-none.png"            # 92 by 61, the three alert styles
+style_banner = "images/settings/notifications-style-banner.png"
+style_alert = "images/settings/notifications-style-alert.png"
+style_mark = { image = "images/settings/notifications-style-mark.png", slice = [0, 10, 0, 10] }  # 20 high, behind the chosen one's name
+style_mark_text_color = "#ffffff"
+style_mark_text_shadow = "#505050"
+group_text_color = "#708090"        # the list's headings, and the line above each
+group_line_color = "#d0d0d0"
+summary_text_color = "#a0a0a0"      # "Badges, Sounds, Banners" under a program
+# The chosen row, top to bottom: a line, a lighter row, the two ends of a gradient and a last row; or a line and
+# the gradient. The toolkit's own if left out.
+selected_row = ["#5090d0", "#70b0e8", "#68a8e0", "#3080d0", "#3070c0"]
+selected_row_inactive = ["#b8c4d8", "#c0c8d8", "#98a8c8"]
+selected_row_text_shadow = "#00000050"
+list_frame = ["#909090", "#c0c0c0"]     # the list's upper edge, and its other three
+detail_box = { image = "images/controls/group-box.png", slice = [12, 12, 12, 12] }  # its frame has 3 empty points at the sides, 2 above, 4 below
+time_field_edge = ["#0000002c", "#0000001e", "#00000005", "#ffffff60"]  # over the field: its first and second line, sides and last line
+stepper = "images/controls/stepper.png"  # 19 by 27, the arrows beside a time
+stepper_pressed_up = "images/controls/stepper-pressed-up.png"
+stepper_pressed_down = "images/controls/stepper-pressed-down.png"
+```
+
+Without the pictures, plain ones are drawn; without the colours, the palette's are used.
 
 A half of the pair that has nowhere to go is greyed and can't be pressed, and its arrow is the theme's `_disabled` picture. While the window isn't the active one the capsule is `back_forward_inactive` and both arrows are greyed. Show All stays black on the overview too, as OS X draws it: pressing it there does nothing. The word in the search field while it is empty follows the magnifier. The window opens with the field holding the keyboard and its rim lit, as System Preferences does; `focus_color` is that rim's colour, else the palette's highlight.
 

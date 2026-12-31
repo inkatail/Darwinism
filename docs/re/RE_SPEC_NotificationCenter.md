@@ -3,6 +3,17 @@
 From `NotificationCenter.app` (x86_64, decompiled) and 2x screenshots of 10.9.
 Points, not pixels. Everything is [VERIFIED] in the code unless marked.
 
+## Status and gaps
+
+Level 2 (see [PARITY.md](PARITY.md)). Not compared in Graphite.
+
+- Without a choice in the settings, critical notifications and those that never run out are alerts.
+- Nothing mirrors screens, so mirroring and presentation mode never turn Do Not Disturb on.
+- The lock screen's banners can't be pressed, and don't wake a sleeping display.
+- Buttons grow with their labels, as Linux programs name their own.
+- No reply field, no Twitter, Facebook or Messages buttons.
+- The close on starting the screen saver is not ported.
+
 ## The list
 
 - 300 wide, from under the menu bar. Closes on a click outside, on Escape, when
@@ -40,12 +51,19 @@ Points, not pixels. Everything is [VERIFIED] in the code unless marked.
 - With a sender's picture, the application's icon appears small, at 16.
 - With Do Not Disturb on there is no banner and no sound.
 
-## Where the port still differs
+- An open list doesn't hold banners back: `_centerOpen` only stops them from being swiped (`notificationWindowCanSwipe:left:` @0x10004698e) [VERIFIED].
 
-- Which programs send alerts is the sender's urgency, not a choice per program.
-- Buttons grow with their labels, as Linux programs name their own.
-- No reply field, no Twitter, Facebook or Messages buttons, no manual order.
-- The close on starting the screen saver is not ported.
+## Do Not Disturb, order and the lock screen [VERIFIED unless noted, addresses in `NotificationCenter`]
+
+- The row is there but out of view: on opening, the list is scrolled past it unless Do Not Disturb is on or `showDNDonNextOpen` is set (0x10003691f). The settings' sample picture posts `com.apple.notificationcenter.showdnd`; `_showDNDButton:` (0x100035aa7) then opens the list with the row in view. No code makes the row snap; in the port one notch of a mouse's wheel brings all of it, since a notch here is only 15 points.
+- What decides (`reEvaluateDNDValueNow`, 0x10001060f), first match wins: no display, or locked or asleep with `dndOnDisplaySleep`; the user's switch; presentation mode; mirroring with `dndMirroring`; the hours.
+- The switch (0x10004ffa5, 0x10004ff27) holds until midnight (`_significantTimeChange`, 0x10005027d) or until the hours change (`_prefsChanged:`, 0x10000992f), and turns the hours off as well as on. While mirroring it changes `dndMirroring` instead. It is kept with its date, so it survives a new login the same day.
+- Under the switch: "Will turn off tomorrow", "Will turn off at %@", "Will turn off tomorrow at %@", "Enabled while mirrored".
+- Order: `applicationOrder` while `sorts_manually` (0x100012a6e), which is the default. [INFERRED] By time, the newest first.
+- One sound a second for each program at most (0x100027e99).
+- Locked (`_addNotificationInLockscreen:display:animation:`, 0x10002f90e): the same window, so the same corner. One banner for each program; if its content is hidden or there are several, it says "1 new notification" or "%@ new notifications". [INFERRED] Then the program's name is the title.
+
+In the port: `src/shell/NotificationPrograms.js`, `Banners.qml`, `NotificationColumn.qml`, `LockNotifications.qml`; tests in `tests/tst_notification_programs.qml`. The settings are in [Notifications pane](RE_SPEC_NotificationsPane.md).
 
 ## The slide [VERIFIED]
 

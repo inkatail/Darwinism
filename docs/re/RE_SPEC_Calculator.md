@@ -7,6 +7,17 @@ keyed-nib decode, plist/XML parse, disassembly, reference screenshot);
 **[INFERRED]** deduced from surrounding evidence, uncertainty noted;
 **[UNKNOWN]** not yet recovered statically.
 
+## Status and gaps
+
+Level 2 (see [PARITY.md](PARITY.md)). All modes, sheets, tape and menus are built; the Scientific mode was compared with the reference.
+
+- Grey: speech (no voice) and currency update (the service is gone).
+- The conversion sheet is a window of its own, since the compositor has no sheets.
+- No reference for the other modes, Graphite, 1x, pressed and disabled keys.
+- Undecided: whether `data/conversions.json`, made from the original's files, may stay in git.
+
+Details: "Port status" and "Open items" at the end. Where an early section and "Second pass" differ, the second pass counts.
+
 ## Artifact identity
 
 - **[VERIFIED]** Source: `Essentials.pkg` (xar, Payload = bzip2 odc-cpio)

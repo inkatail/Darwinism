@@ -5,24 +5,170 @@ is Apple-protected and was read through IDA's Mach-O loader), `HIToolbox`,
 `DockMenus.plist` with its English strings, and 2x screenshots of 10.9.
 Databases and decompiled output stay outside git. Addresses are unslid.
 
+## Status and gaps
+
+Level 2 (see [PARITY.md](PARITY.md)). Not audited: Graphite.
+
+| Original | Port |
+|---|---|
+| Apple menu › Dock: the three positions can be chosen (`DOCKSeparatorTile createMenu:options:` 0x1000c0e7e) | Left and Right are grey, Bottom does nothing (`src/shell/PanelItems.qml`), though `Dock.qml` can stand at a side |
+| Apple menu › Location, with Network Preferences… | Missing |
+| Recent Items has a Servers part (when it shows is [UNKNOWN]) | Applications and Documents only |
+| Extras: Time Machine, displays, AirPlay; Browse Files; Wireless Diagnostics | Missing |
+| Input menu shows a flag | Two letters (`status/input.qml`) |
+| The bar over a full screen window does not hide while a mouse button is down or spaces move | Only an open menu keeps it (`Panel.qml`) |
+| An icon dragged off the bar goes up in smoke; Escape puts it back | Neither |
+| Volume with Shift and Option; Quit and Keep Windows | Missing |
+
+- An X11 program is only known to hang if it knows `_NET_WM_PING`; Mavericks asks the window server, which knows of every program.
+- While files are held, a program's windows spring open, but a window in that
+  view doesn't take them.
+- Wayland has no hidden programs: Hide minimizes the windows, and the dock
+  remembers which program it did that to.
+- The submenu arrow is a drawn 8×10 pt `Shape` triangle from the theme key
+  `submenu_arrow_shape` instead of the original CoreUI image (see "The
+  submenu arrow is a CoreUI image" below): position, size and colour now
+  match the reference in a 2x capture; only the tip's rasterisation differs
+  (bitmap at a fractional x vs an MSAA vector point), and the artwork's
+  source in CoreUI is [UNKNOWN].
+
 ## Menu bar
 
 | What | 10.9.5 | Port (Sea Lion) | |
 |---|---|---|---|
 | Title pitch | `ceil(text width) + 18` [VERIFIED] `MeasureMenuTitle` @0x2389a, `GetThemeMenuTitleExtra` @0x23ca0 | the same since revision 47 (was + 20, not rounded) | matches |
-| Apple title | starts at 10, 17 + 18 wide [VERIFIED] 0x23c48, table 0x296778 | first title lands at the same place | matches |
+| Apple title | starts at 10, 17 + 18 wide [VERIFIED] `GetThemeAppleMenuTitleWidth` @0x23c49 | first title lands at the same place | matches |
 | Under the bar | the bar ends one device pixel short of its height; the window shadow shows there, no black line [VERIFIED on 2x screenshots], [INFERRED for 1x] | `separator = ["#00000090"]` since revision 48 (was black) | matches |
 | Shadow below | darkens the desktop to about 0.65 at the bar | the same | matches |
 | Apple menu | items, order, rows of 19, separators of 12, text inset 21, padding 4 [VERIFIED on screenshot] | the same | matches |
+
+### Menu position and title metrics (audit 2026-12-30)
+
+Sources: 2x reference screenshots (`10-9-Mavericks-Desktop.png`,
+`10-9-Mavericks-Apple-Menu.png`, `10-9-Mavericks-Finder-Menu.png`, 2880x1800 =
+1440x900 pt) and HIToolbox `HIMenuBarView`.
+
+- [VERIFIED on 2x screenshots] A dropdown menu hangs **flush** from the bar: its
+  top edge is exactly at the bar's bottom (menu top y=44 device = 22 pt; the
+  bar's glass ends one device row early at y=42 and the shadow row y=43 stays
+  visible above the menu). No separation. Its **left edge aligns with the
+  title's box left edge**, padding included: the Apple menu starts at x=10 pt
+  (the Apple box is 10..45), the Finder menu at x=45 pt (the Finder box is
+  45..109) — 9 pt left of the text ink.
+- [VERIFIED on 2x screenshots] The open title's highlight fills its whole pitch
+  box (Apple: x=10..45 pt) at the **full bar height** (y=0..42 device), a blue
+  vertical gradient (117,147,245 at top to 38,90,241 at bottom), square edges,
+  with the title's ink drawn white inside it.
+- [VERIFIED on 2x screenshots] Title ink rows sit at y=10..32 device =
+  5..16 pt in the 22 pt bar (caps; baseline about 15.75-16 pt from the bar's
+  top). Ink gaps between neighbouring titles measure 19.5-21.5 pt, consistent
+  with the pitch `ceil(advance) + 18` plus glyph side bearings.
+- [VERIFIED] `HIMenuBarView::DrawTextTitle` @0x2662c draws the title through
+  the text helper twice; one pass uses the title rect shifted **+1.0 pt down**
+  (double 1.0 @0x28f360 added to the rect's y @0x2674e-0x2675f) — the emboss
+  pass. `GetTitleBounds` @0x25fde reads precomputed layout arrays (x per title
+  from the float array at +0x218, width as the next x minus x, y/height from
+  the bar rect at +0x60/+0x80).
+- Port (sea-lion): `[panel] height = 22`, `item_spacing = 18` with
+  `textWidth = ceil(advanceWidth)` and `boxOverhang = spacing/2`,
+  `fonts.panel = .Lucida Grande UI 14`, `app_name_bold = true`;
+  `MenuOverlay.menuX = title.x - boxOverhang`, `menuY = panel.height`,
+  `squareTop = true` — all matching the above. The label is anchored
+  `verticalCenter` + `title_offset` and the emboss +1 more, so the two
+  passes sit 1.0 pt apart as in the original.
+- [VERIFIED] **Inter-title spacing matches the reference.** On the closed-bar
+  captures the left titles' ink runs land within 0.5 pt of the reference
+  (ink starts 20 / 55.5 / 119.5 / 161.5 / 204.5 / 255 / 291-291.5 / 363.5 pt
+  in both; pitch deltas <= 0.5 pt = antialiasing-threshold noise), the open
+  Finder title's highlight box is exactly 45..108.5 pt in both, and the
+  clock's ink runs (1369.5..1383, 1399..1419.5 pt) are identical.
+  Right-side status items are not comparable item-by-item (the sandbox runs
+  fewer menu extras). Disassembly behind the pitch rule: `MeasureMenuTitle`
+  @0x2389a ceils the `HIThemeGetTextDimensions` width and, when the
+  add-extra flag (arg3) is set, adds `HIMenuBarView::GetMenuTitleExtra`
+  @0x23c62 — a float-returning method whose default path calls
+  `GetThemeMenuTitleExtra` @0x23ca0, which writes **18** (0x12; the
+  alternate selector writes 10) to an out short; a custom-metrics flag
+  (bit 0x2 at this+0x260 with iconType 0) instead reads a themed float from
+  [this+0x238]+0x18. `GetThemeAppleMenuTitleWidth` @0x23c49 writes a flat
+  **17** for the Apple title (17 + 18 = 35 pt box; measured 10..44.5 pt in
+  the reference, 10..45.5 pt in the capture). The app-name title is measured
+  specially: `_IsAppleMenuTitle` @0x23994 → `SetMenuTitleFont` (font id
+  1001, stored as menu element data id 0x12 type 'rhors' @0x23d04) →
+  `GetCurrentAppNameAsCFString` @0x23d48 (CFBundle name, cached in
+  sProcessName). [UNKNOWN] which concrete font id 1001 maps to — this is why
+  a raw hmtx sum of LucidaGrandeUI-Bold underestimates the Finder box by
+  ~1.5 pt — but the capture matches the reference pixel-for-pixel on that
+  box, so the port's measurement is right regardless.
+
+### 2x capture audit (2026-12-30, sandbox vs the reference screenshots)
+
+Headless Wayfire at 2880x1800 scale 2 (the references' exact geometry), the
+repo shell with its built .qsb shaders (the glass path — the fallback path
+draws a 1pt separator the glass path does not), sea-lion theme. Captures and
+the comparison images are in `/mnt/ziom2/re-workspace/menubar-check/out/`.
+
+- [VERIFIED] **Capture hygiene lesson: the sandbox must have the theme fonts
+  in `$XDG_DATA_HOME/fonts`, or every text measurement is wrong.** The first
+  audit runs had no fonts there, so fontconfig could not resolve
+  ".Lucida Grande UI" and Qt rendered all text in a fallback face (Noto
+  Sans). Two "defects" were read off those captures and both disappeared
+  once the fonts were copied in: the title ink sat one device row low
+  (the fallback's vertical metrics differ), and item text advanced 2–6 %
+  narrower (different advances; the ellipsis dot pitch measured 7.5 px
+  against the reference's 9.5 px). With `LucidaGrandeUI.ttf` resolvable,
+  an offscreen Qt render of "System Preferences…" at 28 device px measures
+  283 px wide against the reference's 282, and the sandbox capture matches
+  the reference column-for-column.
+- [VERIFIED] **`title_offset = 0.5` is correct; an earlier change to 0 was
+  reverted.** With the real font, the bold app-name title ("Finder" via the
+  config's desktop menus) measures ink cols 110..198, dark rows 10..31
+  device — pixel-identical to the reference at offset 0.5, and one row high
+  at offset 0. The horizontal placement is exact too: same ink columns as
+  the reference. The emboss keeps its 1.0 pt gap under the label
+  (PanelTitle.qml adds 1 to the label's offset), as `DrawTextTitle` does.
+- [VERIFIED] Bar bottom on the glass path matches the reference exactly:
+  glass rows 0..42 device (21.5 pt), one shadow row at 43, desktop from 44.
+  (The 1pt `#00000090` separator only exists on the non-glass fallback path.)
+- [VERIFIED] Apple menu open: menu top edge y=44 device (22 pt, flush with
+  the bar), left edge x=20 device (10 pt = the title box's left edge),
+  highlight x=10..45.5 pt at full bar height with the white logo — all as
+  the reference. Menu height identical: both bottom at y=597 device
+  (298.5 pt), 277 pt tall, item rows and separators aligned.
+- [VERIFIED] Item text now matches the reference column-for-column:
+  "System Preferences…" ink ends at x=345 device in both (ellipsis dots at
+  324/334/343 in both), "App Store…" at 219 in both, "Software Update…" at
+  308 in both; shortcut glyphs (⇧⌘Q, ⌥⌘⎋) measure the same widths
+  (22/22/21 px). The Apple menu is 6 pt narrower in the port (214 vs 220 pt),
+  which is **content, not metrics**: the widest row is "Log Out <user>… ⇧⌘Q"
+  and the reference screenshot's user is "shackett" while the sandbox user
+  is "inkatail". All layout metrics match: text ink starts at 32–32.5 pt in
+  both (21 pt inset), the shortcut column keeps its right padding, row
+  heights align.
+- [VERIFIED fixed 2026-12-30] The **submenu arrow** now matches: theme key
+  `submenu_arrow_shape = { width = 8, height = 10, color = "#404040",
+  end_inset = 13 }` (was 7x9 with a baseline anchor), MenuBox.qml places it
+  at `x = row width − 21` unrounded and `y = floor((row height − height)/2)`.
+  The capture measures the port's arrow ink at rows 236..255 device px and
+  41 px left of the menu's interior right edge — identical to the
+  reference's. Only the tip's rasterisation differs (see "The submenu arrow
+  is a CoreUI image" below).
+- [VERIFIED] Small delta found, not fixed: the port's separator **line**
+  sits 1 device px lower within its 12 pt separator row than the reference's
+  (reference line rows 177..178, port 178..179 device px; row rects and text
+  bands are identical). Tuning `separator_line_row` would close it.
 
 ### Menus
 
 All [VERIFIED] in HIToolbox unless marked.
 
 - A submenu opens after 8 ticks (133 ms) of rest and closes as soon as its item is
-  left, but not while the pointer moves towards it (60 ticks, `CheckDragging` @0x1ac3d3).
+  left, but not while the pointer moves towards it (60 ticks, `CheckDragging` @0x1ac3d3; both numbers are the word 0x3C08 stored by `SetupMenuTracking` @0x62d19).
 - Keys: arrows, Page Up and Down, Home and End (`HandleMenuNavigation` @0x1ad5d0).
-  [UNKNOWN] when the mark wraps at the ends; the port always wraps.
+  At the ends the mark stays where it is (`GetAdjacentMenuAndItem`
+  @0x1aabaa); it goes round only while `HLTBIsUIEnhanced` @0x9c966 is true, a flag
+  of the program set through accessibility ([INFERRED] VoiceOver). The port
+  stops too.
 - The Apple menu's Dock submenu has Hiding, Magnification, the three positions
   and Dock Preferences. Option turns About This Mac into System
   Information… and makes Restart, Shut Down and Log Out act at once
@@ -42,46 +188,67 @@ background `kCUIBackgroundTypeMenu` (`MenuDark` when byte +5 has 0x10). It
 measures the image with `CUICopyMeasurements` (`kCUIMeasureWidth`,
 `kCUIMeasureHeight`) and draws it with `CUIDraw` at the measured size.
 
-Position, from the disassembly @0x75204–0x752e9 (constants read from the
-binary: −10.0 @0x28f858, −11.0 @0x28f408, +10.0 @0x28f850):
+Position, from the disassembly (HIToolbox 10.9.5, constants read from the
+binary with `read_data.py`):
 
-- LTR: image **left** edge x = `ceil(itemRect.right − 10.0 − 11.0 − v68)`,
-  where v68 = 0 for normal items (it is draw-info +20, used only by the
-  scrolled-overflow version 1001). So the image starts 21pt left of the item's
-  right edge.
-- RTL: x = `itemRect.left + 10.0`.
-- y = `itemRect.y + (itemRect.height − imageHeight) / 2` — vertically centred
-  in the row, **not** rounded (only x is ceil'd).
+- x, LTR @0x752ce–0x752e9: `itemRect.x + itemRect.width − 10.0 − 11.0 − v68`
+  (constants −10.0 @0x28f858, −11.0 @0x28f408; v68 = draw-info +20 = 0 for
+  normal items), so the image's left edge sits 21 pt left of the item's right
+  edge. **No rounding** — the reference screenshot's leftmost arrow column
+  covers 72 % of a device pixel, so x is fractional. RTL @0x75215: x =
+  `itemRect.x + 10.0` (constant @0x28f850).
+- y, light menu @0x75757–0x7577b: `itemRect.y + ceil((itemRect.height −
+  measuredHeight) × 0.5)` (multiplier 0.5 @0x28f400, `callq _ceil` @0x7576e).
+  The MenuDark path @0x7554f–0x755a7 instead uses
+  `itemRect.y + floor((itemRect.height − measuredHeight) × 0.5) + 1.0`
+  (1.0 @0x28f360) and centres x as `itemRect.x + floor((itemRect.width −
+  measuredWidth) × 0.5)`.
+- The image is measured with `CUICopyMeasurements` (`kCUIMeasureWidth`,
+  `kCUIMeasureHeight`) and drawn with `CUIDraw` at the measured size.
 
-The artwork [VERIFIED] is HIToolbox's `Extras2.rsrc` **`pxm#' 250
-"MenuHierarchicalArrow"`, 8×10 px, 32 bpp, 6 parts** (decoded with
-`re-workspace/mavericks/pxm.py`): parts 0–2 point right (0 = dark grey
-#525253 normal, 1 = white for selected rows, 2 = dimmed ~50 % alpha
-disabled), parts 3–5 are the left-pointing RTL mirrors in the same three
-colorways. The triangle's ink fills the 8×10 box (the corner rows are faint).
-The menu scroll arrows are `pxm#' 251/252` "MenuScrollingUpArrow" /
-"MenuScrollingDownArrow" (12×12, 3 parts each). The check mark is a different
-mechanism: `DrawItemContent` @0x764d0 draws the item's mark character (item
-data +0x22, a UniChar) as text through `DrawMenuString` @0x8dbc1, and the
-command key likewise (item data +36/+38, or a 2-UniChar CFString).
+Reference-screenshot check [VERIFIED] (10.9.5 Retina capture, Apple menu
+open, Dock and Recent Items rows): the arrow's image rect is 8×10 pt; its
+top sits **4 pt below the row top** in a 19 pt row (image rows 236..255
+device px, row top 228) and its left edge 21 pt left of the item's right
+edge. With a 19 pt row and a 10 pt image that is
+`floor((19 − 10) / 2) = 4` — equivalently `ceil((18 − 10) / 2)`, i.e. the
+item rect the formula centres in is 1 pt shorter than the row pitch.
 
-Reference-screenshot check [VERIFIED] (10.9.5 Retina capture, Apple menu open):
-the arrow ink measures 16×18 device px (8×9 pt visible; the 8×10 image's faint
-corner rows fall under the dark threshold), ink right edge 13 pt from the
-menu's right edge, left edge 21 pt from it — exactly the formula above with an
-8 pt wide image.
+The artwork: the draw asks CoreUI for the image named **"image.MenuSubmenu"**
+[VERIFIED — `kCUIImageMenuSubmenu` is a CFString constant in CoreUI reading
+exactly that, at _kCUIImageMenuSubmenu 0x1059f8]. That name is **not** in
+CoreUI's ArtFile.bin/SArtFile.bin/ArtFile200.bin catalogs (raw and
+component-table search) [VERIFIED], and no `pxm#` resource in Extras2.rsrc
+matches the reference rendering's tones [VERIFIED — sweep of all 955 pxm#
+resources against the screenshot pixels]. The reference arrow's *shape*
+matches `pxm#' 250 "MenuHierarchicalArrow"` (8×10 px, 6 parts) upscaled 2x
+with 167/169 dark-pixel overlap [VERIFIED — pixel comparison], but its tones
+do not: the reference's interior is #404040 and its leftmost column a
+constant ~72 % alpha, while pxm# 250 image 0 is #59595a with a varying left
+column. Where CoreUI 10.9.5 actually gets "image.MenuSubmenu" pixels is
+[UNKNOWN] — possibly the rsrc theme-file mechanism with a colour transform,
+possibly the reference screenshot comes from a different 10.9.x build. The
+menu scroll arrows are `pxm#' 251/252` "MenuScrollingUpArrow" /
+"MenuScrollingDownArrow" (12×12, 3 parts each). The check mark is a
+different mechanism: `DrawItemContent` @0x764d0 draws the item's mark
+character (item data +0x22, a UniChar) as text through `DrawMenuString`
+@0x8dbc1, and the command key likewise (item data +36/+38, or a 2-UniChar
+CFString).
 
-Port delta [VERIFIED]: the port draws a `Shape` triangle from the theme key
-`submenu_arrow_shape = { width = 7, height = 9, end_inset = 13,
-middle_above_baseline = 5 }` (`src/shell/MenuBox.qml`, arrow Shape ~line 660).
-Measured in the sandboxed session (see RE_SPEC_MenuBar_Glass.md "Live
-side-by-side verification"): port ink 13 device px wide vs the reference's 16,
-and the port arrow sits ~0.75 pt lower relative to pixel-identical row text.
-The original is an 8×10 image centred in the row; the port's 7×9
-baseline-anchored triangle is an approximation. Documented as a known
-difference (also listed under "Where the port still differs"); the user
-chose to leave it unfixed — a future fix would either port pxm# 250 through
-theme-installer as theme PNGs or retune the shape key.
+Port [VERIFIED fixed 2026-12-30]: the port draws a `Shape` triangle from the
+theme key `submenu_arrow_shape = { width = 8, height = 10, color = "#404040",
+end_inset = 13 }` (`src/shell/MenuBox.qml`), placed at
+`x = row width − end_inset − width` (fractional, unrounded) and
+`y = floor((row height − height) / 2)`. A 2x sandbox capture with the real
+Lucida Grande UI installed measures the port's arrow ink at rows 236..255
+device px and 41 px left of the menu's interior right edge — identical to
+the reference in vertical extent, horizontal offset, size and colour
+(#404040 in both). The remaining difference is the tip's rasterisation: the
+original draws a bitmap at a fractional x with bilinear filtering (its tip
+column covers ~84 % and the next ~25 %), while the port's MSAA vector
+triangle ends in a mathematical point — a sub-pixel difference at the
+triangle's point only. The artwork itself is not ported (source [UNKNOWN]
+above); the Shape approximates it.
 
 ### Menu extras
 
@@ -111,8 +278,7 @@ From SystemUIServer and the bundles in Menu Extras; [VERIFIED] unless marked.
 - **Input** (TextInput.menu, strings only): the layouts, Show or Hide Name of Source in
   Menu Bar, Keyboard Preferences. The original shows a flag, the port two letters.
 
-Not ported: Location, Browse Files, Wireless Diagnostics, and the extras for Time Machine,
-displays and AirPlay.
+Not ported: see "Status and gaps".
 
 ## Dock: what matches
 
@@ -143,6 +309,8 @@ soon as the pointer leaves, with no wait (`DOCKMouseLeaveEvent` -> 0x100073608 -
 | Long names | cut in the middle at 600 (@0x100061e25) | not cut | `max_text_width` |
 | Hiding time | the formula above | fixed 240 ms | `[animation.dock_hide] step_ms` |
 | Wait before hiding | none | 300 ms | `hide_delay_ms` |
+
+A tile's label is `.LucidaGrandeUI-Bold` 14: private type 0x3EA [VERIFIED].
 
 ## Dock: menus
 
@@ -275,26 +443,6 @@ All [VERIFIED] unless marked. 0x1002F3D88 holds the side: 0 bottom, 1 left, 2 ri
 - With several displays the dock is at the outer side of the outermost one, and
   desktop icons keep clear of it at the right [INFERRED].
 
-## Where the port still differs
-
-- An X11 program is only known to hang if it knows `_NET_WM_PING`; Mavericks asks the window server, which knows of every program.
-- While files are held, a program's windows spring open, but a window in that
-  view doesn't take them.
-- Wayland has no hidden programs: Hide minimizes the windows, and the dock
-  remembers which program it did that to.
-- The submenu arrow is a drawn 7×9 pt triangle from the theme key
-  `submenu_arrow_shape` instead of the original 8×10 px `pxm#' 250` image
-  (see "The submenu arrow is a CoreUI image" above): measured 1 pt narrower
-  and ~0.75 pt lower than the reference in the sandboxed side-by-side run.
-  Documented as a known approximation; the user chose to leave it unfixed.
-
-## Open
-
-- Not audited: Graphite.
-
-The label's font, once open here, is `.LucidaGrandeUI-Bold` 14: private type 0x3EA
-[VERIFIED].
-
 ## Menu bar icons [VERIFIED]
 
 SystemUIServer: `Autoload.plist`, `-[SUISStartupObject mapPosition:]` @0x10001bc45, `-[NSMenuToolbarView mouseDown:]` @0x100013ed3; HIToolbox for what menus share.
@@ -302,8 +450,9 @@ SystemUIServer: `Autoload.plist`, `-[SUISStartupObject mapPosition:]` @0x10001bc
 - Order, left to right: Time Machine, Bluetooth, Wi-Fi, Volume, Battery, input, clock, user, Spotlight, Notification Center. The user's own order is kept in `menuExtras`.
 - Command and a drag move an icon; Escape puts it back; let go outside the bar it goes, with a poof. (The port draws no poof there.)
 - The user's name is bold, 14 pt.
-- A menu opens without an animation. The item chosen goes dark for 50 ms, is lit for 50 (`HIMenuView::SimulateHitSelf`), then the menu fades for 160 ms (`FadePlatformWindows`); the title stays lit until then. A menu that is dismissed fades too.
+- A menu opens without an animation (`ShowMenuWindow` @0x77fe3). The item chosen goes dark for 50 ms, is lit for 50 (`FlashFeedback` @0x82386 → `HIMenuView::SimulateHitSelf` @0x82858, wait constant 0.05 @0x296740), then the menu fades for 160 ms (`SelectItemAndRestoreAllMenuBits` @0x82014 → `_FadePlatformWindows` @0x82bdb, duration float 0.16 @0x2999d8, gated by `gMenuFlash` @0x2d1c68 = 3, event-loop mode `com.apple.hitoolbox.windows.windowfadingmode`); the title stays lit until then. A menu that is dismissed fades too — the same path, where `je 0x821e1` @0x82044 skips only the blink. See docs/mavericks-porting.md, "Menu animation".
 - Volume (`AppleVolumeItemView`): an upright slider, 21 x 100 in 30 x 104. Up and Down go 1/16, Page Up and Down to the ends, Command-Up and -Down unmute and mute. The wheel works in the open menu only. A change clicks once, about 0.2 s later; letting go of the mouse closes the menu. Shift or Option change the alert volume (not in the port).
+- Right-click on an extra opens the same menu as left-click, not a separate one [VERIFIED]: `-[NSMenuToolbarView rightMouseDown:]` @0x10001fddf calls the same `-[NSMenuToolbar handleMouseDown:]` @0x1000143fc → `popUpMenu:menu:displayMenu:` @0x1000146cb as the left-click path in `mouseDown:` @0x100013ed3; only when the item under the point has no menu does it forward the event to the hit view as a left `mouseDown:` (kept in `_lastRightView`; `rightMouseUp:` @0x10001fef1 forwards `mouseUp:` to it). No extra implements its own right-click menu — `AppleVolumeExtra` and `AppleVolumeExtraTitle` have no `rightMouseDown:` — and `-[AppleVolumeExtra menu]` @0x100017956 returns the slider menu, or `buildDeviceMenu:` while Option is held (`+[NSEvent modifierFlags] & 0x80000`), so right-clicking Volume shows the upright slider (with Option, the Output/Input device menu), exactly like left-click. Control-click reaches the same path (Cocoa turns it into a right-mouse event) [INFERRED]. SystemUIServer's `__text` is encrypted on disk; the addresses come from the decrypted copy of the shipped binary (sha256 7d3b1a16a8ea32ff20a0baea51757d03e0463bf613e32e259defba7d2375dd9d, Essentials.pkg of the 10.9.5 InstallESD). The port opens the menu on left press only (`src/shell/PanelTitle.qml` MouseArea keeps the default left button) — a gap if parity is wanted.
 
 ## The menu bar over a full screen window [VERIFIED]
 

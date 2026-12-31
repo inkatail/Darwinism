@@ -91,9 +91,11 @@ The keyboard layout is your system's (see `localectl status`) until you pick one
 
 ## Screens
 
-A high-density screen is drawn at twice its pixels, any other at its normal size. To change that, set `[display] scale`, or use Settings, Displays while the desktop runs.
+A high-density screen is drawn at twice its pixels, any other at its normal size. The panel's own density decides, whatever resolution mode is chosen, so changing the mode never flips the scale under a running program. To change that, set `[display] scale`, or use Settings, Displays while the desktop runs.
 
-Settings, Displays also picks each screen's resolution and refresh rate. It saves them as `[display.screens.NAME] mode = "1920x1080@60000"`, with the refresh rate in millihertz. When you try a new mode, it switches back after 15 seconds unless you choose to keep it.
+Settings, Displays also picks each screen's resolution and refresh rate. It saves them as `[display.screens.NAME] mode = "1920x1080@60000"`, with the refresh rate in millihertz. When you try a new mode, it switches back after 15 seconds unless you choose to keep it. Modes you have kept once are remembered in `[display.screens.NAME] safe_modes` (a list of mode strings); picking one of them again applies it without asking. A preferred mode never asks either.
+
+The same pane saves the rotation as `[display.screens.NAME] transform` (`"90"`, `"180"` or `"270"`; the standard orientation removes the key), the color profile as `[display.screens.NAME] profile`, and, with several screens, each display's arrangement position as `[display.screens.NAME] position = "x,y"`. `[display] mirror_displays` is the Arrangement tab's Mirror Displays checkbox and `[display] mirror_menu` the "Show mirroring options in the menu bar when available" checkbox; both are kept as state, but nothing mirrors screens or adds a menu extra yet. `[display.screens.NAME] profile_filter = "1"` is the Color tab's "Show profiles for this display only" (per screen, as the original keys it per display; the older global `[display] profile_filter` is still read as a fallback), and `[display] auto_brightness` its "Automatically adjust brightness", which needs an ambient light sensor to do anything. The color profile assignment is kept in config only — applying an ICC profile to the screen needs compositor color-management support, which is open work.
 
 A screen built into the computer (eDP, LVDS, DSI) often reports only its own size. For those, Settings also offers the usual smaller sizes of the same shape, at the screen's own refresh rates. The graphics card stretches them to fill the screen, so they look a bit less sharp, but programs and games have fewer pixels to draw. Wayfire sets such a size from timings the session writes next to it (`custom_mode`, the way `cvt -r` makes them).
 
@@ -234,7 +236,25 @@ These change how the sound, network, Bluetooth and battery menus work. Without t
 
 ## Notifications
 
-`[notifications]` has the wording of the list and the banners. With `time_today`, `time_yesterday`, `time_days` and `time_date`, older notifications show when they came instead of how many hours ago. `most_of_a_program` limits how many each program shows. Do Not Disturb ends at midnight.
+`[notifications]` has the wording of the list and the banners. With `time_today`, `time_yesterday`, `time_days` and `time_date`, older notifications show when they came instead of how many hours ago. `most_of_a_program` limits how many each program shows.
+
+Do Not Disturb, turned on by hand, ends at midnight. With `quiet_scheduled` it is also on from `quiet_from` to `quiet_to`, both in minutes after midnight; the switch wins until midnight or until the hours are changed. `quiet_when_mirroring` is kept, but nothing in the compositor mirrors screens yet.
+
+With `sort_manually` the list keeps the programs in `order` (desktop entry IDs without `.desktop`, in small letters), then the rest; without it the program with the newest notification comes first.
+
+Settings, Notifications writes these and `programs`, a table by the same IDs. Each key is optional:
+
+| Key | Default | |
+|---|---|---|
+| `in_list` | `true` | keep the program's notifications in the list |
+| `most` | `most_of_a_program` | how many of them it shows; 0 is all |
+| `style` | none | `"none"`, `"banner"` (goes away by itself) or `"alert"` (stays until answered). Without it, critical notifications and those that never run out are alerts |
+| `badge` | `true` | the number on the program's icon in the dock |
+| `sound` | `true` | the sound as one arrives |
+| `lock_screen` | `true` | show them on the lock screen |
+| `preview` | `"always"` | what the lock screen shows of them: `"always"`, `"unlocked"` or `"never"` (only how many there are) |
+
+The shell notes who has sent notifications in `seen`; the settings list those programs and all whose desktop entry says `X-GNOME-UsesNotifications=true`.
 
 ## The dock
 
@@ -335,7 +355,7 @@ entries = [
 ]
 ```
 
-An entry either runs a `command` or one of the shell's `action`s. In a command, a leading `~` means your home folder, and adding a `confirm` table makes it ask first, like the logo menu does. The actions are `app_grid`, `window_overview`, `search`, `notification_list`, `dashboard`, `lock`, `force_quit` and `empty_trash`.
+An entry either runs a `command` or one of the shell's `action`s. In a command, a leading `~` means your home folder, and adding a `confirm` table makes it ask first, like the logo menu does. The actions are `app_grid`, `window_overview`, `search`, `notification_list`, `do_not_disturb` (the list with its Do Not Disturb switch in view), `dashboard`, `lock`, `force_quit` and `empty_trash`.
 
 Without a `[desktop_menus]` table, the panel stays empty while no window is active.
 

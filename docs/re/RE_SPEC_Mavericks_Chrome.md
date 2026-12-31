@@ -17,6 +17,16 @@ each cited address and following its pointer into `__TEXT,__objc_methname`;
 class references were resolved through `__objc_classrefs` + the nlist symbol
 table (e.g. `0xd12748` = `_OBJC_CLASS_$_NSThemeFrame`).
 
+## Status and gaps
+
+Level 2 (see [PARITY.md](PARITY.md)). Title bars, buttons, borders, fonts and colors are recovered and built.
+
+- No state of its own for a main window that is not key; the port draws the key one (§7).
+- The gradient of a joined title and tool bar is close, not exact (§7).
+- One font key serves the classic About panel and the tabbed window, though the original has two faces (§4).
+- The programs' Aqua style has its colors in code, by design (§14).
+- Not compared with a running Mac: title and emboss colors.
+
 ## 1. Title bar height — [VERIFIED]
 
 `+[NSThemeFrame _windowTitlebarTitleMinHeight:]` @`0x3e923` (class method,
@@ -680,7 +690,7 @@ typography, control sizes, and colors.
   multiple design variants: Snow Leopard, Mavericks, Mojave).
 - `system-information/window.cpp` has some hardcoded colors (selection
   gradients, header sort colors) verified against the 10.9.5 binary in
-  earlier audits (see RE_SPEC_SystemInformation_About.md).
+  earlier audits (see mavericks-porting.md, "Menu drawing").
 - The `about_label`/`about_value`/`about_heading` font keys are shared by
   the classic About panel (whose nib archives plain "Lucida Grande") and
   the tabbed System Information window (whose SPInfo*.nib fields archive
@@ -890,7 +900,7 @@ frame.
   update_button_top 169, more_button_gap 6, footer_gap 12,
   button_text_baseline_row 15.5); updates.toml revision 26 corrects themes
   that already took revision 25's values at the next login. See
-  RE_SPEC_SystemInformation_About.md "Button frames and artwork".
+  RE_SPEC_SystemInformation_About.md "Metrics (V5b)".
 - The decoration's MOVE action now floats a tiled (not fullscreen) view at
   its current geometry before requesting the move
   (deco-subsurface.cpp handle_action), so a title-bar drag of a maximized

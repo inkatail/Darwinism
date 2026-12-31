@@ -3,73 +3,109 @@
 | File | What it is for |
 |---|---|
 | `run-in-container` | Builds the desktop in a throwaway Podman container and opens it in a VNC window, without installing anything. `dev/run-in-container stop` ends it. |
+| `test-session`, `session_driver.py` | Runs the build on a private headless screen, sends input and captures. |
+| `compare-images` | Puts a capture beside a reference and measures the difference. |
+| `compare-all`, `comparisons.toml` | Does that for many parts at once, and shows what got worse. |
+| `re-tool` | Finds and reads what is known about OS X 10.9.5. |
 | `Containerfile`, `container-session.sh` | The container's image, and what runs inside it: build, install, start the session. |
 | `Containerfile.fedora` | The image for `DARWINISM_FEDORA=44 dev/run-in-container` (or 45): it builds the Fedora packages from `packaging/fedora` and runs the desktop from them. |
 
 What the container writes (logs, the session's state, the VNC socket) goes into `dev/out/`, which git ignores.
 
-## Headless side-by-side checks against OS X references
+## Testing the build on a private screen
 
-`run-in-container` gives you a visible desktop; for pixel comparisons against
-the OS X 10.9.5 reference screenshots you want a **headless, fully isolated
-session** instead: no window on your screen, deterministic captures, and no
-risk of disturbing a live session. The pattern below was used to verify the
-menu-bar glass/logo shader port (findings in
-`docs/re/RE_SPEC_MenuBar_Glass.md`, "Live side-by-side verification"); the
-worked example lives outside git in `re-workspace/test-session/`
-(`run_logo.sh` + `logo_drive.py`).
+`test-session` starts the built compositor on a headless screen, with the menu
+bar and Dock (`--shell`) or one program, and ends everything when done. It
+takes a few seconds and never reaches the desktop you are using: the session
+has its own processes, HOME, buses and socket, and starts from an empty
+environment. It can write only to its own folder; the rest of the disk is
+read-only for it. Build first; an installed copy is not used. Needs
+`bubblewrap`, `wayfire`, `grim`, and `quickshell` for `--shell`.
 
-What you need on the host: `wayfire` (with the Darwinism plugins built),
-`quickshell` (`qs`), `grim`, `wlr-randr`, and a Wayland IPC client for input
-(`stipc`, or a small Python socket client speaking the Wayfire IPC protocol).
+```sh
+# One program: starts it, captures the screen
+dev/test-session -- build/src/apps/settings/darwinism-settings
+# Menu bar and Dock, driven by a script, in Graphite
+dev/test-session --shell --choice appearance.color=graphite drive.py
+# Another build folder; a program from a CMake build
+dev/test-session --build /path/to/build -- build-darwin-apps/calculator/darwinism-calculator
+```
 
-The recipe:
+A driver uses `session_driver.py`. Positions are points, not pixels:
 
-1. **Isolated environment.** Point `HOME`, `XDG_DATA_HOME`, `XDG_CONFIG_HOME`
-   at a throwaway test home that carries its own copy of the theme (run
-   theme-installer into it, or copy an extracted theme there). Give the
-   session its own `XDG_RUNTIME_DIR` (e.g. `/tmp/vibe-1000/ts`, mode 700) and
-   set `DESKTOP_SHELL_SETTINGS` to a shell.json inside it. **Also export a
-   sandbox-local `XDG_DATA_DIRS`** — otherwise a shell started from inside a
-   live Darwinism session inherits the live session's data dirs
-   (`start-desktop` prepends `$state_dir/theme-share`) and the sandbox reads
-   the live theme's sounds and icons. Unset `WAYLAND_DISPLAY`, `DISPLAY`,
-   `WAYFIRE_SOCKET`, `DBUS_SESSION_BUS_ADDRESS` first.
-2. **Headless compositor.** `WLR_BACKENDS=headless WLR_RENDERER=gles2
-   WLR_LIBINPUT_NO_DEVICES=1 wayfire -c <ini>` under `dbus-run-session`, with
-   `WAYFIRE_PLUGIN_PATH` pointing at the freshly built plugin `.so`s. For
-   Retina-matched captures set the headless output to
-   `mode = 2880x1800` + `scale = 2` (wlroots `mode` is framebuffer pixels;
-   logical size = mode/scale = 1440x900). Confirm with `wlr-randr`.
-3. **Shell.** `qs -p <shelldir>` against the same runtime dir, with
-   `QML_IMPORT_PATH` for any patched QML and `QT_QPA_PLATFORM=wayland`.
-   Stub the session helper commands (`darwinism-*`, `systemctl`, `loginctl`,
-   `gio`, `nmcli`) with logging scripts in a fakebin dir so nothing escapes
-   the sandbox.
-4. **Reference-matched state.** Patch the test home's user-choices JSON
-   (`~/.config/darwinism/plain.json`) so the sandbox looks like the reference
-   screenshot: `appearance.color`, `desktop.picture`, `dock.position`,
-   `panel.clock_format`. Remember `appearance.color = ""` means the theme's
-   own look (blue Aqua), while a named value selects a folder under the
-   theme's `appearances/`.
-5. **Drive and capture.** Send input over the Wayfire IPC socket — note that
-   pointer coordinates are **logical points**, not framebuffer pixels — then
-   capture with `grim <name>` (grim appends `.png` itself; pass the name
-   without extension). A driver script that clicks the Apple logo, hovers the
-   first menu item, and captures full/bar/menu/after states replicates a
-   reference screenshot's exact conditions.
-6. **Compare.** Assemble side-by-side images with PIL: reference **left**,
-   Darwinism **right**, labeled, matched scale/crop (nearest-neighbor zooms
-   for glyph-level checks). Inspect them, then probe pixels with numpy
-   (selected-row colors, text extents, gradient values, ink bounding boxes).
-   Keep every artifact — captures, comparisons, reference screenshots —
-   **outside git** (zero-Apple-assets rule); record the numbers and labels
-   ([VERIFIED]/[INFERRED]/[UNKNOWN]) in `docs/re/`.
+```python
+from session_driver import *
+click(20, 11)                       # the Apple menu
+wait_for(lambda: layer("desktop-menu"))  # first menu only: the layer then stays
+move(60, 35)
+shot("apple-menu")                  # out/apple-menu.png
+w = wait_window("System Preferences")["geometry"]
+click(w["x"] + 580, w["y"] + 40)
+type_text("sound"); press("ctrl+a"); press("escape")
+scroll(5)                           # wheel down 5 notches at the pointer; -5 is up
+```
 
-Pitfalls found the hard way: `qmltestrunner`/`qml` offscreen never
-initializes a render backend (use headless Wayfire + grim instead); GLSL ES
-reserves `active` as a uniform name; decompiler integer constants mislead —
-read float constants from the binary; dark-wallpaper pixels pollute naive
-"dark text" probes (restrict probe regions to inside the menu); the repo's
-`build/` dir may hold a stale meson cache — build in a fresh external
-directory.
+- Results are in `../re-workspace/sessions/NAME/`: `out/`, the logs, and
+  `calls.log` with the commands that were only recorded (`systemctl`, ...).
+  NAME is the driver's or program's name. Two runs at once need different names
+  (`--name`); a second with the same name is refused. Each run clears its
+  folder first.
+- The defaults are 1440x900 at 2x in English, like most reference screenshots.
+  Change them with `--size`, `--scale`, `--locale`.
+- Looks come from the Theme Installer's folders in your HOME and are only
+  read. Without imported looks, use
+  `--look plain`.
+- Another program is rebuilding `build/`? Use your own build folder with
+  `--build`.
+- Keep drivers outside git, in the RE workspace.
+
+## Comparing with a reference
+
+```sh
+dev/compare-images REFERENCE.png CAPTURE.png OUT.png --ref 20,42,440,512 --ours 20,42,440,512 --align 2
+```
+
+OUT has the reference left, Darwinism in the middle and the difference right;
+black means equal. It prints how much differs. **Open the image**: the numbers
+cannot tell a wrong color from a menu that was not open. `--zoom 4` is for
+single pixels. It refuses to write into the repository, since the reference is
+Apple's artwork. The references are described in `docs/re/REFERENCES.md`.
+
+### All of them at once
+
+```sh
+dev/compare-all                 # every case; about two minutes
+dev/compare-all settings menu   # only cases with one of these words
+dev/compare-all --keep          # remember these results to compare with later
+```
+
+Each case in `comparisons.toml` names the reference, what to start and do, and
+the two regions to compare. The pictures are in `../re-workspace/comparisons/`.
+It ends with 1 when a case fails or differs more than at the last `--keep`, so
+run it before and after a change to something shared. A case without a reference
+(Graphite) is only captured. Needs `build/`, and for the programs made with
+CMake `build-apps/` and `build-finder/`, or other folders with `--build`,
+`--apps` and `--finder`.
+
+A high number is no verdict: look at the picture. Wallpaper behind a menu,
+other names in a list and other hardware all count as differences.
+
+## Looking things up
+
+`re-tool` finds what is already known about 10.9.5 and reads programs, menus,
+nibs, pictures and code. Begin with
+
+```sh
+dev/re-tool find TextEdit.app
+dev/re-tool inventory TextEdit.app
+```
+
+and see `docs/re/README.md` for the rest.
+
+## Pitfalls
+
+- `qmltestrunner` and `qml` offscreen never start a renderer. Use `test-session`.
+- GLSL ES reserves `active` as a name for a uniform.
+- Integer constants in decompiled code can really be floats; read them with `re-tool asm`.
+- Dark wallpaper disturbs a search for dark text; look only inside the menu.
+- `build/` made for another path does not compile: `meson setup --wipe build .`

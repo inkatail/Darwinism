@@ -4,11 +4,33 @@
 **Reference picture:** `10-9-Mavericks-System-Preferences-General.png` (double density; the page begins at pixel 114, 180).
 **Port:** `src/apps/settings/general-pane.cpp`, theme table `[settings.general]`.
 
-## 1. State of the port
-- What is done, what is open and how to go on: [STATUS_GeneralPane.md](STATUS_GeneralPane.md).
-- The pane is the original's layout with its defaults. **Appearance, Highlight color and Sidebar icon size work** (sections 7 and 8); the other controls can be used, but change nothing and keep nothing yet.
-- The Theme pane stays beside it until General takes over. It stands at the end of the third group, so the first group matches Mavericks' Personal row.
-- "Other…" opens Qt's colour dialog, set up to behave like the color panel (section 7). The help button does nothing.
+## 1. Status and gaps
+
+Level 1 (see [PARITY.md](PARITY.md)). **Appearance, Highlight color and Sidebar icon size work** (§7, §8). The page has the original's layout and defaults.
+
+| Open | Where to start |
+|---|---|
+| These change and keep nothing: scroll bars (two), ask to keep changes, close windows, recent items, font smoothing; Help | `src/apps/settings/general-pane.cpp`; keys and values in §6 |
+| The bar and the Dock restart when Appearance or Highlight color changes | `GeneralPane::applyLook`, `src/session/bin/darwinism-reconfigure`, `src/session/configure-desktop` |
+| Other Qt and GTK programs show a new color only after a restart | `src/session/make_app_theme.py` |
+| Side bars of other Qt programs follow Highlight color; Kvantum has one look for a selected row | the same; needs a Qt style of our own |
+| "Other…" opens Qt's color dialog | `general-pane.cpp` |
+| iTunes takes no colors from an album's artwork | `src/apps/darwin-apps/itunes/src/Views.cpp`, `AlbumPanel` |
+| Pop-up buttons of other Qt programs have square left corners | `make_theme.join_popup_buttons`, `[controls.popup_button]` |
+| Not seen in a running session: Graphite in the Dock's menus, App Store's Update buttons | There is no reference for Graphite |
+
+Decided by the user:
+- **Highlight color does not color menus, checkboxes, buttons, side bars or the Dock.** In 10.9 those follow Appearance, which is only Blue or Graphite. Colored menus are macOS 10.14's accent color.
+- The Theme pane stays beside General until General can replace it. It stands at the end of the third group, so the first one matches Mavericks' Personal row.
+
+Files: the pane is `src/apps/settings/general-pane.{cpp,hpp}` and `choices.cpp`; laying the choices over a theme `src/session/themes.py` (`find_theme`, `highlight_changes`, `selection_for`); other programs `make_app_theme.py`, `src/apps/finder/src/Theme.cpp`, `AquaTheme.cpp` (`shellLook`); the import `make_theme.py` (`GRAPHITE_THEME_TEXT`, `make_graphite_appearance`, `CONTROL_PICTURES`). Tests: `test_about_theme.py`, `test_session_config.py`.
+
+Pitfalls:
+- A key renamed in `make_theme.py` can break `make_dark_theme.py`; only a whole import shows all cases. How to run one without touching your themes: `.claude/rules/theme-and-assets.md`.
+- A changed value needs both the template and a revision in `updates.toml`; the tests compare them.
+- `configure-desktop look` and `darwinism-reconfigure --look` change the running session.
+- After importing a theme again, restart the Finder: its pictures are cached by path.
+- Disassemblies and scripts of this work are in `../re-workspace/general-pane-tools/`.
 
 ## 2. Bundle [VERIFIED — Info.plist, strings]
 | Key | Value |
@@ -119,10 +141,10 @@ The defaults the port shows (Blue, Blue, Medium, Automatically, next page, off, 
 - CoreUI has the highlight as colour `0xcd` of `__CUIColorGet`. One thing asks for it: `DrawStyledRects`, the plates behind the names of labelled (tagged) files, whose table (`kPairs`, 0xcb910) has the seven labels and `0xcd` as an eighth. It is the plain colour (`#b5d5ff` for Blue), not the rows'. **No control and no menu changes with Highlight color**.
 
 ### Finder, Dock and menu bar
-- The programs of the Finder, the Dock and SystemUIServer are encrypted; their lists of imports are not. What they do with them is [UNKNOWN].
-- Dock [VERIFIED, imports]: no `NSColor`, no `HITheme` and no theme brush. Its menus are HIToolbox's (`CreateNewMenu`, `_HandlePopUpMenuSelection7`), so they follow Appearance; of CoreUI's widgets it names only `kCUIWidgetDockBadge`. It imports nothing for a menu definition of its own. HIToolbox draws items in `_HIThemeDrawMenuItemInternalWithRenderer` (`kCUIWidgetMenuItem`), which has no call of `GetHiliteColor`; CoreUI's `DrawGradient` then asks `_CUIGetTheme`. [INFERRED] Nothing in it follows Highlight color.
-- Menu bar [VERIFIED]: titles and menus are HIToolbox's and AppKit's, by Appearance. The menu extras' programs, which aren't encrypted, name neither preference; User and Bluetooth ask for `selectedMenuItemTextColor`. SystemUIServer itself: [INFERRED] the same.
-- Finder [VERIFIED, imports]: `NSOutlineView`, `NSTableRowView` and ImageKit's `IKImageBrowserView`, whose selection is `alternateSelectedControlColor`, so the rows' shade of Highlight color. The reference picture of Cover Flow has rows of `#3875d7`. [INFERRED] The plate behind a selected icon's name has that shade too; no reference picture shows one.
+- The programs of the Finder, the Dock and SystemUIServer are encrypted on disk; since December 2026 their code is read in IDA.
+- Dock [VERIFIED, imports]: no `NSColor`, no `HITheme` and no theme brush. Its menus are HIToolbox's (`CreateNewMenu`, `_HandlePopUpMenuSelection7`), so they follow Appearance; of CoreUI's widgets it names only `kCUIWidgetDockBadge`. It imports nothing for a menu definition of its own. HIToolbox draws items in `_HIThemeDrawMenuItemInternalWithRenderer` (`kCUIWidgetMenuItem`), which has no call of `GetHiliteColor`; CoreUI's `DrawGradient` then asks `_CUIGetTheme`. [VERIFIED, code] Nothing in it names Highlight color; `AppleAquaColorVariant` is read in one function.
+- Menu bar [VERIFIED]: titles and menus are HIToolbox's and AppKit's, by Appearance. The menu extras' programs, which aren't encrypted, name neither preference; User and Bluetooth ask for `selectedMenuItemTextColor`. SystemUIServer itself [VERIFIED, code]: only `selectedMenuItemTextColor`, neither preference.
+- Finder [VERIFIED, imports]: `NSOutlineView`, `NSTableRowView` and ImageKit's `IKImageBrowserView`, whose selection is `alternateSelectedControlColor`, so the rows' shade of Highlight color. The reference picture of Cover Flow has rows of `#3875d7`. [VERIFIED, code] The Finder uses `alternateSelectedControlColor` for list, column and tag rows (0x100114f6b, 0x10011dc5f, 0x1002e47c3) and for the outline of a row whose context menu is open (0x1002f45ad, 0x1002febda). The plate behind a selected icon's name on the desktop has that shade too, and `#d0d0d0` when the window isn't active (0x1000bc216, from `TDesktopTitleBubbleView` 0x100049921).
 
 ### Appearance [VERIFIED unless noted]
 - `_CUIGetTheme()` is 1 only if `AppleAquaColorVariant` is 6.
@@ -184,7 +206,7 @@ The defaults the port shows (Blue, Blue, Medium, Automatically, next page, off, 
 | iTunes | Clear in Up Next | [VERIFIED] neither: `PlayQueueHeaderView` (0x100b73676) makes the button `clrq` with string 249102371 ("Clear") and picture 8316, which is empty, a faint outlined box, and a dark box when pressed. Buttons' words are black by default (colours 0x45, 0x47, 0x48, 0x100074c82). [INFERRED] That Clear keeps the default |
 | iTunes | pictures | [VERIFIED] 817 entries; the field at +0x24 is the Graphite one, taken when `AppleAquaColorVariant` is 6 (0x10096dab6). Only 300 (12300) and 301 (12301) have it, so shuffle, repeat and the note stay blue |
 | App Store | everything | [VERIFIED] neither: StoreUI has no reader of the tint, and of the highlight only `alternateSelectedControlColor` at 0x1f4de. `FRUpdateButtonCell` draws the Updates page's buttons from pictures: seen as flat `#858784` with the edge `#646666`, pressed `#696a70` to `#a3a5af` (`install-button-active.png`) |
-| Finder | selected files | Highlight color, see "Finder, Dock and menu bar" above; its own code is encrypted on disk [UNKNOWN] |
+| Finder | selected files | Highlight color, see "Finder, Dock and menu bar" above; [VERIFIED, code] |
 
 ## 8. Sidebar icon size in the port
 
