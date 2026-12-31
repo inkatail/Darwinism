@@ -46,6 +46,7 @@ Some have findings in other specs; `dev/re-tool find NAME` lists them, `dev/re-t
 - **Desktop:** Mission Control, Launchpad, Command-Tab, Spaces and full screen, minimize and open/close animations, Force Quit, lock screen, Stacks, volume and brightness displays, sounds, cursors.
 - **Settings panes:** every pane except General, Displays and Notifications.
 - **Programs:** TextEdit, Preview, QuickTime Player, iTunes, Calendar, Mail, Notes, Stickies, Activity Monitor, Font Book, Messages, App Store.
+- **Seen in `dev/compare-all` on 2026-12-31**, with nothing audited: Activity Monitor, Calendar, Notes and iTunes have the design of an earlier system (tabs below the list, tan title bar, lined yellow paper, side bar), not that of 10.9; Force Quit has a Close button and other text; most settings panes have their own layout and order instead of the original's.
 - **Shared panels:** Open/Save, Print, Font, Color, Quick Look as used by all programs.
 
 ## In 10.9 but with no program of its own in `src/apps/`

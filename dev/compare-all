@@ -5,7 +5,8 @@
   dev/compare-all settings menu    only those whose name has one of the words
   dev/compare-all --keep ...       and remember the results to compare with later
 
-Every part runs in a dev/test-session of its own, three at a time. The pictures
+Programs run one after the other in shared sessions of dev/test-session, three
+at a time; what changes the desktop itself ("alone") gets a session of its own. The pictures
 (reference, Darwinism, difference) go to RE-WORKSPACE/comparisons/. It ends
 with 1 when something failed or differs more than at the last --keep.
 Build first: Meson's build/, and build-apps/ and build-finder/ made by CMake.
@@ -29,10 +30,11 @@ WORKSPACE = Path(os.environ.get("DARWINISM_RE_WORKSPACE", REPOSITORY.parent / "r
 SCREENSHOTS = WORKSPACE / "mavericks-screenshots"
 RESULTS = WORKSPACE / "comparisons"
 KEPT = RESULTS / "kept.json"
-KNOWN_KEYS = {"reference", "program", "shell", "choice", "do", "ref", "ours", "differs"}
+KNOWN_KEYS = {"reference", "program", "shell", "choice", "do", "ref", "ours", "differs", "alone"}
 # Clocks and antialiasing change this much from run to run, in percent of the pixels.
 SMALL_CHANGE = 0.3
 SCALE = 2
+SESSIONS = 3
 
 
 def window_in(picture):
@@ -47,54 +49,95 @@ def window_in(picture):
     return [box[0], box[1], box[2] - box[0], box[3] - box[1]]
 
 
-def driver_of(case):
-    lines = ["from session_driver import *"]
-    if "program" in case:
-        lines += ["w = wait_window('', 20)", "settle()", "g = window()['geometry']",
-                  "g = (g['x'], g['y'], g['width'], g['height'])"]
-    lines += case.get("do", "").splitlines()
-    place = repr(tuple(case["ours"])) if "ours" in case else "g"
-    return "\n".join([*lines, f"shot('compared', {place})", ""])
+def driver_of(cases, folders):
+    """The driver of a session that captures these cases; one that fails does not stop the others."""
+    lines = ["import traceback", "from session_driver import *", ""]
+    for name, case in cases.items():
+        lines += ["program = None", "try:"]
+        body = []
+        if "program" in case:
+            words = [word.format(**folders) for word in case["program"]]
+            body += [f"program = Program(*{words!r})", "wait_window('', 20)", "settle()",
+                     "g = window()['geometry']", "g = (g['x'], g['y'], g['width'], g['height'])"]
+        body += case.get("do", "").splitlines()
+        place = repr(tuple(case["ours"])) if "ours" in case else "g"
+        body += [f"shot({name!r}, {place})"]
+        lines += ["    " + line for line in body]
+        lines += ["except Exception:", f"    print({name!r})", "    traceback.print_exc()"]
+        # A menu left open would take the next program's first click.
+        lines += ["if program:", "    press('escape')", "    program.stop()", ""]
+    return "\n".join(lines)
 
 
-def compare(name, case, folders):
-    """Percent of differing pixels (-1: no reference) and a note, or None and what went wrong."""
-    reference = ref = None
+def capture(session, cases, folders):
+    """Runs one session, and gives the captures by name; those missing failed."""
+    driver = RESULTS / f"{session}.py"
+    driver.write_text(driver_of(cases, folders))
+    first = next(iter(cases.values()))
+    ran = subprocess.run(
+        [REPOSITORY / "dev/test-session", "--name", f"compare-{session}", "--build", folders["build"],
+         "--scale", str(SCALE), "--seconds", "300", *(["--shell"] if first.get("shell") else []),
+         *(f"--choice={choice}" for choice in first.get("choice", [])), driver],
+        capture_output=True, text=True)
+    (RESULTS / f"{session}.log").write_text(ran.stdout + ran.stderr)
+    out = WORKSPACE / f"sessions/compare-{session}/out"
+    return {name: out / f"{name}.png" for name in cases if (out / f"{name}.png").is_file()}
+
+
+def sessions_of(cases):
+    """The cases by session: those that leave the desktop as it was share one."""
+    shared = {}
+    alone = {}
+    for name, case in cases.items():
+        if case.get("alone") or "choice" in case:
+            alone[name] = {name: case}
+        else:
+            shared.setdefault(bool(case.get("shell")), {})[name] = case
+    grouped = {}
+    for shell, group in shared.items():
+        names = list(group)
+        for part in range(min(SESSIONS, len(names))):
+            grouped[f"{'desktop' if shell else 'plain'}-{part + 1}"] = {n: group[n] for n in names[part::SESSIONS]}
+    return grouped | alone
+
+
+def problem_with(case, folders):
+    """What keeps a case from being run, or None."""
     if "reference" in case:
         reference = SCREENSHOTS / f"10-9-Mavericks-{case['reference']}.png"
         if not reference.is_file():
-            return None, f"no {reference.name}"
-        ref = case.get("ref") or window_in(reference)
-        if not ref:
-            return None, "the reference shows more than a window: it needs ref"
-    program = [word.format(**folders) for word in case.get("program", [])]
-    if program and not Path(program[0]).is_file():
-        return None, f"not built: {program[0]}"
-    driver = RESULTS / f"{name}.py"
-    driver.write_text(driver_of(case))
-    log = RESULTS / f"{name}.log"
-    command = [REPOSITORY / "dev/test-session", "--name", f"compare-{name}", "--build", folders["build"],
-               "--scale", str(SCALE), *(["--shell"] if case.get("shell") else []),
-               *(f"--choice={choice}" for choice in case.get("choice", [])), driver,
-               *(["--", *program] if program else [])]
-    capture = WORKSPACE / f"sessions/compare-{name}/out/compared.png"
-    ran = subprocess.run(command, capture_output=True, text=True)
-    log.write_text(ran.stdout + ran.stderr)
-    if ran.returncode or not capture.is_file():
-        return None, f"the session failed; see {log}"
-    if not reference:
-        shutil.copy(capture, RESULTS / f"{name}.png")
+            return f"no {reference.name}"
+        if not (case.get("ref") or window_in(reference)):
+            return "the reference shows more than a window: it needs ref"
+    if "program" in case:
+        program = case["program"][0].format(**folders)
+        if not Path(program).is_file():
+            return f"not built: {program}"
+    return None
+
+
+def compare(name, case, picture):
+    """Percent of differing pixels (-1: no reference) and a note, or None and what went wrong."""
+    if "reference" not in case:
+        shutil.copy(picture, RESULTS / f"{name}.png")
         return -1.0, "no reference: look at it"
+    reference = SCREENSHOTS / f"10-9-Mavericks-{case['reference']}.png"
+    ref = case.get("ref") or window_in(reference)
     compared = subprocess.run(
-        [REPOSITORY / "dev/compare-images", reference, capture, RESULTS / f"{name}.png",
+        [REPOSITORY / "dev/compare-images", reference, picture, RESULTS / f"{name}.png",
          "--ref", ",".join(map(str, ref)), "--align", "2"],
         capture_output=True, text=True)
-    log.write_text(log.read_text() + compared.stdout + compared.stderr)
     share = re.search(r"([\d.]+)% of pixels", compared.stdout)
     if not share:
         return None, compared.stderr.strip()[-200:]
     sizes = re.search(r"reference (\S+), ours ([^\s;]+)", compared.stdout)
     return float(share[1]), f"size {sizes[2]}, not {sizes[1]}" if sizes else ""
+
+
+def run_session(session, cases, folders):
+    pictures = capture(session, cases, folders)
+    return {name: compare(name, case, pictures[name]) if name in pictures
+            else (None, f"not captured; see {RESULTS / session}.log") for name, case in cases.items()}
 
 
 def main():
@@ -122,10 +165,13 @@ def main():
     folders = {key: str(getattr(arguments, key).resolve()) for key in ("build", "apps", "finder")}
 
     bad = False
-    with concurrent.futures.ThreadPoolExecutor(3) as pool:
-        running = {name: pool.submit(compare, name, cases[name], folders) for name in names}
-        for name, result in running.items():
-            share, note = result.result()
+    results = {name: (None, problem) for name in names if (problem := problem_with(cases[name], folders))}
+    sessions = sessions_of({name: cases[name] for name in names if name not in results})
+    with concurrent.futures.ThreadPoolExecutor(SESSIONS) as pool:
+        running = [pool.submit(run_session, session, group, folders) for session, group in sessions.items()]
+        finished = [results, *(done.result() for done in concurrent.futures.as_completed(running))]
+    for found in finished:
+        for name, (share, note) in found.items():
             if share is None:
                 bad = True
                 print(f"{name:24} FAILED  {note}", flush=True)

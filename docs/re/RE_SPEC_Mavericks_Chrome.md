@@ -605,103 +605,18 @@ NSDynamicSystemColor (§3).
 | `0xa450b0` | [2.0, 5.0]    | `_minXTitlebarWidgetInset` utility   |
 | `0xa45330` | {4,4,1,0,0,3,1,1} | defaultAquaMetrics               |
 
-## 13. Remaining [UNKNOWN]s
+## 13. Still open
 
-1. ~~Exact gradient stop positions~~ **RESOLVED [VERIFIED]** — §7: the
-   pattern is AppKit-internal → `_gThemeResourceTable` → HIToolbox's
-   Extras2.rsrc 'pxm#' 2005/2210/2216; every row's colour is decoded and
-   encoded in the port.
-2. ~~Which rendition serves theme part 0x14~~ **RESOLVED [VERIFIED]** —
-   §7 (pxm# 2005, variants 0/1/2 for key/inactive/main-not-key). SArtFile
-   entry 47 is not the titlebar pattern and is not needed.
-3. ~~General-UI meta font selectors~~ **RESOLVED [VERIFIED]** — §4: every
-   general-UI selector (menu, controlContent, message, system, label,
-   toolTips, palette, titleBar) resolves to the hidden **.LucidaGrandeUI**
-   face; the port's `UI_FONT_FAMILY` is now ".Lucida Grande UI".
-4. ~~The title's exact baseline within the bar~~ **RESOLVED [VERIFIED
-   algorithm, INFERRED numbers]** — §15 below: `_titlebarTitleRect` →
-   `_defaultTitlebarTitleRect` @`0x14d1f7` fully traced; with the verified
-   line heights (16px @13pt, 13px @11pt) the title cell is vertically
-   centred, baseline ≈ 15.57px from the top in the 22pt bar and ≈ 11.63px
-   in the 16pt utility bar (0.5px above naive centering). The cell height
-   itself (NSTextFieldCell padding path) remains [INFERRED].
-5. Live-Mac pixel sampling of the title/emboss colors would confirm the
-   static chains in §§3–5 end-to-end (all links are [VERIFIED] statically).
-6. ~~The unified/joined toolbar artwork (`_drawUnifiedToolbar`)~~
-   **RESOLVED [VERIFIED]** — §7 below: pxm# 5900 + 5910, smooth opaque
-   gradients, no separator row. The port's `background_joined*` endpoints
-   remain an approximation; the exact compositing (stretch + SourceOver
-   fraction) is [INFERRED] (§7).
+1. No live 10.9.5 was sampled for the title's and emboss' colors; the static chains in §§3–5 are complete.
+2. The height of the title's text cell (padding of `NSTextFieldCell`) is **[INFERRED]**, see §15.
+3. How the joined title and tool bar pictures (pxm# 5900 and 5910) are stretched and blended is **[INFERRED]**, see §7; the port's `background_joined*` values are close, not exact.
 
-## 14. App-wide typography/color audit (item 4)
+## 14. Known limits of the port
 
-Audited `make_theme.py`, `src/session/make_app_theme.py`,
-`src/session/write_interface_settings.py`, `src/apps/darwin-apps/app-styles/`,
-`src/apps/darwin-apps/aqua/`, and `src/apps/system-information/` for 10.9.5
-typography, control sizes, and colors.
-
-### Fixed in this pass
-
-- **`make_theme.py`**: title color #404040 → **#000000** [VERIFIED §3];
-  inactive title = same black (0.63-alpha mechanism removed for regular
-  windows) [VERIFIED §3]; emboss #ffffffcc → **#ffffff66** (alpha 0.4),
-  same for active/inactive/joined [VERIFIED §5]; title font family
-  "Lucida Grande" → **".Lucida Grande UI"** for `window_title` +
-  new `window_title_utility` (11pt) [VERIFIED §4]; other UI font keys split
-  to `UI_FONT_FAMILY = "Lucida Grande"` (untraced selectors, §4);
-  `about_version`/`about_footer` moved to `ABOUT_FONT_FAMILY` (nib archives
-  plain Lucida Grande 12/10); button constants to the verified cell model
-  (inset 5 / cell 20 / gap 1 regular; 13 / 5 utility) emitting edge_inset 7,
-  spacing 5, edge_inset_utility 5, spacing_utility 4 [VERIFIED §6];
-  titlebar heights 22/16 comments upgraded to [VERIFIED §1].
-- **`AquaTheme.cpp` `mavericksLight()`**: `titleText`/`titleTextInactive` →
-  `g(0)` (black, both states), `titleShadow`/`toolLabelShadow` → white at
-  alpha 102 (0.4); new `Theme::titleFamily()`/`Theme::titleFont()` using the
-  ".Lucida Grande UI" face with fallbacks, used by `AquaWindow`'s TitleBar
-  (which already used 11pt for utility titles).
-- **Compositor** (`theme-file.cpp`/`deco-theme.cpp`/`theme-file.hpp`): new
-  optional `fonts.window_title_utility` key; `render_text` uses it for
-  utility windows.
-- **`updates.toml` revision 21**: corrections bringing already-imported
-  themes to the verified values (only where the old value is still present)
-  + settings adding `fonts.window_title_utility` and the emboss keys where
-  lacking.
-
-### Verified correct (no change needed)
-
-- **`make_app_theme.py`**: reads all colors from the theme's `[controls]`
-  table; no hardcoded Mavericks values. Correctly theme-driven.
-- **`write_interface_settings.py`**: reads fonts/colors from the theme;
-  converts pixel sizes to points at 96 DPI (`POINTS_PER_PIXEL = 72/96`).
-- **`system-information/session.cpp`**: `applyApplicationFont()` sets
-  `QFont::PreferNoHinting` per AGENTS.md §2. Font family/size read from
-  theme.
-- **`Mavericks.qml`**: tab label color/emboss read from the theme's
-  `tab_label_color`/`tab_label_emboss_color` — picks up the verified values
-  automatically; no hardcoded titlebar colors.
-- **`make_dark_theme.py`**: reads title colors from ProKit (the dark
-  variant's color source). Intentionally keeps its own design. Not a
-  Mavericks-light parity target.
-
-### Known limitations (documented, not fixed)
-
-- The Aqua theme (`AquaTheme.cpp`) hardcodes Mavericks colors rather than
-  reading them from theme.toml. This is by design (the style encodes
-  multiple design variants: Snow Leopard, Mavericks, Mojave).
-- `system-information/window.cpp` has some hardcoded colors (selection
-  gradients, header sort colors) verified against the 10.9.5 binary in
-  earlier audits (see mavericks-porting.md, "Menu drawing").
-- The `about_label`/`about_value`/`about_heading` font keys are shared by
-  the classic About panel (whose nib archives plain "Lucida Grande") and
-  the tabbed System Information window (whose SPInfo*.nib fields archive
-  ".LucidaGrandeUI") and still use the public face for both; splitting the
-  keys is pending (§4).
-- The port has no main-not-key window state; its "active" titlebar is the
-  key variant (pxm# 2005 variant 0), not variant 2 (§7).
-- The unified/joined toolbar artwork is traced (§7): pxm# 5900 + 5910.
-  `background_joined*` endpoints remain an approximation; revision 23 made
-  the About toolbar continue the joined title bar's slope so the unified
-  ramp renders continuously.
+- The programs' Aqua style (`AquaTheme.cpp`) has its colors in code, because it draws several designs.
+- `about_label`, `about_value` and `about_heading` serve both the classic About panel (Lucida Grande in its nib) and System Information (`.LucidaGrandeUI`); separate keys are open (§4).
+- No state of its own for a main window that is not key: "active" is the key variant, pxm# 2005 variant 0 (§7).
+- `make_dark_theme.py` takes its title colors from ProKit and is no Mavericks look.
 
 ## 15. Title rect and baseline inside the bar — [VERIFIED algorithm, INFERRED numbers]
 
@@ -781,7 +696,7 @@ matches the regular bar exactly and the utility bar within 0.5px
   baseline at row 12.0 (AppKit 11.63; the 0.37px is Pango's line-height
   rounding, sub-pixel), three clear rows above the separator.
 
-## 16. Menu bar title drawing (HIToolbox) and the Linux font-matching root cause [2026-12-27 session]
+## 16. Menu bar title drawing (HIToolbox) and the Linux font-matching root cause
 
 ### HIToolbox menu title drawing
 
@@ -835,7 +750,7 @@ matches the regular bar exactly and the utility bar within 0.5px
   Text.NativeRendering with Font.PreferNoHinting, matching 10.9.5's
   unhinted native rasterisation of Lucida Grande.
 
-## 17. Dragging a zoomed window — [VERIFIED 2026-12-27 session: no snap-back, size kept]
+## 17. Dragging a zoomed window — [VERIFIED: no snap-back, size kept]
 
 Question: when a zoomed (maximized) window is dragged by its title bar, does
 OS X 10.9.5 snap it back, unzoom it, or move it freely? Traced in AppKit
@@ -869,42 +784,8 @@ resize. [INFERRED] the zoom flag itself survives the drag (nothing clears
 it), so the green button's next click still toggles back to the saved user
 frame.
 
-### Port fixes that follow (2026-12-27)
+### In the port
 
-- [VERIFIED root cause] the session config tied Wayfire's
-  `move/enable_snap_off` to `window.snap_to_edges` (off on this desktop), so
-  a dragged tiled window stayed tiled and the drop re-applied the tile — the
-  window snapped back to its maximized position. `make_wayfire_config.py`
-  now always writes `enable_snap_off = true` (Wayfire's own default);
-  `enable_snap` still follows `snap_to_edges`.
-- [VERIFIED root cause] the classic About panel's utility Close button
-  rendered grey although the theme on disk already carried the red
-  key-window artwork: the decoration plugin caches the parsed theme per
-  directory forever (`shared_theme()` in deco-theme.cpp), so a theme
-  re-imported while the session ran kept drawing the old artwork until the
-  next login. Live pixel forensics proved it: the running compositor drew
-  ArtFile 2455 (grey main-not-key close, centre 233,233,233) while no file in
-  the current theme directory contains that picture; the on-disk
-  `close-utility-normal.png` is 2499 (red, centre 253,122,117) and renders
-  red through the repo's own parser/painter. Fixes: `shared_theme()` now
-  re-stats `theme.toml` and reloads when its mtime changed; a new
-  `themed-decoration/reload-theme` IPC method drops the cache and
-  redecorates all views; the Theme Installer calls it after a successful
-  import (import-job.cpp) so a re-import shows immediately.
-- [VERIFIED] the classic panel's push buttons were emitted at 122x22 — the
-  reference screenshot's visible bevel read as the button's size — which
-  squeezed the 44x27 ArtFile artwork and faded its borders. AboutThisMac.nib
-  archives both buttons as 133x28 frames at x=87; drawn 1:1 that frame shows
-  exactly the reference's 122x18 bevel at frame x+5, y+3. `make_theme.py`
-  now emits the nib frame model (button_width 133, button_height 27,
-  update_button_top 169, more_button_gap 6, footer_gap 12,
-  button_text_baseline_row 15.5); updates.toml revision 26 corrects themes
-  that already took revision 25's values at the next login. See
-  RE_SPEC_SystemInformation_About.md "Metrics (V5b)".
-- The decoration's MOVE action now floats a tiled (not fullscreen) view at
-  its current geometry before requesting the move
-  (deco-subsurface.cpp handle_action), so a title-bar drag of a maximized
-  window keeps its size exactly as the 10.9.5 Window Server drag does.
-  [INFERRED] the super+drag binding path still uses Wayfire's stock
-  snap-off, which untiles to the saved pre-maximize geometry after the
-  10-pixel threshold; only the title-bar path is size-preserving.
+- Wayfire's `enable_snap_off` is always on, or a dragged maximized window would snap back; `enable_snap` follows `window.snap_to_edges`.
+- The title bar's MOVE action (`deco-subsurface.cpp`, `handle_action`) floats a tiled window at its current size first. Dragging with Super uses Wayfire's own way and restores the old size **[INFERRED]** from its source.
+- The decoration reads `theme.toml` again when the file's time changed, or when `themed-decoration/reload-theme` is called, as the Theme Installer does.

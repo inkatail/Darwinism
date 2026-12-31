@@ -9,9 +9,11 @@
 # do          Python lines before the capture (dev/session_driver.py); g is the window's place
 # ref         X,Y,W,H in the reference's pixels; without it, the window in a picture of one window
 # ours        X,Y,W,H of the screen in points; without it, the program's window
+# alone       true: a session of its own, because it opens a part of the desktop
 # differs     what cannot be equal, such as names and dates
 
 [apple-menu]
+alone = true
 reference = "Apple-Menu"
 shell = true
 do = "click(20, 11); move(60, 37); time.sleep(0.5)"
@@ -42,7 +44,7 @@ program = ["{build}/src/apps/settings/darwinism-settings"]
 [settings-displays]
 reference = "System-Preferences-Displays"
 shell = true
-program = ["{build}/src/apps/settings/darwinism-settings", "displays"]
+program = ["{build}/src/apps/settings/darwinism-settings", "display"]
 differs = "the display's picture and name"
 
 [settings-general]
@@ -78,3 +80,241 @@ reference = "TextEdit"
 program = ["{apps}/textedit/darwinism-textedit"]
 shell = true
 differs = "the text and the window's size"
+
+[dock]
+reference = "Desktop"
+shell = true
+do = "time.sleep(1)"
+ref = [100, 1600, 2680, 200]
+ours = [50, 800, 1340, 100]
+differs = "the programs and folders"
+
+[menu-bar]
+reference = "Desktop"
+shell = true
+do = "time.sleep(1)"
+ref = [0, 0, 2880, 60]
+ours = [0, 0, 1440, 30]
+differs = "the menu extras, name and time"
+
+[launchpad]
+alone = true
+reference = "Launchpad"
+shell = true
+do = 'press("f4"); time.sleep(2)'
+ref = [0, 0, 2880, 1800]
+ours = [0, 0, 1440, 900]
+differs = "the programs and folders"
+
+[mission-control]
+alone = true
+reference = "Mission-Control"
+shell = true
+program = ["{apps}/notes/darwinism-notes"]
+do = 'press("f3"); time.sleep(2)'
+ref = [0, 0, 2880, 1800]
+ours = [0, 0, 1440, 900]
+differs = "the windows and desktops"
+
+[notification-center]
+alone = true
+reference = "Notification-Center"
+shell = true
+do = "click(1427, 11); time.sleep(2)"
+ref = [2240, 0, 640, 1800]
+ours = [1120, 0, 320, 900]
+differs = "the notifications and dates"
+
+[spotlight]
+alone = true
+reference = "Spotlight"
+shell = true
+do = 'press("super+space"); time.sleep(1); type_text("os x"); time.sleep(3)'
+ref = [1900, 0, 980, 1320]
+ours = [950, 0, 490, 660]
+differs = "the results"
+
+[finder-go-menu]
+reference = "Finder-Go-Menu"
+shell = true
+program = ["{finder}/darwinism-finder"]
+do = "click(264, 11); time.sleep(1); move(290, 72); time.sleep(0.5)"
+ref = [0, 0, 1000, 800]
+ours = [0, 0, 500, 400]
+differs = "what is behind the menu"
+
+[finder-menu]
+reference = "Finder-Menu"
+shell = true
+program = ["{finder}/darwinism-finder"]
+do = "click(62, 11); time.sleep(1); move(80, 36); time.sleep(0.5)"
+ref = [0, 0, 600, 500]
+ours = [0, 0, 300, 250]
+differs = "what is behind the menu"
+
+[finder-connect]
+reference = "Finder-Conect-To-Server"
+shell = true
+program = ["{finder}/darwinism-finder"]
+do = """
+press("ctrl+k")
+time.sleep(1); g = window("Connect")["geometry"]; g = (g["x"], g["y"], g["width"], g["height"])
+"""
+
+[finder-go-to]
+reference = "Finder-Go-To"
+shell = true
+program = ["{finder}/darwinism-finder"]
+do = """
+press("ctrl+shift+g")
+time.sleep(1); g = window("Go")["geometry"]; g = (g["x"], g["y"], g["width"], g["height"])
+"""
+
+[finder-columns]
+reference = "Finder-Network"
+shell = true
+program = ["{finder}/darwinism-finder"]
+do = 'press("ctrl+3"); time.sleep(1)'
+differs = "the folders and the sidebar"
+
+[finder-cover-flow]
+reference = "Finder-Cover-Flow"
+shell = true
+program = ["{finder}/darwinism-finder"]
+do = 'press("ctrl+4"); time.sleep(1)'
+differs = "the files, the tabs and the sidebar"
+
+[activity-monitor]
+reference = "Activity-Monitor"
+shell = true
+program = ["{apps}/activity-monitor/darwinism-activity-monitor"]
+differs = "the processes"
+
+[font-book]
+reference = "Font-Book"
+shell = true
+program = ["{apps}/font-book/darwinism-font-book"]
+differs = "the fonts"
+
+[calendar]
+reference = "Calendar"
+shell = true
+program = ["{apps}/ical/darwinism-ical"]
+differs = "the events and dates"
+
+[notes]
+reference = "Notes"
+shell = true
+program = ["{apps}/notes/darwinism-notes"]
+differs = "the notes"
+
+[itunes]
+reference = "iTunes-v11"
+shell = true
+program = ["{apps}/itunes/darwinism-itunes"]
+differs = "the music"
+
+[about-this-mac]
+reference = "About-This-Mac"
+shell = true
+program = ["{build}/src/apps/about/darwinism-about", "--classic"]
+ref = [1130, 250, 620, 770]
+differs = "the computer's values"
+
+[settings-dock]
+reference = "System-Preferences-Dock"
+shell = true
+program = ["{build}/src/apps/settings/darwinism-settings", "dock"]
+
+[settings-keyboard]
+reference = "System-Preferences-Keyboard"
+shell = true
+program = ["{build}/src/apps/settings/darwinism-settings", "keyboard"]
+
+[settings-mouse]
+reference = "System-Preferences-Mouse"
+shell = true
+program = ["{build}/src/apps/settings/darwinism-settings", "mouse"]
+
+[settings-trackpad]
+reference = "System-Preferences-Trackpad"
+shell = true
+program = ["{build}/src/apps/settings/darwinism-settings", "trackpad"]
+
+[settings-energy]
+reference = "System-Preferences-Energy-Saver"
+shell = true
+program = ["{build}/src/apps/settings/darwinism-settings", "energy"]
+
+[settings-desktop]
+reference = "System-Preferences-Desktop-and-Screensaver"
+shell = true
+program = ["{build}/src/apps/settings/darwinism-settings", "desktop"]
+
+[settings-datetime]
+reference = "System-Preferences-Date-and-Time"
+shell = true
+program = ["{build}/src/apps/settings/darwinism-settings", "datetime"]
+
+[settings-bluetooth]
+reference = "System-Preferences-Bluetooth"
+shell = true
+program = ["{build}/src/apps/settings/darwinism-settings", "bluetooth"]
+
+[settings-network]
+reference = "System-Preferences-Network"
+shell = true
+program = ["{build}/src/apps/settings/darwinism-settings", "network"]
+
+[settings-security]
+reference = "System-Preferences-Security-and-Privacy"
+shell = true
+program = ["{build}/src/apps/settings/darwinism-settings", "security"]
+
+[settings-sharing]
+reference = "System-Preferences-Sharing"
+shell = true
+program = ["{build}/src/apps/settings/darwinism-settings", "sharing"]
+
+[settings-users]
+reference = "System-Preferences-Users-and-Groups"
+shell = true
+program = ["{build}/src/apps/settings/darwinism-settings", "users"]
+
+[settings-spotlight]
+reference = "System-Preferences-Spotlight"
+shell = true
+program = ["{build}/src/apps/settings/darwinism-settings", "spotlight"]
+
+[settings-printers]
+reference = "System-Preferences-Printers-and-Scanners"
+shell = true
+program = ["{build}/src/apps/settings/darwinism-settings", "printers"]
+
+[settings-desktops]
+reference = "System-Preferences-Mission-Control"
+shell = true
+program = ["{build}/src/apps/settings/darwinism-settings", "desktops"]
+
+[settings-locale]
+reference = "System-Preferences-Language-and-Region"
+shell = true
+program = ["{build}/src/apps/settings/darwinism-settings", "locale"]
+
+[settings-accessibility]
+reference = "System-Preferences-Accessibility"
+shell = true
+program = ["{build}/src/apps/settings/darwinism-settings", "accessibility"]
+
+[settings-update]
+reference = "System-Preferences-App-Store"
+shell = true
+program = ["{build}/src/apps/settings/darwinism-settings", "update"]
+
+[force-quit]
+alone = true
+reference = "Force-Quit"
+shell = true
+do = 'press("alt+super+escape"); time.sleep(2)'
+ours = [540, 138, 360, 352]
+differs = "the programs"

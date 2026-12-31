@@ -105,6 +105,22 @@ def session_folder(arguments, program):
     return WORKSPACE / "sessions" / name
 
 
+def program_files(build):
+    """bwrap's words that put the repository's QML where the built programs look for it.
+
+    Meson compiles the installed path into them; without this they would find
+    nothing, or an installed copy that is not the one under test.
+    """
+    options = json.loads((build / "meson-info/intro-buildoptions.json").read_text())
+    option = {entry["name"]: entry["value"] for entry in options}
+    words = []
+    for part in ("apps", "shell"):
+        place = Path(option["prefix"], option["datadir"], "darwinism", part)
+        if place.is_dir() or place.is_relative_to("/tmp"):
+            words += ["--ro-bind", str(REPOSITORY / "src" / part), str(place)]
+    return words
+
+
 def enter_sandbox(arguments, program):
     """Starts this script again where only the session's folder can be written.
 
@@ -132,6 +148,8 @@ def enter_sandbox(arguments, program):
         if path.is_relative_to("/tmp") and path.exists():
             path = path if path.is_dir() else path.parent
             command += ["--ro-bind", str(path), str(path)]
+    if (arguments.build / "meson-info").is_dir():
+        command += program_files(arguments.build)
     command += ["--bind", str(folder), str(folder), "--unshare-pid", "--unshare-ipc", "--die-with-parent",
                 "--chdir", os.getcwd(), sys.executable, os.path.abspath(__file__), *sys.argv[1:]]
     os.execvpe("bwrap", command, os.environ | {"TEST_SESSION_INSIDE": "1"})
@@ -296,7 +314,7 @@ class Session:
             self.start("shell", ["qs", "-p", self.folder / "share/shell"])
         if self.arguments.shell:
             # An early click is lost: the bar is there before its menus are.
-            ready = "from session_driver import *\nwait_for(lambda: layer('desktop-panel'), what='menu bar')\nsettle()"
+            ready = "from session_driver import *\nwait_for(lambda: layer('desktop-panel'), 25, 'menu bar')\nsettle()"
             if subprocess.run([sys.executable, "-c", ready], env=self.environment).returncode:
                 return 1
         # After the shell: a program looks for the menu bar only when it starts.

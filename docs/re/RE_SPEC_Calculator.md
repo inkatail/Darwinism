@@ -223,8 +223,7 @@ Update, Last Updated, legal text, and attribution are currency-only.
 There are no input-echo or result fields in the original sheet.
 
 **[VERIFIED]** Controller callbacks (Ghidra `0x10000e2d3`, `0x10000e5a2`,
-`0x10000e6d5`, `0x10000e740`, `0x10000e7f1`; related batch Evidence
-`ev_a654c7a2eb91293f86e59c9344764bff592fc47d45b43bb52942e96583501819`):
+`0x10000e6d5`, `0x10000e740`, `0x10000e7f1`; related batch):
 - Non-currency population selects From index 0 and To index 1. Currency
   selects the localized USD name in From and then applies the From callback.
 - Category change repopulates From/To and updates currency caveats.
@@ -278,8 +277,7 @@ operation pairs instead of lossy JSON floating-point factors.
 
 ### Ordering, menu, and recent conversions
 
-**[VERIFIED]** Comparator `FUN_10000df9e` and menu controllers (batch
-Evidence `ev_088bacd7105ae7e271b684bca96e3d8eea88dbfd4912331ea333a4bed9e53a89`):
+**[VERIFIED]** Comparator `FUN_10000df9e` and menu controllers (batch):
 - Categories and ordinary units sort by localized case-insensitive display
   name. Currency also sorts by localized currency name.
 - The special comparator case is **time**, not temperature: context object 0
@@ -288,9 +286,7 @@ Evidence `ev_088bacd7105ae7e271b684bca96e3d8eea88dbfd4912331ea333a4bed9e53a89`):
   hours, days, weeks, years.
 - Category menu titles append the localized ellipsis and open the sheet.
 
-**[VERIFIED]** Recent conversions (Evidence
-`ev_9f5de59b5929b978c9a9047dde92186bcba1256b133f63129c71f943b3cd44d1`
-and `ev_a654c7a2eb91293f86e59c9344764bff592fc47d45b43bb52942e96583501819`):
+**[VERIFIED]** Recent conversions:
 - Stored under `RecentConversionsDefaultsKey_2` as dictionaries with literal
   keys `typeKey`, `fromKey`, and `toKey`.
 - Maximum 20 entries. Repeating an entry moves it to the front; repeating the
@@ -511,195 +507,40 @@ binaries; pseudocode is decompiler output, not original source.
 - **`minimumSize:`/`maximumSize:`** of both plug-in controllers return
   zero / normalSize — the window is effectively fixed-size per mode.
 
-## Follow-up engine and controller REA
+## Engine and Programmer details
 
-All evidence in this section targets `BasicAndSci` SHA-256
-`083bbb3b256bd68d849aca915d23c978c7bc9500decc49dcf27bd211f59cdcaa`.
-Pseudocode is decompiler output, not original source.
+All **[VERIFIED]** unless a line says otherwise. What "Second pass" says about the same subject is not repeated here.
 
-- **[VERIFIED]** `CalculatorEngine userEnteredDigit:` appends mantissa
-  digits without a 15-digit cap. Exponent entry stops when the exponent
-  string already has **3** digits. `userEnteredDecimalSeparator` is ignored
-  during EE entry. `userDeletedDigit` edits the exponent when present,
-  otherwise the mantissa; deleting the last mantissa character resets the
-  value to zero. Evidence `ev_5eff9bb5c6c01e3f02e9e97c1aa0233074167fb514e85bd8ae7958cd53dd0ee3`.
-- **[VERIFIED]** Completing EE multiplies by
-  `decimalNumberByMultiplyingByPowerOf10:`. Operator 16 (`changeSign`)
-  toggles the exponent's leading minus and returns without completing EE;
-  other operators complete it first. Ibid.
-- **[VERIFIED]** Operator 4 dispatches `clear` dynamically through
-  `objc_msgSend(self, @selector(clear))` (instruction-level evidence
-  `ev_33d96fc9b7009682b9de4fa5a87a74a2022ceba9b14596f1f34dd5e1303abe85`).
-  `AlgebraicEngine clear` resets the last token/function, parenthesis count,
-  operator and postfix stacks, and the front end. `RPNEngine clear` clears
-  only the current/front-end value and preserves the remaining stack. The
-  Basic `C` button (`Button#250`) is connected to `handleOperatorPress:`;
-  `handleAllClearPress:` is empty and has no nib connection. The distinct
-  Option-Escape path remains unresolved. Ibid and
-  `ev_230fb22e9bbdb4bd71d4809b41ed65393627d2faea5705e147b3abce18e91b5b`.
-- **[VERIFIED]** Equals (operator 7) closes open parentheses and evaluates
-  the postfix expression. When the operator stack is empty and both
-  `_lastNumber` and `_lastFunction` exist with one postfix item, it appends
-  both before evaluation; this is the original repeated-equals path.
-  Evidence `ev_c800d610b3b14ac59d32ca48fbc935ba03875c711e90cda917d84273f51e3798`.
-- **[VERIFIED]** `Function factorial:` returns 1 for zero, NaN for negative
-  inputs, uses gamma for non-integral positive inputs, and raises
-  `NSDecimalNumberOverflowException` above 170. `power:` and `xrooty:` use
-  `doubleValue`, `pow`, and `%.16g`; the root path has a separate negative-
-  base branch rather than plain `std::pow` semantics. Evidence
-  `ev_65e36b8fe095eefb987573fc575252ba5fd2eed37cdabd647b1c8dff077163f8`.
-- **[VERIFIED]** Basic/Scientific `keyDown:` maps Escape, `c`, and forward
-  delete to operator 4 (correction: the function key is keypad Clear,
-  `0xF739`, not forward delete); `=` to operator 7; `^` to operator 12; comma and
-  period to decimal entry; and backspace to `delete`. Command-Up/Down are
-  reserved for RPN roll up/down. Evidence
-  `ev_230fb22e9bbdb4bd71d4809b41ed65393627d2faea5705e147b3abce18e91b5b`.
-- **[VERIFIED]** `percent:` has `paramsRequired = 1` and
-  `peekParameters = 1` in `Functions.xml`. Its two-operand assembly computes
-  `objectAtIndex:0 * (objectAtIndex:1 / 100.0)`; the one-operand form divides
-  object 0 by 100. `immediateFunction:` removes the required operand, peeks
-  the preceding postfix number at `count - 1` without removing it, and
-  prepends it to the parameter array. Thus `200 + 10 %` leaves `[200, 20]`
-  before equals and produces 220. Evidence
-  `ev_d180d87d025ab490dd538cddd7e115594d34caca6af3cabd7845b7aae7a25f98`,
-  `ev_24eb0448070a20d985ab973c1b599435cc521a0127663521c8143d08a8fdc719`,
-  and `ev_34bfe36ecf08d9f3969e544c569b015ded933a498d20a141a8e6ee7db1d48028`.
+### Entry and engine (`BasicAndSci`)
 
-## Follow-up Programmer REA
+- Digits have no 15-digit limit. The decimal separator is ignored while an exponent is entered. Delete edits the exponent if there is one, else the mantissa; deleting its last character gives zero.
+- EE is completed by `decimalNumberByMultiplyingByPowerOf10:`. Operator 16 (`changeSign`) flips the exponent's sign without completing EE; every other operator completes it first.
+- Operator 4 sends `clear`: the algebraic engine drops the last token and function, the parentheses, both stacks and the display; the RPN engine clears only the current value. Basic `C` (`Button#250`) goes to `handleOperatorPress:`; `handleAllClearPress:` is empty and connected to nothing.
+- `userEnteredToken:` keeps a postfix array and an operator stack. A number replaces the previous item when the last token was a number or the operator stack is empty. Equals (operator 7) closes open parentheses, empties the stack and runs `evaluateTOS`; with an empty stack, one postfix item and a remembered operator and number, it appends both first (repeated equals).
+- `percent:` peeks at the number before its operand without removing it: `200 + 10 %` leaves `[200, 20]`, then 220.
+- `xrooty:` with a negative base takes only odd whole indices: `-pow(-base, 1/index)`; a fraction or an even index gives NaN. `power:` and `xrooty:` use `pow` on doubles and `%.16g`.
+- RPN keeps X apart from a stack of Y/Z/T. Enter inserts X at 0; typing a digit after a result pushes the result first. Roll up: new X = old T; roll down: new X = old Y.
+- The angle key and field (`0x1790`): `radMode` false shows `Deg` in the LCD and `Rad` on the key, true the reverse.
 
-Target: `Hexadecimal` SHA-256
-`643adf94ad4819e8990858ea883ef30354d0352419cd1d6b1a57dbe1190e0e90`;
-batch evidence `ev_3ae49dd3f83df6e36b50fa58b082a4cc82d0aca86daf3588c6be3a9aee8a0a83`.
-The segmented labels/tags above were additionally read directly from
-`Hexadecimal.nib` object table items 157/160 and 620/621/623.
+### Programmer (`Hexadecimal`)
 
-- **[VERIFIED]** `supportsRPN` returns true and `supportsConversions`
-  returns false. Outside RPN, operator presses build an equation string and
-  `equals:` sends it to `CalculatorController sendDataToCalcEngine:`; this
-  is not immediate left-to-right evaluation. In RPN, binary operators pop
-  the previous operand and evaluate immediately.
-- **[VERIFIED]** RPN operator tags are: 100 `+`, 101 `−`, 102 `×`, 103 `÷`,
-  104 two's complement, 105 AND, 106 OR, 107 NOR, 108 XOR, 109 shift left
-  one, 110 shift right one, 111 `X<<Y`, 112 `X>>Y`, 113 Byte Flip, 114 Word
-  Flip, 117 one's complement, 118 RoL, 119 RoR. Division by zero displays
-  the localized `DivByZero` string and preserves the prior stack entry.
-- **[VERIFIED]** Byte Flip and Word Flip reverse only the significant
-  8-bit/16-bit groups: their loops stop when the remaining value becomes
-  zero. They do not unconditionally reverse all eight bytes/four words.
-- **[VERIFIED]** `setInputMode:` accepts radix 8/10/16, converts the current
-  value's input string to the new radix, and updates LCD mode 3/8/1
-  respectively. Defaults strings present in the binary include
-  `Programmer_InputMode`, `Programmer_AltDisplayMode`, and
-  `Programmer_BinaryIsHidden` (alongside legacy `hex_input`, `dec_input`,
-  `ascii_view`, `unicode_view`, `show_binary`, and `hide_binary`).
-- **[VERIFIED]** Programmer `keyDown:` supports A–F/a–f as digits, `R`/`r`
-  to advance radix 10 → 16 → 8 → 10, backspace to delete the last input
-  character, forward delete to `allClear:`, `=` to equals outside RPN or
-  enter inside RPN, and Command-Up/Down for RPN roll.
-- **[VERIFIED]** The nib's top-down button-box coordinates (197 pt high)
-  are: AND (3,8) / OR (58,8), NOR (3,39) / XOR (58,39), `<<` (3,70) / `>>`
-  (58,70), `X<<Y` (3,101) / `X>>Y` (58,101), Byte Flip (3,132,108x29),
-  Word Flip (3,163,108x29). Digit columns start at x=118/160/202: D/E/F at
-  y=8, A/B/C at 39, 7/8/9 at 70, 4/5/6 at 101, 1/2/3 at 132, FF/0/00 at
-  163. Right column: AC (249,8), C (297,8), ÷ (249,39), − (297,39), ×
-  (249,70), + (297,70), RoL (249,101), RoR (297,101), 2's (249,132), 1's
-  (297,132), enter (249,163,95x29).
-
-## Implementation-driving follow-up REA
-
-- **[VERIFIED]** `AlgebraicEngine userEnteredToken:` maintains a postfix
-  array plus an operator stack. Number tokens replace the previous postfix
-  item when the last token was a number or the operator stack is empty.
-  Binary operators reduce by precedence, unary operators run immediately,
-  and equals drains the operator stack before `evaluateTOS`. `evaluateTOS`
-  preserves incomplete postfix items and records the last numeric operand
-  for repeated equals. Evidence
-  `ev_0006b7da2b86b1851d457de390e79988842f8aff869707c49498e432cb4958c7`.
-- **[VERIFIED]** Basic RPN stores X separately from a dynamic `mStack`
-  containing Y/Z/T. Enter inserts X at index 0; binary functions consume
-  stack entries; typing a digit after an operation result first pushes that
-  result. Roll up produces new X = old T; roll down produces new X = old Y.
-  Evidence `ev_7362da037e838e3c88de76d5142959a7f58391e8de6c65d46c1479fd36a892a2`
-  and the `RPNEngine userEnteredToken:` / `applyFunction:` decompilation.
-- **[VERIFIED]** For a negative base, `xrooty:` accepts only odd integral
-  root indices: a fractional index or `fmod(index, 2) == 0` returns NaN;
-  otherwise it negates `pow(-base, 1/index)`. Evidence
-  `ev_ffc0bd2e42f1d6b1831c8f54f6ae76391067f1f609c9ba80a78b5b762e1b9d1d`.
-- **[VERIFIED]** Programmer `normalSize` returns view-box width + 14 and
-  subtracts the 56 pt binary box height when hidden. `rpnViewIsWide`
-  returns true. Programmer roll/drop/exchange operate on the dynamic stack
-  and return immediately for roll/exchange when it is empty. Evidence
-  `ev_611d5f71c0aeccaa4b5aef7b6d5baca0063706e95737e50558f7f069504e8e2b`.
-- **[VERIFIED]** Programmer digit entry appends the complete title of `FF`
-  and `00`; these are not low-byte set/clear operations. Hex entry starts
-  with `0x` and `okToProceed` rejects another digit at input length 18.
-  Decimal/octal entry has a separate high-bit check. Evidence
-  `ev_027c509b7e3eefde7bbcbeaf8b74e9d39e1e7134e8f9800ba0c50740a05f6082`.
-- **[VERIFIED]** Main Programmer LCD modes are canonical numeric formats,
-  not raw entry text: mode 1 is `0x%llX`, mode 3 is `%llo`, and mode 8 is
-  decimal with the separator policy. Hex mode displays localized `OVERFLOW`
-  if more than 16 hex digits are produced. Evidence
-  `ev_75bf43a2c5e83b83c3a54dbc96105a4468b6fbb77844b6f17b8003219132481a`.
-- **[VERIFIED]** Left LCD mode 4 collects up to eight bytes from least
-  significant to most significant, stops at a zero byte, and displays the
-  collected bytes in reverse order as an ASCII C string. Mode 5 creates one
-  UTF-16 code unit below `0x10000`, a surrogate pair through `0x10FFFF`, and
-  a truncated 16-bit code unit above that range. Empty text hides the left
-  LCD; mode 7 disables it. Evidence
-  `ev_ee455fff6b9354c86766adcfc3bf8318d012c8c090023421a4f2a057ac9fe9ec`.
-
-## Targeted Programmer controller and Scientific UI REA
-
-- **[VERIFIED]** `HexadecimalController okToProceed` at `0x2381` is called
-  for digit entry and for operator tags 100 (`+`) and 102 (`*`), not for
-  tag 101 (`−`) or the other operators. Decimal and octal reject when
-  `(mCurrentValue >> 62) != 0` or bit `0x2000000000000000` is set; hexadecimal
-  rejects when the input-string length is exactly 18. In states 2 and 4 a
-  rejection clears `__LastOpString` and the LCD operand text and forces state
-  4. External evidence: `calc-rea/pseudo-hex/0x2381-okToProceed.txt` and
-  `calc-rea/pseudo-hex/0x40d0-HexadecimalController::handleOperatorPress:.txt`.
-- **[VERIFIED]** Programmer keeps the full LCD value separately from
-  `mCurrentValue`. `handleDigit:`, backspace, non-RPN
-  `handleBitManipulation:`, and `binaryButtonPress:` store full 64-bit values
-  in `mCurrentValue`. In contrast, `handleOperatorPress:` at `0x4702`–`0x471e`
-  and `handleStringFromCalcEngine:` at the end of `0x7008` store the LCD's
-  32-bit `intValue` into the 64-bit ivar. `setInputMode:` reformats from the
-  existing `mCurrentValue` and leaves that ivar unchanged. Evidence:
-  `calc-rea/pseudo-hex/0x2540-HexadecimalController::handleDigit:.txt`,
-  `0x1aea-HexadecimalController::keyDown:.txt`,
-  `0x3d30-HexadecimalController::handleBitManipulation:.txt`,
-  `0x2fbf-binaryButtonPress:.txt`, `0x3283-HexadecimalController::setInputMode:.txt`,
-  and `0x7008-handleStringFromCalcEngine.txt`.
-- **[VERIFIED]** Mavericks Foundation `-[NSString intValue]` at `0x6132b`
-  calls `__NSScanIntFromString` at `0x61396`. It skips leading whitespace,
-  accepts a sign and decimal digits, returns zero when no digit is present,
-  and saturates positive/negative overflow to `INT_MAX`/`INT_MIN`.
-  Consequently a hexadecimal LCD beginning with `0x` scans as zero, and a
-  large unsigned decimal LCD scans as `INT_MAX`; the controller's 64-bit store
-  receives the zero-extended 32-bit return value. External assembly:
-  `foundation/NSString-intValue.asm` and
-  `foundation/NSString-intValue-overflow.asm`.
-- **[VERIFIED]** In state 2, immediate shift tags 109/110 take the
-  `handleOperatorPress:` path, remove the penultimate equation component,
-  append `<< 1) ` or `>> 1) `, and do not submit. Thus `2`, `+`, `<<`
-  constructs `2 << 1) `; a following `3` and `=` submits `2 << 1) 3`.
-  **[INFERRED]** The unmatched `)` makes Calculate display `Error`. The
-  string construction is verified statically; no Cocoa runtime was available.
-- **[VERIFIED]** BasicAndSci's mode-button updater at `0x1790` reads the
-  engine's `radMode`. False selects LCD `Deg`, accessibility `radians`, and
-  button title `Rad`; true selects LCD `Rad`, accessibility `degrees`, and
-  button title `Deg`. The button therefore names the target mode, not the
-  current mode. External evidence: `calc-rea/mode-button.asm`. The nib also
-  places the 11 pt mode field at bottom-origin `{{9,8},{37,15}}`; the separate
-  `{{144,8},{43,15}}` field is the hidden wide-RPN indicator.
+- `supportsRPN` yes, `supportsConversions` no. Outside RPN the presses build an equation, evaluated as a whole by `sendDataToCalcEngine:`; in RPN a binary operator works at once.
+- Operator tags: 100 `+`, 101 `−`, 102 `×`, 103 `÷`, 104 two's complement, 105 AND, 106 OR, 107 NOR, 108 XOR, 109 / 110 shift left / right by one, 111 `X<<Y`, 112 `X>>Y`, 113 Byte Flip, 114 Word Flip, 117 one's complement, 118 RoL, 119 RoR.
+- Byte Flip and Word Flip reverse only the significant 8 or 16 bit groups: they stop when the rest is zero.
+- `setInputMode:` takes 8, 10 or 16 and sets LCD mode 3, 8 or 1. Mode 1 is `0x%llX`, 3 is `%llo`, 8 is decimal with separators. More than 16 hexadecimal digits show `OVERFLOW`.
+- Left LCD, mode 4 (ASCII): up to eight bytes from the lowest, stopping at a zero byte, shown in reverse. Mode 5 (Unicode): one UTF-16 unit below `0x10000`, a surrogate pair up to `0x10FFFF`, above that one unit cut to 16 bits. Empty text hides it; mode 7 turns it off.
+- `FF` and `00` append their title as digits. Hexadecimal entry starts with `0x`.
+- `okToProceed` (`0x2381`) is asked for digits and for tags 100 and 102 only. Octal and decimal refuse when `value >> 62` is not zero or bit `0x2000000000000000` is set; hexadecimal when the entry has 18 characters. In states 2 and 4 a refusal clears the operator and goes to state 4.
+- `keyDown:`: A–F, `R` for the next base (10, 16, 8), backspace deletes a character, forward delete is all clear, `=` is equals or, in RPN, enter.
+- Digits, backspace, bit keys and bit clicks store 64 bits in `mCurrentValue`. `handleOperatorPress:` (`0x4702`) and `handleStringFromCalcEngine:` store the LCD text's `intValue` instead, which is 32 bits, stops at `INT_MAX`, and reads `0x…` as 0. `setInputMode:` leaves the value alone.
+- After an operator (state 2) the one-bit shifts replace it and append `<< 1) ` without submitting: `2 + <<` gives `2 << 1) `, and `3 =` then submits `2 << 1) 3`. That this shows an error is **[INFERRED]**.
+- Key frames in the 197 pt high button box, from the top: AND (3,8), OR (58,8), NOR (3,39), XOR (58,39), `<<` (3,70), `>>` (58,70), `X<<Y` (3,101), `X>>Y` (58,101), Byte Flip (3,132,108x29), Word Flip (3,163,108x29). Digits in columns 118/160/202: D E F at 8, A B C at 39, 7 8 9 at 70, 4 5 6 at 101, 1 2 3 at 132, FF 0 00 at 163. Right: AC (249,8), C (297,8), ÷ (249,39), − (297,39), × (249,70), + (297,70), RoL (249,101), RoR (297,101), 2's (249,132), 1's (297,132), enter (249,163,95x29).
 
 ## LCD result formatting REA
 
 - **[VERIFIED]** The finite-result formatter is the main Calculator binary's
   `CalculatorAdditions` category method
-  `displayStringWithPrecision:useEE:separatorIsShowing:` at `0x1000028db`
-  (Evidence `ev_0cb31f78141d536592869314a7018a5be84669a105e90055ab0e6b9fbf3b8f81`
-  and `ev_6f5d2411649cbc03c1060a2897d66faa7102c8fad78a82151a28c04456aeb3f1`).
+  `displayStringWithPrecision:useEE:separatorIsShowing:` at `0x1000028db`.
   It reads `doubleValue` and `stringValue`, recreates an `NSDecimalNumber`
   from the string, and selects `NSNumberFormatterScientificStyle` (style 4)
   when `abs(value) >= 1e16`, otherwise `NSNumberFormatterDecimalStyle`
@@ -714,9 +555,7 @@ The segmented labels/tags above were additionally read directly from
   is below 16. The defaults key is **`PrecisionDefaultsKey_2`**
   (`0x1000197d8`). `setPrecision:` at `0x100009466` stores the zero-based menu
   index directly, so valid menu values are 0 through 15 even though nib tags
-  are 1 through 16. Evidence
-  `ev_7df400a5cd11fb8136f2e725bcbfb39dc8c5837ede98e8ad6ec9e28f9498fffa`
-  and `ev_2e3c59776d6b600e7ea6e3dff175d8677969e50e784b7c576b3c4227364a7c18`.
+  are 1 through 16.
 - **[VERIFIED]** `displayStringForActualValue` at `0x100002484` adjusts
   precision for values in `(-1,1)`. Its helper at `0x10000273d` formats with
   `"%.100f"` and counts leading fractional zeros. Only when
@@ -758,10 +597,8 @@ The segmented labels/tags above were additionally read directly from
 
 Target: thin x86_64 slice `calc-rea/Calculate.x86_64`, SHA-256
 `75e21f3643824ef23a20cae07b1eaa736e890c53e2a04412cc163f304b130be1`.
-The parser tables and semantic actions were decoded locally; evidence
-includes `ev_50e147a8d0940f7893ea128ce1e147c323ede350802fafe22f138bcb712ed593`
-(`_calc_yyparse`) and `ev_035f0ef6ca5ef18f2c3c42dbe5df8e8bd0d8ea1834b48817d04774d38c995317`
-(`_calc_yylex`). External recovered tables, productions, and parse trees are
+The parser tables and semantic actions were decoded locally from
+`_calc_yyparse` and `_calc_yylex`. External recovered tables, productions, and parse trees are
 in `calc-rea/recover_grammar.py`, `recovered-grammar-all.txt`, and
 `operator-matrix.txt`.
 
@@ -771,9 +608,7 @@ in `calc-rea/recover_grammar.py`, `recovered-grammar-all.txt`, and
   `mode & 7`: 4 -> preferred type 1, 2 -> preferred type 4, 1 -> preferred
   type 2 plus decimal mode, other -> preferred type 2.
 - **[VERIFIED]** `HexadecimalController::setupResponderStatus:` tail-calls
-  `setBackEndMode:` with **2** at `0x79a9`–`0x79c6` (Evidence
-  `ev_4b0f72ae298fc91baf804e03a0390df940c636b6774f4a823fa10a5dfc723292`
-  for the related operator controller path). Programmer equations therefore
+  `setBackEndMode:` with **2** at `0x79a9`–`0x79c6`. Programmer equations therefore
   use preferred integer type 4. The main controller special-cases a string
   beginning with `fact` to mode 4; otherwise it uses this saved backend mode.
 - **[VERIFIED]** Parser geometry: 224 states, 74 real semantic productions,
@@ -1108,29 +943,9 @@ section, this section wins.
 | Tape, Large Type | `PaperTape`, `LargeType`, `CompositorPlace` | Done; both are placed through the compositor's IPC |
 | Conversions | `ConversionData`, `ConversionSheet` | Done except the rate update |
 
-**Comparison, 2026-12-30:** Scientific mode, active, Aqua, 2x, value 42,
-against the 10.9 reference, in an isolated Wayfire session. Window size, metal,
-all key art and the LCD coincide; text boxes agree within 1 device pixel
-(superscripts 2). What remains is antialiasing: 10.9 draws text slightly
-heavier. The other modes, RPN, pressed and disabled keys, the tape, Large Type
-and the look without theme pictures were run and inspected, but there is no
-reference picture for them.
+**Compared with the reference:** Scientific mode, active, Aqua, 2x, value 42. Window and LCD have the same place and size, 2.3 % of the pixels differ by more than 30, and all of that is the antialiasing of text, which 10.9 draws slightly heavier. The other modes, RPN, pressed and disabled keys, the tape and Large Type were run and looked at; there is no reference for them.
 
-**Window-aligned re-measurement, 2026-12-30 (same session, current build):**
-the reference PNG (`10-9-Mavericks-Calculator.png`, RGBA with a transparent
-background) and the live capture were aligned on the window origin, derived
-from the LCD position: the LCD sits at offset (32,56) device px from the
-window origin in **both** images, and the window (846x566 px) and LCD
-(784x86 px) sizes are identical. Cropping both at the window origin and
-differencing gives mean 3.845 summed over RGB (about 1.28 per channel),
-max 744, with 2.29% of pixels differing by more than 30. Zoomed side-by-side
-crops of the title bar (traffic lights, title), the LCD ("42", "Deg"), the
-first and last key rows and the tall equals key show differences only at
-glyph antialiasing edges (FreeType vs CoreText); button bodies, gradients,
-bezel and layout match. Live geometry of the current build: Basic 218x283,
-Scientific 423x283, Programmer 360x360, Scientific+RPN 423x359,
-Basic+RPN 218x394 pt — mode switches resize the window in both directions
-with no empty space, matching `normalSize:` + animated `setFrame:` above.
+Window sizes: Basic 218x283, Scientific 423x283, Programmer 360x360, Scientific with RPN 423x359, Basic with RPN 218x394 pt.
 
 ### Not ported or different
 

@@ -75,7 +75,7 @@ by the original controller at runtime.
 | List view | `ListView.nib`, `NameColumnView.nib`, `DateColumnView.nib`, `NumberColumnView.nib`; embedded list in Cover Flow only | `FinderListView` | Pure list-mode geometry, header state, alternating rows, column resizing and sort-indicator behavior are **[UNKNOWN]** until measured from the nib/AppKit or a new capture. |
 | Column view | Network and Command-Tab captures; `ColumnView.nib`, `ColumnPreview.nib` | `FinderColumnView` | Active/inactive columns and disclosure triangles have coverage. Preview pane, resizing, and every column-cell variant remain open. |
 | Cover Flow | Cover Flow and Quick Look captures; `FlowView.nib` | Bespoke `CoverFlow` plus hidden list | Basic stage/reflection/selection is covered; exact projection, animation timing, scroller and embedded-list metrics are not certified. |
-| Global menus | `MenuBar.nib` (15 archived menus, 144 titled items), `Localizable.strings`; menu screenshots exist but need resized copies for visual inspection | `FinderWindow::buildActions`, `buildMenuBar`, `updateMenus`; `DesktopMenu.cpp` | Archived structure resolves several former unknowns. The baseline superset/missing-item defects were addressed in the current slice (§8); alternate items and exact dynamic behavior remain open. |
+| Global menus | `MenuBar.nib` (15 archived menus, 144 titled items), `Localizable.strings`; menu screenshots exist but need resized copies for visual inspection | `FinderWindow::buildActions`, `buildMenuBar`, `updateMenus`; `DesktopMenu.cpp` | Archived structure resolves several former unknowns. What the port has is in §8; alternate items and exact dynamic behavior remain open. |
 | Context/action menus | `Localizable.strings`; `Toolbar.nib` Action menu has a dynamic `Item`; AppKit context-menu drawing snippets are not Finder controller evidence | `FinderWindow::populateMenu`, `showContextMenu`; sidebar and panel menus are separate | Exact per-selection context-menu order/enablement is **[UNKNOWN]**. Presence of individual strings is verified; non-Mavericks additions are verified in current source and absent as corresponding original menu strings. |
 | Search and Smart Folders | Search capture; `SearchCriteria.nib`, `SearchForSlice.nib`, `SearchScopeSlice.nib`, `NavSaveSearch.nib`, `CannedSearches/` | Filename walk in `Models.cpp`, scope UI and INI `.savedSearch` in `SmartFolders.cpp` | Basic scope/rule/results coverage exists. Spotlight semantics, content search, saved-search format, tokens and recents behavior are not 1:1. |
 | Get Info | Get Info capture; ten `InfoWindow*.nib` files | `InfoDialog` in `Dialogs.cpp` | Single-file sections have visual coverage. Locked state, folder/multi-item summary, tag editor, Apply to Enclosed and all permission states need separate comparisons. |
@@ -138,10 +138,7 @@ an earlier revision of this file wrongly said Command+Option+K).
 
 Archived order: Undo; Redo; separator; Cut; Copy; Paste; Move Items Here
 (alternate); Paste Exactly (alternate); Select All; Deselect All (alternate);
-separator; Show Clipboard. At the baseline the port had a permanently disabled
-empty Redo callback and singular `Move Item Here`; both were source-observed
-defects or deviations, not evidence about the original controller. The current
-window and desktop menus now have distinct Undo/Redo actions and the plural
+separator; Show Clipboard. The port's window and desktop menus have distinct Undo/Redo actions and the plural
 `Move Items Here` title; exact dynamic titles and enablement still require
 controller/runtime evidence.
 
@@ -158,188 +155,35 @@ not in this archived menu.
 Go includes Back, Forward, Enclosing Folder variants, All My Files, Documents,
 Desktop, Downloads, Home, Library (alternate), Computer, AirDrop, Network,
 Applications, Utilities, Recent Folders, Go to Folder… and Connect to Server….
-Before the current slice the port omitted AirDrop and Utilities and added
-Trash. The normal AirDrop/Utilities items are now present (disabled where no
-backend exists), and Trash is extension-gated; alternate Go items remain open.
+In the port, items without a backend are disabled and Trash shows only outside
+the Mavericks look; alternate Go items remain open.
 
 Window includes Minimize, Zoom, Cycle Through Windows, previous/next tab
 variants, Move Tab to New Window, Merge All Windows and Bring All to Front.
-Cycle Through Windows was added in the current slice. Dynamic window entries
+Dynamic window entries
 are a separate controller-owned section.
 
-## 5. Source defects confirmed during the audit (baseline and status)
+## 6. References
 
-These were facts about the port at the start of the slice, independent of any
-claim about exact original runtime behavior. The first three and the README
-claim have been addressed in the current working tree as recorded in §8:
+Fourteen `Finder-*` pictures: Home (icons), Cover Flow, Search, Network (columns), Get Info, Quick Look, Copy, Copy-Replace, Empty Trash, Eject Warning, Go to Folder, Connect to Server and two menus. None shows a plain list, context menus, View Options, the Sidebar and Advanced preferences, tabs under the pointer, small or large side bar pictures, or Graphite. Convert them to sRGB before comparing colors.
 
-1. **Duplicate action ID `hide`** — `FinderWindow.cpp` registered Hide Finder and
-   file Hide under the same `QHash` key. `QHash::insert` replaced the first
-   pointer, so menu lookup and enablement could address the wrong action.
-2. **Duplicate `Ctrl+Alt+N`** — New Smart Folder and New Folder with Selection
-   both received the same window shortcut. The original nib assigns different
-   modifier masks to them.
-3. **Redo was a permanent placeholder** — the action had an empty callback and
-   was disabled forever, despite Redo being present in the original Edit menu.
-4. **Unsupported README claim** — `src/apps/finder/README.md` said the chrome
-   “matches Mavericks pixel for pixel” and that the right-click menu was laid out
-   like 10.9 while also listing non-Mavericks additions. The evidence matrix
-   did not support either unqualified claim.
-5. **Stale porting-doc unknowns** — the previous statement that Cut/Copy/Paste,
-   New Folder with Selection, Open in New Tab, Rename, Show Original, Services
-   and trash items had no Finder 10.9 artifact is no longer true: the extracted
-   `English.lproj` resources are now available. Presence is verified as described
-   above; exact dynamic context-menu composition remains unknown.
+## 7. Order of work
 
-## 6. Reference coverage and explicit gaps
+1. Tool bar: backgrounds, remaining states, and the layout that depends on the state (§11).
+2. Views: plain list, column preview, icon grid and Cover Flow, measured from their nibs, each with a comparison.
+3. Panels: View Options, the kinds of Get Info, Quick Look, copying and conflicts.
+4. Shared computers: how the picture for a model is chosen is **[UNKNOWN]**; keep the plain fallback.
 
-Fourteen `10-9-Mavericks-Finder-*.png` captures were inventoried. They cover
-Home/icon view, Cover Flow, Search, Network/column view, Get Info, Quick Look,
-Copy, Copy-Replace, Empty Trash, Eject Warning, Go to Folder, Connect to Server,
-and two menu captures. The contact sheet is `/tmp/finder-reference-contact.png`
-(analysis artifact, not committed).
+## 8. Menus and Undo in the port
 
-Important limits:
+- Action ids are unique: `hideFinder` and `hideFiles` are two actions. Shortcuts: Hide Others Ctrl+Alt+H, New Smart Folder Ctrl+Alt+N, New Folder with Selection Ctrl+Meta+N, Connect to Server Ctrl+K, Toolbar Ctrl+Alt+T, Add to Sidebar Ctrl+Meta+T. The keys are the nib's, the mapping of the modifiers is the port's **[INFERRED]**.
+- Entries 10.9 never had show only in looks other than Mavericks (`Theme::mavericks()`, a positive test, so an unknown look does not get the strict menus by accident).
+- Undo and Redo have their own stacks for created, renamed, moved and trashed items; a new operation clears Redo, a failed step stays for another try. `QFileSystemModel` reports a rename in the window but not one made by another program.
+- Hide and Show All act on minimized windows, since Wayland has no hidden state. For other programs it goes through wlr-foreign-toplevel.
+- **Open:** undoing a move to another disk starts a new job and can lose the entry; deleting for good and Put Back do not clean up the history; Hide Others is untested with XWayland windows and with programs without an id; not every shortcut was checked.
+- **Seen beside the references:** Go to Folder has title bar buttons and OK, the original none and Go; Connect to Server is 545×392 pt instead of 486×231; Show All is enabled with nothing hidden.
 
-- No viewed reference isolates a pure List view, context menus, View Options,
-  Finder Preferences' Sidebar and Advanced panes, tab interactive states, Small/Large sidebar artwork,
-  Graphite appearance, or most dialog variants.
-- The large menu PNGs must be resized/cropped into external analysis copies
-  before their contents are used as evidence; filenames alone are not proof.
-- Reference PNGs can carry display profiles. Color comparisons must convert to
-  sRGB and record the conversion; a raw RGB difference is not automatically a
-  geometry or artwork error.
-- The old user screenshot is historical and predates the latest sidebar build;
-  it is not a test of current source or the current live installation.
-
-## 7. Implementation order
-
-1. **Menu/action integrity slice (implemented in the current working tree):** unique action IDs and shortcuts;
-   restore verified Finder/Edit/File/View/Go/Window structure; remove or gate
-   non-Mavericks menu additions without deleting useful Linux backends; add an
-   offscreen structural regression harness. Record every dynamic/unsupported
-   item as disabled or explicitly optional rather than inventing behavior.
-2. **Toolbar/tab slice (next):** decode `Toolbar.nib` and tab artwork, compare offscreen
-   renders with Home/Cover Flow/Network, then change metrics only where the
-   comparison isolates a mismatch.
-3. **Views slice:** pure List, Column preview, icon grid and Cover Flow metrics
-   from their nibs plus reference captures; add per-view comparison tests.
-4. **Panels/dialogs slice:** View Options, Get Info variants,
-   Quick Look and progress/conflict states, one referenced variant at a time.
-5. **Shared devices:** recover model metadata/selection evidence. Until then
-   retain an explicit fallback and **[UNKNOWN]**, never reference hostnames or a
-   guessed model mapping.
-
-No slice may be described as completing full Finder parity until every row in
-§3 has either a passing comparison or an explicit, evidence-backed blocker.
-
-## 8. Current working-tree slice ledger
-
-The following changes are implemented in the current working tree; the test
-scope is stated separately for each item. They do not close the remaining rows
-in §3:
-
-- **[VERIFIED source facts / tested port behavior]** Hide Finder and file Hide
-  have distinct action IDs (`hideFinder` and `hideFiles`). Hide Finder uses
-  Ctrl+H, Hide Others uses Ctrl+Alt+H, and the old ambiguous `hide` key is gone.
-  The menu harness also exercises the duplicate-ID guard.
-- **[VERIFIED nib + INFERRED cross-app modifier mapping]** New Smart Folder is
-  Ctrl+Alt+N; New Folder with Selection is Ctrl+Meta+N; Connect to Server is
-  Ctrl+Alt+K; Toolbar is Ctrl+Alt+T; Add to Sidebar is Ctrl+Meta+T. The harness
-  checks these cited shortcut pairs and their distinctness; a complete audit of
-  every action remains open.
-- (Superseded by section 12: the Mavericks look has no Quit Finder.) Quit Finder invokes
-  `QApplication::quit()` rather than only closing windows. Hide Others, Show
-  All, Return to Simple Finder, Secure Empty Trash, New Burn Folder, Print,
-  Close Tab, Burn Disc, Show Clipboard, Customize Toolbar, Enter Full Screen,
-  AirDrop, Utilities, Cycle Through Windows, Help Center and What’s New are
-  represented. Items without a local backend are explicitly disabled; this is
-  not a claim that their original runtime enablement has been recovered.
-- **[VERIFIED current-source change]** Linux-only menu/context additions are
-  gated by `Theme::mavericks()` and remain available in non-Mavericks designs.
-  The gate is now positive (`design() == 1` plus the Mountain Lion distinction),
-  so an unknown future design does not silently receive the strict Mavericks
-  menu. Mavericks Services no longer contains the port's terminal/desktop/
-  permission pseudo-services. The exact original empty-services runtime
-  presentation is **[UNKNOWN]**, so the strict menu currently leaves that
-  dynamic submenu empty.
-- **[TESTED port behavior]** Redo has separate history stacks for Created,
-  Renamed, Moved and Trashed steps. New operations clear redo; failed steps are
-  retained for retry. Explicit renames and `QFileSystemModel` notifications use
-  different entry points, with duplicate suppression and expected-path handling
-  for delayed history notifications. The external harness covers happy paths,
-  partial failure, retry, multiple items, an empty-path failure, synthetic
-  delayed notifications and inline model rename deduplication. In the Qt
-  6.12.1 harness, inline `setData()` emitted one `fileRenamed`, while external
-  `QDir::rename()` emitted zero; the latter test is therefore not evidence that
-  every Qt backend delivers queued notifications.
-- **[VERIFIED current-source limitation]** Cross-device asynchronous undo still
-  starts a separate job and can replace the original history entry when that
-  job completes; redo has no equivalent cross-device fallback. This is **open**,
-  not a claim of complete cross-device Undo/Redo parity. Permanent deletion and
-  Put Back also still need history invalidation/rebasing tests.
-- **[VERIFIED current-source change / runtime UNKNOWN]** Hide/Show All tracks
-  only Finder windows minimized by this process. Foreign-application Hide Others
-  reuses the wlr-foreign-toplevel helper through the Finder CMake target.
-  Wayland has no distinct application-hidden state, so this is a minimized-state
-  interoperability approximation, not proof of Cocoa hide semantics. Live
-  compositor appId matching, initially unavailable protocol retry and foreign
-  Xwayland/empty-appId windows remain untested.
-- **[VERIFIED current-source change]** `DesktopMenu` now has Undo and Redo,
-  refreshes their titles/enablement and Hide Others/Show All during its poll,
-  and uses the same Show All availability query as FinderWindow. Dynamic menu
-  pointers in `refreshDynamicMenus()` are guarded. The process-global native
-  menu-bar attribute is no longer mutated from each window construction.
-
-Verification artifacts (all outside git):
-
-- `cmake --build /tmp/darwinism-finder-build -j2` — passed after the latest
-  menu/history edits; only the existing deprecated Qt warnings in `Models.h`
-  and `FinderWindow.cpp` were emitted (plus CMake's existing GuiPrivate warning
-  on reconfigure).
-- `/tmp/darwinism-menu-harness mavericks`, `extensions` and `hidden` — **0 failures**; the desktop Undo/Redo and availability checks are included.
-- `/tmp/darwinism-menu-design-switch-harness` — **0 failures**, including live
-  Mavericks↔Mojave extension and Services visibility changes.
-- `/tmp/darwinism-history-harness` modes `created`, `renamed`, `moved`,
-  `trashed`, `clear-redo`, `retry`, `partial`, `multi`, `empty`, `queued`,
-  `inline`, `model` — **0 failures in every mode** after the latest history
-  changes.
-- Offscreen `darwinism-finder --no-shadow --screenshot
-  /tmp/finder-menu-smoke.png /tmp` was rerun after the latest edits: exit 0,
-  167884-byte capture. It used fallback/no native theme assets and is not
-  artwork evidence.
-- `meson test -C /tmp/darwinism-meson-build --print-errorlogs` — **19/19 passed**;
-  `ruff check src tests` and `git diff --check` passed. Sidebar, glyph, theme,
-  legacy (Snow Leopard/Mountain Lion/Mojave) and live design-switch harnesses
-  also passed after rebuilding against the latest Finder objects.
-
-Still open in this slice: archived alternate-item visibility and selectors,
-exact dynamic context-menu order/enablement, original Services placeholder,
-full shortcut audit for every menu item, committed Finder test integration,
-cross-device and destructive-operation history semantics, live Wayland Hide
-Others/Show All verification, and all visual/view/panel rows marked open in §3.
-No system install, live theme refresh, sudo, commit or live-session restart was
-performed.
-
-## 9. Independent review disposition
-
-The read-only review of the working tree found the following; this table
-records what was changed rather than treating every static suspicion as proof
-of runtime behavior:
-
-| Review finding | Disposition in this pass |
-|---|---|
-| History notifications could be recorded after the synchronous guard | Added `recordModelRename()` plus expected-path consumption and duplicate suppression; synthetic delayed-notification and inline-model tests pass. Actual external-rename delivery remains backend-dependent as noted above. |
-| Cross-device async completion can lose the original history/redo entry | **Open**; explicitly documented above. No silent claim of parity. |
-| Empty trash paths could drop or stale-history entries | Fixed in synchronous Undo/Redo and `RemoveJob::ToTrash`; empty-path failure regression passes. |
-| Permanent deletion/Put Back can leave stale history | **Open**; requires a separate invalidation/rebasing design and tests. |
-| DesktopMenu lacked Redo and refreshed Hide Others only once | Fixed with stored actions and poll-time title/enablement refresh. |
-| Dynamic menu pointers could be null after future gating | Added guards for Open With, Recent Folders and Window menus; existing New Document/Convert/Services guards retained. |
-| Negative Mavericks gate could include unknown designs | Replaced with the positive design gate; live design-switch harness passes. |
-| Wayland appId/availability and CMake feature coupling | **Open** for live protocol behavior and appmenu/toplevel build-gate separation. The Qt5 Multimedia target guard was corrected. |
-| Documentation overclaimed test coverage | This ledger now distinguishes source facts, external harness coverage, earlier smoke results and open runtime checks. |
-
-## 10. Toolbar and tab evidence recovered in the next slice
+## 10. Tabs
 
 ### Archived geometry and artwork — [VERIFIED]
 
@@ -363,7 +207,7 @@ The reference PNGs and native PNGs were converted to sRGB before comparison. Exa
 
 The selected tab uses `AW ActiveTab*`; unselected tabs in the same active window use `AW InactiveTab*`. This verifies the AW/IW (window active/inactive) and Active/InactiveTab (selected/unselected) resource distinction for the captured states. The add plus has its 8×8 logical mask origin at native `(2078,194)`, 14 pt right and 8 pt below the final right-cap origin `(2050,178)`.
 
-Both captures contain exactly 48 native rows of tab artwork at y=178…225. At y=226 the Home capture immediately shows the Favorites/view header and Cover Flow immediately shows its content; there is no additional full-width tab row. The Fill images themselves contain the bottom edge pixels at rows 46/47. Therefore the verified steady-state strip is **24 pt**, not 25 pt. An initial 25 pt production render was rejected because its extra line covered that content.
+Both captures contain exactly 48 native rows of tab artwork at y=178…225. At y=226 the Home capture immediately shows the Favorites/view header and Cover Flow immediately shows its content; there is no additional full-width tab row. The Fill images themselves contain the bottom edge pixels at rows 46/47. Therefore the verified steady-state strip is **24 pt**, not 25 pt.
 
 ### Steady-state rendering model — [INFERRED from the verified pixels]
 
@@ -374,31 +218,13 @@ An external clean-room compositor was fitted to both captures, without copying a
 3. Draw each center Fill from left-cap origin +11 pt to the next boundary. The first tab's artwork is offset 6 pt left (its cap is clipped at the window edge); subsequent tabs use their boundary directly. Draw the left cap for every tab and the right cap only for the final tab.
 4. Put the 8×8 add mask at final-boundary +14 pt, y=8 pt.
 
-With text and the add foreground excluded, this initial external model matched **96.4% of compared Home pixels exactly** and **95.2% of Cover Flow pixels exactly** (mean absolute errors 0.56 and 0.73 on the 0–255 scale). In the add-button region outside the plus mask it matched **98.1% exactly** (MAE 0.29). Production comparisons are recorded separately below. Generalization to other widths, window-inactive artwork, dark/Graphite appearances and interactive states remains **[INFERRED]** until tested.
+With text and the add foreground excluded, this initial external model matched **96.4% of compared Home pixels exactly** and **95.2% of Cover Flow pixels exactly** (mean absolute errors 0.56 and 0.73 on the 0–255 scale). In the add-button region outside the plus mask it matched **98.1% exactly** (MAE 0.29). Generalization to other widths, window-inactive artwork, dark/Graphite appearances and interactive states remains **[INFERRED]** until tested.
 
-### Revision 42 and the production renderer — [VERIFIED implementation; INFERRED layout generalization]
+### In the port
 
-- Theme revision 42 lists 25 installer sources: 12 AW/IW × Active/InactiveTab × Fill/LeftCap/RightCap PNG pairs (24 files) and `AddTab.pdf`. The extractor writes 26 generated files under `app-assets/finder/tabs/`, including both rasterized add-mask densities. A real read-only extraction produced all 26 files in `/tmp`; no Apple artwork was written into git.
-- `TabBar` loads native artwork only for a complete 26-file set, Mavericks light appearance and multiple tabs. Missing/incomplete assets, dark mode, legacy designs and the single-tab case retain the procedural 23 pt fallback. Live light/dark and Mavericks/ML changes reload the gate without recreating the widget.
-- The consumer implements the fitted boundaries, 6 pt first-tab offset, 11 pt caps, tiled 64 pt fills, final right cap and 24 pt height. IW resources use the same layout only as an **[INFERRED]** generalization; no inactive-window reference has verified it. The add mask uses its verified origin, but its flat existing theme text colour is deliberately only a placeholder for the unrecovered final compositing.
-- Reference title bounding boxes showed a systematic 5.5 pt horizontal and 1 pt vertical offset in the old symmetric text rectangle. The native text rectangle now accounts for that offset. After rendering, every measured title bounding box aligns within 2 native pixels; exact Lucida Grande rasterization and colour remain separate residuals.
-
-### Production verification — [VERIFIED tests; INFERRED pixel model]
-
-The external tab harness passed all checks at both 1× and 2×: exact three/four-tab boundaries, add-reserve and tab hit-testing, 24 pt native geometry, single-tab fallback, live dark/light and Mavericks/ML transitions, and render dimensions. Separate fallback runs passed with one deleted density, no tab assets, initial dark mode and initial ML; each retained the legacy boundaries and 23 pt height. `about-theme` also passed its synthetic source-list, pair-copy, PDF-conversion, missing-source and revision-42 tests. An integrated `FinderWindow` smoke test passed with three real tabs: the 1000 pt strip kept 5/326/647/968, the native bar was 24 pt, and content began immediately after it. Its outer window was 1002 pt because the existing frame contributes 1 pt on each side; no frame-margin change was made without evidence.
-
-Actual `TabBar::grab()` renders were compared with the sRGB Home and Cover Flow references at 2×:
-
-| Comparison | Home | Cover Flow |
-|---|---:|---:|
-| Production vs external cap/fill model, outside title/add regions | 99.78% exact; MAE 0.0022; max 1 | 99.79% exact; MAE 0.0021; max 1 |
-| Production vs reference, external-style compared mask | 96.14% exact; MAE 0.774 | 95.11% exact; MAE 0.822 |
-| Production vs reference, complete 1998×48 crop | 94.23% exact; MAE 1.154 | 92.60% exact; MAE 1.218 |
-| Title regions only | MAE 1.182 | MAE 1.313 |
-
-The complete-crop residual is dominated by font rasterization/colour and the add plus, not by a known cap/fill displacement. In the isolated 16×16 native-pixel add-mask rectangle, MAE is **17.25** and only **35.94%** of channel values are exact, so the placeholder plus is explicitly **not** claimed as pixel-accurate. These are offscreen Qt production-widget comparisons, not a live Wayland session test.
-
-The post-tab regression also passed: Finder CMake build; Meson **19/19**; menu modes `mavericks`, `extensions` and `hidden`; menu design-switch; all 12 history modes; sidebar, glyph, theme, legacy (`0`, `ml`, `mojave`) and design-switch harnesses; `ruff check` over `src` and `tests`; and `git diff --check`. No harness reported a failure. No system install, live theme refresh or live-session restart was performed.
+- Theme revision 42 brings 24 cap and fill pictures and the add mask, 26 files in `app-assets/finder/tabs/`. `TabBar` uses them only when all are there, in the light Mavericks look and with several tabs; otherwise it draws a 23 pt strip itself.
+- The title's rectangle is shifted by 5.5 pt and 1 pt to agree with the references; titles are within 2 pixels.
+- At 2x, 99.8 % of the pixels outside titles and plus equal the model above, and 94 % (Home) and 93 % (Cover Flow) of the whole strip equal the reference. The rest is the text and the plus, whose color is a placeholder.
 
 ### Still unknown — [UNKNOWN]
 
@@ -406,8 +232,7 @@ Close normal/hover/pressed placement and artwork composition, pulled tabs, overf
 
 ## 11. Toolbar glyph resources and reference geometry
 
-This section records evidence only. No production toolbar renderer or theme
-revision has been changed on the basis of it yet.
+What the port uses of this is under "In the port" below.
 
 ### Name-to-resource route — [VERIFIED disassembly]
 
@@ -505,15 +330,14 @@ masks give these exact native-pixel canvas origins:
 Thus a single global translation of the production toolbar cannot match both
 captures. The identified view/arrange/action/share/tags glyph canvases move by
 exactly 112 native pixels (56 pt) between these states while navigation stays
-put; Search also stays at the right. This supersedes the earlier approximate
-118-pixel visual estimate. The original controller's layout algorithm, the reason
+put; Search also stays at the right. The original controller's layout algorithm, the reason
 for the state-dependent positions, the outer-frame positions, and the rules at
 other widths remain **[UNKNOWN]**. Archived NIB item widths are not automatically
 painted widths and do not authorize changing `SegButton` geometry on their own.
 
 ### Compositing probes — [INFERRED, not recovered AppKit source]
 
-`/tmp/analyze_toolbar_compositing.py` estimates each row's background from a
+A script estimated each row's background from a
 median outside a glyph region expanded by 5 px, then measures residuals under
 the main mask and under shifted copies outside that mask. These are heuristic
 pixel measurements, not a recovered drawing algorithm.
@@ -586,96 +410,12 @@ state-dependent layout algorithm. No normalized-correlation winner that is an
 edge/background artifact may be promoted to evidence. Missing native assets
 must continue to use the procedural fallback cleanly.
 
-### Revision 43 glyph-only implementation — [VERIFIED implementation; INFERRED compositing]
+### In the port
 
-- Theme revision 43 extracts ten SArtFile mask pairs (Back, Forward, four view
-  modes, Arrange, Action, Share and Dropdown) and rasterizes
-  `TagToolbarIconTemplate.pdf` at 1×/2×: **22 generated files** under
-  `app-assets/finder/toolbar/`. A real read-only extraction produced `written
-  22 files 22` in `/tmp/darwinism-toolbar-theme`; no Apple artwork was written
-  into git. `needed-files.txt` adds the Tags PDF with SHA-256
-  `a493852c40671829a90634933f6ab40c0f6ca1c1ace39f31e5296cbe6d4d40e6`;
-  SArtFile.bin was already listed.
-- `Glyph::paintToolbar()` is called only by `SegButton`. It requires light
-  Mavericks and a complete 1×/@2x pair for the individual glyph, centers the
-  native canvas in the existing glyph box, and otherwise returns false so the
-  caller uses the unchanged procedural `paintEmbossed()`. Other dialog users of
-  `paintEmbossed()` are unaffected. The cache key includes the theme directory
-  and both source mtimes.
-- Production-grab comparisons against both sRGB references led to native-only
-  x corrections of +1 pt for Icons/List, −1 pt for Cover Flow/Action and +0.5 pt
-  for Dropdown. Back, Forward, Columns, Arrange, Share and Tags need no x
-  correction. After normalization of Cover Flow's separate +112 native-pixel
-  group position, the same relative origins apply to both captures. These are
-  **[INFERRED] pixel fits**, not recovered controller constants; frames and the
-  procedural fallback were not changed.
-- The renderer currently applies the existing flat theme tint and a 0.5 pt
-  downward emboss. The offset is **[INFERRED]** from the one-native-pixel 2×
-  probes. It is not a recovered AppKit gradient/emboss equation. Quick Look,
-  Path, New Item and Search remain unmapped and procedural.
-
-The external chrome harness now models the referenced states instead of leaving
-every control enabled: Back/Forward are disabled in both fresh-history captures;
-Share/Tags are disabled in Home and enabled in Cover Flow; Arrange/Action have
-menus so their dropdowns are painted. It saves Home with selected Icons and
-Cover Flow with selected Cover Flow. The previous invalid toolbar comparisons
-that left `m_checked == -1` remain rejected.
-
-After the origin corrections, production mask fits include Back `(32,61)`,
-Forward `(84,61)`, Icons `(300,60)`, List `(356,60)`, Flow `(460,60)`,
-Arrange `(534,58)`, Share `(734,54)`, dropdowns `(574,66)`/`(670,66)` and Tags
-`(826,54)` in Home coordinates. Columns and Action were also checked directly
-as ASCII/pixel overlays at `(408,60)` and `(630,56)`; their flat-tint normalized
-correlation can select a neighboring origin and is not used as geometry proof.
-Cover Flow has the same relative origins after subtracting its verified +112 px
-group shift. This does **not** implement that group shift in production.
-
-The remaining colour residual is substantial and is reported rather than hidden:
-
-| Aligned production/reference patch | Mask MAE (0–255) |
-|---|---:|
-| Home selected Icons | 3.00 |
-| Cover Flow selected Flow | 2.24 |
-| Home disabled Back / Forward | 15.88 / 15.83 |
-| Home disabled Share | 17.70 |
-| Home disabled Tags | 17.23 |
-| Home Arrange | 33.01 |
-| Home Action | 66.44 |
-| Home unselected Flow | 65.82 |
-| Home dropdown | 49.36 |
-| Cover Flow enabled Share | 43.12 |
-
-Thus the slice verifies native **shapes, origins, asset piping and fallback**,
-not final pixel parity. Some full-canvas MAE values also remain worse than the
-procedural fallback where the old drawing happened to approximate the reference
-gradient better; no blanket “all metrics improved” claim is made. Shape
-correlation scores around 0.98–0.998 for several masks are not pixel-equality
-metrics.
-
-Verification completed:
-
-- `cmake --build /tmp/darwinism-finder-build -j2` — passed; only the existing
-  deprecated Qt warnings were emitted.
-- `ABOUT_THEME_BACKEND_DIR=... python3 -m pytest tests/test_about_theme.py -q` —
-  **55 passed, 299 subtests passed**, including synthetic toolbar pairs, Tags
-  conversion, missing density, missing source and revision-43 checks.
-- `meson test -C /tmp/darwinism-meson-build --print-errorlogs` — **19/19 passed**.
-- New `/tmp/darwinism-toolbar-harness`: complete set, per-glyph missing @2x,
-  missing all, initial Dark, legacy ML, unmapped Search and live Dark→Light all
-  reported **0 failures**.
-- The corrected chrome harness rendered native and fallback toolbars at both
-  1× and 2×; saves passed and dimensions were exactly 1000×55 and 2000×110.
-- Rebuilt external tab (1×/2× and four fallback modes), glyph, theme, sidebar,
-  menu (`mavericks`/`extensions`/`hidden`), all 12 history modes, menu/design
-  switch and legacy (`0`/`ml`/`mojave`) harnesses — **0 failures in every run**.
-- `ruff check src tests` and `git diff --check` — passed.
-
-The harnesses and reference-derived fixtures remain outside git; committed
-Finder test integration is still open. No system install, sudo, live theme
-refresh, live-session restart or commit was performed. Next evidence slices are
-native control backgrounds, final normal/disabled/selected compositing and the
-state-dependent layout algorithm; they must not be inferred from this glyph-only
-pass.
+- Theme revision 43 brings ten pairs of masks and the Tags PDF, 22 files in `app-assets/finder/toolbar/`. `Glyph::paintToolbar()`, called only by `SegButton`, uses a mask when both densities are there and the look is light Mavericks; otherwise the old drawing stays. Quick Look, Path, New Item and Search have no mask yet.
+- Corrections in x to agree with both references **[INFERRED]**: +1 pt for Icons and List, −1 pt for Cover Flow and Action, +0.5 pt for the drop-down arrow.
+- Shape and place agree. The colors do not: one flat tint with a 0.5 pt emboss instead of the original's gradient. Mean difference (0–255) inside the masks: 2–3 for the selected view, 16–18 for disabled glyphs, 33–66 for enabled ones.
+- The shift of 56 pt between Home and Cover Flow is not built.
 
 ## 12. The executable itself (IDA, December 2026)
 

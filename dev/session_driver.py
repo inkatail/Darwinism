@@ -4,7 +4,9 @@ A driver script says `from session_driver import *`. Positions are in logical
 points of the screen, not in pixels of a 2x capture.
 """
 
+import io
 import json
+import shutil
 import os
 import socket
 import struct
@@ -15,7 +17,7 @@ from pathlib import Path
 from PIL import Image
 
 __all__ = [
-    "OUT", "call", "click", "drag", "move", "layer", "press", "scroll", "settle", "shot", "type_text",
+    "OUT", "Program", "call", "click", "drag", "move", "layer", "press", "scroll", "settle", "shot", "type_text",
     "wait_for", "wait_window", "window", "windows", "time",
 ]
 
@@ -177,12 +179,17 @@ def layer(name):
     return None
 
 
+def _screen():
+    # Whole and uncompressed is more than ten times faster than scaled down or as PNG.
+    return subprocess.run(["grim", "-t", "ppm", "-"], capture_output=True, check=True).stdout
+
+
 def settle(seconds=15):
     """Waits until the screen has stayed the same for about a second."""
     end = time.monotonic() + seconds
     last, same = None, 0
     while same < 4 and time.monotonic() < end:
-        picture = subprocess.run(["grim", "-s", "0.5", "-t", "ppm", "-"], capture_output=True, check=True).stdout
+        picture = _screen()
         same = same + 1 if picture == last else 0
         last = picture
         time.sleep(0.2)
@@ -207,12 +214,31 @@ def wait_window(text="", seconds=10):
 def shot(name, region=None):
     """Captures the screen, or (x, y, width, height) in points, to OUT/name.png."""
     path = OUT / f"{name}.png"
-    subprocess.run(["grim", str(path)], check=True)
+    picture = Image.open(io.BytesIO(_screen()))
     if region:
         # Cut here: grim takes whole points only, and a window can be at a half.
-        whole = Image.open(path)
-        scale = whole.width / call("window-rules/list-outputs")[0]["geometry"]["width"]
+        scale = picture.width / call("window-rules/list-outputs")[0]["geometry"]["width"]
         x, y, width, height = (round(value * scale) for value in region)
-        whole.crop((x, y, x + width, y + height)).save(path)
+        picture = picture.crop((x, y, x + width, y + height))
+    picture.save(path, compress_level=1)
     print(path)
     return path
+
+
+class Program:
+    """A program of its own inside a session, with fresh settings, ended with stop()."""
+
+    def __init__(self, *command):
+        configuration = Path(os.environ["XDG_RUNTIME_DIR"], f"config-{time.monotonic_ns()}")
+        shutil.copytree(os.environ["XDG_CONFIG_HOME"], configuration, symlinks=True)
+        self.process = subprocess.Popen(command, env=os.environ | {"XDG_CONFIG_HOME": str(configuration)},
+                                        stdin=subprocess.DEVNULL)
+
+    def stop(self):
+        self.process.terminate()
+        try:
+            self.process.wait(5)
+        except subprocess.TimeoutExpired:
+            self.process.kill()
+            self.process.wait()
+        wait_for(lambda: not windows(), what="end of the program's windows")

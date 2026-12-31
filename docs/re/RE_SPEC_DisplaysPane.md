@@ -13,7 +13,7 @@ Level 2 (see [PARITY.md](PARITY.md)). All three tabs, both warnings, the countdo
 - The countdown appears at once and not on the next load of the pane. Kept on purpose.
 - The parent's title bar stays active under a sheet. The sheet's shadow is [INFERRED].
 
-The full table is §7; the history of the work, with test evidence, is §9.
+The full table is §7; how the port does it and what is open, §9.
 
 ## 1. Artifacts (all outside git, in `/mnt/ziom2/re-workspace/mavericks/displays-rea/`)
 
@@ -194,12 +194,11 @@ not fit entirely on screen.", `ResolutionWarningTitle`="Are you sure you want
 to switch to this scaled resolution?", `DepthWarning`="Some software may not
 display correctly with fewer than millions of colors."
 
-### Mode change confirmation [VERIFIED — ConfirmationPanel.nib + decompiled methods, CORRECTED 2026-12-31 Round 5]
+### Mode change confirmation [VERIFIED — ConfirmationPanel.nib + decompiled methods]
 
-**The flow, corrected after full disassembly of `setDisplayResolution:`
+**The flow, from the disassembly of `setDisplayResolution:`
 @0x8d79, `confirmNewMode` @0x8f0e, `_setupDone:` @0x68c6 and
-`displayDidReconfigure` @0x8320** (an earlier draft of this section had the
-countdown sheet appearing directly on list click — that was wrong):
+`displayDidReconfigure` @0x8320**:
 
 - **List click / refresh popup** → `selectResolutionAtIndex:` @0x7c09 /
   `refreshHit:`: if the mode is the current one, return. If the mode is
@@ -276,7 +275,7 @@ the AmbientDisplay framework); checkbox "Show profiles for this display only"
 Full behavioral REA (list source, names, current profile, selection-applies,
 delete flow, filter criterion and persistence, row heights, initial state) is
 in `/mnt/ziom2/re-workspace/displays-pane/color-rea-findings.md`; the facts
-implemented in this round:
+that matter:
 
 - List = installed profiles of class 'mntr' in 'RGB ' (`ColorSyncIterateInstalledProfiles`);
   row name = the ICC description tag (`ColorSyncProfileCopyDescriptionString`),
@@ -336,59 +335,28 @@ it to a different display."
 | One window per display, main display's panel inside the System Preferences window | §2 | single window for all screens | deferred (user decision: next round) |
 | Tabs Display/Arrangement/Color as a centered segmented strip overlapping the tab border | §2, §3 | tab strip in `display-pane.cpp` | done [VERIFIED visually, 1- and 2-screen captures] |
 | Display tab: picture + looks-like, resolution list, brightness, refresh, rotation, stacked per `finishSetup:` | §4 | `display-pane.cpp` + shared `pane-parts.cpp` | done; picture wired through the theme (`[settings.display]`, §10) with the EDID vendor/product → global fallback chain; brightness only with backlight hardware |
-| Resolution list (non-Retina table) with the current mode selected | §4 | `QListWidget`, modes sorted by pixels descending | done [VERIFIED — d11/d12 captures, blue selection row] |
-| Confirmation sheet 390×158: Revert {{192,13},{92,32}} left, Confirm {{284,13},{92,32}} right, 13 pt bold title, 10 pt body/countdown, 15 s countdown, Return/Escape revert, safe-mode memory | §4 | `ConfirmSheet` (`confirm-sheet.cpp`) via `DisplayModes::keepAsked` + `chooseMode` | done [VERIFIED — d18 stages A–E and the 2026-12-31 harness: in-window sheet overlay, no separate toplevel, nib-exact field geometry and fonts; parent title bar stays active and content undimmed (compositor-level sheet support open); slide on AppKit's `animationResizeTime` — min(0.35, 181·ln(d/100+1)/750) s on the sin²(tπ/2) curve = `QEasingCurve::InOutSine`, 229 ms for the 158 pt panel, docs/re/APPKIT_FACTS.md "Animation of windows and sheets" [VERIFIED from AppKit assembly; no metal 1.5× factor: plain panel, narrower than its window]] |
-| Mode-change warning alert #1 (NSBeginAlertSheet, "About to change the display mode…" + BlackScreenWarning, OK/Cancel, app icon) BEFORE applying an unmarked mode; Cancel applies nothing | §4 (Round 5 REA) | `DisplayModes::warningAsked(host, false)` via shared `AlertSheet` (`confirm-sheet.cpp`) | done 2026-12-31 [VERIFIED — scale-1 and 2x captures `v1`/`x1`: gear icon left, bold title, body, Cancel+OK (OK blue/default rightmost); OK applies, Cancel/Escape applies nothing] |
-| Scaled-resolution warning alert #2 (NSBeginAlertSheet, ResolutionWarningTitle + ResolutionWarning, OK/Cancel) for marked-safe modes under 1024×720 (swapped on 90/270 rotation) | §4 (Round 5 REA) | `DisplayModes::warningAsked(host, true)`; thresholds in `modeChangeAction()` | done 2026-12-31 [VERIFIED — unit test `tests/test_display_modes.cpp` pins all threshold/rotation/marked combinations] |
-| Marked-safe big modes apply silently (no dialog) | §4 (Round 5 REA) | `ModeChangeAction::ApplySilently` path in `chooseMode` | done 2026-12-31 [VERIFIED — unit test + code path] |
-| Countdown sheet appears on NEXT pane load (via `_setupDone:` reading the pending ConfirmModeChange pref), not immediately after OK | §4 (Round 5 REA) | Darwinism shows it immediately after apply | **divergence kept** [INFERRED — practical adaptation; BlackScreenWarning implies the countdown runs while the new mode is live; strict 1:1 would defer to next pane load] |
+| Resolution list (non-Retina table) with the current mode selected | §4 | `QListWidget`, modes sorted by pixels descending | done [VERIFIED in captures] |
+| Confirmation sheet 390×158: Revert {{192,13},{92,32}} left, Confirm {{284,13},{92,32}} right, 13 pt bold title, 10 pt body/countdown, 15 s countdown, Return/Escape revert, safe-mode memory | §4 | `ConfirmSheet` (`confirm-sheet.cpp`) via `DisplayModes::keepAsked` + `chooseMode` | done [VERIFIED in captures at 1x and 2x; the parent's title bar stays active; slide: §9] |
+| Mode-change warning alert #1 (NSBeginAlertSheet, "About to change the display mode…" + BlackScreenWarning, OK/Cancel, app icon) BEFORE applying an unmarked mode; Cancel applies nothing | §4 | `DisplayModes::warningAsked(host, false)` via shared `AlertSheet` (`confirm-sheet.cpp`) | done 2026-12-31 [VERIFIED — scale-1 and 2x captures `v1`/`x1`: gear icon left, bold title, body, Cancel+OK (OK blue/default rightmost); OK applies, Cancel/Escape applies nothing] |
+| Scaled-resolution warning alert #2 (NSBeginAlertSheet, ResolutionWarningTitle + ResolutionWarning, OK/Cancel) for marked-safe modes under 1024×720 (swapped on 90/270 rotation) | §4 | `DisplayModes::warningAsked(host, true)`; thresholds in `modeChangeAction()` | done 2026-12-31 [VERIFIED — unit test `tests/test_display_modes.cpp` pins all threshold/rotation/marked combinations] |
+| Marked-safe big modes apply silently (no dialog) | §4 | `ModeChangeAction::ApplySilently` path in `chooseMode` | done 2026-12-31 [VERIFIED — unit test + code path] |
+| Countdown sheet appears on NEXT pane load (via `_setupDone:` reading the pending ConfirmModeChange pref), not immediately after OK | §4 | Darwinism shows it immediately after apply | **divergence kept** [INFERRED — practical adaptation; BlackScreenWarning implies the countdown runs while the new mode is live; strict 1:1 would defer to next pane load] |
 | Built-in Retina/4K picture = composed resolution preview (board TIFF + desktop picture + menu bar/document/Dock overlays) | §10 | reserve left empty on built-in HiDPI (`showPicture()` `hidden` rule) | open — needs board-id detection, Models tiffs + preview rects in the theme, and the composition; generic artwork must not be substituted |
-| A kept mode becomes the current one; the list selection follows it | §4 | `chooseMode` updates the cached `ModedScreen::current` on keep | done [VERIFIED — d12: highlight moved row 0 → 1 → 2 across keeps] |
+| A kept mode becomes the current one; the list selection follows it | §4 | `chooseMode` updates the cached `ModedScreen::current` on keep | done [VERIFIED in captures] |
 | AirPlay row: "Off" + disabled "No Devices Detected" | §3 | bottom row + popup menu | done, static (user decision: always shown; no AirPlay stack on Linux) |
 | "Show mirroring options in the menu bar when available" checkbox, main window only | §3 | checkbox → `[display] mirror_menu` | done [VERIFIED — writes config] |
 | Gather Windows ⇄ Detect Displays while Option is held | §3 | Option watched via a qApp event filter; button title/action swap | UI done [VERIFIED — 2-screen capture]; Gather Windows backend inert, Detect Displays re-probes DRM (documented in §9) |
 | Help "?" button | §3 | shared `HelpButton` from `nib-controls.hpp` | done; logs a warning when no help URL is configured |
-| Color tab: profile list (description-tag names, separator groups, font-based row heights), selection applies, current profile appended when missing, filter checkbox, Delete alert sheet (Delete = default button, Return deletes; displayed .strings values; auto-sized to the title; app icon via shared `AlertSheet`), Open/Calibrate/Projector | §5 | `display-pane.cpp` + `icc-profile.cpp` + shared `AlertSheet` (`confirm-sheet.cpp`) | done [VERIFIED — d19 ALL PASS: rows parsed from real colord ICCs + synthetic profiles, click applies to config, filter 10→1 rows, appended current profile survives filtering, delete removes file + unassigns; Round 6: shared-AlertSheet delete flow re-verified at scale 1 and 2 (`c*`/`y*` captures, ALL PASS): gear icon, bold title, message, Cancel+Delete (Delete blue/default), file removed + unassigned]; assignment kept in config — applying ICC to the screen needs compositor support (open); colord backend and device factory/custom lists open; Calibrate…/Projector… inert/hidden |
+| Color tab: profile list (description-tag names, separator groups, font-based row heights), selection applies, current profile appended when missing, filter checkbox, Delete alert sheet (Delete = default button, Return deletes; displayed .strings values; auto-sized to the title; app icon via shared `AlertSheet`), Open/Calibrate/Projector | §5 | `display-pane.cpp` + `icc-profile.cpp` + shared `AlertSheet` (`confirm-sheet.cpp`) | done [VERIFIED in captures at 1x and 2x]; assignment kept in config — applying ICC to the screen needs compositor support (open); colord backend and device factory/custom lists open; Calibrate…/Projector… inert/hidden |
 | Arrangement tab: display proxies + "Mirror Displays" | §6 | tab with proxies + checkbox → `[display] mirror_displays` | UI done [VERIFIED — 2-screen capture, checkbox writes config]; proxy dragging and mirroring backend inert |
 | Detect Displays = `IOServiceRequestProbe` kernel re-probe | §3 | not implemented | open |
 | "Show low resolution modes", "Best for video", overscan/underscan, Geometry/Info/Options tabs, 4K/mini-Retina groups | §2, §4 | not implemented | open (hardware-conditional in the original; none apply to the test outputs) |
 | Confirmation sheet chrome: an Aqua panel that merges into the parent's title bar, Revert as the glowing default button (Return) | §4 nib (style mask 65, Return key equivalent on Revert); rim contract docs/themes/window-frame.md, `[dialog]`/`[menu]` contracts docs/themes/menus-and-dialogs.md | `ConfirmSheet` (`confirm-sheet.cpp`) paints the body in `[controls] window_color` with the `[window.frame]` bottom corner radius, strokes the `[window.frame] rim` as one hairline just outside the edge in its per-edge colours (beside/below; none above), reuses `[menu].shadow` for the drop shadow ([INFERRED] — no sheet shadow was measured), and paints the buttons itself from the `[dialog] button*` fills so Revert keeps the default glow Kvantum cannot draw | done 2026-12-31 [VERIFIED — pixel probes at scale 1 and 2 in `/mnt/ziom2/re-workspace/confirm-sheet/` (`v1-sheet.png`, `x1-sheet.png`): side hairline value 122, bottom 111, 2 physical px wide at 2x, shadow core 165 for the 10 px offset then a fade reaching the pane background exactly at offset+blur (14 px), body #ededed over pane #e5e5e5, no line above the panel; `@2x` button artwork loaded via `settings_toolbar::picture()`] |
 | The UI scale does not flip when a resolution mode changes (on a Retina panel macOS keeps the 2x UI across its scaled modes) | [INFERRED — macOS behavior; not covered by the nib or decompiled methods] | `screen_scale()` now uses the panel's own dpi only, so a mode change never flips the auto scale | done 2026-12-31 [VERIFIED — `TestScreenScale` pins native/stretched/explicit cases]; the underlying propagation bug (a running Qt app keeps its old buffer scale across an output scale change) is NOT fixed and stays reachable through an explicit `[display] scale` change — see the note below |
 
-### Confirmation-sheet scaling investigation (2026-12-31)
+### Changing the scale while a program runs — open
 
-Reproduced headlessly in `/mnt/ziom2/re-workspace/confirm-sheet/` (isolated
-Wayfire, settings app from `build/`, output scale flipped by config reload
-while the sheet was up). Captures `s1-sheet-scale1.png` (scale 1) and
-`s2-sheet-scale2.png` (scale 2, same 1600x1000 mode):
-
-- The sheet panel measures 390x158 physical px at scale 1 and 780x316 at
-  scale 2 — but the scale-2 capture is a **pixel-exact 2x nearest-neighbor
-  upscale** of the scale-1 rendering (mean abs diff 0.0 over the title
-  region against a PIL NEAREST upscale; bilinear/bicubic do not match).
-  The countdown text had advanced (14 → 11 s), so the app was repainting —
-  only damaged regions, still at the old buffer scale.
-- Conclusion: on an output scale change the Qt app does not adopt the new
-  scale; wayfire upscales the stale buffer with nearest-neighbor filtering.
-  The window and sheet visibly keep the previous resolution's size
-  (blocky doubled or halved) — the reported bug. An earlier visual read of
-  these captures as "rescales correctly" was wrong.
-- Secondary, also reproduced: wayfire never resizes or re-clamps the window
-  when the logical screen shrinks, so the window can hang off-screen and
-  the sheet's Confirm button can be cut off at the screen edge.
-- Auto scale cannot be exercised headlessly as-is: `connected_screens()`
-  reads `/sys/class/drm` EDID, which a headless output does not have, so
-  `auto` always yields scale 1 there; the flip was driven by editing the
-  output's `scale` in the wayfire config directly.
-- **Fix (2026-12-31): the trigger removed.** `screen_scale()` no longer
-  multiplies the dpi by chosen/native width; auto scale depends on the
-  panel's own density alone, as on macOS, so picking a mode never flips the
-  output scale mid-session. The propagation bug itself (a running Qt app
-  keeps its old buffer scale across an output scale change, and wayfire
-  nearest-neighbor-scales the stale buffer) is unfixed and still reachable
-  through an explicit `[display] scale` change while a program runs; which
-  side fails to propagate the new scale (wayfire surface scale events vs
-  Qt) remains UNKNOWN. The off-screen window issue above is also open.
+A running Qt program keeps drawing at its old scale when the output's scale changes, and Wayfire enlarges or shrinks that picture without smoothing. Whether Wayfire fails to announce the scale or Qt ignores it is **[UNKNOWN]**. Choosing a resolution no longer causes it, because `screen_scale()` depends only on the panel's density, as in 10.9; an explicit `[display] scale` change still does. Wayfire also does not move a window back when the screen gets smaller, so a sheet's buttons can end up off the screen. A headless output has no EDID, so automatic scale is always 1 there.
 
 ## 8. Linux mapping decisions (slice 1, 2026-12-30)
 
@@ -417,328 +385,20 @@ while the sheet was up). Captures `s1-sheet-scale1.png` (scale 1) and
   items. Arrangement drag proxies, mirroring, Gather Windows and
   secondary-display windows remain open for later rounds.
 
-## 9. Implementation and verification log (1:1 rebuild)
+## 9. How the port does it, and what is open
 
-### Word audit against the nibs [VERIFIED]
-
-Every user-visible string was checked against the nib dumps and
-`.strings` files; the code fallbacks and the look files
-(`looks/sea-lion/sea-lion.toml`, `looks/mojave/mojave.toml`) now carry:
-"AirPlay Display:", "Off", "No Devices Detected" (disabled menu item,
-tag −2), "Gather Windows", "Detect Displays", "Show mirroring options in
-the menu bar when available", "Mirror Displays", the two-line arrangement
-note, "Resolution:", "Refresh Rate:", "Rotation:", rotation items
-"Standard"/"90°/180°/270°" (tags 0/90/180/270), "Brightness:",
-"Automatically adjust brightness", "Best for display", "Scaled",
-"Looks like %@ × %@", "Display profile:", "Show profiles for this display
-only", "Calibrate…", tab names Display/Arrangement/Color, "Unknown", the
-confirmation sheet strings (title, body with its double space, "Revert",
-"Confirm", "Will automatically revert in %1 second(s).") and the
-delete-profile strings. For the delete strings the binary's cstring KEYS
-(straight quotes, "cannot") differ from the displayed English .strings
-VALUES (curly quotes “%1”, "can't") — the look tomls, plain.toml and the
-code fallbacks all carry the displayed values (§5). Fixes applied during the audit:
-`display_resolution` was "Display mode:" → "Resolution:" (Display.nib
-#187); dead `display_keep*` keys (not present in any 10.9 nib, read by no
-code) were replaced with the live nib-verified keys
-(`display_confirm_title/body/button`, `display_revert_button`,
-`display_countdown`, `display_countdown_one`).
-
-### Fixes made during verification
-
-- **Confirmation sheet button order.** `QDialogButtonBox` reorders buttons
-  per platform style and put Confirm left of Revert; the nib has Revert at
-  {{192,13},{92,32}} and Confirm at {{284,13},{92,32}}. Replaced with an
-  explicit `QHBoxLayout` (spacing 0, two fixed 92×32 buttons, right margin
-  14) — the rendered positions now match the nib exactly [VERIFIED —
-  capture `d12-b-sheet-zoom.png`, label centers at sheet-x 238/330].
-- **Kept mode not becoming current.** `DisplayModes` cached each screen's
-  `current` only from the compositor's `screen-modes/list` answer, so after
-  a confirmed change the resolution list kept its selection on the old
-  mode. `chooseMode` now updates the cached `current` on both keep paths
-  (preferred/safe and confirmed); the revert path leaves it untouched
-  [VERIFIED — d12: selection highlight followed row 0 → 1 → 2].
-- **ODR violation crash.** A file-local `HelpButton` class in
-  `display-pane.cpp` collided with the shared `HelpButton` in
-  `nib-controls.cpp` (same mangled `paintEvent` symbol) and segfaulted;
-  the local class was deleted and the shared one is used
-  (`general-pane.cpp` pattern).
-- **VRR popup restored.** The 1:1 rebuild had dropped the "Variable
-  refresh rate:" popup — a Darwinism extension (VRR did not exist in
-  10.9, so it has no nib position) that writes
-  `[display.screens.NAME] vrr` and is documented in
-  `docs/configuration.md`. Re-added below Rotation, shown only when the
-  compositor reports `vrr_supported`, and refreshed from the `changed` /
-  `modeKept` handlers (the first `pick()` runs before the async
-  `screen-modes/list` answer arrives). Verified with the fake compositor
-  reporting VRR support (driver `d16.py`, `FAKE_VRR=1`): "Off" removes
-  the key, "For full-screen games" writes `games`, "Always" writes
-  `always`. Its label is wider than the standard 108 px column labels,
-  so its box grows leftwards from the same right edge; on a VRR-capable
-  screen with picture artwork installed the long label may graze the
-  picture reserve's right edge (cosmetic, extension row only).
-
-### Verified interaction chain (headless session, fake compositor)
-
-Harness: `/mnt/ziom2/re-workspace/displays-pane/run3.sh` + `fake_compositor.py`
-(a UNIX-socket server speaking the `compositor-call.cpp` protocol; it
-offers fabricated modes for HEADLESS-1 and derives the "current" mode from
-`plain.json`, simulating the reconfigure chain). Driver `d12.py`, all
-checks PASS:
-
-- **A** pick 1280×800 → config `mode` written immediately → sheet appears →
-  click Revert → `mode` removed, `safe_modes` empty.
-- **B** pick 1280×800 → sheet → click Confirm → mode kept, `safe_modes`
-  gains `1280x800@60000`.
-- **C** pick 1024×768 → sheet → Return → sheet closes, mode reverted to
-  `1280x800@60000`, `safe_modes` unchanged (Return activates the default
-  Revert button, as the original's BlackScreenWarning promises).
-- **D** pick 1024×768 → sheet → Confirm → both modes in `safe_modes`.
-- **E** pick the safe 1280×800 (not current) → **no sheet**, mode applied
-  directly (safe-mode skip).
-
-Also verified in earlier captures: tab switching, rotation popup
-(Standard ticked; choosing 90° writes `transform` and runs
-`darwinism-reconfigure`), AirPlay popup (Off ticked, "No Devices
-Detected" grayed), 2-screen Arrangement tab with proxies and Mirror
-Displays checkbox (writes `mirror_displays`), Option-key swap of
-Gather Windows → Detect Displays, arrangement note rendering.
-
-### Harness note (not a product bug)
-
-`stipc/feed_key` parses key names with
-`libevdev_event_code_from_name(EV_KEY, …)`, i.e. kernel
-`input-event-codes.h` names: Return is **KEY_ENTER** (28) and Escape is
-**KEY_ESC** (1); `KEY_RETURN`/`KEY_ESCAPE` do not exist and fail silently.
-Early "Return does not revert" results were this harness bug, not a pane
-bug [VERIFIED — ctypes probe of libevdev + key-event debug logging].
-
-### Round 2 log (picture, sheet chrome, Color tab)
-
-- **Picture** (`showPicture()` + `edid_numbers()` in `display-pane.cpp`,
-  `make_display_pane_pictures()` in `make_theme.py`, `[settings.display]`
-  keys, needed-files.txt lines for `com.apple.led-cinema-display-24.icns`
-  and `Displays/Overrides/Icons.plist`, updates.toml revision 65): the pane
-  reads the screen's EDID vendor/product and walks picture_products →
-  picture_vendors → picture; the extraction function was run against the
-  real extracted Icons.plist + CoreTypes icns (checksums verified against
-  needed-files.txt entries) and emitted the expected table and 226/452 px
-  PNGs. Driver `d18.py` stage P: the reserve shows the generic LCD artwork
-  (21489 dark px) for the EDID-less headless screen.
-- **Sheet chrome** (`ConfirmSheet`, then in `display-modes.cpp`; moved to
-  its own `confirm-sheet.cpp` in the 2026-12-31 pass, see the Round 4 log):
-  the QDialog
-  toplevel was replaced by an in-window overlay (no separate toplevel, no
-  title bar, no traffic lights, nib-exact field geometry at panel-y
-  20/45/78/113). Driver `d18.py` stages A–E all PASS: no new toplevel while
-  the sheet is up, Revert click / Confirm click / Return / Escape all
-  behave as before, safe-mode skip intact. Button label clusters land at
-  the nib's deterministic centers (ox+377 / ox+469).
-- **Color tab** (`icc-profile.cpp`, rewritten `buildColorTab()` /
-  `reloadProfiles()` / `applyProfileRow()` / `deleteCurrentProfile()` /
-  `AlertSheet` in `display-pane.cpp`, words added to both look tomls and
-  plain.toml): driver `d19.py` all PASS against synthetic ICCs
-  (desc-named, mmod-tagged, wrong-class) plus the machine's real colord
-  profiles — rows parsed with description-tag names, separator group
-  structure verified (`Home Made Profile | SEP | Other Screen Profile | …`),
-  click applies to config, filter writes the per-screen key and hides
-  non-matching rows (10 → 1), delete alert sheet removes the home file and
-  unassigns the config key. ICC parser unit-checked standalone against the
-  synthetic files and real colord profiles.
-
-### Round 3 log (final audit fixes)
-
-- **Sheet fonts** (`display-modes.cpp`): body and countdown now use
-  `scaled_font(..., 10.0 / 13.0)` — the nib fields are 10 pt, not the default
-  13 px label font; the title stays 13 pt bold (§4).
-- **Color row height** (`ProfileDelegate::sizeHint()`): font-based
-  (`QFontMetrics(option.font).height() + 2`), replacing a hardcoded 18 that
-  was only right for the 13 pt font (13 pt → 16+2; 10 pt → 12+2). Separator
-  rows stay 3 pt with 2 pt intercell spacing (§5).
-- **Current Color profile append** (`reloadProfiles()`): an assigned current
-  profile missing from the installed/filter iteration is appended after the
-  separator, mirroring `selectCurrentDisplayProfile` @0x3c1f; programmatic
-  selection keeps `internal_select` set so the append does not reapply.
-- **Preferred ≠ safe mode** (`DisplayModes::chooseMode()`): the sheet is
-  bypassed only for `modeMarkedSafe(name, wanted)`, never for
-  `mode.preferred`. Apple's safe bit is `ioModeInfoFlags` bit 1 (struct
-  offset 0xc0, `MPDisplayMode::isSafeMode` @0x2801) and compositor IPC does
-  not expose it, so first-time changes conservatively ask even when wlroots
-  calls the mode preferred [VERIFIED — d18 stages C/D with a preferred
-  non-current mode still asking].
-- **Tab panel origins** (`display-pane.cpp`): panel x=40 (tab-item origin 28
-  + the 12 pt first-panel offset in `layoutPanel:` @0x2e84) with per-page
-  widths 609 (Display) / 600 (Color) / 585 (Arrangement); previously all
-  pages used x=28, width 609.
-- **plain.toml delete strings**: the Color-tab words added to
-  `data/config/plain.toml` paraphrased the delete confirmation ("Delete the
-  profile “%1”?", "This cannot be undone.", "could not be deleted.") and
-  overrode the correct code fallbacks in no-theme runs (the d19 capture
-  showed the wrong title). Corrected to the displayed English .strings
-  values (§5); the look tomls were already right.
-- **Delete alert auto-sizes** (`AlertSheet` in `display-pane.cpp`): the
-  fixed 390 px panel clipped long profile names mid-word; NSBeginAlertSheet's
-  alert sizes itself to its text, so the panel now grows from the 390 floor
-  to fit the title (clamped to the host width). Exact AppKit margins are
-  unmeasured [INFERRED]. Verified by d19: panel detected at 475 px for
-  "Home Made Profile", title fully rendered, Delete click lands via
-  detected panel edges (C6b/C7/C8 PASS).
-- **Delete-sheet default button** [VERIFIED this round]: `deleteHit:` calls
-  `_NSBeginAlertSheet` (import resolved through the indirect symbol table)
-  with "Delete" as the first/default button and "Cancel" as alternate;
-  AppKit 10.9.5's own `NSBeginAlertSheet` prologue (disassembled from
-  `basesystem/extracted/AppKit` @0x3b1f1d) maps arg2/3/4 to
-  first/second/third buttons and arg5 to the docWindow;
-  `deleteSheetDidEnd:` deletes iff code == 1 (NSAlertDefaultReturn). The
-  implementation already matched: Delete rightmost + default, Return
-  deletes, Escape/Cancel does not.
-- **d18 ALL PASS** (Display page + confirmation sheet; run after resetting
-  `display.screens`): generic picture reserve 19965 dark px, sheet creates
-  no new toplevel (views 1 → 1), Revert/Confirm/Return/Escape, safe-mode
-  skip, preferred-still-asks, config behavior.
-- **d19 ALL PASS** (Color tab): rows from real + synthetic ICCs, filter
-  writes the per-screen key and hides non-matching rows (10 → 1), click
-  applies to config, appended current profile survives filtering (2 rows),
-  Delete sheet removes the home file and unassigns. The earlier sole
-  failure (C5c) was a driver detector bug — it looked only for dark text
-  and missed the selected white-on-blue row; the capture always showed both
-  rows.
-- **Aligned comparison inspected**
-  (`displays-pane/compare-display-content-aligned.png`): shared 668×410 page
-  geometry, tab strip, AirPlay row, mirroring checkbox and help button align
-  between the reference and the capture. The reference is a built-in Retina
-  page (laptop preview, Best-for-display/Scaled radios, brightness) while
-  the capture is a headless generic display (monitor artwork, resolution
-  list, refresh, rotation), so the control sets differ by display class —
-  this verifies chrome/geometry only, not like-for-like controls. No Color
-  tab reference screenshot exists; Color verification is nib/REA-based.
-
-### Round 4 log (2026-12-31, confirmation-sheet visual accuracy)
-
-The sheet's chrome was invented (box border, fake shadow rings, stock
-buttons); this pass replaced it with theme-driven painting in a new
-`src/apps/settings/confirm-sheet.cpp` (+ `.hpp`, `tests/test_confirm_sheet.cpp`),
-rewired through `DisplayModes::keepAsked`. Harness:
-`/mnt/ziom2/re-workspace/confirm-sheet/run-new.sh` (isolated headless
-Wayfire, real output scale, fake compositor socket for the mode list;
-`run-new.sh` resets the test HOME's `display` table before every run so the
-pane state is deterministic).
-
-- **Theme-driven chrome.** Body `[controls] window_color`, bottom corner
-  radius `[window.frame] bottom_corner_radius`, buttons `[dialog] button*`
-  fills painted by `SheetButton` (Kvantum has no default-button state, so
-  the glow on Revert is the theme's `button_default` picture), shadow
-  `[menu].shadow` ([INFERRED] parameters — no sheet shadow was measured;
-  the menu's is the closest contract an attached overlay has).
-- **Rim contract misreading fixed.** `[window.frame] rim` is ONE 1px
-  hairline just outside the frame whose list entries colour the edge
-  above/beside/below (docs/themes/window-frame.md, `deco-theme.hpp`
-  `rim_part_t`, `deco-subsurface.cpp` `RIM_WIDTH = 1.0` stroked half a pixel
-  outside) — not three concentric rings. The sheet strokes it the same way:
-  side lines in the "beside" colour, the bottom edge and rounded corners in
-  the "below" colour, no line above (the sheet hangs from the title bar).
-- **Invisible rim/shadow root cause [VERIFIED].** During the slide Qt
-  repaints only the damaged strips and `QPainter` is clipped to the paint
-  event's rect; the rim and shadow live outside the panel's rect, so they
-  were never painted in their final position. The slide's `valueChanged`
-  now calls a full `update()` after moving the panel, and `paintEvent`
-  returns early while the panel is still fully under the title bar.
-- **Slide timing [VERIFIED from AppKit assembly]** — `animationResizeTime`:
-  min(0.35, 181·ln(d/100+1)/750) s with d the sheet's height, curve
-  sin²(tπ/2) = `QEasingCurve::InOutSine` (docs/re/APPKIT_FACTS.md); 158 pt →
-  229 ms, implemented as `confirmSheetSlideMs()`. No metal 1.5× factor (plain
-  panel, narrower than its window). This replaces the earlier
-  "[INFERRED] 200 ms OutCubic" note.
-- **Pixel verification at scale 1 and 2** (captures `v*` and `x*` in the
-  external workspace; the 2x sheet is raised through the refresh-rate popup,
-  because a HiDPI screen's resolution list holds scale stops whose clicks
-  write the scale directly without asking — `display-pane.cpp` `writeScale`):
-  side hairline value 122 and bottom 111 (the exact scale-1 values, 2
-  physical px wide at 2x), shadow core 165 uniform for the 10 px offset then
-  a fade reaching the pane background exactly at offset+blur below and at
-  blur at the sides, body #ededed (237) over pane #e5e5e5 (229), no line
-  above the panel (the dark row there is the title bar's own bottom edge,
-  logically identical at 1x and 2x), `@2x` button artwork loaded through
-  `settings_toolbar::picture()`'s device-pixel-ratio check. Revert removes
-  the written mode key again; `settings.log` shows no Qt warnings.
-- **Tests**: `meson test` in the isolated build — confirm-sheet,
-  settings-frame, session-config and the full suite 33/33 OK.
-
-### Round 5 log (2026-12-31, two-dialog flow per REA)
-
-Full disassembly of `setDisplayResolution:` @0x8d79, `confirmNewMode`
-@0x8f0e, `_setupDone:` @0x68c6 and `displayDidReconfigure` @0x8320
-corrected the mode-change flow (§4): the list-click path shows
-**NSBeginAlertSheet alerts, not the ConfirmationPanel countdown sheet**.
-The countdown sheet is reached only from `_setupDone:` on the next pane
-load. Implementation:
-
-- **Shared `AlertSheet`** (`confirm-sheet.hpp`/`.cpp`): an OK/Cancel alert
-  hosted like the confirmation sheet — theme-driven body/rim/shadow via the
-  shared `paintSheetChrome()`, `SheetButton` when the theme describes
-  buttons, slide on `confirmSheetSlideMs()` + InOutSine, auto-size from a
-  390 floor, 64 px app-icon slot at the left (alert_text_inset=18,
-  alert_title_top=20, alert_icon_size=64, alert_icon_gap=16), 92×32 buttons
-  14 from right/bottom, 12 between. `exec()` returns the clicked index or
-  −1 for Escape; the default (rightmost) button takes Return.
-- **`modeChangeAction()`** (pure function in `display-modes.cpp`): the
-  decision which dialog precedes applying a mode — None (current mode),
-  ApplySilently (marked-safe, big enough), AskScaledWarning (marked-safe,
-  under 1024×720 swapped on rotation), AskModeChangeWarning (unmarked).
-  `chooseMode` was restructured around it.
-- **`warningAsked(host, scaled)`**: builds the AlertSheet with the
-  `preferences-system` theme icon (NSBeginAlertSheet shows the presenting
-  app's icon; the countdown sheet has none [VERIFIED — nib class counts]).
-- **Color tab delete alert** rewired from a local `AlertSheet` class in
-  `display-pane.cpp` to the shared one (local class deleted).
-- **`hide()` in both `finish()` methods**: `deleteLater()` does not hide
-  immediately, so the alert was bleeding through behind the countdown
-  sheet; both now hide before `deleteLater()`.
-- **Words added** to `plain.toml`, `sea-lion.toml`, `mojave.toml`:
-  `display_mode_change_title`, `display_black_screen_warning`,
-  `display_scaled_warning_title`, `display_scaled_warning` (values from
-  Display.monitorPanel English.lproj .strings, plistlib-verified).
-- **Unit tests** (`tests/test_display_modes.cpp`): `modeChangeAction`
-  pinned for current-mode no-op (incl. same_rate_millihertz tolerance),
-  unmarked→AskModeChangeWarning, marked-big→ApplySilently (threshold
-  inclusive), marked-small→AskScaledWarning (1px under trips), all four
-  rotated transform names swapping thresholds, `written()` format.
-- **Headless verification** (scale 1 and 2, driver5.py, captures `v*`/`x*`):
-  alert #1 renders with gear icon + bold title + body + Cancel/OK (OK blue
-  default rightmost); OK applies the mode (config written); countdown
-  ConfirmSheet follows cleanly (hide() fix verified — no alert bleed-through);
-  Revert restores the previous mode. `settings.log` clean, no Qt warnings.
-- **Full suite 34/34 OK** (33 previous + new display-modes test).
-
-### Round 6 log (2026-12-31, Color tab delete alert verified at 1x and 2x)
-
-The shared `AlertSheet` delete flow on the Color tab was verified end-to-end
-in the isolated headless session (`driver-color.py`, captures `c*` scale 1
-and `y*` scale 2). The earlier `driver-color.py` failure was a driver bug —
-wrong tab coordinates (`wy+238` instead of the measured `wy+106`); the old
-`d19.py` constants (`COLOR_TAB=(366,106)`, `PANE_TOP=84`, `COLOR_PAGE_TOP=40`,
-`PANEL_LEFT=40`) were re-measured against `c1-color.png` pixel scans and
-match exactly. All checks PASS at both scales:
-
-- Color tab switches (segmented strip, Color selected), profile list shows
-  10 rows (the synthetic `other.icc` "Other Screen Profile" plus the colord
-  system profiles); clicking a row writes the config assignment.
-- Delete Profile raises the shared `AlertSheet`: gear `preferences-system`
-  icon at left, bold title "Are you sure you want to delete the profile
-  “Other Screen Profile”?", message "This action can't be undone.", Cancel +
-  Delete buttons with Delete blue/default rightmost. Panel detected at
-  ~563 px wide (auto-sized from the 390 floor to fit the title).
-- Clicking Delete removes the home ICC file and clears the config
-  assignment (`C5`/`C6` PASS). `settings.log` clean at both scales.
-- Full suite 34/34 OK; `git diff --check` clean.
-
-**Known divergences kept** (documented, not fixed):
-- Countdown timing: immediate after apply vs next pane load on real
-  Mavericks (§4) — practical adaptation [INFERRED].
-- Countdown number localization: plain `%1` vs NSNumberFormatter.
-- Escape presses the Revert button (default) rather than being inert.
-- Alert sheet exact AppKit margins unmeasured [INFERRED]; parent window not
-  dimmed behind sheets (compositor-level sheet support open).
+- **Words** come from the nibs and the English `.strings` values, not the keys in the binary (which have straight quotes and "cannot"). Look files, `plain.toml` and the fallbacks in the code carry the same text.
+- **Which dialog comes first** is decided by `modeChangeAction()` in `display-modes.cpp`: none for the current mode, silent for a safe one of at least 1024×720 (swapped when rotated), the scaled warning for a smaller safe one, the mode warning for the rest. The compositor does not tell which modes the system calls safe (`ioModeInfoFlags` bit 1), so only modes the user confirmed count, not the preferred one.
+- **Sheets** (`confirm-sheet.cpp`) are drawn inside the window: `ConfirmSheet` with the nib's frames, and `AlertSheet` for the two warnings and for deleting a profile. `AlertSheet` is at least 390 pt wide and grows with its text, has a 64 pt icon, and 92×32 buttons 14 from the edge and 12 apart; these margins are **[INFERRED]**. A plain `QHBoxLayout` holds the buttons, since `QDialogButtonBox` changes their order.
+- **Sheet drawing:** body `[controls] window_color`, corners and rim `[window.frame]`, buttons `[dialog]`, shadow `[menu].shadow` **[INFERRED]**. The rim is one line just outside: beside and below, none above. The slide repaints the whole overlay, because rim and shadow lie outside the panel.
+- **Slide:** min(0.35, 181·ln(d/100+1)/750) s for height d, sin² curve (`APPKIT_FACTS.md`), 229 ms for 158 pt.
+- **Keys:** Return and Escape press Revert in the countdown. In an alert Return presses the right button, Escape cancels.
+- **Deleting a profile** **[VERIFIED]**: `deleteHit:` calls `NSBeginAlertSheet` with Delete as the default and Cancel as the alternate button; `deleteSheetDidEnd:` deletes only for code 1.
+- **Color list:** row height is the font's height + 2, a separator row 3 pt. A current profile that the filter hides is appended after the separator, as `selectCurrentDisplayProfile` (`0x3c1f`) does.
+- **Tab pages** begin at x = 40 (28 + 12, `layoutPanel:` `0x2e84`), 609 wide for Display, 600 for Color, 585 for Arrangement.
+- **Variable refresh rate** is an addition of the port, shown only when the compositor reports it.
+- **Not the same:** the countdown's number is not localized, and Escape works in it.
+- **Compared:** page, tabs, AirPlay row, check box and Help button agree with the reference, which shows a built-in Retina screen; the controls of a plain screen and the Color tab have no reference.
 
 ### Open questions and inert controls (honest status)
 
@@ -760,11 +420,9 @@ match exactly. All checks PASS at both scales:
   headless test bus has no colord, so a colord backend is untested open work;
   the device factory/custom profile lists (part of the filter criterion) are
   likewise not consulted yet. The delete alert sheet uses the shared
-  `AlertSheet` with the `preferences-system` icon and theme-driven chrome
-  (Round 5); its exact AppKit margins remain unmeasured [INFERRED]; the
+  `AlertSheet` with the `preferences-system` icon and theme-driven chrome; its exact AppKit margins remain unmeasured [INFERRED]; the
   parent window is not dimmed behind it.
-- Confirmation sheet [VERIFIED fixed in this round, d18 A–E; chrome and
-  timing verified 2026-12-31, Round 4 log]: now an
+- Confirmation sheet: now an
   in-window overlay attached under the title bar — no title bar, no traffic
   lights, empty title, nib-exact field geometry, theme-driven chrome
   (body/rim/buttons from `[controls]`/`[window.frame]`/`[dialog]`, shadow
@@ -776,16 +434,13 @@ match exactly. All checks PASS at both scales:
   deactivates it). The original is an NSPanel with style mask 65 =
   NSTitledWindowMask (1) | **NSDocModalWindowMask (64)** — a document-modal
   panel AppKit presents as a sheet (`sheetParent`/`endSheet:returnCode:`).
-  (An earlier draft of this note misread 65 as titled+utility;
-  NSUtilityWindowMask is 1<<4=16.)
-- Display picture [VERIFIED fixed in this round, §10 + d18 P]: wired through
+- Display picture: wired through
   `[settings.display]` (theme-installer revision 65); themes imported before
   that revision keep the empty reserve until they re-import. The mojave look
   does not emit the keys yet (open). Built-in Retina/4K panels keep an empty
   reserve: the original shows a composed resolution preview there (§10), and
   implementing it (board-id detection, Models tiffs + preview rects in the
-  theme, desktop-picture composition) is open work — the old spec claim
-  that the original "hides the picture entirely" on Retina was wrong.
+  theme, desktop-picture composition) is open work.
 - Separate per-display windows: deferred by user decision.
 - Not implemented (hardware-conditional in the original): "Show low
   resolution modes", "Best for video", overscan/underscan groups,

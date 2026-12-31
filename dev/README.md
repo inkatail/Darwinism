@@ -50,6 +50,10 @@ scroll(5)                           # wheel down 5 notches at the pointer; -5 is
   NAME is the driver's or program's name. Two runs at once need different names
   (`--name`); a second with the same name is refused. Each run clears its
   folder first.
+- The programs in `build/` take their QML from the repository, not from an
+  installed copy.
+- `Program("path/to/program")` starts another program from a driver, with fresh
+  settings; `stop()` ends it.
 - The defaults are 1440x900 at 2x in English, like most reference screenshots.
   Change them with `--size`, `--scale`, `--locale`.
 - Looks come from the Theme Installer's folders in your HOME and are only
@@ -80,7 +84,10 @@ dev/compare-all --keep          # remember these results to compare with later
 ```
 
 Each case in `comparisons.toml` names the reference, what to start and do, and
-the two regions to compare. The pictures are in `../re-workspace/comparisons/`.
+the two regions to compare. Programs run one after the other in three shared
+sessions, each with fresh settings; a case that opens a part of the desktop
+itself, such as Launchpad, is marked `alone` and gets its own session. To see
+what a session did, read `../re-workspace/comparisons/desktop-1.log` and so on. The pictures are in `../re-workspace/comparisons/`.
 It ends with 1 when a case fails or differs more than at the last `--keep`, so
 run it before and after a change to something shared. A case without a reference
 (Graphite) is only captured. Needs `build/`, and for the programs made with

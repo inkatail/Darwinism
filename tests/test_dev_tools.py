@@ -6,6 +6,8 @@ import struct
 import subprocess
 import sys
 import tempfile
+import tomllib
+import types
 import unittest
 from pathlib import Path
 
@@ -218,6 +220,20 @@ class CompareAllTest(unittest.TestCase):
         """Only the screenshots are missing here, which is looked at last."""
         result = run("compare-all")
         self.assertIn("mavericks-screenshots not found", result.stderr)
+
+    def test_every_case_makes_a_driver(self):
+        """The sessions hold every case once, and those marked alone share with nobody."""
+        tool = types.ModuleType("compare_all")
+        tool.__file__ = str(DEV / "compare-all")
+        exec((DEV / "compare-all").read_text(), tool.__dict__)
+        cases = tomllib.loads((DEV / "comparisons.toml").read_text())
+        folders = {"build": "/b", "apps": "/a", "finder": "/f"}
+        sessions = tool.sessions_of(cases)
+        for group in sessions.values():
+            compile(tool.driver_of(group, folders), "driver", "exec")
+            if any(case.get("alone") for case in group.values()):
+                self.assertEqual(len(group), 1)
+        self.assertEqual(sorted(name for group in sessions.values() for name in group), sorted(cases))
 
     def test_a_misspelled_key_is_refused(self):
         with tempfile.TemporaryDirectory() as folder:
