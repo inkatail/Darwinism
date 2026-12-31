@@ -74,7 +74,7 @@ struct Prefs {
     bool previewColumn = true;
     int gridSpacing = 50; // 0 to 100, how far apart icons are
     bool springLoading = true;
-    int springDelay = 650;
+    int springDelay = 668;
 };
 Prefs &prefs();
 void loadPrefs();

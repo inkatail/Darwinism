@@ -56,6 +56,8 @@ public:
 
     QString menuStyleSheet() const;
     QString styleSheet() const;
+    // Draws scroll bars over the contents, if the user wants them so.
+    void watchScrollBars();
 
 signals:
     void changed();

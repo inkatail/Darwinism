@@ -88,6 +88,28 @@ test('panel-services', executable(
     dependencies: [qt_test, qt_network],
 ))
 
+# How a program's shortcuts are named for the menu bar: by role, in AppKit's
+# modifier order (docs/mavericks-porting.md, "Menu shortcuts").
+test(
+    'menu-shortcuts',
+    executable(
+        'test-menu-shortcuts',
+        [
+            'test-menu-shortcuts.cpp',
+            test_sources / 'apps/darwin-apps/aqua/src/DBusMenuExporter.cpp',
+            qt.compile_moc(
+                headers: files(test_sources / 'apps/darwin-apps/aqua/src/DBusMenuExporter.h'),
+                sources: 'test-menu-shortcuts.cpp',
+                dependencies: [qt_test, qt_widgets],
+            ),
+        ],
+        include_directories: include_directories(test_sources / 'apps/darwin-apps/aqua/src'),
+        dependencies: [qt_test, qt_widgets],
+    ),
+    env: {'QT_QPA_PLATFORM': 'offscreen'},
+    timeout: 120,
+)
+
 foreach name, test_parts : tests
     test_file = 'test-' + name + '.cpp'
     executable_file = executable(
@@ -189,6 +211,47 @@ test(
     timeout: 120,
 )
 
+confirm_sheet_test = executable(
+    'test-confirm-sheet',
+    ['test_confirm_sheet.cpp', qt.compile_moc(sources: 'test_confirm_sheet.cpp', dependencies: [qt_test, qt_widgets])],
+    include_directories: include_directories('../src/apps/settings'),
+    link_with: settings_parts,
+    dependencies: [qt_test, qt_widgets, gio],
+)
+
+test(
+    'confirm-sheet',
+    confirm_sheet_test,
+    env: {
+        'DBUS_SESSION_BUS_ADDRESS': 'unix:path=/nonexistent',
+        'DBUS_SYSTEM_BUS_ADDRESS': 'unix:path=/nonexistent',
+        'WAYFIRE_SOCKET': '',
+        'WAYLAND_DISPLAY': '',
+    },
+    timeout: 120,
+)
+
+# The mode-change decision: which dialog precedes applying a chosen mode.
+display_modes_test = executable(
+    'test-display-modes',
+    ['test_display_modes.cpp', qt.compile_moc(sources: 'test_display_modes.cpp', dependencies: [qt_test, qt_widgets])],
+    include_directories: include_directories('../src/apps/settings'),
+    link_with: settings_parts,
+    dependencies: [qt_test, qt_widgets, gio],
+)
+
+test(
+    'display-modes',
+    display_modes_test,
+    env: {
+        'DBUS_SESSION_BUS_ADDRESS': 'unix:path=/nonexistent',
+        'DBUS_SYSTEM_BUS_ADDRESS': 'unix:path=/nonexistent',
+        'WAYFIRE_SOCKET': '',
+        'WAYLAND_DISPLAY': '',
+    },
+    timeout: 120,
+)
+
 qmltestrunner = find_program('qmltestrunner', '/usr/lib/qt6/bin/qmltestrunner', required: false)
 if qmltestrunner.found()
     # The dock's menus, their Option and Command forms, and its label.
@@ -235,6 +298,14 @@ if qmltestrunner.found()
         'notification-times',
         qmltestrunner,
         args: ['-input', files('tst_notification_times.qml')],
+        env: {'QT_QPA_PLATFORM': 'offscreen'},
+        timeout: 120,
+    )
+    # What the user chose for each program's notifications, and Do Not Disturb.
+    test(
+        'notification-programs',
+        qmltestrunner,
+        args: ['-input', files('tst_notification_programs.qml')],
         env: {'QT_QPA_PLATFORM': 'offscreen'},
         timeout: 120,
     )

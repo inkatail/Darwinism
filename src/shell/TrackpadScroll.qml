@@ -12,6 +12,11 @@ WheelHandler {
     property real maxFlickVelocity: 2600
     property real deceleration: 1600
 
+    // Asked first at each notch of a mouse's wheel, with whether it goes up;
+    // true if it dealt with it. Qt calls the wheel a touchpad on Wayland, but
+    // its events have no phase.
+    property var takeNotch: null
+
     signal scrollStarted()
     signal scrollSettled()
 
@@ -32,6 +37,10 @@ WheelHandler {
 
     onWheel: event => {
         event.accepted = true
+        if (event.phase === Qt.NoScrollPhase && event.angleDelta.y !== 0
+                && takeNotch !== null && takeNotch(event.angleDelta.y > 0)) {
+            return
+        }
         const now = Date.now()
         if (event.phase === Qt.ScrollBegin || (now - lastMoveMs) > 150) {
             flickable.cancelFlick()

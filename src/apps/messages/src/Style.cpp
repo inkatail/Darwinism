@@ -1,5 +1,7 @@
 #include "Style.h"
 
+#include "OverlayScrollBar.h"
+
 #include <QApplication>
 #include <QFile>
 #include <QFileInfo>
@@ -8,6 +10,7 @@
 #include <QJsonObject>
 #include <QLocale>
 #include <QPalette>
+#include <QScrollBar>
 #include <QSettings>
 #include <QStandardPaths>
 #include <QStyleHints>
@@ -398,12 +401,49 @@ static bool messagesTransientScrollBars()
     return true;
 }
 
+namespace {
+// Gives every scroll bar the overlay drawing as soon as it exists.
+class ScrollBarWatcher : public QObject {
+public:
+    using QObject::QObject;
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override
+    {
+        if (event->type() == QEvent::Polish)
+            if (auto *bar = qobject_cast<QScrollBar *>(watched))
+                if (!bar->property("overlayDrawn").toBool()) {
+                    bar->setProperty("overlayDrawn", true);
+                    OverlayScrollBar::attachWithStyle(bar, Style::c().dark);
+                }
+        return false;
+    }
+};
+}
+
+void Style::watchScrollBars()
+{
+    if (!messagesTransientScrollBars())
+        return;
+    qApp->installEventFilter(new ScrollBarWatcher(qApp));
+    connect(this, &Style::changed, qApp, [] {
+        for (QWidget *widget : QApplication::allWidgets())
+            if (auto *bar = qobject_cast<QScrollBar *>(widget))
+                if (bar->property("overlayDrawn").toBool())
+                    OverlayScrollBar::attach(bar, Style::c().dark);
+    });
+}
+
 QString Style::styleSheet() const
 {
     const Palette &p = m_p;
     const QString fam = m_family;
     const bool hideBars = messagesTransientScrollBars();
-    const QString handleBg = hideBars ? QStringLiteral("transparent") : QStringLiteral("rgba(%5,0.45)");
+    // OverlayScrollBar draws the ones over the contents; the sheet only gives
+    // them its size.
+    const QString barSize = hideBars ? QStringLiteral("width: 16px; margin: 0;") : QStringLiteral("width: 11px; margin: 2px 1px 2px 0;");
+    const QString handleSize = hideBars ? QStringLiteral("min-height: 26px; margin: 0;")
+                                        : QStringLiteral("min-height: 24px; border-radius: 4px; margin: 0 1px;");
     const bool moj = messagesMojave();
     const QString btnBg = moj
         ? (p.dark ? QStringLiteral("#6a6b6d") : QStringLiteral("#ffffff"))
@@ -422,8 +462,8 @@ QString Style::styleSheet() const
     return QStringLiteral(
                "* { font-family: \"%1\"; font-size: 13px; }"
                "QToolTip { color: %2; background: %3; border: 1px solid %4; padding: 2px 4px; }"
-               "QScrollBar:vertical { background: transparent; width: 11px; margin: 2px 1px 2px 0; }"
-               "QScrollBar::handle:vertical { background: ") + handleBg + QStringLiteral("; min-height: 24px; border-radius: 4px; margin: 0 1px; }"
+               "QScrollBar:vertical { background: transparent; ") + barSize + QStringLiteral(" }"
+               "QScrollBar::handle:vertical { background: rgba(%5,0.45); ") + handleSize + QStringLiteral(" }"
                "QScrollBar::handle:vertical:hover { background: rgba(%5,0.6); }"
                "QScrollBar::handle:vertical:pressed { background: rgba(%5,0.75); }"
                "QScrollBar::add-line, QScrollBar::sub-line { height: 0; width: 0; }"

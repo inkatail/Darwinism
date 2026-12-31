@@ -814,7 +814,7 @@ void loadPrefs()
     p.columnIcons = s.value(QStringLiteral("View/ColumnIcons"), true).toBool();
     p.previewColumn = s.value(QStringLiteral("View/PreviewColumn"), true).toBool();
     p.springLoading = s.value(QStringLiteral("General/SpringLoading"), true).toBool();
-    p.springDelay = qBound(150, s.value(QStringLiteral("General/SpringDelay"), 650).toInt(), 2000);
+    p.springDelay = qBound(167, s.value(QStringLiteral("General/SpringDelay"), 668).toInt(), 1169);
 }
 
 static const char kCommentAttr[] = "user.xdg.comment";

@@ -407,6 +407,18 @@ most_of_a_program = 0
 # ([notifications.list.quiet]). It ends at midnight.
 quiet_label = "Do Not Disturb"
 quiet_until = "Will turn off tomorrow"
+# The same under the switch when the hours or the mirroring turned it on.
+quiet_until_today = "Will turn off at %1"
+quiet_until_tomorrow = "Will turn off tomorrow at %1"
+quiet_mirrored = "Enabled while mirrored"
+# It turns itself on between these minutes of the day.
+quiet_scheduled = false
+quiet_from = 1320
+quiet_to = 420
+quiet_when_mirroring = true
+# The list's programs in the user's own order (Settings, Notifications), those
+# never put in place after them; false: the newest notification's program first.
+sort_manually = true
 # The list's settings button runs this.
 settings_command = ["darwinism-settings", "notifications"]
 # An alert (a notification its sender marks critical, or one that never runs
@@ -1482,6 +1494,22 @@ display_keep = "Keep this resolution?"
 display_keep_countdown = "The screen goes back to the earlier resolution in %1 seconds."
 display_keep_button = "Keep"
 display_revert_button = "Revert"
+display_profile = "Display profile:"
+display_filter_profiles = "Show profiles for this display only"
+display_open_profile = "Open Profile"
+display_delete_profile = "Delete Profile"
+display_calibrate = "Calibrate…"
+display_projector = "Projector…"
+display_delete_profile_confirm = "Are you sure you want to delete the profile “%1”?"
+display_delete_button = "Delete"
+display_cancel_button = "Cancel"
+display_delete_undo_warning = "This action can't be undone."
+display_delete_error = "The profile “%1” couldn't be deleted."
+display_ok_button = "OK"
+display_mode_change_title = "About to change the display mode…"
+display_black_screen_warning = "If your display becomes black, wait 15 seconds or press the Return key to return the display’s settings to what they are now."
+display_scaled_warning_title = "Are you sure you want to switch to this scaled resolution?"
+display_scaled_warning = "When using this scaled resolution, some applications may not fit entirely on screen."
 display_size = "Size of text and pictures:"
 display_automatic = "Automatic, for this screen"
 display_chosen = "Custom"

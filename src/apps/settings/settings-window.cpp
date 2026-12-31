@@ -337,7 +337,7 @@ struct KnownPane
 };
 static const KnownPane known_panes[] = {
     {"notifications", "preferences-desktop-notification", "Notifications",
-        "notification center alerts banners linen mountain lion button itunes"},
+        "notification center alerts banners do not disturb badges sounds lock screen sort"},
     {"dock", "preferences-dock", "Dock & Menu Bar",
         "taskbar launcher magnification hide autohide size menu bar clock time 24 hour status icons"},
     {"icons", "applications-other", "App Icons & Names", "application program icon picture change name rename"},
@@ -787,8 +787,10 @@ SettingsWindow::SettingsWindow(Choices& choices) : choices(choices)
 
             auto* page = new QWidget;
             auto* page_rows = new QVBoxLayout(page);
-            // General's layout is the whole page's, its margins included.
-            const int page_margin = name == QLatin1String("general") ? 0 : 20;
+            // These panes' layouts are the whole page's, margins included.
+            const bool whole_page = name == QLatin1String("general") || name == QLatin1String("display") ||
+                name == QLatin1String("notifications");
+            const int page_margin = whole_page ? 0 : 20;
             page_rows->setContentsMargins(page_margin, page_margin, page_margin, page_margin);
             page_rows->addWidget(pane, 0, Qt::AlignHCenter | Qt::AlignTop);
             page_rows->addStretch();
@@ -1485,7 +1487,21 @@ void SettingsWindow::showPlace()
         results->hide();
     }
     pages->setCurrentIndex(index);
-    setWindowTitle(is_overview ? program_name : pane_titles.value(name));
+    QString title = is_overview ? program_name : pane_titles.value(name);
+    // A pane may name the window itself: Displays takes the screen's name, as
+    // System Preferences does while its pane is shown.
+    if (!is_overview)
+    {
+        if (const QWidget* pane = pane_widgets.value(name))
+        {
+            const QString own_title = pane->property("windowTitleOverride").toString();
+            if (!own_title.isEmpty())
+            {
+                title = own_title;
+            }
+        }
+    }
+    setWindowTitle(title);
     // Not while searching: the field keeps the keyboard.
     if (is_overview && !search->hasFocus())
     {

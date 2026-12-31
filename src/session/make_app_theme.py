@@ -277,7 +277,13 @@ def write_kvantum_theme(theme, theme_directory, output_directory):
 
     colors = settings["GeneralColors"]
     if "window_color" in controls:
-        settings["Window"]["interior"] = "false"
+        # [Dialog] counts for main windows too, unless a menu or tool bar is in
+        # their corner: the menus are in the desktop's bar, so there is none.
+        for section in ("Window", "Dialog"):
+            if section not in settings:
+                settings.add_section(section)
+            settings[section]["interior"] = "false"
+            settings[section].pop("interior.element", None)
         window_color = kvantum_color(controls["window_color"])
         colors["window.color"] = window_color
         colors["inactive.window.color"] = window_color

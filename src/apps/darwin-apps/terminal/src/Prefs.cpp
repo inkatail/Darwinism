@@ -34,9 +34,11 @@
 using namespace Aqua;
 
 namespace Prefs {
+// Registered defaults of Terminal.app: NewTabSettingsBehavior = 2 (Same
+// Settings), NewTabWorkingDirectoryBehavior = 2 (Same Working Directory).
 bool newTabsSameSettings()
 {
-    return QSettings().value(QStringLiteral("Startup/NewTabsSameSettings"), false).toBool();
+    return QSettings().value(QStringLiteral("Startup/NewTabsSameSettings"), true).toBool();
 }
 bool newTabsSameDirectory()
 {
@@ -156,7 +158,11 @@ PrefsWindow::PrefsWindow()
     m_panes->addWidget(groupsPane());
     m_panes->addWidget(encodingsPane());
     setCentralWidget(m_panes);
-    resize(760, 560);
+    // TTAppPreferences.nib: an NSPanel of 637×456 (style mask 3, not
+    // resizable). The port's layout is roomier than the nib's compact one,
+    // so the original size is the initial size and the window stays
+    // resizable until the layout is ported (RE_SPEC_Terminal.md §3).
+    resize(637, 456);
     selectPane(1);
 }
 
@@ -417,8 +423,10 @@ QWidget *PrefsWindow::settingsPane()
     auto *af = new QFormLayout(adv);
     af->setContentsMargins(16, 12, 16, 12);
     auto *term = new PopUp;
-    term->setItems({QStringLiteral("xterm-256color"), QStringLiteral("xterm-color"), QStringLiteral("xterm"), QStringLiteral("vt100"),
-                    QStringLiteral("vt102"), QStringLiteral("ansi")});
+    // TTAppPreferences.nib's "Declare terminal as" popup, in its order.
+    term->setItems({QStringLiteral("ansi"), QStringLiteral("dtterm"), QStringLiteral("nsterm"), QStringLiteral("rxvt"),
+                    QStringLiteral("vt52"), QStringLiteral("vt100"), QStringLiteral("vt102"), QStringLiteral("xterm"),
+                    QStringLiteral("xterm-16color"), QStringLiteral("xterm-256color")});
     af->addRow(tr("Declare terminal as:"), term);
     auto *meta = new QCheckBox(tr("Use option (Alt) as meta key"));
     af->addRow(tr("Input:"), meta);

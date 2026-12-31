@@ -179,6 +179,7 @@ ShellRoot {
         choices: userChoices
         sounds: sounds
         onMinimizedWindowWanted: window => dock.bringBack(window)
+        locked: lockScreen.locked
     }
 
     readonly property bool searchOpen: searchBox.open
@@ -396,6 +397,7 @@ ShellRoot {
     LockScreen {
         id: lockScreen
         settings: shell.settings
+        banners: banners
         desktopFill: shell.desktopFill
     }
 
@@ -460,6 +462,8 @@ ShellRoot {
             lockScreen.lock()
         } else if (action === "notification_list") {
             notificationList.toggle()
+        } else if (action === "do_not_disturb") {
+            notificationList.openAtQuietRow()
         } else if (action === "search") {
             searchBox.toggle()
         } else if (action === "window_overview") {

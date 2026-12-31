@@ -55,11 +55,14 @@ QList<Profile> Profiles::builtIns()
     l << make("Basic", Qt::white, Qt::black, Qt::black, QColor(181, 213, 255), QColor(146, 146, 146));
     l << make("Grass", QColor(19, 119, 61), QColor(255, 240, 165), QColor(255, 182, 61), QColor(182, 73, 38), QColor(142, 40, 0));
     l << make("Homebrew", Qt::black, QColor(40, 254, 20), QColor(40, 254, 20), QColor(8, 59, 255), QColor(56, 254, 39));
+    l.last().blinkCursor = true; // Homebrew.terminal: CursorBlink = true
     l << make("Man Page", QColor(254, 244, 156), Qt::black, Qt::black, QColor(164, 204, 255), QColor(127, 127, 127));
     l << make("Novel", QColor(223, 219, 195), QColor(59, 35, 34), QColor(139, 0, 0), QColor(164, 163, 144), QColor(58, 35, 34));
     l << make("Ocean", QColor(34, 79, 188), Qt::white, Qt::white, QColor(33, 109, 255), QColor(127, 127, 127));
     l << make("Pro", Qt::black, QColor(242, 242, 242), Qt::white, QColor(65, 65, 65), QColor(77, 77, 77));
+    l.last().onExit = Profile::DontClose; // Pro.terminal: shellExitAction = 2
     l << make("Red Sands", QColor(122, 37, 30), QColor(215, 201, 167), QColor(223, 189, 34), QColor(60, 25, 22), Qt::white);
+    l.last().cursorShape = Profile::Underline; // Red Sands.terminal: CursorType = 1
     l << make("Silver Aerogel", QColor(146, 146, 146), Qt::black, Qt::white, QColor(194, 194, 194), QColor(209, 209, 209));
     return l;
 }
@@ -83,6 +86,7 @@ static QString colorKey(const QColor &c)
 void Profiles::load()
 {
     m_list = builtIns();
+    loadThemeProfiles();
     QSettings s;
     s.beginGroup(QStringLiteral("Profiles"));
     for (const QString &name : s.childGroups()) {
@@ -132,6 +136,80 @@ void Profiles::load()
         p.titleTty = s.value(QStringLiteral("TitleTty"), p.titleTty).toBool();
         p.customTitle = s.value(QStringLiteral("CustomTitle"), p.customTitle).toString();
         s.endGroup();
+        if (idx >= 0)
+            m_list[idx] = p;
+        else
+            m_list << p;
+    }
+}
+
+namespace {
+// A color key from the theme's profile table; "<key>_alpha" carries the
+// original's translucency when it has one.
+QColor themeColor(const QJsonObject &o, const QString &key, const QColor &fallback)
+{
+    const QString hex = o.value(key).toString();
+    if (hex.isEmpty())
+        return fallback;
+    QColor c(hex);
+    if (!c.isValid())
+        return fallback;
+    const double alpha = o.value(key + QStringLiteral("_alpha")).toDouble(1.0);
+    if (alpha < 1.0)
+        c.setAlphaF(alpha);
+    return c;
+}
+}
+
+void Profiles::loadThemeProfiles()
+{
+    // The Theme Installer decodes Terminal.app's Initial Settings into
+    // [terminal.profiles.*] (make_theme.py terminal_profiles_theme_text);
+    // without them — the plain theme, no import yet — the built-in
+    // approximations stand (no-asset safety).
+    const QJsonObject terminal = Aqua::Theme::shellTheme().value(QStringLiteral("terminal")).toObject();
+    if (terminal.isEmpty())
+        return;
+    m_themeDefaultProfile = terminal.value(QStringLiteral("default_profile")).toString();
+    const QJsonObject profiles = terminal.value(QStringLiteral("profiles")).toObject();
+    for (auto it = profiles.begin(); it != profiles.end(); ++it) {
+        const QString name = it.key();
+        const QJsonObject o = it.value().toObject();
+        int idx = -1;
+        for (int i = 0; i < m_list.size(); ++i)
+            if (m_list[i].name == name)
+                idx = i;
+        Profile p = idx >= 0 ? m_list[idx] : builtIns().first();
+        p.name = name;
+        p.builtIn = true; // theme data, like the built-ins: not user-deleted
+        p.background = themeColor(o, QStringLiteral("background"), p.background);
+        p.text = themeColor(o, QStringLiteral("text"), p.text);
+        p.boldText = themeColor(o, QStringLiteral("bold_text"), p.boldText);
+        p.selection = themeColor(o, QStringLiteral("selection"), p.selection);
+        p.cursor = themeColor(o, QStringLiteral("cursor"), p.cursor);
+        const QJsonObject font = o.value(QStringLiteral("font")).toObject();
+        if (!font.isEmpty()) {
+            const QString family = font.value(QStringLiteral("family")).toString();
+            if (!family.isEmpty())
+                p.fontFamily = Aqua::firstInstalled({family, QStringLiteral("Menlo"), QStringLiteral("Monaco"),
+                                                     QStringLiteral("Andale Mono"), QStringLiteral("Courier"),
+                                                     QStringLiteral("DejaVu Sans Mono"), QStringLiteral("Liberation Mono"),
+                                                     QStringLiteral("Noto Sans Mono")},
+                                                    QStringLiteral("Monospace"));
+            p.fontPointSize = font.value(QStringLiteral("size")).toDouble(p.fontPointSize);
+        }
+        if (o.contains(QStringLiteral("antialias")))
+            p.antialias = o.value(QStringLiteral("antialias")).toBool();
+        if (o.contains(QStringLiteral("blink_cursor")))
+            p.blinkCursor = o.value(QStringLiteral("blink_cursor")).toBool();
+        if (o.contains(QStringLiteral("cursor_shape")))
+            p.cursorShape = Profile::CursorShape(o.value(QStringLiteral("cursor_shape")).toInt());
+        if (o.contains(QStringLiteral("rows")))
+            p.rows = o.value(QStringLiteral("rows")).toInt();
+        if (o.contains(QStringLiteral("columns")))
+            p.columns = o.value(QStringLiteral("columns")).toInt();
+        if (o.contains(QStringLiteral("on_exit")))
+            p.onExit = Profile::ExitAction(o.value(QStringLiteral("on_exit")).toInt());
         if (idx >= 0)
             m_list[idx] = p;
         else
@@ -215,7 +293,8 @@ void Profiles::remove(const QString &name)
 
 QString Profiles::defaultName() const
 {
-    return QSettings().value(QStringLiteral("DefaultProfile"), QStringLiteral("Basic")).toString();
+    const QString fallback = m_themeDefaultProfile.isEmpty() ? QStringLiteral("Basic") : m_themeDefaultProfile;
+    return QSettings().value(QStringLiteral("DefaultProfile"), fallback).toString();
 }
 
 void Profiles::setDefaultName(const QString &name)

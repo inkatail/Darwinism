@@ -338,7 +338,7 @@ PreferencesDialog::PreferencesDialog(QWidget *parent)
     auto *sl = new QHBoxLayout(spring);
     sl->setContentsMargins(0, 0, 0, 0);
     auto *springDelay = new QSlider(Qt::Horizontal, spring);
-    springDelay->setRange(150, 1500);
+    springDelay->setRange(167, 1169);
     springDelay->setValue(FileUtil::prefs().springDelay);
     springDelay->setEnabled(FileUtil::prefs().springLoading);
     springDelay->setToolTip(tr("How long a dragged item waits over a folder before it opens"));

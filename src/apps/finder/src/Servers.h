@@ -25,7 +25,8 @@ struct Neighbor {
     // An address for Servers::connectTo.
     QString address;
     QString host;
-    bool portable = false;
+    // Such as "Macmini6,2"; empty if it does not tell.
+    QString model;
 };
 
 class Neighbors : public QObject {

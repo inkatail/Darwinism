@@ -25,7 +25,7 @@ namespace ViewKit {
 QString pathOf(const QModelIndex &index);
 bool isDir(const QModelIndex &index);
 bool viewHasFocus(const QWidget *view);
-void styleScrollBars(QAbstractScrollArea *area, const QColor &behind = QColor());
+void styleScrollBars(QAbstractScrollArea *area);
 // Starts a spring-loaded folder's delay; the space bar cuts it short.
 void startSpring(QTimer *timer);
 void elidedName(QPainter &p, const QRect &r, const QString &text, int flags);

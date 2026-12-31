@@ -2,17 +2,29 @@
 
 #pragma once
 
+#include <QColor>
+#include <QComboBox>
+#include <QFocusEvent>
 #include <QFont>
 #include <QList>
 #include <QFontMetrics>
+#include <QPainter>
 #include <QSize>
 #include <QString>
+#include <QVariantMap>
 
 #include <functional>
 
+#include "settings-toolbar.hpp"
+
 class QCheckBox;
+class QFocusEvent;
+class QKeyEvent;
+class QMenu;
 class QSlider;
+class QWheelEvent;
 class QWidget;
+class Choices;
 
 // A slider with a small word under each end ("Small" ... "Large").
 QWidget* with_end_words(QSlider* slider, const QString& low, const QString& high);
@@ -61,3 +73,90 @@ inline constexpr int intro_width_px = 628;
 // Notes are 11 pt where the rest is 13 pt.
 inline constexpr double small_words_scale = 11.0 / 13.0;
 inline constexpr int pane_spacing_px = 14;
+
+// Inside a pop-up button's frame: where the words' baseline sits and where a
+// swatch would stand, as AppKit draws them. Measured on the original's
+// pictures; every pane's pop-up buttons share them.
+inline constexpr int pop_up_content_left = 11;
+inline constexpr int pop_up_swatch_top = 6;
+inline constexpr int pop_up_swatch_gap = 4;
+inline constexpr int pop_up_baseline = 17;
+inline const QSize swatch_size(24, 12);
+
+// The ring of the control with the keyboard; the palette's highlight if
+// unset. A pane sets it once from ring_color() when it builds its controls.
+extern QColor mark_color;
+
+// The focus ring's color, as [settings.toolbar] focus_color has it.
+QColor ring_color(const Choices& choices);
+
+// Marks the control the keyboard has reached with Tab. A click leaves no mark,
+// as OS X's controls don't take the keyboard by one.
+template <class Control> class Marked : public Control
+{
+  public:
+    using Control::Control;
+
+  protected:
+    void focusInEvent(QFocusEvent* event) override
+    {
+        marked = event->reason() == Qt::TabFocusReason || event->reason() == Qt::BacktabFocusReason;
+        Control::focusInEvent(event);
+    }
+
+    void paintMark(QPainter& painter, const QRectF& box, qreal radius)
+    {
+        if (!marked || !this->hasFocus())
+        {
+            return;
+        }
+        QColor color = mark_color.isValid() ? mark_color : this->palette().color(QPalette::Highlight);
+        color.setAlphaF(0.6F);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setBrush(Qt::NoBrush);
+        painter.setPen(QPen(color, 2));
+        painter.drawRoundedRect(box, radius, radius);
+    }
+
+  private:
+    bool marked = false;
+};
+
+// A pop-up menu's bezel in its three states, and its menu's looks.
+struct PopUpLooks
+{
+    QString directory;
+    QVariantMap menu;
+    settings_toolbar::Fill normal;
+    settings_toolbar::Fill pressed;
+    settings_toolbar::Fill disabled;
+};
+
+// The bezels of [settings.general], or else those the theme's other pop-up
+// menus have ([controls.popup_button]).
+PopUpLooks pop_up_looks(Choices& choices);
+
+// A pop-up button drawn with the theme's picture at its own height, its
+// swatch and words where AppKit puts them; the style's own box without a
+// picture. Its menu opens over the button with the chosen item ticked, as
+// AppKit's does, instead of the toolkit's list dropping below it. Neither
+// the wheel nor the arrow keys change it with the menu shut.
+class PopUpMenu : public Marked<QComboBox>
+{
+  public:
+    PopUpMenu(PopUpLooks looks, QWidget* parent);
+
+  protected:
+    void showPopup() override;
+    void wheelEvent(QWheelEvent* event) override;
+    void keyPressEvent(QKeyEvent* event) override;
+    void hidePopup() override;
+    void paintEvent(QPaintEvent* event) override;
+
+  private:
+    PopUpLooks looks;
+    QMenu* menu = nullptr;
+};
+
+// Sets whether a pop-up menu's item can be chosen.
+void set_item_enabled(QComboBox* menu, int index, bool enabled);

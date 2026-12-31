@@ -10,3 +10,4 @@ Categories=Office;Calendar;
 MimeType=text/calendar;
 Keywords=calendar;events;appointments;ics;
 StartupWMClass=iCal
+X-GNOME-UsesNotifications=true

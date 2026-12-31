@@ -14,6 +14,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Wayland
 import Shell.Native
+import "NotificationPrograms.js" as NotificationPrograms
 import "NotificationTimes.js" as NotificationTimes
 import "ThemeValues.js" as ThemeValues
 
@@ -59,6 +60,13 @@ PanelWindow {
     property bool open: false
     function toggle() {
         open = !open
+    }
+    // Set for the next opening: the Do Not Disturb row starts in view.
+    property bool showsQuietRow: false
+    function openAtQuietRow() {
+        open = false
+        showsQuietRow = true
+        open = true
     }
 
     readonly property bool pushes: motion.kind === "push"
@@ -178,18 +186,23 @@ PanelWindow {
                               : (list.inSections ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None))
     color: "transparent"
 
-    // [{ name, icon, notifications }], one per program.
+    // [{ id, name, icon, notifications }], one per program.
     readonly property var sections: {
         const byProgram = []
         for (const notification of banners.kept) {
+            const id = banners.programOf(notification)
+            if (!(notification.fromShell ?? false) && !banners.wishesOf(id).in_list) {
+                continue
+            }
             let section = byProgram.find(other => other.name === notification.appName)
             if (section === undefined) {
-                section = { name: notification.appName, icon: banners.iconOf(notification), notifications: [] }
+                section = { id: id, name: notification.appName, icon: banners.iconOf(notification), notifications: [] }
                 byProgram.push(section)
             }
             section.notifications.push(notification)
         }
-        return byProgram
+        return NotificationPrograms.ordered(byProgram, choices?.value("notifications", "order"),
+                                            choices?.value("notifications", "sort_manually") ?? false)
     }
 
     function ago(moment, now) {

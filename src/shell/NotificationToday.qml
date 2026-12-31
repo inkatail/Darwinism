@@ -250,7 +250,7 @@ Item {
                         id: dndMouse
                         anchors.fill: parent
                         cursorShape: Qt.PointingHandCursor
-                        onClicked: today.banners.doNotDisturb = !today.banners.doNotDisturb
+                        onClicked: today.banners.switchQuiet(!today.banners.doNotDisturb)
                     }
                 }
 

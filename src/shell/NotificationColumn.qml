@@ -37,21 +37,22 @@ Item {
     }
 
     // A program's newest few; the rest stay kept, and move up as these go.
-    readonly property int mostOfAProgram:
-        owner.choices?.value("notifications", "most_of_a_program") ?? words.most_of_a_program ?? 0
-    readonly property var sections: mostOfAProgram > 0
-        ? owner.sections.map(section => Object.assign({}, section,
-              { notifications: section.notifications.slice(0, mostOfAProgram) }))
-        : owner.sections
+    readonly property var sections: owner.sections.map(section => {
+        const most = banners.wishesOf(section.id).most
+        return most > 0 ? Object.assign({}, section, { notifications: section.notifications.slice(0, most) }) : section
+    })
 
     // --- Do Not Disturb -------------------------------------------------------
     readonly property var quietLooks: looks.quiet ?? null
     readonly property real quietHeight: quietLooks !== null ? (quietLooks.height ?? 60) : 0
 
-    // The row hides above the top until scrolled to, unless it is on.
+    // The row hides above the top until scrolled to, unless it is on or
+    // the list was opened to show it.
     function rest() {
+        settling.stop()
         entries.cancelFlick()
-        entries.contentY = banners.doNotDisturb ? 0 : quietHeight
+        entries.contentY = banners.doNotDisturb || owner.showsQuietRow ? 0 : quietHeight
+        owner.showsQuietRow = false
     }
     Component.onCompleted: rest()
     Connections {
@@ -136,6 +137,19 @@ Item {
         TrackpadScroll {
             // Left just open or just shut, the row goes to the nearer.
             onScrollSettled: entries.settle()
+            // One notch of a mouse's wheel brings the whole row in or out,
+            // instead of leaving it cut off.
+            takeNotch: up => {
+                const within = up ? entries.contentY > 0 && entries.contentY <= column.quietHeight
+                                  : entries.contentY < column.quietHeight
+                if (within) {
+                    entries.cancelFlick()
+                    settling.stop()
+                    settling.to = up ? 0 : column.quietHeight
+                    settling.start()
+                }
+                return within
+            }
         }
         onMovementEnded: settle()
         function settle() {
@@ -178,7 +192,7 @@ Item {
                     font.bold: false
                     opacity: quiet.explained ? 1 : 0
                     Behavior on opacity { NumberAnimation { duration: 250 } }
-                    text: column.words.quiet_until ?? "Will turn off tomorrow"
+                    text: column.banners.quietWords
                 }
                 NotificationSwitch {
                     anchors.right: parent.right
@@ -188,7 +202,7 @@ Item {
                     looks: column.quietLooks ?? ({})
                     themeDirectory: column.themeDirectory
                     on: column.banners.doNotDisturb
-                    onToggled: on => column.banners.doNotDisturb = on
+                    onToggled: on => column.banners.switchQuiet(on)
                 }
             }
 
@@ -197,6 +211,7 @@ Item {
 
                 Column {
                     id: section
+                    required property int index
                     required property var modelData
                     width: content.width
 
@@ -287,7 +302,7 @@ Item {
                                 fillMode: Image.TileHorizontally
                                 // The next section's heading draws its own edge.
                                 visible: entry.index < section.modelData.notifications.length - 1
-                                         || section.modelData === column.sections[column.sections.length - 1]
+                                         || section.index === column.sections.length - 1
                                 source: column.picture(column.looks.divider_image)
                                 // A plain line for a theme without the picture.
                                 Rectangle {

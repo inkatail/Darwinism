@@ -1293,6 +1293,11 @@ QString Theme::themeDirectory()
     return QFileInfo(candidate).isDir() ? candidate : QString();
 }
 
+QJsonObject Theme::shellTheme()
+{
+    return shellSettingsObject().value(QStringLiteral("theme")).toObject();
+}
+
 bool Theme::plain()
 {
     const QJsonObject root = shellSettingsObject();

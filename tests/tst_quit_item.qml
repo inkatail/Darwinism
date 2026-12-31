@@ -23,6 +23,8 @@ TestCase {
         const about = entry(1, "About Notes")
         const hide = entry(3, "Hide Notes", ["Control", "H"])
         compare(ids([about, entry(2, ""), hide, entry(4, ""), entry(5, "Quit Notes", ["Control", "Q"])]), [1, 2, 3, -1, 0])
+        // Darwinism programs publish Command as "Super" (docs/re/PARITY.md).
+        compare(ids([about, entry(5, "Quit Notes", ["Super", "Q"])]), [1, -1, 0])
         // Under another name, without a key, or in another language.
         compare(ids([about, entry(5, "Quit Bandstand")]), [1, -1, 0])
         compare(ids([about, entry(5, "Zakończ", ["Control", "Q"])]), [1, -1, 0])
@@ -42,6 +44,8 @@ TestCase {
     function test_own() {
         const own = entry(5, "Quit Notes", ["Control", "Q"])
         compare(QuitItem.own([entry(1, "Quit All"), own], "Quit %1").id, 5)
+        const ownSuper = entry(6, "Quit Notes", ["Super", "Q"])
+        compare(QuitItem.own([entry(1, "Quit All"), ownSuper], "Quit %1").id, 6)
         compare(QuitItem.own([entry(1, "About")], "Quit %1"), null)
     }
 

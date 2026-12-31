@@ -133,7 +133,8 @@ Item {
     // SPInfoDisk displayName's verified format-key tree (binary
     // @0x100009696): _isHybrid > _isOnboardFlash > _isRAID > solid state >
     // plain, the protocol choosing the *_TYPE variant (its length is what
-    // the original checks), and the EXT_* variant for external disks. The
+    // the original checks). Only solid state and plain disks have an EXT_*
+    // variant for external ones. The
     // size argument is NSLocalizedFileSizeDescription with flags 0x440000
     // (adaptive ~3 significant digits), unlike every other size here.
     function diskTitle(disk) {
@@ -165,7 +166,7 @@ Item {
             format = "%1\n" + word("disk", "Disk")
         }
         format = word(key, format)
-        if (disk.internal === false) {
+        if (disk.internal === false && !disk.fusion && !disk.flash && !disk.raid) {
             format = word("ext_" + key, "External " + format)
         }
         return format2(format, size, typeName)

@@ -11,6 +11,7 @@ the colour table, which must exist already:
 
 import argparse
 import json
+import plistlib
 import shutil
 import struct
 import subprocess
@@ -318,8 +319,10 @@ back_forward_separator_inset = [1, 1]
 search_field = { color = "#ffffff", radius = 11, border = { color = "#9a9a9a", width = 1 } }
 """
 
-# How menus go away: on OS X Mavericks, menus appear and disappear instantly.
-# updates.toml carries it to themes imported before.
+# How menus go away: as on OS X Mavericks, a chosen item blinks (50 ms dark,
+# 50 ms lit) and the menu then fades out over 160 ms; a dismissed menu fades
+# without the blink (docs/mavericks-porting.md, "Menu animation"). updates.toml carries it
+# to themes imported before.
 MENU_CLOSE_TABLE = """[animation.menu_close]
 kind = "fade"
 duration_ms = 160
@@ -787,6 +790,11 @@ CONTROL_PICTURES = {
     "help-button": "roundbutton-help-regular",
     "help-button-pressed": "roundbutton-help-pressed-regular",
     "help-button-inactive": "roundbutton-help-inactive-regular",
+    # Beside a time to set, and the box around a pane's details.
+    "stepper": "littlearrows-clear-regular-vertical",
+    "stepper-pressed-up": "littlearrows-clear-pressedtop-regular-vertical",
+    "stepper-pressed-down": "littlearrows-clear-pressedbottom-regular-vertical",
+    "group-box": "groupbox-primary",
 }
 # The push button's picture (48 by 32) has empty rows, 4 above the body and
 # 6 below. The shell's dialogs draw it whole, at its own height.
@@ -884,6 +892,13 @@ ABOUT_OS_PICTURE = "MacOSX.tiff"
 ABOUT_OS_PICTURE_SIZE = (214, 124)
 ABOUT_DISPLAY_PICTURE = "com.apple.led-cinema-display-27.icns"
 ABOUT_GENERIC_DISPLAY_PICTURE = "public.generic-lcd.icns"
+# The Displays pane's picture of the display itself (RE_SPEC_DisplaysPane.md
+# §10): IOKit's IODisplayCreateInfoDictionary merges the installer's
+# System/Library/Displays/Overrides/Icons.plist into each display's info
+# dictionary, and MonitorPanel loads the "display-icon" path it names —
+# the product entry, then the vendor entry, then the plist's global entry.
+DISPLAY_PANE_ICONS_PLIST = "System/Library/Displays/Overrides/Icons.plist"
+DISPLAY_PICTURE_SIZE = 226  # Display.nib's _displayImage frame, {226, 226}
 # The Storage tab's drive icon. Verified from System Information.app
 # (RE_SPEC, "Storage drive icon"): SPInfoDiskCell setDisk: @0x100007ffe sets
 # the cell's 80x80 _iconView to the first partition's image, else
@@ -1464,6 +1479,9 @@ stage_running_color = "#738499"
 [settings.toolbar]
 focus_color = "#707e8b"
 
+[settings.notifications]
+selected_row = ["#7b8b9e", "#93a4b5", "#526a83"]
+
 [search]
 header_background = { gradient = ["#7e868d", "#7e868d", "#7a828a", "#767e87", "#717a84", "#6d7681", "#69737e", "#68727d"], positions = [0.008, 0.024, 0.234, 0.395, 0.556, 0.718, 0.879, 0.96] }
 header_line_color = "#3f4e5c"
@@ -1996,6 +2014,69 @@ def copy_about_pictures(root, images_dir):
             convert_status_picture(source, images_dir / f"{output_name}{suffix}.png", density)
 
 
+def make_display_pane_pictures(root, images_dir):
+    """Writes the Displays pane's display pictures and their lookup table.
+
+    Returns the [settings.display] keys as TOML lines. The pictures are the
+    ones the installer's Displays/Overrides/Icons.plist names, each extracted
+    once at both densities; the table mirrors the plist's vendors/products
+    structure so the pane walks the same fallback chain IOKit walks:
+    product entry, then vendor entry, then the plist's global entry
+    (RE_SPEC_DisplaysPane.md §10). The plist's board-ids entries name the
+    built-in panels' pictures per Mac board id, which no Linux machine
+    exposes, so they are not emitted.
+    """
+    source = root / DISPLAY_PANE_ICONS_PLIST
+    if not source.is_file():
+        fail(f"{source} is missing")
+    with open(source, "rb") as stream:
+        icons = plistlib.load(stream)
+    vendors = icons.get("vendors") or {}
+
+    named = {}  # picture path in the installed system -> file in the theme
+
+    def picture_file(installed_path):
+        if installed_path not in named:
+            base = Path(installed_path).name
+            stem = base[: -len(".icns")] if base.endswith(".icns") else base
+            output = f"display-picture-{stem}"
+            for density, suffix in ((1, ""), (2, "@2x")):
+                side = DISPLAY_PICTURE_SIZE * density
+                picture = extract_icns_image(root / installed_path.lstrip("/"), side)
+                if picture is None:
+                    fail(f"{installed_path} holds no readable picture")
+                if picture.size != (side, side):
+                    picture = picture.resize((side, side), Image.LANCZOS)
+                picture.save(images_dir / f"{output}{suffix}.png")
+            named[installed_path] = f"images/{output}.png"
+        return named[installed_path]
+
+    lines = []
+    global_picture = vendors.get("display-icon")
+    if isinstance(global_picture, str):
+        lines.append(f'picture = "{picture_file(global_picture)}"')
+    lines.append(f"picture_size = {DISPLAY_PICTURE_SIZE}")
+    vendor_lines = []
+    product_lines = []
+    for vendor_id, entry in vendors.items():
+        if not isinstance(entry, dict):
+            continue
+        own = entry.get("display-icon")
+        if isinstance(own, str):
+            vendor_lines.append(f'"{str(vendor_id).lower()}" = "{picture_file(own)}"')
+        products = entry.get("products") or {}
+        for product_id, product_entry in products.items():
+            picture = product_entry.get("display-icon") if isinstance(product_entry, dict) else product_entry
+            if isinstance(picture, str):
+                key = f"{str(vendor_id).lower()}:{str(product_id).lower()}"
+                product_lines.append(f'"{key}" = "{picture_file(picture)}"')
+    if vendor_lines:
+        lines.append("picture_vendors = { " + ", ".join(vendor_lines) + " }")
+    if product_lines:
+        lines.append("picture_products = { " + ", ".join(product_lines) + " }")
+    return lines
+
+
 def decode_pxm_list(blob):
     """Assembles a HIToolbox pxm# picture list into one RGBA image.
 
@@ -2305,6 +2386,43 @@ def make_general_pane_pictures(resources_dir, images_dir):
         save_densities(tiff_pages(source), target_dir, theme_name)
 
 
+NOTIFICATIONS_PANE_RESOURCES = "System/Library/PreferencePanes/Notifications.prefPane/Contents/Resources"
+# The Notifications pane's own pictures (docs/re/RE_SPEC_NotificationsPane.md):
+# the moon in its list, the sample beside Do Not Disturb's settings, and the
+# three alert styles.
+NOTIFICATIONS_PANE_PICTURES = {
+    "notifications-quiet": "ncpref-dnd.tiff",
+    "notifications-quiet-sample": "ncpref-dnd-sample.tiff",
+    "notifications-style-none": "ncpref-alerts-none.tiff",
+    "notifications-style-banner": "ncpref-alerts-banner.tiff",
+    "notifications-style-alert": "ncpref-alerts-alert.tiff",
+}
+# The lozenge behind the chosen style's name comes in three, side by side.
+NOTIFICATIONS_PANE_LOZENGE = [f"ncpref-selected-style-{part}.tiff" for part in ("left", "middle", "right")]
+
+
+def make_notifications_pane_pictures(resources_dir, images_dir):
+    """Writes the Notifications pane's pictures to images/settings/, at both densities."""
+    target_dir = images_dir / "settings"
+    target_dir.mkdir(parents=True, exist_ok=True)
+    for file_name in [*NOTIFICATIONS_PANE_PICTURES.values(), *NOTIFICATIONS_PANE_LOZENGE]:
+        if not (resources_dir / file_name).is_file():
+            fail(f"{resources_dir / file_name} is missing")
+    for theme_name, file_name in NOTIFICATIONS_PANE_PICTURES.items():
+        save_densities(tiff_pages(resources_dir / file_name), target_dir, theme_name)
+    parts = [sorted(tiff_pages(resources_dir / file_name), key=lambda page: page.width)
+             for file_name in NOTIFICATIONS_PANE_LOZENGE]
+    wholes = []
+    for pieces in zip(*parts):
+        whole = Image.new("RGBA", (sum(piece.width for piece in pieces), pieces[0].height))
+        left = 0
+        for piece in pieces:
+            whole.paste(piece.convert("RGBA"), (left, 0))
+            left += piece.width
+        wholes.append(whole)
+    save_densities(wholes, target_dir, "notifications-style-mark")
+
+
 def copy_window_overview_pictures(resources_dir, images_dir):
     """Copies the window overview's pictures, at both densities."""
     target_dir = images_dir / "window_overview"
@@ -2437,7 +2555,7 @@ button_disabled_text_color = "#00000060"
 """
 
 
-def build_theme_text(picture_size, status_icons, dialog_icons, banner_backgrounds):
+def build_theme_text(picture_size, status_icons, dialog_icons, banner_backgrounds, display_picture_lines):
     picture_width, picture_height = picture_size
 
     # The button pictures are centred on their cells ([VERIFIED] AppKit cell
@@ -2465,6 +2583,7 @@ def build_theme_text(picture_size, status_icons, dialog_icons, banner_background
     inactive_title_color = TITLE_COLOR
 
     about_tab_well_lines = "\n".join(f'{key} = "{value}"' for key, value in ABOUT_TAB_WELL.items())
+    display_picture_text = "\n".join(display_picture_lines)
 
     return f"""# The Sea Lion theme, made by the Theme Installer.
 # docs/themes/ describes every key.
@@ -2652,6 +2771,9 @@ app_name_bold = true
 # the text — the same engraved style 10.9.5 gives window titles (verified
 # there; HIMenuBarView.DrawTextTitle draws the title through the same helper
 # twice with a 1.0pt y offset, docs/re/RE_SPEC_Mavericks_Chrome.md §16).
+# The title sits half a point below the bar's centre: a 2x capture with the
+# real Lucida Grande UI measures its ink pixel-identical to 10.9.5's this
+# way (docs/re/RE_SPEC_Dock_MenuBar.md, "Menu position and title metrics").
 title_emboss_color = "#ffffff40"
 title_offset = 0.5
 
@@ -3003,6 +3125,38 @@ focus_ring = [0.16, 0.30, 0.44, 0.55, 0.65, 0.60, 0.45, 0.31, 0.18]
 focus_ring_outside = 1.5
 focus_color = "#599bd7"
 
+# The Displays pane's picture of the display (RE_SPEC_DisplaysPane.md §10).
+# IOKit merges the installer's Displays/Overrides/Icons.plist into each
+# display's info dictionary; the pane walks the same chain for the picture
+# it loads: picture_products, then picture_vendors, then picture.
+[settings.display]
+{display_picture_text}
+
+# The Notifications pane (docs/re/RE_SPEC_NotificationsPane.md): its nibs'
+# colours, and the line above a group measured on a picture of the pane.
+[settings.notifications]
+quiet_icon = "images/settings/notifications-quiet.png"
+quiet_sample = "images/settings/notifications-quiet-sample.png"
+quiet_sample_text_color = "#6e85b0"
+style_none = "images/settings/notifications-style-none.png"
+style_banner = "images/settings/notifications-style-banner.png"
+style_alert = "images/settings/notifications-style-alert.png"
+style_mark = {{ image = "images/settings/notifications-style-mark.png", slice = [0, 10, 0, 10] }}
+style_mark_text_color = "#ffffff"
+style_mark_text_shadow = "#555555"
+group_text_color = "#758192"
+group_line_color = "#cccccc"
+summary_text_color = "#a3a3a3"
+selected_row = ["#5ca4df", "#71b9ea", "#6ab1e5", "#3586d2", "#327ac2"]
+selected_row_inactive = ["#bbc5d7", "#bdc7dd", "#9ba9c5"]
+selected_row_text_shadow = "#00000059"
+list_frame = ["#8e8e8e", "#bebebe"]
+detail_box = {{ image = "images/controls/group-box.png", slice = [12, 12, 12, 12] }}
+time_field_edge = ["#0000002c", "#0000001e", "#00000005", "#ffffff60"]
+stepper = "images/controls/stepper.png"
+stepper_pressed_up = "images/controls/stepper-pressed-up.png"
+stepper_pressed_down = "images/controls/stepper-pressed-down.png"
+
 # The General pane. The highlight colours are highlightColors.plist's, turned
 # from its Generic RGB into the sRGB a screen shows; each has a line of black at
 # 0.4 around it (-[LookPref addNamedColor:toPopUp:]).
@@ -3294,7 +3448,10 @@ shortcut_gap = 20
 shadow = {{ color = "#0000004d", offset = [0, 10], blur = 14 }}
 rim = "#00000024"
 submenu_arrow = "\u25b6"
-submenu_arrow_shape = {{ width = 7, height = 9, color = "#404040", end_inset = 13, middle_above_baseline = 5 }}
+# The submenu arrow: 10.9.5 draws an 8x10 pt image with its left edge at
+# ceil(item right - 21) and centred in the item's row, so an 8 pt wide arrow
+# ends 13 pt before the menu's edge (docs/re/RE_SPEC_Dock_MenuBar.md).
+submenu_arrow_shape = {{ width = 8, height = 10, color = "#404040", end_inset = 13 }}
 check_mark = "\u2713"
 check_mark_shape = {{ width = 10, height = 11, left_inset = 6, stroke = 2, color = "#404040", start = [0.5, 5.0], bend = [4.5, 9.5], end = [9.2, 0.3], middle_above_baseline = 4 }}
 
@@ -3342,7 +3499,7 @@ rim = ["#151515e6", "#c8c8c859", "#c8c8c859", "#0000005c"]
 pointer = {{ width = 25, height = 13 }}
 tile_gap = 4
 # White on the dark box, where the menus' own are dark.
-submenu_arrow_shape = {{ width = 7, height = 9, color = "#ffffff", end_inset = 13, middle_above_baseline = 5 }}
+submenu_arrow_shape = {{ width = 8, height = 10, color = "#ffffff", end_inset = 13 }}
 check_mark_shape = {{ width = 10, height = 11, left_inset = 6, stroke = 2, color = "#ffffff", start = [0.5, 5.0], bend = [4.5, 9.5], end = [9.2, 0.3], middle_above_baseline = 4 }}
 # A folder's list: 16 icons before the names, rows of 21, and when it is
 # taller than the room above the dock it ends 5 below the menu bar and
@@ -3872,6 +4029,122 @@ def make_login_pictures(root: Path, images_dir: Path) -> None:
                 shutil.copyfile(picture, target_dir / picture.name)
 
 
+TERMINAL_PROFILES_DIR = "Applications/Utilities/Terminal.app/Contents/Resources/Initial Settings"
+
+
+def _archive_class(objects, obj):
+    try:
+        klass = obj["$class"]
+        if isinstance(klass, plistlib.UID):
+            klass = objects[klass.data]
+        name = klass.get("$classname") if isinstance(klass, dict) else klass
+        if isinstance(name, plistlib.UID):
+            name = objects[name.data]
+        return name
+    except Exception:
+        return "?"
+
+
+def _archive_floats(objects, obj, key):
+    raw = obj.get(key)
+    if raw is None:
+        return None
+    if isinstance(raw, plistlib.UID):
+        raw = objects[raw.data]
+    if isinstance(raw, bytes):
+        raw = raw.decode("ascii")
+    return [float(part) for part in raw.strip("\x00").split()]
+
+
+def _archive_color(data):
+    """An archived NSColor as (r, g, b, a) floats in 0…1, or None.
+
+    [VERIFIED] against Terminal 2.4's .terminal files: NSRGB carries three
+    floats (four with alpha), NSWhite one or two (white, alpha)."""
+    objects = plistlib.loads(data)["$objects"]
+    for obj in objects:
+        if not isinstance(obj, dict):
+            continue
+        if _archive_class(objects, obj) not in ("NSColor", "NSCalibratedRGBColor", "NSDeviceRGBColor",
+                                                "NSCalibratedWhiteColor", "NSDeviceWhiteColor"):
+            continue
+        rgb = _archive_floats(objects, obj, "NSRGB")
+        if rgb is not None:
+            return tuple((rgb + [1.0])[:4] if len(rgb) == 3 else rgb[:4])
+        white = _archive_floats(objects, obj, "NSWhite")
+        if white is not None:
+            alpha = white[1] if len(white) > 1 else 1.0
+            return (white[0], white[0], white[0], alpha)
+    return None
+
+
+def _archive_font(data):
+    """An archived NSFont as (family, point size), or None."""
+    objects = plistlib.loads(data)["$objects"]
+    for obj in objects:
+        if not isinstance(obj, dict) or _archive_class(objects, obj) != "NSFont":
+            continue
+        def text(key):
+            raw = obj.get(key)
+            return objects[raw.data] if isinstance(raw, plistlib.UID) else raw
+        name = text("NSName") or ""
+        size = text("NSSize")
+        family = name.split("-")[0]  # Menlo-Regular -> Menlo
+        family = {"AndaleMono": "Andale Mono"}.get(family, family)
+        return family, float(size) if size is not None else None
+    return None
+
+
+def terminal_profiles_theme_text(root):
+    """[terminal] and [terminal.profiles.*] decoded from Terminal.app's
+    Initial Settings .terminal files, so the port reads the original's exact
+    profile values from the theme instead of hardcoding them (AGENTS.md §3).
+    Empty when the files are absent (a work root without Terminal.app)."""
+    profiles_dir = root / TERMINAL_PROFILES_DIR
+    if not profiles_dir.is_dir():
+        return ""
+    lines = ["", "[terminal]"]
+    settings_file = profiles_dir / "settings.plist"
+    if settings_file.is_file():
+        default = plistlib.loads(settings_file.read_bytes()).get("Default Settings")
+        if default:
+            lines.append(f'default_profile = "{default}"')
+    colour_keys = (("BackgroundColor", "background"), ("TextColor", "text"),
+                   ("TextBoldColor", "bold_text"), ("SelectionColor", "selection"),
+                   ("CursorColor", "cursor"))
+    for profile_file in sorted(profiles_dir.glob("*.terminal")):
+        profile = plistlib.loads(profile_file.read_bytes())
+        name = profile.get("name") or profile_file.stem
+        lines += ["", f'[terminal.profiles."{name}"]']
+        if "Font" in profile:
+            font = _archive_font(profile["Font"])
+            if font and font[1] is not None:
+                lines.append(f'font = {{ family = "{font[0]}", size = {font[1]:g} }}')
+        if "FontAntialias" in profile:
+            lines.append(f"antialias = {'true' if profile['FontAntialias'] else 'false'}")
+        for source, key in colour_keys:
+            if source not in profile:
+                continue
+            colour = _archive_color(profile[source])
+            if colour is None:
+                continue
+            r, g, b, a = colour
+            lines.append(f'{key} = "#{round(r * 255):02x}{round(g * 255):02x}{round(b * 255):02x}"')
+            if a < 1.0:
+                lines.append(f"{key}_alpha = {a:g}")
+        if "CursorBlink" in profile:
+            lines.append(f"blink_cursor = {'true' if profile['CursorBlink'] else 'false'}")
+        if "CursorType" in profile:
+            lines.append(f"cursor_shape = {int(profile['CursorType'])}")
+        if "rowCount" in profile:
+            lines.append(f"rows = {int(profile['rowCount'])}")
+        if "columnCount" in profile:
+            lines.append(f"columns = {int(profile['columnCount'])}")
+        if "shellExitAction" in profile:
+            lines.append(f"on_exit = {int(profile['shellExitAction'])}")
+    return "\n".join(lines) + "\n"
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("work", type=Path, help="the work folder: root/ and artwork/")
@@ -3910,6 +4183,7 @@ def main():
     copy_window_overview_pictures(root / DOCK_RESOURCES, images_dir)
     copy_settings_pictures(root / SETTINGS_RESOURCES, images_dir)
     make_general_pane_pictures(root / GENERAL_PANE_RESOURCES, images_dir)
+    make_notifications_pane_pictures(root / NOTIFICATIONS_PANE_RESOURCES, images_dir)
     make_settings_arrows(artwork_dir, images_dir)
     extract_dashboard_assets(root, images_dir)
 
@@ -3920,6 +4194,7 @@ def main():
     make_volume_display_pictures(root, images_dir)
     dialog_icons = make_dialog_pictures(root, images_dir)
     copy_about_pictures(root, images_dir)
+    display_picture_lines = make_display_pane_pictures(root, images_dir)
     copy_toolbar_selection_picture(root, images_dir)
     banner_backgrounds = copy_notification_pictures(root, images_dir)
     copy_notification_list_pictures(root, images_dir)
@@ -3937,7 +4212,7 @@ def main():
     make_graphite_appearance(artwork_dir, arguments.output)
     status_icons["preferences-system-notifications"] = "images/notifications/list-status.png"
     status_icons["preferences-system-notifications-quiet"] = "images/notifications/list-status-quiet.png"
-    theme_text = build_theme_text(picture_size, status_icons, dialog_icons, banner_backgrounds)
+    theme_text = build_theme_text(picture_size, status_icons, dialog_icons, banner_backgrounds, display_picture_lines)
     if "[apps.names]" not in theme_text:
         theme_text = theme_text.rstrip() + """
 
@@ -3956,6 +4231,7 @@ darwinism-about = "System Information"
 darwinism-about-classic = "About This Mac"
 startup_disk = "Macintosh HD"
 """
+    theme_text = theme_text.rstrip() + terminal_profiles_theme_text(root)
     (arguments.output / "theme.toml").write_text(theme_text)
 
     picture_count = len(list(images_dir.glob("**/*.png")))

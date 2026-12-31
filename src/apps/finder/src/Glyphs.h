@@ -15,6 +15,7 @@ enum Id {
     SbRecents, SbDesktop, SbHome, SbApplications, SbDocuments, SbDownloads, SbMovies, SbMusic,
     SbPictures, SbFolder, SbDrive, SbRemovable, SbNetwork, SbTrash, SbDiskImage, SbSmartFolder, SbPhone,
     SbComputer, SbLaptop, SbPc, SbAirDrop,
+    SbMacMini, SbMacPro, SbMacProCylinder, SbXserve, SbAirportExpress, SbAirportExtreme, SbAirportTower, SbTimeCapsule,
 };
 
 void paint(QPainter &p, Id id, const QRectF &box, const QColor &color);

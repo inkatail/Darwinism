@@ -463,8 +463,8 @@ void DesktopMenu::syncVolumeIcons()
     auto on = [&](const char *key, bool byDefault) {
         return mavericks && s.value(QLatin1String("General/") + QLatin1String(key), byDefault).toBool();
     };
-    const bool hard = on("ShowHardDisksOnDesktop", true), external = on("ShowExternalDisksOnDesktop", false),
-               media = on("ShowRemovableMediaOnDesktop", false), servers = on("ShowServersOnDesktop", false);
+    const bool hard = on("ShowHardDisksOnDesktop", true), external = on("ShowExternalDisksOnDesktop", true),
+               media = on("ShowRemovableMediaOnDesktop", true), servers = on("ShowServersOnDesktop", false);
 
     static bool watching = false;
     if ((hard || external || media) && !watching) {

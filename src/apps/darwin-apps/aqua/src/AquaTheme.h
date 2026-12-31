@@ -2,6 +2,7 @@
 
 #include <QColor>
 #include <QFont>
+#include <QJsonObject>
 #include <QObject>
 #include <QString>
 
@@ -82,6 +83,10 @@ public:
     static bool mojave() { return instance().m_colors.mojave; }
     static bool plain();
     static QString themeDirectory();
+    // The active theme's theme.toml as the session has it (the "theme" object
+    // of the shell settings JSON), so programs can read tables the typed
+    // getters do not cover. Empty without a session (tests, plain runs).
+    static QJsonObject shellTheme();
     static QString assetPath(const QString &relative);
     static QString appDisplayName(const QString &appId, const QString &plainFallback);
     static Design design() { return instance().m_design; }

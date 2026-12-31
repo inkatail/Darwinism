@@ -583,7 +583,15 @@ void paint(QPainter &p, Id id, const QRectF &box, const QColor &c)
     }
     case SbComputer:
     case SbLaptop:
-    case SbPc: {
+    case SbPc:
+    case SbMacMini:
+    case SbMacPro:
+    case SbMacProCylinder:
+    case SbXserve:
+    case SbAirportExpress:
+    case SbAirportExtreme:
+    case SbAirportTower:
+    case SbTimeCapsule: {
         QPainterPath screen;
         screen.addRoundedRect(QRectF(1.5, 2.5, 13, 9), 1, 1);
         outline(screen, true);
@@ -750,6 +758,16 @@ static bool usesMavericksSidebarArt()
     return !Theme::mojave() && !Theme::snowLeopard() && !Theme::mountainLion();
 }
 
+// The picture of one kind of computer. Themes imported before it came have
+// only the ordinary one.
+static QString computerArt(const char *name)
+{
+    const QString own = QString::fromLatin1(name);
+    const bool there = usesMavericksSidebarArt()
+        && !Theme::assetPath(QStringLiteral("finder/sidebar/%1-18@2x.png").arg(own)).isEmpty();
+    return there ? own : QStringLiteral("computer");
+}
+
 static QString sidebarArt(Id id)
 {
     switch (id) {
@@ -773,6 +791,14 @@ static QString sidebarArt(Id id)
     case SbComputer: return QStringLiteral("computer");
     case SbLaptop: return usesMavericksSidebarArt() ? QStringLiteral("laptop") : QStringLiteral("computer");
     case SbPc: return usesMavericksSidebarArt() ? QStringLiteral("pc") : QStringLiteral("computer");
+    case SbMacMini: return computerArt("macmini");
+    case SbMacPro: return computerArt("macpro");
+    case SbMacProCylinder: return computerArt("macprocylinder");
+    case SbXserve: return computerArt("xserve");
+    case SbAirportExpress: return computerArt("airportexpress");
+    case SbAirportExtreme: return computerArt("airportextreme");
+    case SbAirportTower: return computerArt("airporttower");
+    case SbTimeCapsule: return computerArt("timecapsule");
     case SbAirDrop: return QStringLiteral("airdrop");
     case Eject: return QStringLiteral("eject");
     default: return QString();

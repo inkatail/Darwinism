@@ -4,10 +4,6 @@ A Qt file manager drawn to match the OS X 10.9 Mavericks Finder, with a dark
 appearance styled after the other Darwinism dark apps. It installs as its own
 launcher next to Nautilus and doesn't change your default file manager.
 
-| Light | Dark |
-|---|---|
-| ![light](docs/light.png) | ![dark](docs/dark.png) |
-
 ## Build and install
 
 You need Qt 6 (or Qt 5.15) with the Widgets module, plus CMake.

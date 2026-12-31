@@ -7,12 +7,15 @@
 
 .pragma library
 
-// The program's own Quit among its menu's entries: the one on Ctrl+Q, else
-// one worded like the panel's (`label`, as "Quit %1"); null for none.
+// The program's own Quit among its menu's entries: the one on Command+Q.
+// Darwinism programs publish Command as "Super" (docs/re/PARITY.md); other
+// programs publish their literal "Control+Q". Else one worded like the
+// panel's (`label`, as "Quit %1"); null for none.
 function own(entries, label) {
     const items = entries.filter(entry => !entry.separator && (entry.children ?? []).length === 0)
     const byKey = items.find(entry => (entry.shortcut ?? []).length === 2
-        && entry.shortcut[0] === "Control" && String(entry.shortcut[1]).toUpperCase() === "Q")
+        && (entry.shortcut[0] === "Super" || entry.shortcut[0] === "Control")
+        && String(entry.shortcut[1]).toUpperCase() === "Q")
     if (byKey !== undefined) {
         return byKey
     }

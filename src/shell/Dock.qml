@@ -15,6 +15,7 @@ import Shell.Native
 import "ApplicationEntry.js" as ApplicationEntry
 import "DockLayout.js" as DockLayout
 import "DroppedFiles.js" as DroppedFiles
+import "NotificationPrograms.js" as NotificationPrograms
 import "PanelWindows.js" as PanelWindows
 import "StartProgram.js" as StartProgram
 import "ThemeValues.js" as ThemeValues
@@ -563,6 +564,9 @@ PanelWindow {
     function badgeCountFor(entry, appId) {
         launcherBadges.revision
         const entryId = entry?.id ?? ""
+        if (banners !== null && !banners.wishesOf(NotificationPrograms.plainId(entryId !== "" ? entryId : appId)).badge) {
+            return 0
+        }
         const launcher = launcherBadges.countFor(entryId, appId)
         if (launcher >= 0) {
             return launcher

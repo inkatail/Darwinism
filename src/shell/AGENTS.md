@@ -1,0 +1,1 @@
+../../.claude/rules/qml-and-fonts.md

@@ -8,6 +8,7 @@
 #include "FileUtil.h"
 #include "Glyphs.h"
 #include "Models.h"
+#include "OverlayScrollBar.h"
 #include "Theme.h"
 
 #include <QtMath>
@@ -50,14 +51,19 @@ bool viewHasFocus(const QWidget *view)
     return f && (f == view || view->isAncestorOf(f));
 }
 
-void styleScrollBars(QAbstractScrollArea *area, const QColor &behind)
+void styleScrollBars(QAbstractScrollArea *area)
 {
-    QString sheet = Theme::styleSheet();
-    // Clear scroll bars show the window, which may be a dark style's.
-    if (behind.isValid() && Theme::transientScrollBars())
-        sheet += QStringLiteral("QScrollBar:vertical,QScrollBar:horizontal{background:%1;}").arg(behind.name());
-    area->verticalScrollBar()->setStyleSheet(sheet);
-    area->horizontalScrollBar()->setStyleSheet(sheet);
+    const bool overlay = Theme::transientScrollBars();
+    const QString sheet = overlay ? QString() : Theme::styleSheet();
+    for (QScrollBar *bar : {area->verticalScrollBar(), area->horizontalScrollBar()}) {
+        if (overlay) {
+            bar->setStyleSheet(sheet);
+            OverlayScrollBar::attachWithStyle(bar, Theme::c().dark);
+        } else {
+            OverlayScrollBar::detach(bar);
+            bar->setStyleSheet(sheet);
+        }
+    }
 }
 
 void elidedName(QPainter &p, const QRect &r, const QString &text, int flags)
@@ -531,7 +537,7 @@ void FinderListView::applyTheme()
     pal.setColor(QPalette::Window, Theme::c().listBase);
     pal.setColor(QPalette::Text, Theme::c().listText);
     setPalette(pal);
-    ViewKit::styleScrollBars(this, Theme::c().listBase);
+    ViewKit::styleScrollBars(this);
     viewport()->update();
     header()->viewport()->update();
 }
@@ -912,7 +918,7 @@ void FinderIconView::applyTheme()
     pal.setColor(QPalette::Text, Theme::c().listText);
     pal.setColor(QPalette::Highlight, Theme::c().listSel);
     setPalette(pal);
-    ViewKit::styleScrollBars(this, Theme::c().listBase);
+    ViewKit::styleScrollBars(this);
     viewport()->update();
 }
 
@@ -1156,9 +1162,9 @@ void FinderColumnView::applyTheme()
     pal.setColor(QPalette::Window, Theme::c().listBase);
     pal.setColor(QPalette::Text, Theme::c().listText);
     setPalette(pal);
-    ViewKit::styleScrollBars(this, Theme::c().listBase);
+    ViewKit::styleScrollBars(this);
     for (QAbstractItemView *v : findChildren<QAbstractItemView *>())
-        ViewKit::styleScrollBars(v, Theme::c().listBase);
+        ViewKit::styleScrollBars(v);
     viewport()->update();
 }
 
@@ -1176,7 +1182,7 @@ QAbstractItemView *FinderColumnView::createColumn(const QModelIndex &index)
     view->setRootIndex(index);
     if (model()->canFetchMore(index))
         model()->fetchMore(index);
-    ViewKit::styleScrollBars(view, Theme::c().listBase);
+    ViewKit::styleScrollBars(view);
     emit columnCreated(view);
     return view;
 }

@@ -1,23 +1,18 @@
 #include "display-modes.hpp"
 
-#include <QComboBox>
-#include <QFormLayout>
+#include <QIcon>
 #include <QJsonArray>
 #include <QJsonObject>
-#include <QMessageBox>
-#include <QPushButton>
-#include <QSignalBlocker>
-#include <QTimer>
-#include <QWidget>
+#include <QProcess>
 
 #include <algorithm>
-#include <cstdlib>
 
 #include "choices.hpp"
 #include "compositor-call.hpp"
+#include "confirm-sheet.hpp"
 
-// How long a new mode is shown before it is undone, unless kept.
-static const int keep_seconds = 15;
+// How long a new mode is shown before it is undone, unless kept. OS X counts
+// the same 15 seconds (Display.monitorPanel's _confirmationSecs).
 static const int millihertz_per_hertz = 1000;
 
 static ScreenMode mode_from_json(const QJsonObject& json)
@@ -30,34 +25,22 @@ static ScreenMode mode_from_json(const QJsonObject& json)
     return mode;
 }
 
-// As the compositor's config writes it: "1920x1080@60000".
-static QString written(int width, int height, int refresh)
-{
-    return QStringLiteral("%1x%2@%3").arg(width).arg(height).arg(refresh);
-}
-
-DisplayModes::DisplayModes(Choices& choices, QWidget* pane) : QObject(pane), choices(choices), pane(pane)
+DisplayModes::DisplayModes(Choices& choices, QObject* parent) : QObject(parent), choices(choices)
 {
     words = choices.configTable(QStringLiteral("settings")).value(QStringLiteral("words")).toMap();
+}
 
-    resolution_list = new QComboBox;
-    refresh_list = new QComboBox;
-    vrr_list = new QComboBox;
-    vrr_list->addItem(word("display_vrr_off", "Off"), QStringLiteral("off"));
-    vrr_list->addItem(word("display_vrr_games", "For full-screen games"), QStringLiteral("games"));
-    vrr_list->addItem(word("display_vrr_always", "Always"), QStringLiteral("always"));
+const QList<double>& DisplayModes::scaleStops()
+{
+    // From everything drawn largest to most room, as the pane's slider had
+    // them; OS X offers the scaled modes a Retina display knows.
+    static const QList<double> stops = {2.0, 1.75, 1.5, 1.25, 1.0};
+    return stops;
+}
 
-    connect(resolution_list, &QComboBox::activated, this, [this]() {
-        showRefreshRates();
-        choose();
-    });
-    connect(refresh_list, &QComboBox::activated, this, &DisplayModes::choose);
-    // Takes hold at once; "off" is the default, so it is not written.
-    connect(vrr_list, &QComboBox::activated, this, [this]() {
-        const QString vrr = vrr_list->currentData().toString();
-        writeScreenValue(shown_name, QStringLiteral("vrr"), vrr == QStringLiteral("off") ? QString() : vrr);
-    });
-    QTimer::singleShot(0, this, &DisplayModes::ask);
+QString DisplayModes::written(int width, int height, int refresh)
+{
+    return QStringLiteral("%1x%2@%3").arg(width).arg(height).arg(refresh);
 }
 
 void DisplayModes::ask()
@@ -69,7 +52,7 @@ void DisplayModes::ask()
             qWarning("darwinism-settings: the screens' modes are not known (%s)", qPrintable(problem));
             return;
         }
-        QList<ModedScreen> found;
+        QList<ModedScreen> screens;
         for (const QJsonValue& entry : answer.value(QStringLiteral("screens")).toArray())
         {
             const QJsonObject json = entry.toObject();
@@ -82,214 +65,38 @@ void DisplayModes::ask()
             {
                 reported.append(mode_from_json(mode.toObject()));
             }
+            // A built-in panel is offered the usual smaller sizes too.
             screen.modes = offered_modes(screen.name, screen.current, reported);
             screen.vrrSupported = json.value(QStringLiteral("vrr_supported")).toBool();
-            found.append(screen);
-        }
-        showScreens(found);
-    });
-}
-
-void DisplayModes::addRowsTo(QFormLayout* rows)
-{
-    form = rows;
-    form->addRow(word("display_resolution", "Resolution:"), resolution_list);
-    form->addRow(word("display_refresh", "Refresh rate:"), refresh_list);
-    form->addRow(word("display_vrr", "Variable refresh rate:"), vrr_list);
-    form->setRowVisible(resolution_list, false);
-    form->setRowVisible(refresh_list, false);
-    form->setRowVisible(vrr_list, false);
-}
-
-QList<QWidget*> DisplayModes::lists() const
-{
-    return {resolution_list, refresh_list, vrr_list};
-}
-
-void DisplayModes::showScreenNamed(const QString& name)
-{
-    shown_name = name;
-    showScreen();
-}
-
-int DisplayModes::shownIndex() const
-{
-    for (int index = 0; index < screens.size(); index++)
-    {
-        if (screens[index].name == shown_name)
-        {
-            return index;
-        }
-    }
-    return -1;
-}
-
-void DisplayModes::showScreens(const QList<ModedScreen>& found)
-{
-    screens.clear();
-    for (const ModedScreen& screen : found)
-    {
-        if (!screen.modes.isEmpty())
-        {
             screens.append(screen);
         }
-    }
-    showScreen();
-}
-
-void DisplayModes::showScreen()
-{
-    // A virtual screen, or one the compositor has not told of yet, has no rows.
-    const int index = shownIndex();
-    if (form != nullptr)
-    {
-        form->setRowVisible(resolution_list, index >= 0);
-        form->setRowVisible(refresh_list, index >= 0);
-        form->setRowVisible(vrr_list, index >= 0);
-    }
-    if (index < 0)
-    {
-        return;
-    }
-    const ModedScreen& screen = screens[index];
-    vrr_list->setEnabled(screen.vrrSupported);
-    vrr_list->setToolTip(screen.vrrSupported
-        ? QString()
-        : word("display_vrr_unsupported", "This display does not report variable refresh rate support."));
-    vrr_list->setCurrentIndex(qMax(0, vrr_list->findData(screenValue(screen.name, QStringLiteral("vrr")))));
-    const QString recommended = word("display_recommended", "%1 (recommended)");
-
-    // Each size once, the most pixels first.
-    QList<QSize> sizes;
-    QList<QSize> preferred_sizes;
-    for (const ScreenMode& mode : screen.modes)
-    {
-        const QSize size(mode.width, mode.height);
-        if (!sizes.contains(size))
-        {
-            sizes.append(size);
-        }
-        if (mode.preferred)
-        {
-            preferred_sizes.append(size);
-        }
-    }
-    std::sort(sizes.begin(), sizes.end(), [](const QSize& one, const QSize& other) {
-        const qint64 one_pixels = qint64(one.width()) * one.height();
-        const qint64 other_pixels = qint64(other.width()) * other.height();
-        return one_pixels != other_pixels ? one_pixels > other_pixels : one.width() > other.width();
+        found = screens;
+        emit changed();
     });
-
-    const QSignalBlocker quiet(resolution_list);
-    resolution_list->clear();
-    for (const QSize& size : sizes)
-    {
-        const QString text = QStringLiteral("%1 × %2").arg(size.width()).arg(size.height());
-        resolution_list->addItem(preferred_sizes.contains(size) ? recommended.arg(text) : text, size);
-    }
-    resolution_list->setCurrentIndex(resolution_list->findData(QSize(screen.current.width, screen.current.height)));
-    showRefreshRates();
 }
 
-void DisplayModes::showRefreshRates()
+const ModedScreen* DisplayModes::screenNamed(const QString& name) const
 {
-    const int index = shownIndex();
-    if (index < 0)
+    for (const ModedScreen& screen : found)
     {
-        return;
-    }
-    const ModedScreen& screen = screens[index];
-    const QSize size = resolution_list->currentData().toSize();
-    const QString hertz = word("display_hertz", "%1 Hz");
-
-    QList<int> rates;
-    for (const ScreenMode& mode : screen.modes)
-    {
-        if (QSize(mode.width, mode.height) == size && !rates.contains(mode.refresh))
+        if (screen.name == name)
         {
-            rates.append(mode.refresh);
+            return &screen;
         }
     }
-    std::sort(rates.begin(), rates.end(), std::greater<int>());
+    return nullptr;
+}
 
-    const QSignalBlocker quiet(refresh_list);
-    refresh_list->clear();
-    for (const int rate : rates)
+ModedScreen* DisplayModes::screenNamed(const QString& name)
+{
+    for (ModedScreen& screen : found)
     {
-        // 60000 is "60 Hz", 59940 "59.94 Hz".
-        const QString number = rate % millihertz_per_hertz == 0
-                                   ? QString::number(rate / millihertz_per_hertz)
-                                   : QString::number(double(rate) / millihertz_per_hertz, 'f', 2);
-        refresh_list->addItem(hertz.arg(number), rate);
-    }
-    // The current rate if this is the current size, else the highest. A
-    // custom mode's rate may come back a hair off the one asked: the nearest.
-    int shown = 0;
-    if (size == QSize(screen.current.width, screen.current.height))
-    {
-        for (int index = 1; index < rates.size(); index++)
+        if (screen.name == name)
         {
-            if (std::abs(rates[index] - screen.current.refresh) < std::abs(rates[shown] - screen.current.refresh))
-            {
-                shown = index;
-            }
+            return &screen;
         }
     }
-    refresh_list->setCurrentIndex(shown);
-    refresh_list->setEnabled(refresh_list->count() > 1);
-}
-
-void DisplayModes::choose()
-{
-    const int index = shownIndex();
-    if (index < 0)
-    {
-        return;
-    }
-    const ModedScreen& screen = screens[index];
-    const QSize size = resolution_list->currentData().toSize();
-    const int refresh = refresh_list->currentData().toInt();
-    // The rate shown for the current mode may be a hair off it (showRefreshRates).
-    if (size == QSize(screen.current.width, screen.current.height) &&
-        std::abs(refresh - screen.current.refresh) <= same_rate_millihertz)
-    {
-        return;
-    }
-
-    const QString name = screen.name;
-    const QString before = writtenMode(name);
-    writeMode(name, written(size.width(), size.height(), refresh));
-    const bool kept = keepAsked();
-    if (!kept)
-    {
-        writeMode(name, before);
-    }
-    // While the question was open the screens may have been read anew
-    // (one plugged in), and the rows shown afresh with the old mode.
-    for (ModedScreen& now : screens)
-    {
-        if (now.name == name && kept)
-        {
-            now.current.width = size.width();
-            now.current.height = size.height();
-            now.current.refresh = refresh;
-        }
-    }
-    showScreen();
-    if (kept)
-    {
-        emit modeChanged(name, size);
-    }
-}
-
-QString DisplayModes::writtenMode(const QString& name) const
-{
-    return screenValue(name, QStringLiteral("mode"));
-}
-
-void DisplayModes::writeMode(const QString& name, const QString& mode)
-{
-    writeScreenValue(name, QStringLiteral("mode"), mode);
+    return nullptr;
 }
 
 QString DisplayModes::screenValue(const QString& name, const QString& key) const
@@ -315,35 +122,161 @@ void DisplayModes::writeScreenValue(const QString& name, const QString& key, con
     choices.set(QStringLiteral("display"), QStringLiteral("screens"), all);
 }
 
-bool DisplayModes::keepAsked()
+void DisplayModes::applyChanges()
 {
-    QMessageBox question(pane);
-    question.setWindowTitle(pane->window()->windowTitle());
-    question.setIcon(QMessageBox::Question);
-    question.setText(word("display_keep", "Keep this resolution?"));
-    const QString countdown =
-        word("display_keep_countdown", "The screen goes back to the earlier resolution in %1 seconds.");
-    QPushButton* keep = question.addButton(word("display_keep_button", "Keep"), QMessageBox::AcceptRole);
-    QPushButton* revert = question.addButton(word("display_revert_button", "Revert"), QMessageBox::RejectRole);
-    // A screen that shows nothing leaves Return and Escape to undo it.
-    question.setDefaultButton(revert);
-    question.setEscapeButton(revert);
+    QProcess::startDetached(QStringLiteral("darwinism-reconfigure"), {});
+}
 
-    int seconds_left = keep_seconds;
-    question.setInformativeText(countdown.arg(seconds_left));
-    QTimer tick;
-    tick.setInterval(1000);
-    connect(&tick, &QTimer::timeout, &question, [&]() {
-        seconds_left--;
-        question.setInformativeText(countdown.arg(seconds_left));
-        if (seconds_left <= 0)
+ModeChangeAction modeChangeAction(const ScreenMode& mode, const ScreenMode& current, const QString& transform,
+                                   bool markedSafe)
+{
+    // The rate shown for the current mode may be a hair off it.
+    if (mode.width == current.width && mode.height == current.height &&
+        std::abs(mode.refresh - current.refresh) <= same_rate_millihertz)
+    {
+        return ModeChangeAction::None;
+    }
+    // Display.monitorPanel's selectResolutionAtIndex:/refreshHit: (REA,
+    // docs/re/RE_SPEC_DisplaysPane.md §4): the width/height thresholds are
+    // 1024x720, swapped on a 90/270-rotated screen.
+    const bool rotated = transform == QLatin1String("90") || transform == QLatin1String("270") ||
+                         transform == QLatin1String("flipped-90") || transform == QLatin1String("flipped-270");
+    const int min_width = rotated ? 720 : 1024;
+    const int min_height = rotated ? 1024 : 720;
+    const bool small = mode.width < min_width || mode.height < min_height;
+    if (markedSafe)
+    {
+        return small ? ModeChangeAction::AskScaledWarning : ModeChangeAction::ApplySilently;
+    }
+    return ModeChangeAction::AskModeChangeWarning;
+}
+
+void DisplayModes::chooseMode(const QString& name, const ScreenMode& mode, QWidget* sheet_parent)
+{
+    ModedScreen* screen = screenNamed(name);
+    if (screen == nullptr)
+    {
+        return;
+    }
+    const QString before = screenValue(name, QStringLiteral("mode"));
+    const QString wanted = written(mode.width, mode.height, mode.refresh);
+    QWidget* host = sheet_parent != nullptr ? sheet_parent->window() : nullptr;
+
+    const ModeChangeAction action =
+        modeChangeAction(mode, screen->current, screenValue(name, QStringLiteral("transform")),
+                         modeMarkedSafe(name, wanted));
+    if (action == ModeChangeAction::None)
+    {
+        return;
+    }
+
+    if (action == ModeChangeAction::ApplySilently || action == ModeChangeAction::AskScaledWarning)
+    {
+        // A mode already confirmed once: applied without asking, unless it
+        // is small enough that applications may not fit — then the
+        // scaled-resolution warning asks first.
+        if (action == ModeChangeAction::AskScaledWarning && host != nullptr && !warningAsked(host, true))
         {
-            revert->click();
+            return; // Cancel or Escape: nothing is applied.
         }
-    });
-    tick.start();
-    question.exec();
-    return question.clickedButton() == keep;
+        writeScreenValue(name, QStringLiteral("mode"), wanted);
+        applyChanges();
+        // The compositor is not re-asked afterwards, so the kept mode becomes
+        // the cached current one: the pane moves its selection to it, as OS X
+        // does once the new setting is confirmed.
+        screen->current = mode;
+        emit modeKept(name, mode);
+        return;
+    }
+
+    // A mode not confirmed yet: the mode-change warning asks BEFORE anything
+    // is applied (NSBeginAlertSheet with the BlackScreenWarning text); Cancel
+    // or Escape leaves the screen as it was.
+    if (host != nullptr && !warningAsked(host, false))
+    {
+        return;
+    }
+
+    writeScreenValue(name, QStringLiteral("mode"), wanted);
+    applyChanges();
+
+    // The mode is live now; the confirmation sheet counts down over it, as
+    // the re-presented ConfirmationPanel does after the change is applied.
+    if (keepAsked(sheet_parent))
+    {
+        markModeSafe(name, wanted);
+        screen->current = mode;
+        emit modeKept(name, mode);
+    }
+    else
+    {
+        writeScreenValue(name, QStringLiteral("mode"), before);
+        applyChanges();
+        emit changed();
+    }
+}
+
+// One of the two NSBeginAlertSheet warnings of Display.monitorPanel
+// (selectResolutionAtIndex: @0x8122 and @0x7f8a): an OK/Cancel alert hosted
+// like the confirmation sheet. scaled=false is the mode-change warning with
+// the BlackScreenWarning text; scaled=true is the small-mode warning. True
+// when OK was clicked; false on Cancel or Escape.
+bool DisplayModes::warningAsked(QWidget* host, bool scaled)
+{
+    const ConfirmSheetLooks looks = confirmSheetLooks(choices);
+    const QString title = scaled ? word("display_scaled_warning_title",
+                                        "Are you sure you want to switch to this scaled resolution?")
+                                 : word("display_mode_change_title", "About to change the display mode…");
+    const QString message = scaled
+        ? word("display_scaled_warning",
+               "When using this scaled resolution, some applications may not fit entirely on screen.")
+        : word("display_black_screen_warning",
+               "If your display becomes black, wait 15 seconds or press the Return key to return the display’s "
+               "settings to what they are now.");
+    // NSBeginAlertSheet shows the presenting application's icon at the left
+    // of the texts; the theme's System Preferences icon is that icon here.
+    const QPixmap icon = QIcon::fromTheme(QStringLiteral("preferences-system")).pixmap(64, 64);
+    auto* alert = new AlertSheet(host, looks, title, message,
+                                 {{word("display_cancel_button", "Cancel"), false},
+                                  {word("display_ok_button", "OK"), true}},
+                                 icon);
+    const int answer = alert->exec();
+    alert->deleteLater();
+    return answer == 1;
+}
+
+bool DisplayModes::modeMarkedSafe(const QString& name, const QString& mode) const
+{
+    const QVariantMap all = choices.value(QStringLiteral("display"), QStringLiteral("screens")).toMap();
+    const QStringList safe = all.value(name).toMap().value(QStringLiteral("safe_modes")).toStringList();
+    return safe.contains(mode);
+}
+
+void DisplayModes::markModeSafe(const QString& name, const QString& mode)
+{
+    QVariantMap all = choices.value(QStringLiteral("display"), QStringLiteral("screens")).toMap();
+    QVariantMap own = all.value(name).toMap();
+    QStringList safe = own.value(QStringLiteral("safe_modes")).toStringList();
+    if (!safe.contains(mode))
+    {
+        safe.append(mode);
+        own.insert(QStringLiteral("safe_modes"), safe);
+        all.insert(name, own);
+        choices.set(QStringLiteral("display"), QStringLiteral("screens"), all);
+    }
+}
+
+bool DisplayModes::keepAsked(QWidget* parent)
+{
+    QWidget* host = parent != nullptr ? parent->window() : nullptr;
+    if (host == nullptr)
+    {
+        return false;
+    }
+    auto* sheet = new ConfirmSheet(host, words, confirmSheetLooks(choices));
+    const bool kept = sheet->exec();
+    sheet->deleteLater();
+    return kept;
 }
 
 QString DisplayModes::word(const char* key, const char* fallback) const

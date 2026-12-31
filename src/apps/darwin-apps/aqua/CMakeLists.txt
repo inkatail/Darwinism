@@ -2,6 +2,7 @@ add_library(darwinism-aqua STATIC
     src/AquaTheme.cpp
     src/AquaPaint.cpp
     src/AquaStyle.cpp
+    src/OverlayScrollBar.cpp
     src/AquaWindow.cpp
     src/AquaWidgets.cpp
     src/AquaApp.cpp
@@ -43,3 +44,10 @@ else()
     message(STATUS "Wayland top-bar menus off: install qt6-base-private-dev, libwayland-dev and libwayland-bin")
 endif()
 set_target_properties(darwinism-aqua PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+if(BUILD_TESTING)
+    add_executable(aqua-overlay-scroll-bar-tests tests/OverlayScrollBarTests.cpp)
+    target_link_libraries(aqua-overlay-scroll-bar-tests PRIVATE darwinism-aqua Qt6::Widgets)
+    add_test(NAME aqua-overlay-scroll-bar COMMAND aqua-overlay-scroll-bar-tests)
+    set_tests_properties(aqua-overlay-scroll-bar PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+endif()

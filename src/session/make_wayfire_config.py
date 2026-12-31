@@ -240,7 +240,11 @@ def animation_sections(theme):
     animations = theme.get("animation", {})
     # Windows only. Wayfire's default also takes X11 menus ("x-or"), which
     # then pop in and out like windows while Wayland menus simply appear.
-    animate = ["[animate]", 'enabled_for = type equals "toplevel"']
+    # Wayfire's separate map/unmap fade defaults to overlay-layer windows
+    # (400 ms), which would fade the shell's menus, dock and banners in and
+    # out; Mavericks' menus open at once. A theme's own window fades go
+    # through open_animation/close_animation and enabled_for, not this option.
+    animate = ["[animate]", 'enabled_for = type equals "toplevel"', "fade_enabled_for = none"]
     sections = [animate]
     plugins = []
 
@@ -650,15 +654,11 @@ def screen_scale(own, general, screen):
     scale = own.get("scale", general)
     if scale != "auto":
         return scale
+    # The panel's own density decides, whatever mode is chosen: as on macOS,
+    # a dense panel keeps its 2x UI across the scaled modes, so changing the
+    # mode never flips the scale under a running program (which would keep
+    # drawing at the old scale until restarted).
     dpi = screen.get("dpi")
-    # A smaller mode stretched to the panel is that much less dense.
-    native_width = screen.get("width")
-    try:
-        chosen_width = int(str(own["mode"]).split("x")[0])
-    except (KeyError, ValueError):
-        chosen_width = None
-    if dpi is not None and native_width and chosen_width:
-        dpi = dpi * chosen_width / native_width
     return 2 if dpi is not None and dpi >= DENSE_SCREEN_DPI else 1
 
 

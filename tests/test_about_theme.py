@@ -381,6 +381,8 @@ class AboutThemeTest(unittest.TestCase):
         title = title[:title.index("function partitionTitle")]
         self.assertLess(title.index("if (disk.fusion)"), title.index("disk.flash"))
         self.assertLess(title.index("disk.flash"), title.index("disk.raid"))
+        # They have no wording for an external disk.
+        self.assertIn("disk.internal === false && !disk.fusion && !disk.flash && !disk.raid", title)
         self.assertIn("readonly property bool mavericksStorageResizable: mavericks && activeTab === 2", main)
         self.assertIn("minimumHeight: mavericksStorageResizable ? 226 : wantedHeight", main)
         self.assertIn("maximumHeight: mavericksStorageResizable ? 10000 : wantedHeight", main)
@@ -850,6 +852,65 @@ button_text_baseline_row = 16
         # A fresh import includes the later revision 61 correction.
         self.assertIn('title_emboss_color = "#ffffff40"', source)
 
+    def test_panel_title_offset_is_half_a_point(self):
+        """The panel title sits 0.5pt below the bar's centre. A 2x capture
+        with the real Lucida Grande UI installed measures the bold app-name
+        title's ink pixel-identical to the 10.9.5 reference this way (cols
+        110..198, rows 10..31 device px; docs/re/RE_SPEC_Dock_MenuBar.md,
+        "Menu position and title metrics"). An earlier reading of one device
+        row too low came from a capture whose sandbox lacked the theme fonts,
+        so Qt fell back to another face with different vertical metrics."""
+        source = (BACKEND / "make_theme.py").read_text()
+        self.assertIn("title_offset = 0.5\n", source)
+
+    def test_submenu_arrow_shape_matches_10_9_5_geometry(self):
+        """The submenu arrow is an 8x10 pt image ending 13 pt before the
+        menu's edge, its top 4 pt below the row top in a 19 pt row. A 2x
+        capture measures the reference's arrow ink at rows 236..255 device
+        px (row top 228) and 41 px left of the menu's interior right edge,
+        and the port now matches both (docs/re/RE_SPEC_Dock_MenuBar.md,
+        "The submenu arrow is a CoreUI image"). Revision 63 carries the
+        geometry to themes imported while it was 7x9."""
+        source = (BACKEND / "make_theme.py").read_text()
+        self.assertIn('submenu_arrow_shape = {{ width = 8, height = 10, '
+                      'color = "#404040", end_inset = 13 }}', source)
+        self.assertIn('submenu_arrow_shape = {{ width = 8, height = 10, '
+                      'color = "#ffffff", end_inset = 13 }}', source)
+        self.assertNotIn("middle_above_baseline = 5 }}", source)
+
+        with open(BACKEND / "looks" / "sea-lion" / "updates.toml", "rb") as file:
+            updates = tomllib.load(file)["update"]
+        rev63 = {update["revision"]: update for update in updates}[63]
+        corrections = rev63["corrections"]
+        self.assertIn({"table": "menu", "key": "submenu_arrow_shape",
+                       "was": {"width": 7, "height": 9, "color": "#404040",
+                               "end_inset": 13, "middle_above_baseline": 5},
+                       "now": {"width": 8, "height": 10, "color": "#404040",
+                               "end_inset": 13}}, corrections)
+        self.assertIn({"table": "dock.menu", "key": "submenu_arrow_shape",
+                       "was": {"width": 7, "height": 9, "color": "#ffffff",
+                               "end_inset": 13, "middle_above_baseline": 5},
+                       "now": {"width": 8, "height": 10, "color": "#ffffff",
+                               "end_inset": 13}}, corrections)
+
+        # A theme still holding the old value is corrected at refresh, in
+        # both colourings; one already at the new value is left alone.
+        import updates as look_updates
+        known = look_updates.read_updates(BACKEND / "looks" / "sea-lion")
+        old = ('submenu_arrow_shape = { width = 7, height = 9, color = "#404040",'
+               ' end_inset = 13, middle_above_baseline = 5 }\n')
+        new = ('submenu_arrow_shape = { width = 8, height = 10, color = "#404040",'
+               ' end_inset = 13 }\n')
+        with tempfile.TemporaryDirectory() as temporary:
+            for name, line, expected in (("sea-lion", old, new), ("sea-lion", new, new)):
+                theme_file = Path(temporary) / name / "theme.toml"
+                theme_file.parent.mkdir(exist_ok=True)
+                theme_file.write_text(f"[theme]\nrevision = 62\n[menu]\n{line}")
+                look_updates.refresh_theme(theme_file, known)
+                theme = tomllib.loads(theme_file.read_text())
+                self.assertEqual(theme["menu"]["submenu_arrow_shape"],
+                                 tomllib.loads(expected)["submenu_arrow_shape"])
+
     def test_updates_rev25_brings_classic_panel_fixes(self):
         """Revision 25: the classic About panel's utility button artwork
         (key-window coloured variants, a new import) and its layout metrics
@@ -1076,6 +1137,37 @@ button_text_baseline_row = 16
         listed = (BACKEND / "looks" / "sea-lion" / "needed-files.txt").read_text()
         for file_name in make_theme.GENERAL_PANE_PICTURES.values():
             self.assertIn(f"\t{make_theme.GENERAL_PANE_RESOURCES}/{file_name}\n", listed)
+
+    def test_notifications_pane_pictures_are_made_and_listed(self):
+        files = [*make_theme.NOTIFICATIONS_PANE_PICTURES.values(), *make_theme.NOTIFICATIONS_PANE_LOZENGE]
+        with tempfile.TemporaryDirectory() as temporary:
+            source, images = Path(temporary) / "source", Path(temporary) / "images"
+            source.mkdir()
+            for file_name in files:
+                color = "red" if "left" in file_name else "blue"
+                Image.new("RGBA", (20, 40), color).save(
+                    source / file_name, save_all=True, append_images=[Image.new("RGBA", (10, 20), color)])
+            make_theme.make_notifications_pane_pictures(source, images)
+            for name in make_theme.NOTIFICATIONS_PANE_PICTURES:
+                self.assertTrue((images / "settings" / f"{name}@2x.png").is_file())
+            for suffix, scale in (("", 1), ("@2x", 2)):
+                with Image.open(images / "settings" / f"notifications-style-mark{suffix}.png") as whole:
+                    self.assertEqual(whole.size, (30 * scale, 20 * scale))
+                    self.assertEqual(whole.getpixel((10 * scale - 1, 5)), (255, 0, 0, 255))
+                    self.assertEqual(whole.getpixel((10 * scale, 5)), (0, 0, 255, 255))
+        listed = (BACKEND / "looks" / "sea-lion" / "needed-files.txt").read_text()
+        for file_name in files:
+            self.assertIn(f"\t{make_theme.NOTIFICATIONS_PANE_RESOURCES}/{file_name}\n", listed)
+
+    def test_updates_rev64_brings_the_notifications_pane(self):
+        source = (BACKEND / "make_theme.py").read_text()
+        fresh = tomllib.loads(source.split("[settings.notifications]\n")[-1].split("\n\n")[0]
+                              .replace("{{", "{").replace("}}", "}"))
+        updates = tomllib.loads((BACKEND / "looks" / "sea-lion" / "updates.toml").read_text())["update"]
+        brought = next(update for update in updates if update["revision"] == 64)
+        self.assertEqual(brought["settings"]["settings.notifications"],
+                         {key: value for key, value in fresh.items() if key.endswith(("_color", "_shadow"))})
+        self.assertTrue(brought["import_brings"])
 
     def test_popup_buttons_get_their_label_end(self):
         """The left end comes from the label end, the rest stays."""

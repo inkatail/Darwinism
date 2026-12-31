@@ -220,7 +220,7 @@ import_brings = [
 [[update]]
 revision = 5
 
-# Menus close instantly as on OS X Mavericks.
+# Menus fade out as on OS X Mavericks (docs/mavericks-porting.md, "Menu animation").
 [update.settings."animation.menu_close"]
 kind = "fade"
 duration_ms = 200
@@ -2131,4 +2131,72 @@ now = "#ffffff40"
 revision = 62
 import_brings = [
     "The Calculator gets Mavericks' brushed metal window and keys.",
+]
+
+# The submenu arrow as 10.9.5 draws it: an 8x10 pt image, left edge at
+# ceil(item right - 21), centred in the item's row (MenuBox.qml now places
+# it that way; docs/re/RE_SPEC_Dock_MenuBar.md).
+[[update]]
+revision = 63
+
+[[update.corrections]]
+table = "menu"
+key = "submenu_arrow_shape"
+was = { width = 7, height = 9, color = "#404040", end_inset = 13, middle_above_baseline = 5 }
+now = { width = 8, height = 10, color = "#404040", end_inset = 13 }
+
+[[update.corrections]]
+table = "menu"
+key = "submenu_arrow_shape"
+was = { width = 7, height = 9, color = "#9e9e9e", end_inset = 13, middle_above_baseline = 5 }
+now = { width = 8, height = 10, color = "#9e9e9e", end_inset = 13 }
+
+[[update.corrections]]
+table = "dock.menu"
+key = "submenu_arrow_shape"
+was = { width = 7, height = 9, color = "#ffffff", end_inset = 13, middle_above_baseline = 5 }
+now = { width = 8, height = 10, color = "#ffffff", end_inset = 13 }
+
+# The Notifications pane of System Preferences
+# (docs/re/RE_SPEC_NotificationsPane.md).
+[[update]]
+revision = 64
+import_brings = [
+    "The pictures of the Notifications settings: Do Not Disturb, the three alert styles, the box around them and the arrows beside a time.",
+]
+
+[update.settings."settings.notifications"]
+quiet_sample_text_color = "#6e85b0"
+style_mark_text_color = "#ffffff"
+style_mark_text_shadow = "#555555"
+group_text_color = "#758192"
+group_line_color = "#cccccc"
+summary_text_color = "#a3a3a3"
+selected_row_text_shadow = "#00000059"
+
+# The Displays pane's picture of the display itself
+# (docs/re/RE_SPEC_DisplaysPane.md §10): the pictures Icons.plist names and
+# the vendor/product table the pane looks a display up in. Themes imported
+# before this update keep the empty picture reserve until they re-import.
+[[update]]
+revision = 65
+import_brings = [
+    "The Displays settings show the display's own picture, with the generic display picture for displays the installer has no picture of.",
+]
+
+# A picture for each kind of computer in the Finder's Shared section
+# (docs/re/RE_SPEC_FinderSidebar.md, "Shared computers").
+[[update]]
+revision = 66
+import_brings = [
+    "The Finder shows computers on the network by their model: Mac mini, Mac Pro, Xserve, AirPort and Time Capsule.",
+]
+
+# Terminal's ten settings profiles with their original colours, fonts and
+# flags, decoded from Terminal.app's Initial Settings (docs/re/RE_SPEC_Terminal.md).
+# Themes imported before this update keep the port's built-in approximations.
+[[update]]
+revision = 67
+import_brings = [
+    "Terminal's settings profiles (Basic, Grass, Homebrew, Man Page, Novel, Ocean, Pro, Red Sands, Silver Aerogel, Solid Colors) carry their original colors, fonts and cursor and exit behavior.",
 ]

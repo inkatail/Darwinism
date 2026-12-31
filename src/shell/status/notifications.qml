@@ -18,7 +18,7 @@ StatusItem {
     // With Option held, a press turns Do Not Disturb on or off instead.
     onActivated: {
         if ((pressModifiers & Qt.AltModifier) && banners !== null) {
-            banners.doNotDisturb = !banners.doNotDisturb
+            banners.switchQuiet(!banners.doNotDisturb)
         } else {
             panel.shell.run("notification_list")
         }

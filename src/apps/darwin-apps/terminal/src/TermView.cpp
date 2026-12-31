@@ -1043,9 +1043,17 @@ bool TermView::event(QEvent *e)
         auto *k = static_cast<QKeyEvent *>(e);
         const Qt::KeyboardModifiers m = k->modifiers() & ~Qt::KeypadModifier;
         const int key = k->key();
+        // Menu shortcuts live on Ctrl+Shift+*, Ctrl+Alt+* (⌥⌘) and
+        // Ctrl+Meta+* (⌃⌘); plain Ctrl+letter and Alt+letter must reach the
+        // shell. The direct ⌘ bindings on navigation keys, ` and , are
+        // listed so the view does not claim them (RE_SPEC_Terminal.md §3).
         const bool menuKey = (m & Qt::ControlModifier && m & Qt::ShiftModifier) ||
-                             (m == Qt::ControlModifier && (key == Qt::Key_Plus || key == Qt::Key_Equal || key == Qt::Key_Minus ||
-                                                           key == Qt::Key_0 || key == Qt::Key_PageUp || key == Qt::Key_PageDown)) ||
+                             (m & Qt::ControlModifier && m & Qt::AltModifier) ||
+                             (m == Qt::ControlModifier && (key == Qt::Key_Plus || key == Qt::Key_Minus ||
+                                                           key == Qt::Key_Home || key == Qt::Key_End ||
+                                                           key == Qt::Key_PageUp || key == Qt::Key_PageDown ||
+                                                           key == Qt::Key_Up || key == Qt::Key_Down ||
+                                                           key == Qt::Key_QuoteLeft || key == Qt::Key_Comma)) ||
                              (m & Qt::MetaModifier);
         if (!menuKey && (m & (Qt::ControlModifier | Qt::AltModifier) || key == Qt::Key_Tab || key == Qt::Key_Backtab ||
                          key == Qt::Key_Escape || (key >= Qt::Key_F1 && key <= Qt::Key_F12))) {
@@ -1062,30 +1070,6 @@ void TermView::keyPressEvent(QKeyEvent *e)
 {
     const Qt::KeyboardModifiers qm = e->modifiers();
     const int key = e->key();
-    if (qm & Qt::ShiftModifier && !(qm & Qt::ControlModifier)) {
-        switch (key) {
-        case Qt::Key_PageUp:
-            scrollPages(-1);
-            return;
-        case Qt::Key_PageDown:
-            scrollPages(1);
-            return;
-        case Qt::Key_Home:
-            if (!m_altScreen) {
-                scrollToTop();
-                return;
-            }
-            break;
-        case Qt::Key_End:
-            if (!m_altScreen) {
-                scrollToBottom();
-                return;
-            }
-            break;
-        default:
-            break;
-        }
-    }
     if (m_pid <= 0)
         return;
     const VTermModifier mod = mods(qm);
@@ -1470,13 +1454,20 @@ static void pasteInto(TermView *v, VTerm *vt, const QString &text, const std::fu
     vterm_keyboard_end_paste(vt);
 }
 
-static QString shellEscaped(const QString &path)
+// -[NSString stringByEscapingPathAndInitialTilde:] (Terminal.app @0x100046c08):
+// a backslash is inserted before every character of this set. With
+// escapeInitialTilde false (stringByEscapingPath, used for dropped files) a
+// leading '~' is skipped; with true (escapedFilename, Paste Escaped Text) it
+// is escaped like any other character.
+QString TermView::escapePath(const QString &text, bool escapeInitialTilde)
 {
-    static const QString special = QStringLiteral(" \t'\"\\()[]{}<>|&;$`!*?#~=%^,");
+    static const QString special = QStringLiteral("\\!|&;<>()$'` \t\n*?[]#~=%{},:\"");
     QString out;
-    out.reserve(path.size() + 8);
-    for (const QChar ch : path) {
-        if (special.contains(ch))
+    out.reserve(text.size() + 8);
+    const int from = !escapeInitialTilde && text.startsWith(QLatin1Char('~')) ? 1 : 0;
+    for (int i = 0; i < text.size(); ++i) {
+        const QChar ch = text.at(i);
+        if (i >= from && special.contains(ch))
             out += QLatin1Char('\\');
         out += ch;
     }
@@ -1488,7 +1479,7 @@ static QString dropText(const QMimeData *md)
     if (md->hasUrls()) {
         QStringList parts;
         for (const QUrl &u : md->urls())
-            parts << (u.isLocalFile() ? shellEscaped(u.toLocalFile()) : u.toString());
+            parts << (u.isLocalFile() ? TermView::escapePath(u.toLocalFile(), false) : u.toString());
         if (!parts.isEmpty())
             return parts.join(QLatin1Char(' ')) + QLatin1Char(' ');
     }
@@ -1540,6 +1531,22 @@ void TermView::pasteSelection()
     scrollToBottom();
 }
 
+// -[TTView pasteEscaped:] / pasteSelectionEscaped:: the pasteboard text goes
+// through escapedFilename and is written raw — no newline conversion and no
+// bracketed-paste markers, so the backslashes (escaped newlines become line
+// continuations) reach the shell intact.
+void TermView::pasteEscaped(bool selection)
+{
+    QString t = selection ? QApplication::clipboard()->text(QClipboard::Selection)
+                          : QApplication::clipboard()->text();
+    if (t.isEmpty() && selection && hasSelection())
+        t = selectedText();
+    if (t.isEmpty() || m_pid <= 0)
+        return;
+    writePty(escapePath(t, true).toUtf8());
+    scrollToBottom();
+}
+
 void TermView::selectAll()
 {
     m_selStart = {firstAbs(), 0};
@@ -1554,6 +1561,61 @@ void TermView::clearScrollback()
     m_scrollback.clear();
     m_scroll = 0;
     clearSelection();
+    updateScrollBar();
+    update();
+}
+
+// -[TTView clearAll:]: clears the selection, wipes the visible lines and the
+// scrollback, keeping the cursor's line. libvterm cells cannot be written
+// directly, so the display is erased with ED and the cursor line is
+// re-emitted with autowrap off; its rendition is lost until the shell
+// redraws it (the original keeps the line's attributes).
+void TermView::clearAll()
+{
+    clearSelection();
+    QString cursorLine;
+    if (m_pid > 0) {
+        const Line &line = lineRef(screenAbs() + m_cursor.row);
+        for (const Cell &c : line) {
+            if (c.ch)
+                cursorLine += QString::fromUcs4(&c.ch, 1);
+            else
+                cursorLine += QLatin1Char(' ');
+        }
+        while (cursorLine.endsWith(QLatin1Char(' ')))
+            cursorLine.chop(1);
+    }
+    m_dropped += qint64(m_scrollback.size());
+    m_scrollback.clear();
+    m_scroll = 0;
+    if (m_pid > 0) {
+        QByteArray seq("\x1b[2J");
+        if (!cursorLine.isEmpty())
+            seq += "\x1b[?7l\r" + cursorLine.toUtf8() + "\x1b[?7h"
+                   + QStringLiteral("\x1b[%1;%2H").arg(m_cursor.row + 1).arg(m_cursor.col + 1).toLatin1();
+        vterm_input_write(m_vt, seq.constData(), size_t(seq.size()));
+        vterm_screen_flush_damage(m_screen);
+    }
+    updateScrollBar();
+    update();
+}
+
+// -[TTView centerSelectionInVisibleArea:]: scrolls so the selection (or, with
+// none, the cursor line) is centered — only when it is not fully visible.
+void TermView::centerSelectionInVisibleArea()
+{
+    qint64 first, last;
+    if (hasSelection()) {
+        first = qMin(m_selStart.first, m_selEnd.first);
+        last = qMax(m_selStart.first, m_selEnd.first);
+    } else {
+        first = last = screenAbs() + m_cursor.row;
+    }
+    const qint64 top = topAbs();
+    if (first >= top && last < top + m_rows)
+        return;
+    const qint64 mid = (first + last) / 2;
+    m_scroll = qBound(0, int(screenAbs() - (mid - m_rows / 2)), int(m_scrollback.size()));
     updateScrollBar();
     update();
 }

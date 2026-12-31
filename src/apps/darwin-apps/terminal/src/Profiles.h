@@ -57,5 +57,7 @@ signals:
 private:
     Profiles();
     void load();
+    void loadThemeProfiles();
     QList<Profile> m_list;
+    QString m_themeDefaultProfile;
 };

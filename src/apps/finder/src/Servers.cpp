@@ -223,7 +223,7 @@ QList<Neighbor> Neighbors::list()
             if (port > 0 && port != (scheme == QLatin1String("smb") ? 445 : scheme == QLatin1String("afp") ? 548 : 22))
                 url.setPort(port);
             url.setPath(QStringLiteral("/"));
-            out << Neighbor{f.name, url.toString(QUrl::FullyEncoded), f.host, models.value(f.name).contains(QLatin1String("Book"))};
+            out << Neighbor{f.name, url.toString(QUrl::FullyEncoded), f.host, models.value(f.name)};
         }
     std::sort(out.begin(), out.end(), [](const Neighbor &a, const Neighbor &b) { return a.name.localeAwareCompare(b.name) < 0; });
     return out;

@@ -15,6 +15,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QTimeEdit>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMenu>
@@ -31,6 +32,7 @@
 #include "choices.hpp"
 #include "dock-menu.hpp"
 #include "general-pane.hpp"
+#include "notifications-pane.hpp"
 #include "overview.hpp"
 #include "page-motion.hpp"
 #include "search-results.hpp"
@@ -636,6 +638,80 @@ class TestSettingsFrame : public QObject
         QVERIFY(pane->findChild<QCheckBox*>("general_close_windows")->isChecked());
         QVERIFY(pane->findChild<QCheckBox*>("general_smoothing")->isChecked());
         // The page is drawn without any of the theme's pictures.
+        QVERIFY(!pane->grab().isNull());
+    }
+
+    // NotificationCenterPref.nib's page, its list, and what the choices write.
+    void notifications_are_the_nibs()
+    {
+        const auto kept = [this] {
+            QFile file(choicesPath());
+            return file.open(QIODevice::ReadOnly)
+                ? QJsonDocument::fromJson(file.readAll()).object()["notifications"].toObject()
+                : QJsonObject();
+        };
+        Choices choices;
+        const auto sender = [](const char* name) { return QVariantMap{{"name", name}, {"icon", ""}}; };
+        choices.set("notifications", "seen",
+            QVariantMap{{"zz-one", sender("AAA One")}, {"zz-two", sender("AAA Two")}, {"zz-three", sender("AAA Zed")}});
+        SettingsWindow window(choices);
+        window.show();
+        window.showPane(QStringLiteral("notifications"));
+        auto* pane = window.findChild<NotificationsPane*>();
+        QVERIFY(pane);
+        QCOMPARE(pane->size(), QSize(668, 490));
+        QCOMPARE(pane->mapTo(pane->parentWidget(), QPoint(0, 0)), QPoint(0, 0));
+
+        auto* list = pane->findChild<QListWidget*>("notifications_list");
+        const auto shown = [list] {
+            QStringList titles;
+            for (int row = 0; row < list->count(); row++)
+            {
+                titles << list->item(row)->text();
+            }
+            return titles;
+        };
+        const auto ours = [&shown] { return shown().filter(QStringLiteral("AAA")); };
+        QCOMPARE(shown().first(), QStringLiteral("Do Not Disturb"));
+        QCOMPARE(shown().at(1), QStringLiteral("In Notification Center"));
+        QCOMPARE(shown().last(), QStringLiteral("Not In Notification Center"));
+        QCOMPARE(ours(), QStringList({"AAA One", "AAA Two", "AAA Zed"}));
+        QCOMPARE(list->currentRow(), 0);
+        QCOMPARE(list->sizeHintForRow(0), 41);
+        QCOMPARE(list->sizeHintForRow(1), 31);
+
+        // Do Not Disturb: the hours of a new OS X, and FaceTime's boxes greyed.
+        const auto box = [pane](const char* name) { return pane->findChild<QCheckBox*>(QLatin1String(name)); };
+        QVERIFY(!box("notifications_quiet_scheduled")->isChecked());
+        QVERIFY(box("notifications_quiet_mirroring")->isChecked());
+        QVERIFY(!box("notifications_calls")->isEnabled());
+        auto* from = pane->findChild<QTimeEdit*>("notifications_quiet_from");
+        QCOMPARE(from->time(), QTime(22, 0));
+        QCOMPARE(pane->findChild<QTimeEdit*>("notifications_quiet_to")->time(), QTime(7, 0));
+        box("notifications_quiet_scheduled")->click();
+        from->setTime(QTime(21, 30));
+        QCOMPARE(kept()["quiet_scheduled"].toBool(), true);
+        QCOMPARE(kept()["quiet_from"].toInt(), 21 * 60 + 30);
+
+        // A program's page.
+        list->setCurrentRow(int(shown().indexOf(QStringLiteral("AAA Two"))));
+        QVERIFY(box("notifications_badge")->isVisible());
+        QVERIFY(!box("notifications_preview")->isVisible());
+        box("notifications_sound")->click();
+        QTest::mouseClick(pane->findChild<QWidget*>("notifications_style"), Qt::LeftButton, {}, QPoint(300, 40));
+        QCOMPARE(kept()["programs"].toObject()["zz-two"].toObject(), (QJsonObject{{"sound", false}, {"style", "alert"}}));
+
+        // Out of the list and back to its top.
+        box("notifications_in_list")->click();
+        QCOMPARE(shown().last(), QStringLiteral("AAA Two"));
+        QCOMPARE(list->currentItem()->text(), QStringLiteral("AAA Two"));
+        pane->moveProgram(QStringLiteral("zz-two"), 2);
+        QCOMPARE(shown().at(2), QStringLiteral("AAA Two"));
+        QCOMPARE(kept()["order"].toArray().first().toString(), QStringLiteral("zz-two"));
+        QVERIFY(kept()["programs"].toObject()["zz-two"].toObject()["in_list"].toBool());
+        // Nothing goes above the first heading.
+        pane->moveProgram(QStringLiteral("zz-one"), 1);
+        QCOMPARE(shown().at(2), QStringLiteral("AAA Two"));
         QVERIFY(!pane->grab().isNull());
     }
 

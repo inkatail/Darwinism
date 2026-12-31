@@ -605,6 +605,21 @@ class TestWindowAnimations(SessionTestCase):
             self.assertIs(make_wayfire_config.with_minimize_effect(theme, effect), theme)
         self.assertEqual(make_wayfire_config.with_minimize_effect({}, "scale"), {})
 
+    def test_overlay_windows_never_fade_on_map_or_unmap(self):
+        """Wayfire's animate defaults its separate map/unmap fade to
+        overlay-layer windows (400 ms), which faded the shell's menus open;
+        Mavericks' menus open at once (docs/mavericks-porting.md, "Menu animation"). A
+        theme's own window fades are unaffected: they go through
+        open_animation/close_animation and enabled_for."""
+        sys.path[:0] = [self.folder.name, str(SESSION_SOURCE_DIR)]
+        try:
+            import make_wayfire_config
+        finally:
+            del sys.path[:2]
+        sections, _plugins = make_wayfire_config.animation_sections({})
+        self.assertIn("fade_enabled_for = none", sections[0])
+        self.assertIn('enabled_for = type equals "toplevel"', sections[0])
+
 
 class TestLoginProgram(unittest.TestCase):
     def run_script(self, home, on, entry):
@@ -653,8 +668,9 @@ class TestUncoveredColour(SessionTestCase):
 
 
 class TestScreenScale(SessionTestCase):
-    def test_a_stretched_mode_is_less_dense(self):
-        # A dense panel shown at half its width is drawn at once, not twice.
+    def test_the_panels_own_density_decides_the_auto_scale(self):
+        # As on macOS, a dense panel keeps its 2x UI across the modes, so
+        # changing the mode never flips the scale under a running program.
         sys.path[:0] = [self.folder.name, str(SESSION_SOURCE_DIR)]
         try:
             import make_wayfire_config
@@ -665,8 +681,16 @@ class TestScreenScale(SessionTestCase):
             native = make_wayfire_config.display_sections({})
             stretched = make_wayfire_config.display_sections(
                 {"display": {"screens": {"eDP-1": {"mode": "1280x800@60000"}}}})
+            explicit = make_wayfire_config.display_sections(
+                {"display": {"screens": {"eDP-1": {"mode": "1280x800@60000", "scale": 1}}}})
         self.assertIn("scale = 2", native[0])
-        self.assertIn("scale = 1", stretched[0])
+        self.assertIn("scale = 2", stretched[0])
+        self.assertIn("scale = 1", explicit[0])
+        ordinary = {"DP-1": {"width": 1920, "dpi": 96.0}}
+        with unittest.mock.patch.object(make_wayfire_config, "connected_screens", return_value=ordinary):
+            small_mode = make_wayfire_config.display_sections(
+                {"display": {"screens": {"DP-1": {"mode": "1280x800@60000"}}}})
+        self.assertIn("scale = 1", small_mode[0])
 
     def test_a_size_the_screen_does_not_list_gets_its_timings(self):
         # Wayfire sets only a listed size on a real screen; any other is
@@ -1389,6 +1413,24 @@ class TestKdeColours(SessionTestCase):
         self.assertEqual(make_app_theme.kvantum_color("#323232ff"), "#323232")
         self.assertEqual(make_app_theme.kvantum_color("#ffffff19"), "#19ffffff")
         self.assertEqual(make_app_theme.kvantum_color("#0a84ff"), "#0a84ff")
+
+    def test_windows_without_a_menu_bar_get_the_window_colour(self):
+        # Kvantum paints them with [Dialog]'s picture, a grey gradient in some stock themes; others have no [Dialog].
+        for base in ("KvFlatLight", "KvMojaveLight"):
+            if not Path("/usr/share/Kvantum", base).is_dir():
+                self.skipTest("Kvantum is not installed")
+            theme = self.home / base
+            shutil.copytree(THEMES_DIR / "plain", theme)
+            text = (theme / "theme.toml").read_text()
+            (theme / "theme.toml").write_text(text.replace('"KvFlatLight"', f'"{base}"'))
+            output = self.home / f"{base}-out"
+            self.run_script("make_app_theme.py", theme, output)
+            settings = configparser.RawConfigParser(strict=False)
+            settings.read(output / "share/themes/DesktopTheme/Kvantum/DesktopTheme.kvconfig")
+            for section in ("Window", "Dialog"):
+                self.assertEqual(settings[section]["interior"], "false")
+                self.assertNotIn("interior.element", settings[section])
+
     def test_default_scheme_is_the_themes(self):
         # A KDE program set to "Default" takes Breeze's scheme by its file
         # name; the session's own copy of that name must hold the theme's.

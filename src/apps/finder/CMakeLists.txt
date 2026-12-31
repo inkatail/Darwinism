@@ -43,11 +43,14 @@ add_executable(darwinism-finder
     src/TagActions.cpp
     src/Servers.cpp
     src/Services.cpp
+    ../darwin-apps/aqua/src/OverlayScrollBar.cpp
+    ../darwin-apps/aqua/src/OverlayScrollBar.h
 )
 target_compile_definitions(darwinism-finder PRIVATE
     DARWINISM_FINDER_VERSION="${PROJECT_VERSION}"
     QT_NO_CAST_FROM_ASCII
     QT_DISABLE_DEPRECATED_BEFORE=0x050F00)
+target_include_directories(darwinism-finder PRIVATE ../darwin-apps/aqua/src)
 target_link_libraries(darwinism-finder PRIVATE Qt${QT_VERSION_MAJOR}::Widgets)
 
 find_package(Qt${QT_VERSION_MAJOR} QUIET COMPONENTS DBus)
@@ -108,6 +111,14 @@ else()
 endif()
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     target_compile_options(darwinism-finder PRIVATE -Wall -Wextra)
+endif()
+
+include(CTest)
+if(BUILD_TESTING)
+    add_executable(finder-computer-kind-tests tests/ComputerKindTests.cpp)
+    target_include_directories(finder-computer-kind-tests PRIVATE src)
+    target_link_libraries(finder-computer-kind-tests PRIVATE Qt${QT_VERSION_MAJOR}::Gui)
+    add_test(NAME finder-computer-kind COMMAND finder-computer-kind-tests)
 endif()
 
 include(GNUInstallDirs)

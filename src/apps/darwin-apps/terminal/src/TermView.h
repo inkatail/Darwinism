@@ -50,8 +50,15 @@ public:
     void copy();
     void paste();
     void pasteSelection();
+    void pasteEscaped(bool selection);
     void selectAll();
     void clearScrollback();
+    void clearAll();
+    void centerSelectionInVisibleArea();
+    // -[NSString stringByEscapingPathAndInitialTilde:] of Terminal.app:
+    // backslash-escapes every character of its set; a leading '~' is left
+    // alone unless escapeInitialTilde (escapedFilename, Paste Escaped Text).
+    static QString escapePath(const QString &text, bool escapeInitialTilde);
     void reset(bool hard);
     void scrollToTop();
     void scrollToBottom();

@@ -71,8 +71,10 @@ private:
     bool confirmTerminate(const QList<TermView *> &views, const QString &what);
     void moveTabToNewWindow();
     void mergeAllWindows();
-    void saveText();
-    void printText();
+    void cycleThroughWindows();
+    void saveText(bool selection);
+    void printText(bool selectionOnly);
+    void openManPage(bool index);
     void editTitle();
     void newCommand();
     void newRemoteConnection();
@@ -88,6 +90,7 @@ class Inspector : public Aqua::Panel {
 public:
     static Inspector *instance();
     void follow(TermWindow *w);
+    void focusTitleField();
 
 private:
     Inspector();

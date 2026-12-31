@@ -8,6 +8,7 @@ import Quickshell
 import Quickshell.Wayland
 import Quickshell.Services.Notifications
 import "ApplicationEntry.js" as ApplicationEntry
+import "NotificationPrograms.js" as NotificationPrograms
 import "ThemeValues.js" as ThemeValues
 
 Scope {
@@ -72,8 +73,59 @@ Scope {
         return arrivals[notification.id] ?? Date.now()
     }
 
+    // Leaves its program's list alone if the user wants it out of there.
     function keep(notification) {
+        if (!(notification.fromShell ?? false) && !wishesFor(notification).in_list) {
+            // Later: closing it takes away the banner this may be called from.
+            Qt.callLater(() => notification.expire())
+            return
+        }
         kept = [notification].concat(kept)
+    }
+
+    // --- What the user chose for each program ---------------------------------
+    readonly property var programs: choices?.value("notifications", "programs") ?? ({})
+    // Program ids by notification id, looked up once.
+    property var programIds: ({})
+    function programOf(notification) {
+        const known = programIds[notification.id]
+        if (known !== undefined) {
+            return known
+        }
+        const names = [notification.desktopEntry, notification.appName].filter(name => name !== "")
+        const entry = names.map(name => ApplicationEntry.of(DesktopEntries, name)).find(found => found) ?? null
+        const id = NotificationPrograms.plainId(entry?.id ?? names[0] ?? "")
+        programIds[notification.id] = id
+        return id
+    }
+    function wishesOf(id) {
+        return NotificationPrograms.wishesOf(programs, id, choices?.value("notifications", "most_of_a_program") ?? 0)
+    }
+    function wishesFor(notification) {
+        return wishesOf(programOf(notification))
+    }
+    // Notes who sends notifications, for the settings to list.
+    function noteSender(notification) {
+        const id = programOf(notification)
+        const seen = choices?.value("notifications", "seen") ?? ({})
+        if (choices === null || id === "" || seen[id] !== undefined) {
+            return
+        }
+        const sender = { name: notification.appName !== "" ? notification.appName : id, icon: iconOf(notification) }
+        choices.set("notifications", "seen", Object.assign({}, seen, { [id]: sender }))
+    }
+
+    // A program that sends several at once is heard once a second.
+    property var lastHeard: ({})
+    function sound(notification) {
+        const id = programOf(notification)
+        const now = Date.now()
+        if (sounds === null || now - (lastHeard[id] ?? 0) <= 1000
+                || (!(notification.fromShell ?? false) && !wishesOf(id).sound)) {
+            return
+        }
+        lastHeard[id] = now
+        sounds.play("message")
     }
 
     // A minimised window of the program a pressed notification came from;
@@ -143,19 +195,50 @@ Scope {
     }
 
     property bool paused: false
-    // Turned on by hand, it lasts until midnight.
-    property bool doNotDisturb: false
-    SystemClock {
-        enabled: root.doNotDisturb
-        precision: SystemClock.Minutes
-        property int day: -1
-        onDateChanged: {
-            if (root.doNotDisturb && day >= 0 && day !== date.getDate()) {
-                root.doNotDisturb = false
-            }
-            day = date.getDate()
+
+    // --- Do Not Disturb -------------------------------------------------------
+    // Switched by hand, it stays so until midnight; otherwise it follows the
+    // hours chosen in the settings.
+    readonly property bool doNotDisturb: quiet.on
+    readonly property var quiet: NotificationPrograms.quietState(
+        quietDay === today ? quietChosen : null, quietMirrored, quietScheduled, minute, quietFrom, quietTo)
+    readonly property string quietWords: NotificationPrograms.quietWords(quiet.reason, minute, quietTo, wishes,
+        minutes => Qt.formatTime(new Date(2000, 0, 1, Math.floor(minutes / 60), minutes % 60),
+                                 wishes.time_today ?? "h:mm AP"))
+    property bool quietChosen: false
+    property string quietDay: ""
+    // Nothing in the compositor mirrors screens yet; true once it does and
+    // [notifications] quiet_when_mirroring is on.
+    readonly property bool quietMirrored: false
+    readonly property bool quietScheduled: choices?.value("notifications", "quiet_scheduled") ?? false
+    readonly property int quietFrom: choices?.value("notifications", "quiet_from") ?? 1320
+    readonly property int quietTo: choices?.value("notifications", "quiet_to") ?? 420
+    readonly property string quietHours: `${quietScheduled} ${quietFrom} ${quietTo}`
+    // New hours count at once, whatever the switch was last put to.
+    onQuietHoursChanged: {
+        if (ready) {
+            quietDay = ""
         }
-        onEnabledChanged: day = -1
+    }
+    readonly property string today: Qt.formatDate(quietClock.date, "yyyy-MM-dd")
+    readonly property int minute: quietClock.date.getHours() * 60 + quietClock.date.getMinutes()
+    SystemClock {
+        id: quietClock
+        precision: SystemClock.Minutes
+    }
+    function switchQuiet(on) {
+        quietChosen = on
+        quietDay = today
+        // On for today, it is still on after logging in again.
+        choices?.set("notifications", "quiet_day", on ? today : "")
+    }
+    property bool ready: false
+    Component.onCompleted: {
+        if (choices?.value("notifications", "quiet_day") === today) {
+            quietChosen = true
+            quietDay = today
+        }
+        ready = true
     }
 
     // An alert stays until answered; everything else is a banner. Only for
@@ -163,7 +246,10 @@ Scope {
     readonly property var alertLooks: looks.alert ?? null
     function isAlert(notification) {
         return alertLooks !== null && !(notification.fromShell ?? false)
-            && (notification.urgency === NotificationUrgency.Critical || notification.expireTimeout === 0)
+            && NotificationPrograms.styleOf(wishesFor(notification), lasts(notification)) === "alert"
+    }
+    function lasts(notification) {
+        return notification.urgency === NotificationUrgency.Critical || notification.expireTimeout === 0
     }
 
     // [notifications.banner] one_at_a_time: a banner makes way for another
@@ -198,13 +284,43 @@ Scope {
         turn.restart()
     }
 
+    // --- While the screen is locked --------------------------------------------
+    // Those the lock screen shows (LockNotifications.qml), newest first.
+    property bool locked: false
+    property var sinceLocked: []
+    onLockedChanged: {
+        const shown = sinceLocked
+        sinceLocked = []
+        // They were left out of the list, but had to last until now.
+        for (const notification of shown.filter(other => !wishesFor(other).in_list)) {
+            notification.expire()
+        }
+    }
+    function showLocked(notification) {
+        const wishes = wishesFor(notification)
+        if (wishes.lock_screen && NotificationPrograms.styleOf(wishes, lasts(notification)) !== "none") {
+            sinceLocked = [notification].concat(sinceLocked)
+            if (!wishes.in_list) {
+                return
+            }
+        }
+        keep(notification)
+    }
+
     function show(notification) {
         if ((paused || doNotDisturb) && !(notification.fromShell ?? false)) {
             keep(notification)
             return
         }
-        if (sounds !== null) {
-            sounds.play("message")
+        sound(notification)
+        if (locked && !(notification.fromShell ?? false)) {
+            showLocked(notification)
+            return
+        }
+        if (!(notification.fromShell ?? false)
+                && NotificationPrograms.styleOf(wishesFor(notification), lasts(notification)) === "none") {
+            keep(notification)
+            return
         }
         if (isAlert(notification)) {
             showing = showing.concat([notification])
@@ -240,8 +356,11 @@ Scope {
             // object crashes the shell (a Qt bug).
             notification.closed.connect(() => {
                 root.kept = root.kept.filter(other => other !== notification)
+                root.sinceLocked = root.sinceLocked.filter(other => other !== notification)
                 root.remove(notification)
+                delete root.programIds[notification.id]
             })
+            root.noteSender(notification)
             root.show(notification)
         }
     }

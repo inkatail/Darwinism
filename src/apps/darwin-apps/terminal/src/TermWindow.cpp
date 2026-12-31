@@ -11,6 +11,7 @@
 #include <QAction>
 #include <QApplication>
 #include <QCheckBox>
+#include <QClipboard>
 #include <QCloseEvent>
 #include <QDir>
 #include <QFileDialog>
@@ -30,6 +31,7 @@
 #include <QPrinter>
 #include <QProcess>
 #include <QPushButton>
+#include <QRegularExpression>
 #include <QSaveFile>
 #include <QSpinBox>
 #include <QStackedWidget>
@@ -41,6 +43,16 @@
 using namespace Aqua;
 
 static QList<TermWindow *> s_windows;
+
+// The word a man-page item acts on: the first whitespace-delimited token of
+// the first selected line (the “%@” forms in Localizable.strings).
+static QString selectedWord(TermView *t)
+{
+    if (!t || !t->hasSelection())
+        return QString();
+    return t->selectedText().section(QLatin1Char('\n'), 0, 0).trimmed()
+        .section(QRegularExpression(QStringLiteral("\\s+")), 0, 0);
+}
 
 TabStrip::TabStrip(QWidget *parent)
     : QWidget(parent)
@@ -474,27 +486,30 @@ void TermWindow::mergeAllWindows()
     updateTabs();
 }
 
-void TermWindow::saveText()
+// saveTextAs: / saveSelectedTextAs: — the Shell menu titles are
+// "Export Text As…" / "Export Selected Text As…" (MainMenu.nib).
+void TermWindow::saveText(bool selection)
 {
     TermView *t = current();
-    if (!t)
+    if (!t || (selection && !t->hasSelection()))
         return;
-    const bool sel = t->hasSelection() && sender() && sender()->property("selection").toBool();
-    const QString path = Aqua::getSaveFileName(this, sel ? tr("Save Selected Text As") : tr("Save Text As"),
+    const QString path = Aqua::getSaveFileName(this, selection ? tr("Export Selected Text As…") : tr("Export Text As…"),
                                                       QDir::homePath() + QLatin1Char('/') + t->tabTitle() + QStringLiteral(".txt"));
     if (path.isEmpty())
         return;
     QSaveFile f(path);
     if (f.open(QIODevice::WriteOnly)) {
-        f.write((sel ? t->selectedText() + QLatin1Char('\n') : t->allText()).toUtf8());
+        f.write((selection ? t->selectedText() + QLatin1Char('\n') : t->allText()).toUtf8());
         f.commit();
     }
 }
 
-void TermWindow::printText()
+// printTerminal: prints the whole buffer; printTerminalSelection: only the
+// selection (a separate menu item, disabled without one).
+void TermWindow::printText(bool selectionOnly)
 {
     TermView *t = current();
-    if (!t)
+    if (!t || (selectionOnly && !t->hasSelection()))
         return;
     QPrinter printer;
     QPrintDialog dlg(&printer, this);
@@ -504,19 +519,44 @@ void TermWindow::printText()
     QFont f = t->profile().font();
     f.setPointSizeF(9);
     doc.setDefaultFont(f);
-    doc.setPlainText(t->hasSelection() ? t->selectedText() : t->allText());
+    doc.setPlainText(selectionOnly ? t->selectedText() : t->allText());
     doc.print(&printer);
 }
 
+// selectTitleField: reveals the Inspector and focuses its title field rather
+// than opening a dialog.
 void TermWindow::editTitle()
 {
-    TermView *t = current();
-    if (!t)
+    Inspector *i = Inspector::instance();
+    i->follow(this);
+    i->show();
+    i->raise();
+    i->focusTitleField();
+}
+
+// _cycleWindows: focuses the next Terminal window.
+void TermWindow::cycleThroughWindows()
+{
+    if (s_windows.size() < 2)
         return;
-    bool ok = false;
-    const QString title = QInputDialog::getText(this, tr("Edit Title"), tr("Title:"), QLineEdit::Normal, t->customTitle(), &ok);
-    if (ok)
-        t->setCustomTitle(title);
+    const int i = s_windows.indexOf(this);
+    TermWindow *w = s_windows.at((i + 1) % s_windows.size());
+    w->showNormal();
+    w->raise();
+    w->activateWindow();
+}
+
+// openManPageForSelection: / searchManPagesForSelection: run man in a new
+// window; on Linux man(1) and man -k serve the same purpose.
+void TermWindow::openManPage(bool index)
+{
+    const QString word = selectedWord(current());
+    if (word.isEmpty())
+        return;
+    const QString cmd = (index ? QStringLiteral("man -k ") : QStringLiteral("man "))
+                        + TermView::escapePath(word, true);
+    auto *w = new TermWindow(QString(), QString(), cmd);
+    w->show();
 }
 
 void TermWindow::newCommand()
@@ -546,10 +586,19 @@ void TermWindow::buildMenus()
     AppInfo info;
     info.name = QStringLiteral("Terminal");
     info.version = QStringLiteral(DARWINISM_APPS_VERSION);
-    info.copyright = tr("Darwinism Terminal\nDrawn after Terminal 2.1 for Mac OS X 10.6");
+    info.copyright = tr("Darwinism Terminal\nDrawn after Terminal 2.4 for OS X 10.9");
     info.icon = QApplication::windowIcon();
     info.preferences = [] { PrefsWindow::showPrefs(); };
-    addAppMenu(bar, this, info);
+    QMenu *appMenu = addAppMenu(bar, this, info);
+    // The shared ⌘H/⌘Q bindings are physical Ctrl+H/Ctrl+Q, which the shell
+    // needs (^H backspace, ^Q XON); like Terminal's other conflicting
+    // shortcuts they move to Ctrl+Shift (docs/re/RE_SPEC_Terminal.md §3).
+    for (QAction *a : appMenu->actions()) {
+        if (a->shortcut() == QKeySequence(QStringLiteral("Ctrl+H")))
+            a->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+H")));
+        else if (a->shortcut() == QKeySequence(QStringLiteral("Ctrl+Q")))
+            a->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+Q")));
+    }
 
     auto act = [this](QMenu *m, const QString &id, const QString &text, const QKeySequence &key, auto fn) {
         QAction *a = m->addAction(text);
@@ -564,6 +613,10 @@ void TermWindow::buildMenus()
     };
     auto seq = [](const char *s) { return QKeySequence(QString::fromLatin1(s)); };
 
+    // Menus follow MainMenu.nib order and titles. Shortcut policy (user
+    // decision, RE_SPEC_Terminal.md §3): conflicting ⌘X stay on the shipped
+    // Ctrl+Shift+X, their ⇧⌘X partners on Ctrl+Shift+Alt+X; safe combinations
+    // map directly (⌥⌘X → Ctrl+Alt+X, ⌃⌘X → Ctrl+Meta+X, ⌘+navigation → Ctrl+same).
     QMenu *shell = bar->addMenu(tr("Shell"));
     QMenu *newWin = shell->addMenu(tr("New Window"));
     QMenu *newTab = shell->addMenu(tr("New Tab"));
@@ -574,13 +627,21 @@ void TermWindow::buildMenus()
             return;
         m->setProperty("profilesKey", key);
         m->clear();
-        QAction *first = m->addAction(tr("New %1 with Settings – %2").arg(tab ? tr("Tab") : tr("Window"), def), this, [this, def, tab] {
+        // Localizable.strings: "New Window with Settings - %@" (hyphen) but
+        // "New Tab with Settings – %@" (en dash).
+        const QString title = tab ? tr("New Tab with Settings – %1").arg(def)
+                                  : tr("New Window with Settings - %1").arg(def);
+        QAction *first = m->addAction(title, this, [this, def, tab] {
             if (tab)
                 addTab(def);
             else
                 (new TermWindow(def))->show();
         });
         first->setShortcut(seq(tab ? "Ctrl+Shift+T" : "Ctrl+Shift+N"));
+        // A submenu item's shortcut does not fire while the menu is closed;
+        // associating the same action with the window keeps one shortcut
+        // owner (a second action with the same key made it ambiguous).
+        addAction(first);
         m->addSeparator();
         for (const QString &n : Profiles::instance().names())
             m->addAction(n, this, [this, n, tab] {
@@ -594,55 +655,99 @@ void TermWindow::buildMenus()
     fillProfiles(newTab, true);
     connect(newWin, &QMenu::aboutToShow, this, [=] { fillProfiles(newWin, false); });
     connect(newTab, &QMenu::aboutToShow, this, [=] { fillProfiles(newTab, true); });
-    act(shell, QStringLiteral("newWindowKey"), QString(), seq("Ctrl+Shift+N"), [] { (new TermWindow)->show(); })->setVisible(false);
-    act(shell, QStringLiteral("newTabKey"), QString(), seq("Ctrl+Shift+T"), [this] { addTab(); })->setVisible(false);
+    // The submenu's first item carries the shortcut; a second hidden action
+    // with the same key made the shortcut ambiguous and it never fired
+    // (pinned by newWindowShortcutFires).
     act(shell, QString(), tr("New Command…"), seq("Ctrl+Shift+Alt+N"), [this] { newCommand(); });
-    act(shell, QString(), tr("New Remote Connection…"), seq("Ctrl+Shift+K"), [this] { newRemoteConnection(); });
+    act(shell, QString(), tr("New Remote Connection…"), seq("Ctrl+Shift+Alt+K"), [this] { newRemoteConnection(); });
     shell->addSeparator();
     act(shell, QString(), tr("Close Window"), seq("Ctrl+Shift+Alt+W"), [this] { close(); });
     act(shell, QStringLiteral("closeTab"), tr("Close Tab"), seq("Ctrl+Shift+W"), [this] { closeTab(current()); });
-    act(shell, QString(), tr("Save Text As…"), seq("Ctrl+Shift+S"), [this] { saveText(); });
-    QAction *saveSel = act(shell, QStringLiteral("saveSel"), tr("Save Selected Text As…"), QKeySequence(), [this] { saveText(); });
-    saveSel->setProperty("selection", true);
     shell->addSeparator();
-    act(shell, QString(), tr("Show Inspector"), seq("Ctrl+Shift+I"), [this] {
-        Inspector::instance()->follow(this);
-        Inspector::instance()->show();
-        Inspector::instance()->raise();
-    });
-    act(shell, QString(), tr("Edit Title"), seq("Ctrl+Shift+Alt+I"), [this] { editTitle(); });
     act(shell, QString(), tr("Use Settings as Default"), QKeySequence(), [this] {
         if (current())
             Profiles::instance().setDefaultName(current()->profileName());
     });
     shell->addSeparator();
-    act(shell, QString(), tr("Send Reset"), QKeySequence(), [this] {
+    act(shell, QString(), tr("Export Text As…"), seq("Ctrl+Shift+S"), [this] { saveText(false); });
+    act(shell, QStringLiteral("saveSel"), tr("Export Selected Text As…"), seq("Ctrl+Shift+Alt+S"), [this] { saveText(true); });
+    shell->addSeparator();
+    act(shell, QStringLiteral("inspector"), tr("Show Inspector"), seq("Ctrl+Shift+I"), [this] {
+        // toggleInspectorPanel:
+        Inspector *i = Inspector::instance();
+        i->follow(this);
+        if (i->isVisible())
+            i->hide();
+        else {
+            i->show();
+            i->raise();
+        }
+    });
+    act(shell, QString(), tr("Edit Title"), seq("Ctrl+Shift+Alt+I"), [this] { editTitle(); });
+    shell->addSeparator();
+    act(shell, QString(), tr("Send Reset"), seq("Ctrl+Shift+R"), [this] {
         if (current())
             current()->reset(false);
     });
-    act(shell, QString(), tr("Send Hard Reset"), QKeySequence(), [this] {
+    act(shell, QString(), tr("Send Hard Reset"), seq("Ctrl+Alt+R"), [this] {
         if (current())
             current()->reset(true);
     });
     shell->addSeparator();
-    act(shell, QString(), tr("Print…"), seq("Ctrl+Shift+P"), [this] { printText(); });
+    act(shell, QStringLiteral("printSel"), tr("Print Selection…"), seq("Ctrl+Alt+P"), [this] { printText(true); });
+    act(shell, QString(), tr("Print…"), seq("Ctrl+Shift+P"), [this] { printText(false); });
 
     QMenu *edit = bar->addMenu(tr("Edit"));
+    // undo:/redo:/cut: are first-responder actions in the original: they
+    // apply to a focused text field, never to the terminal screen.
+    auto focusedLineEdit = []() -> QLineEdit * {
+        return qobject_cast<QLineEdit *>(QApplication::focusWidget());
+    };
+    act(edit, QStringLiteral("undo"), tr("Undo"), seq("Ctrl+Shift+Z"), [focusedLineEdit] {
+        if (QLineEdit *e = focusedLineEdit())
+            e->undo();
+    });
+    act(edit, QStringLiteral("redo"), tr("Redo"), seq("Ctrl+Shift+Alt+Z"), [focusedLineEdit] {
+        if (QLineEdit *e = focusedLineEdit())
+            e->redo();
+    });
+    edit->addSeparator();
+    act(edit, QStringLiteral("cut"), tr("Cut"), seq("Ctrl+Shift+X"), [focusedLineEdit] {
+        if (QLineEdit *e = focusedLineEdit())
+            e->cut();
+    });
     act(edit, QStringLiteral("copy"), tr("Copy"), seq("Ctrl+Shift+C"), [this] {
         if (current())
             current()->copy();
     });
-    act(edit, QString(), tr("Paste"), seq("Ctrl+Shift+V"), [this] {
+    act(edit, QStringLiteral("paste"), tr("Paste"), seq("Ctrl+Shift+V"), [this] {
         if (current())
             current()->paste();
     });
-    act(edit, QString(), tr("Paste Selection"), seq("Shift+Insert"), [this] {
+    act(edit, QStringLiteral("pasteEsc"), tr("Paste Escaped Text"), seq("Ctrl+Meta+V"), [this] {
+        if (current())
+            current()->pasteEscaped(false);
+    });
+    act(edit, QStringLiteral("pasteSel"), tr("Paste Selection"), seq("Ctrl+Shift+Alt+V"), [this] {
         if (current())
             current()->pasteSelection();
+    });
+    act(edit, QStringLiteral("pasteSelEsc"), tr("Paste Escaped Selection"), seq("Ctrl+Meta+Shift+V"), [this] {
+        if (current())
+            current()->pasteEscaped(true);
     });
     act(edit, QString(), tr("Select All"), seq("Ctrl+Shift+A"), [this] {
         if (current())
             current()->selectAll();
+    });
+    edit->addSeparator();
+    act(edit, QString(), tr("Clear All"), seq("Ctrl+Shift+K"), [this] {
+        if (current())
+            current()->clearAll();
+    });
+    act(edit, QString(), tr("Clear Scrollback"), seq("Ctrl+Alt+K"), [this] {
+        if (current())
+            current()->clearScrollback();
     });
     edit->addSeparator();
     QMenu *find = edit->addMenu(tr("Find"));
@@ -650,53 +755,22 @@ void TermWindow::buildMenus()
     act(find, QString(), tr("Find Next"), seq("Ctrl+Shift+G"), [] { TermFindPanel::instance()->findNext(false); });
     act(find, QString(), tr("Find Previous"), seq("Ctrl+Shift+Alt+G"), [] { TermFindPanel::instance()->findNext(true); });
     act(find, QString(), tr("Use Selection for Find"), seq("Ctrl+Shift+E"), [] { TermFindPanel::instance()->useSelection(); });
-    act(find, QString(), tr("Jump to Selection"), seq("Ctrl+Shift+J"), [] {});
+    act(find, QStringLiteral("jumpSel"), tr("Jump to Selection"), seq("Ctrl+Shift+J"), [this] {
+        if (current())
+            current()->centerSelectionInVisibleArea();
+    });
     edit->addSeparator();
     act(edit, QString(), tr("Special Characters…"), QKeySequence(), [] {
         QProcess::startDetached(QStringLiteral("gnome-characters"), {});
     });
 
     QMenu *view = bar->addMenu(tr("View"));
-    act(view, QStringLiteral("tabBar"), tr("Show Tab Bar"), QKeySequence(), [this] {
+    act(view, QStringLiteral("tabBar"), tr("Show Tab Bar"), seq("Ctrl+Shift+Alt+T"), [this] {
         m_tabBarForced = !m_tabs->isVisible();
         showTabBar(!m_tabs->isVisible());
     });
     view->addSeparator();
-    act(view, QString(), tr("Clear Scrollback"), seq("Ctrl+Shift+L"), [this] {
-        if (current())
-            current()->clearScrollback();
-    });
-    view->addSeparator();
-    act(view, QString(), tr("Scroll to Top"), seq("Shift+Home"), [this] {
-        if (current())
-            current()->scrollToTop();
-    })->setShortcutContext(Qt::WidgetShortcut);
-    act(view, QString(), tr("Scroll to Bottom"), seq("Shift+End"), [this] {
-        if (current())
-            current()->scrollToBottom();
-    })->setShortcutContext(Qt::WidgetShortcut);
-    act(view, QString(), tr("Page Up"), seq("Shift+PgUp"), [this] {
-        if (current())
-            current()->scrollPages(-1);
-    })->setShortcutContext(Qt::WidgetShortcut);
-    act(view, QString(), tr("Page Down"), seq("Shift+PgDown"), [this] {
-        if (current())
-            current()->scrollPages(1);
-    })->setShortcutContext(Qt::WidgetShortcut);
-    act(view, QString(), tr("Line Up"), seq("Ctrl+Shift+Up"), [this] {
-        if (current())
-            current()->scrollLines(-1);
-    });
-    act(view, QString(), tr("Line Down"), seq("Ctrl+Shift+Down"), [this] {
-        if (current())
-            current()->scrollLines(1);
-    });
-    view->addSeparator();
     act(view, QString(), tr("Bigger"), seq("Ctrl++"), [this] {
-        if (current())
-            current()->zoomFont(1);
-    });
-    act(view, QString(), QString(), seq("Ctrl+="), [this] {
         if (current())
             current()->zoomFont(1);
     });
@@ -704,65 +778,166 @@ void TermWindow::buildMenus()
         if (current())
             current()->zoomFont(-1);
     });
-    act(view, QString(), tr("Default Font Size"), seq("Ctrl+0"), [this] {
+    view->addSeparator();
+    act(view, QString(), tr("Scroll to Top"), seq("Ctrl+Home"), [this] {
         if (current())
-            current()->zoomFont(0);
+            current()->scrollToTop();
     });
-    for (QAction *a : view->actions())
-        if (a->text().isEmpty() && !a->isSeparator())
-            a->setVisible(false);
+    act(view, QString(), tr("Scroll to Bottom"), seq("Ctrl+End"), [this] {
+        if (current())
+            current()->scrollToBottom();
+    });
+    view->addSeparator();
+    act(view, QString(), tr("Page Up"), seq("Ctrl+PgUp"), [this] {
+        if (current())
+            current()->scrollPages(-1);
+    });
+    act(view, QString(), tr("Page Down"), seq("Ctrl+PgDown"), [this] {
+        if (current())
+            current()->scrollPages(1);
+    });
+    view->addSeparator();
+    act(view, QString(), tr("Line Up"), seq("Ctrl+Up"), [this] {
+        if (current())
+            current()->scrollLines(-1);
+    });
+    act(view, QString(), tr("Line Down"), seq("Ctrl+Down"), [this] {
+        if (current())
+            current()->scrollLines(1);
+    });
+    view->addSeparator();
+    act(view, QStringLiteral("fullScreen"), tr("Enter Full Screen"), seq("Ctrl+Meta+F"), [this] {
+        // toggleFullScreen:
+        if (isFullScreen())
+            showNormal();
+        else
+            showFullScreen();
+    });
 
+    // Shared Window menu: Minimize, Zoom, sep, Bring All to Front, sep, list.
+    // MainMenu.nib order: Minimize, Zoom, Cycle Through Windows, sep, [window
+    // groups — not ported yet], Return to Default Size, sep, tab items, sep,
+    // Bring All to Front. ⌘M is physical Ctrl+M (^M = Return), so Minimize
+    // moves to Ctrl+Shift+M with the other conflicting shortcuts.
     QMenu *win = addWindowMenu(bar, this);
-    QAction *before = win->actions().value(3);
+    const QList<QAction *> wa = win->actions();
+    QAction *sep1 = wa.value(2);
+    QAction *bringToFront = wa.value(3);
+    if (wa.value(0)->shortcut() == QKeySequence(QStringLiteral("Ctrl+M")))
+        wa.value(0)->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+M")));
+    auto *cycle = new QAction(tr("Cycle Through Windows"), this);
+    cycle->setShortcut(seq("Ctrl+`"));
+    cycle->setShortcutContext(Qt::WindowShortcut);
+    connect(cycle, &QAction::triggered, this, &TermWindow::cycleThroughWindows);
+    addAction(cycle);
+    win->insertAction(sep1, cycle);
+    auto *defSize = new QAction(tr("Return to Default Size"), this);
+    connect(defSize, &QAction::triggered, this, &TermWindow::fitToGrid);
+    addAction(defSize);
     auto *next = new QAction(tr("Select Next Tab"), this);
-    next->setShortcuts({seq("Ctrl+PgDown"), seq("Ctrl+Shift+]")});
+    next->setShortcut(seq("Ctrl+Shift+]"));
+    next->setShortcutContext(Qt::WindowShortcut);
     connect(next, &QAction::triggered, this, [this] { selectTab((m_stack->currentIndex() + 1) % qMax(1, m_stack->count())); });
+    addAction(next);
     auto *prev = new QAction(tr("Select Previous Tab"), this);
-    prev->setShortcuts({seq("Ctrl+PgUp"), seq("Ctrl+Shift+[")});
+    prev->setShortcut(seq("Ctrl+Shift+["));
+    prev->setShortcutContext(Qt::WindowShortcut);
     connect(prev, &QAction::triggered, this,
             [this] { selectTab((m_stack->currentIndex() + m_stack->count() - 1) % qMax(1, m_stack->count())); });
+    addAction(prev);
     auto *moveTab = new QAction(tr("Move Tab to New Window"), this);
     connect(moveTab, &QAction::triggered, this, &TermWindow::moveTabToNewWindow);
+    addAction(moveTab);
     m_act.insert(QStringLiteral("moveTab"), moveTab);
     auto *merge = new QAction(tr("Merge All Windows"), this);
     connect(merge, &QAction::triggered, this, &TermWindow::mergeAllWindows);
-    auto *defSize = new QAction(tr("Return to Default Size"), this);
-    connect(defSize, &QAction::triggered, this, &TermWindow::fitToGrid);
-    for (QAction *a : {next, prev}) {
-        addAction(a);
-        win->insertAction(before, a);
-    }
-    win->insertSeparator(before);
-    win->insertAction(before, moveTab);
-    win->insertAction(before, merge);
-    win->insertSeparator(before);
-    win->insertAction(before, defSize);
-    win->insertSeparator(before);
+    addAction(merge);
+    win->insertAction(bringToFront, defSize);
+    win->insertSeparator(bringToFront);
+    win->insertAction(bringToFront, next);
+    win->insertAction(bringToFront, prev);
+    win->insertAction(bringToFront, moveTab);
+    win->insertAction(bringToFront, merge);
+    win->insertSeparator(bringToFront);
 
-    addHelpMenu(bar, QStringLiteral("Terminal"),
+    QMenu *help = addHelpMenu(bar, QStringLiteral("Terminal"),
                 tr("<h2>Terminal Help</h2>"
                    "<p>Terminal gives you a Unix shell. Each window or tab runs its own login shell.</p>"
                    "<p><b>Keys.</b> Control keys go to the shell, so Terminal's own commands use Control-Shift: "
                    "⌃⇧T new tab, ⌃⇧N new window, ⌃⇧C copy, ⌃⇧V paste, ⌃⇧F find, ⌃⇧W close tab. "
-                   "Shift-Page Up and Shift-Page Down scroll back.</p>"
+                   "Control-Home and Control-End scroll back.</p>"
                    "<p><b>Settings.</b> Terminal &gt; Preferences &gt; Settings holds Basic, Pro, Grass, Homebrew, Man Page, "
                    "Novel, Ocean, Red Sands and Silver Aerogel. Colors that programs choose are adjusted, when needed, "
                    "so that text is always readable on the background.</p>"));
+    // Help menu man-page items (MainMenu.nib: openManPageForSelection: /
+    // searchManPagesForSelection:, ⌃⌘? and ⌃⌥⌘/). The original runs man in a
+    // new window; on Linux man(1) and man -k serve the same purpose.
+    auto *manPage = new QAction(tr("Open man Page for Selection"), this);
+    manPage->setShortcut(seq("Ctrl+Meta+Shift+/"));
+    manPage->setShortcutContext(Qt::WindowShortcut);
+    connect(manPage, &QAction::triggered, this, [this] { openManPage(false); });
+    addAction(manPage);
+    m_act.insert(QStringLiteral("manPage"), manPage);
+    auto *manIndex = new QAction(tr("Search man Page Index for Selection"), this);
+    manIndex->setShortcut(seq("Ctrl+Meta+Alt+/"));
+    manIndex->setShortcutContext(Qt::WindowShortcut);
+    connect(manIndex, &QAction::triggered, this, [this] { openManPage(true); });
+    addAction(manIndex);
+    m_act.insert(QStringLiteral("manIndex"), manIndex);
+    help->addSeparator();
+    help->addAction(manPage);
+    help->addAction(manIndex);
+    connect(shell, &QMenu::aboutToShow, this, &TermWindow::updateMenus);
     connect(edit, &QMenu::aboutToShow, this, &TermWindow::updateMenus);
     connect(view, &QMenu::aboutToShow, this, &TermWindow::updateMenus);
+    connect(help, &QMenu::aboutToShow, this, &TermWindow::updateMenus);
 }
 
 void TermWindow::updateMenus()
 {
     TermView *t = current();
+    const bool sel = t && t->hasSelection();
     if (QAction *a = m_act.value(QStringLiteral("copy")))
-        a->setEnabled(t && t->hasSelection());
+        a->setEnabled(sel);
     if (QAction *a = m_act.value(QStringLiteral("saveSel")))
-        a->setEnabled(t && t->hasSelection());
+        a->setEnabled(sel);
+    if (QAction *a = m_act.value(QStringLiteral("printSel")))
+        a->setEnabled(sel);
+    if (QAction *a = m_act.value(QStringLiteral("jumpSel")))
+        a->setEnabled(t != nullptr);
     if (QAction *a = m_act.value(QStringLiteral("tabBar")))
         a->setText(m_tabs->isVisible() ? tr("Hide Tab Bar") : tr("Show Tab Bar"));
     if (QAction *a = m_act.value(QStringLiteral("moveTab")))
         a->setEnabled(m_stack->count() > 1);
+    if (QAction *a = m_act.value(QStringLiteral("fullScreen")))
+        a->setText(isFullScreen() ? tr("Exit Full Screen") : tr("Enter Full Screen"));
+    // undo:/redo:/cut: are first-responder actions: enabled only while a text
+    // field has focus.
+    const bool field = qobject_cast<QLineEdit *>(QApplication::focusWidget()) != nullptr;
+    for (const char *id : {"undo", "redo", "cut"})
+        if (QAction *a = m_act.value(QString::fromLatin1(id)))
+            a->setEnabled(field);
+    // pasteboardHasText: gates the paste items.
+    const bool clip = !QApplication::clipboard()->text().isEmpty();
+    const bool selClip = !QApplication::clipboard()->text(QClipboard::Selection).isEmpty() || sel;
+    for (const char *id : {"paste", "pasteEsc"})
+        if (QAction *a = m_act.value(QString::fromLatin1(id)))
+            a->setEnabled(clip);
+    for (const char *id : {"pasteSel", "pasteSelEsc"})
+        if (QAction *a = m_act.value(QString::fromLatin1(id)))
+            a->setEnabled(selClip);
+    // The man-page items take the selected word as their title.
+    const QString word = selectedWord(t);
+    if (QAction *a = m_act.value(QStringLiteral("manPage"))) {
+        a->setEnabled(!word.isEmpty());
+        a->setText(word.isEmpty() ? tr("Open man Page for Selection")
+                                 : tr("Open man Page for “%1”").arg(word));
+    }
+    if (QAction *a = m_act.value(QStringLiteral("manIndex"))) {
+        a->setEnabled(!word.isEmpty());
+        a->setText(word.isEmpty() ? tr("Search man Page Index for Selection")
+                                 : tr("Search man Page Index for “%1”").arg(word));
+    }
 }
 
 Inspector *Inspector::instance()
@@ -807,7 +982,10 @@ Inspector::Inspector()
     sv->addWidget(m_profiles);
     m_tabsWidget->addTab(settings, tr("Settings"));
     setCentralWidget(m_tabsWidget);
-    resize(300, 380);
+    // TTInspector.nib: a utility NSPanel of 262×435, minimum 261×413. As
+    // with Preferences, the original size is initial only until the compact
+    // nib layout is ported (RE_SPEC_Terminal.md §3).
+    resize(262, 435);
 
     connect(m_title, &QLineEdit::editingFinished, this, [this] {
         if (m_window && m_window->current())
@@ -841,6 +1019,13 @@ void Inspector::follow(TermWindow *w)
         m_window = w;
     if (isVisible())
         refresh();
+}
+
+void Inspector::focusTitleField()
+{
+    m_tabsWidget->setCurrentIndex(0);
+    m_title->setFocus();
+    m_title->selectAll();
 }
 
 void Inspector::refresh()

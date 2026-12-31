@@ -160,13 +160,13 @@ Item {
             && isThere(item)
     }
 
-    // Moves the mark to the next enabled item (1 down, -1 up), wrapping.
+    // Moves the mark to the next enabled item (1 down, -1 up). It stays where
+    // it is when there is none.
     function moveMark(by) {
         const count = items.length
-        let index = hoveredIndex
-        for (let step = 0; step < count; step++) {
-            // Without a mark, down starts at the top and up at the bottom.
-            index = index < 0 ? (by > 0 ? 0 : count - 1) : (index + by + count) % count
+        // Without a mark, down starts at the top and up at the bottom.
+        const first = hoveredIndex >= 0 ? hoveredIndex + by : by > 0 ? 0 : count - 1
+        for (let index = first; index >= 0 && index < count; index += by) {
             if (canBeMarked(index)) {
                 hoveredIndex = index
                 submenuIndex = -1
@@ -668,8 +668,16 @@ Item {
                         visible: row.hasSubmenu && row.arrowShape !== undefined
                         width: row.arrowShape?.width ?? 0
                         height: row.arrowShape?.height ?? 0
+                        // 10.9.5 draws the submenu arrow image with its left edge
+                        // at item right - 21 (no rounding: the reference's left
+                        // column covers 72% of a device pixel, so x is fractional)
+                        // and its top at item top + ceil((item height - image
+                        // height) / 2) in an item rect 1 pt shorter than the row -
+                        // for a 19 pt row and a 10 pt image that is
+                        // floor((19 - 10) / 2) = 4 pt from the row top
+                        // (docs/re/RE_SPEC_Dock_MenuBar.md).
                         x: parent.width - (row.arrowShape?.end_inset ?? menu.looks.shortcut_end_inset) - width
-                        y: Math.round(label.y + label.baselineOffset - (row.arrowShape?.middle_above_baseline ?? 5) - height / 2)
+                        y: Math.floor((parent.height - height) / 2)
                         layer.enabled: true
                         layer.samples: 4
                         ShapePath {

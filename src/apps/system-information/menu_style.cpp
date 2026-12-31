@@ -135,8 +135,11 @@ QString shortcutText(const QString& qt)
     {
         key = QStringLiteral("+");
     }
+    // Programs name shortcuts as Mac Qt code does: Ctrl is Command, Meta is
+    // Control (docs/re/PARITY.md). The glyphs follow the roles, in the order
+    // AppKit draws the modifiers: Control, Option, Shift, Command.
     QString modifiers;
-    if (parts.contains(QLatin1String("Ctrl")))
+    if (parts.contains(QLatin1String("Meta")))
     {
         modifiers += QChar(0x2303);
     }
@@ -148,7 +151,7 @@ QString shortcutText(const QString& qt)
     {
         modifiers += QChar(0x21e7);
     }
-    if (parts.contains(QLatin1String("Meta")))
+    if (parts.contains(QLatin1String("Ctrl")))
     {
         modifiers += QChar(0x2318);
     }

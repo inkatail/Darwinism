@@ -9,3 +9,4 @@ Terminal=false
 Categories=Network;InstantMessaging;Chat;Qt;
 Keywords=discord;chat;messages;imessage;
 StartupWMClass=darwinism-messages
+X-GNOME-UsesNotifications=true

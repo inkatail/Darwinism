@@ -50,8 +50,8 @@ namespace {
 constexpr int kPaneWidth = 355;
 constexpr int kBarHeight = 56;
 constexpr int kTicks = 7;
-// How long each tick waits. The nib only gives the seven positions.
-constexpr int kDelays[kTicks] = {150, 300, 450, 650, 900, 1200, 1500};
+// How long each tick waits: a sixth of a second more than the one before.
+constexpr int kDelays[kTicks] = {167, 334, 501, 668, 835, 1002, 1169};
 constexpr char kTagMime[] = "application/x-darwinism-tag";
 constexpr char kFavoriteTagMime[] = "application/x-darwinism-favorite-tag";
 
@@ -1146,8 +1146,8 @@ QWidget *generalPane(PreferencesDialog *window, QWidget *parent)
         DesktopMenu::syncHardDiskIcon();
         DesktopMenu::syncVolumeIcons();
     });
-    Pane::check(pane, tr("External disks"), QStringLiteral("General/ShowExternalDisksOnDesktop"), false, 48, 289, 111, volumes);
-    Pane::check(pane, tr("CDs, DVDs, and iPods"), QStringLiteral("General/ShowRemovableMediaOnDesktop"), false, 48, 269, 160, volumes);
+    Pane::check(pane, tr("External disks"), QStringLiteral("General/ShowExternalDisksOnDesktop"), true, 48, 289, 111, volumes);
+    Pane::check(pane, tr("CDs, DVDs, and iPods"), QStringLiteral("General/ShowRemovableMediaOnDesktop"), true, 48, 269, 160, volumes);
     Pane::check(pane, tr("Connected servers"), QStringLiteral("General/ShowServersOnDesktop"), false, 48, 249, 139, volumes);
 
     Pane::label(pane, tr("New Finder windows show:"), 27, 209, 194, 17);

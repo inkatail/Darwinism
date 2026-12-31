@@ -2,6 +2,7 @@
 #include "AquaPaint.h"
 #include "AquaTheme.h"
 #include "AquaWindow.h"
+#include "OverlayScrollBar.h"
 
 #include <QAbstractItemView>
 #include <QAbstractScrollArea>
@@ -160,21 +161,10 @@ void Style::polish(QWidget *w)
 {
     QProxyStyle::polish(w);
     if (auto *sb = qobject_cast<QScrollBar *>(w)) {
-        if (!sb->property("_aqua_scroll_wired").toBool()) {
-            sb->setProperty("_aqua_scroll_wired", true);
-            auto *timer = new QTimer(sb);
-            timer->setSingleShot(true);
-            timer->setInterval(900);
-            QObject::connect(timer, &QTimer::timeout, sb, [sb] {
-                sb->setProperty("_aqua_scrolling", false);
-                sb->update();
-            });
-            QObject::connect(sb, &QAbstractSlider::valueChanged, sb, [sb, timer] {
-                sb->setProperty("_aqua_scrolling", true);
-                sb->update();
-                timer->start();
-            });
-        }
+        if (aquaTransientScrollBars())
+            OverlayScrollBar::attach(sb, Theme::c().dark);
+        else
+            OverlayScrollBar::detach(sb);
     }
     if (qobject_cast<QPushButton *>(w) || qobject_cast<QCheckBox *>(w) || qobject_cast<QRadioButton *>(w) ||
         qobject_cast<QComboBox *>(w) || qobject_cast<QScrollBar *>(w) || qobject_cast<QSlider *>(w) ||
@@ -261,9 +251,9 @@ int Style::pixelMetric(PixelMetric m, const QStyleOption *opt, const QWidget *w)
 {
     switch (m) {
     case PM_ScrollBarExtent:
-        return aquaTransientScrollBars() ? 11 : 15;
+        return aquaTransientScrollBars() ? OverlayScrollBar::Extent : 15;
     case PM_ScrollBarSliderMin:
-        return 26;
+        return OverlayScrollBar::ShortestKnob;
     case PM_DefaultFrameWidth:
         return 1;
     case PM_ButtonDefaultIndicator:
@@ -281,7 +271,7 @@ int Style::pixelMetric(PixelMetric m, const QStyleOption *opt, const QWidget *w)
     case PM_MenuDesktopFrameWidth:
         return 0;
     case PM_ScrollView_ScrollBarOverlap:
-        return aquaTransientScrollBars() ? 11 : 0;
+        return aquaTransientScrollBars() ? OverlayScrollBar::Extent : 0;
     case PM_ButtonMargin:
         return 14;
     case PM_MenuButtonIndicator:
@@ -518,6 +508,8 @@ static bool scrollable(const QStyleOptionSlider *sb)
 static QRect scrollGroove(const QStyleOptionSlider *sb, const QWidget *w)
 {
     const QRect r = sb->rect;
+    if (aquaTransientScrollBars())
+        return r;
     const int cut = (scrollable(sb) && !Theme::mavericks() ? 32 : 0) + cornerTail(w);
     if (sb->orientation == Qt::Vertical)
         return QRect(r.x(), r.y(), r.width(), qMax(0, r.height() - cut));
@@ -647,7 +639,8 @@ static void rotated(QPainter *p, const QRectF &r, bool vertical, F paint)
 void Style::drawScrollBar(const QStyleOptionComplex *opt, QPainter *p, const QWidget *w) const
 {
     const auto *sb = qstyleoption_cast<const QStyleOptionSlider *>(opt);
-    if (!sb)
+    // OverlayScrollBar draws the ones over the contents.
+    if (!sb || aquaTransientScrollBars())
         return;
     const Colors &c = Theme::c();
     const bool vert = sb->orientation == Qt::Vertical;
@@ -661,27 +654,6 @@ void Style::drawScrollBar(const QStyleOptionComplex *opt, QPainter *p, const QWi
     const int tail = cornerTail(w);
 
     auto norm = [vert](const QRectF &x) { return vert ? x : QRectF(x.y(), x.x(), x.height(), x.width()); };
-    if (aquaTransientScrollBars()) {
-        if (!enabled || !slider.isValid())
-            return;
-        const bool pressed = (sb->activeSubControls & SC_ScrollBarSlider) && (sb->state & State_Sunken);
-        const bool hover = (sb->state & State_MouseOver) || ((sb->activeSubControls & SC_ScrollBarSlider) && (sb->state & State_MouseOver));
-        const bool scrolling = w && w->property("_aqua_scrolling").toBool();
-        if (!pressed && !hover && !scrolling)
-            return;
-        p->save();
-        if (!vert)
-            p->setTransform(QTransform(0, 1, 1, 0, 0, 0), true);
-        p->setRenderHint(QPainter::Antialiasing, true);
-        const QRectF t = norm(slider).adjusted(4, 2, -3, -2);
-        QColor k = c.dark ? QColor(255, 255, 255, pressed ? 165 : hover ? 130 : 105)
-                          : QColor(0, 0, 0, pressed ? 145 : hover ? 115 : 85);
-        p->setPen(Qt::NoPen);
-        p->setBrush(k);
-        p->drawRoundedRect(t, t.width() / 2, t.width() / 2);
-        p->restore();
-        return;
-    }
     if (c.mavericks) {
         p->save();
         if (!vert)
@@ -865,14 +837,17 @@ static QString macShortcut(const QString &qt)
     QString key = parts.takeLast();
     if (key.isEmpty() && qt.endsWith(QLatin1Char('+')))
         key = QStringLiteral("+");
+    // Programs name shortcuts as Mac Qt code does: Ctrl is Command, Meta is
+    // Control (docs/re/PARITY.md). The glyphs follow the roles, in the order
+    // AppKit draws the modifiers: Control, Option, Shift, Command.
     QString mods;
-    if (parts.contains(QLatin1String("Ctrl")))
+    if (parts.contains(QLatin1String("Meta")))
         mods += QChar(0x2303);
     if (parts.contains(QLatin1String("Alt")))
         mods += QChar(0x2325);
     if (parts.contains(QLatin1String("Shift")))
         mods += QChar(0x21E7);
-    if (parts.contains(QLatin1String("Meta")))
+    if (parts.contains(QLatin1String("Ctrl")))
         mods += QChar(0x2318);
     static const QHash<QString, QString> names = {
         {QStringLiteral("Backspace"), QString(QChar(0x232B))}, {QStringLiteral("Del"), QString(QChar(0x2326))},

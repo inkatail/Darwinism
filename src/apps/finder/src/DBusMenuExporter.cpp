@@ -219,22 +219,48 @@ static QString dbusLabel(QString text)
     return out;
 }
 
+// Programs name their shortcuts the way Mac Qt code does: Ctrl is the Command
+// key, Meta the Control key, Alt the Option key (docs/re/PARITY.md,
+// docs/re/RE_SPEC_Finder.md). The shell draws the Mac glyph for each name it
+// is given, so the names go out by role — Command as "Super", Control as
+// "Control" — in the order AppKit draws the modifiers: Control, Option,
+// Shift, Command (docs/mavericks-porting.md, "Menu shortcuts").
 static QList<QStringList> dbusShortcut(const QKeySequence &seq)
 {
     QList<QStringList> out;
     for (int i = 0; i < seq.count(); ++i) {
-        const QStringList parts = QKeySequence(seq[i]).toString(QKeySequence::PortableText).split(QLatin1Char('+'));
-        QStringList keys;
+        const QString text = QKeySequence(seq[i]).toString(QKeySequence::PortableText);
+        const QStringList parts = text.split(QLatin1Char('+'));
+        QString key;
+        bool control = false, option = false, shift = false, command = false;
         for (const QString &p : parts) {
             if (p == QLatin1String("Ctrl"))
-                keys << QStringLiteral("Control");
+                command = true;
             else if (p == QLatin1String("Meta"))
-                keys << QStringLiteral("Super");
+                control = true;
+            else if (p == QLatin1String("Alt"))
+                option = true;
+            else if (p == QLatin1String("Shift"))
+                shift = true;
             else if (!p.isEmpty())
-                keys << p;
+                key = p;
         }
-        if (!keys.isEmpty())
-            out << keys;
+        // "Ctrl++" splits into empty parts; the key is the plus itself.
+        if (key.isEmpty() && text.endsWith(QLatin1Char('+')))
+            key = QStringLiteral("+");
+        if (key.isEmpty())
+            continue;
+        QStringList keys;
+        if (control)
+            keys << QStringLiteral("Control");
+        if (option)
+            keys << QStringLiteral("Alt");
+        if (shift)
+            keys << QStringLiteral("Shift");
+        if (command)
+            keys << QStringLiteral("Super");
+        keys << key;
+        out << keys;
     }
     return out;
 }

@@ -219,6 +219,35 @@ TestCase {
         signalName: "chosen"
     }
 
+    // --- The mark that the arrow keys move -------------------------------------------
+
+    Shell.MenuBox {
+        id: marked
+        settings: box.settings
+        looks: box.looks
+        items: ["Off", "First", "-", "Middle", "Last", "Off"].map((label, index) => ({
+            id: index + 1, label: label, separator: label === "-", enabled: label !== "Off" && label !== "-"
+        }))
+    }
+
+    function test_markStopsAtTheEnds() {
+        const marks = []
+        const go = by => { marked.moveMark(by); marks.push(marked.hoveredIndex) }
+        marked.hoveredIndex = -1
+        for (const by of [1, -1, 1, 1, 1]) {
+            go(by)
+        }
+        compare(marks, [1, 1, 3, 4, 4])
+        // Without a mark, up starts at the bottom.
+        marked.hoveredIndex = -1
+        go(-1)
+        compare(marks[5], 4)
+        marked.markEnd(-1)
+        compare(marked.hoveredIndex, 1)
+        marked.markEnd(1)
+        compare(marked.hoveredIndex, 4)
+    }
+
     // --- Entries that come and go with Option ----------------------------------------
 
     Shell.MenuBox {

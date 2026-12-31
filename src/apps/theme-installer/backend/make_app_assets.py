@@ -243,12 +243,20 @@ SIDEBAR_ICNS: dict[str, str] = {
 # older designs and pre-revision-41 imports. Mojave keeps the mapping above.
 MAVERICKS_SIDEBAR_ICNS: dict[str, str] = {
     **SIDEBAR_ICNS,
+    "airportexpress": "SidebarAirportExpress.icns",
+    "airportextreme": "SidebarAirportExtreme.icns",
+    "airporttower": "SidebarAirportExtremeTower.icns",
     "allmyfiles": "SidebarAllMyFiles.icns",
     "laptop": "SidebarLaptop.icns",
+    "macmini": "SidebarMacMini.icns",
+    "macpro": "SidebarMacPro.icns",
+    "macprocylinder": "SidebarMacProCylinder.icns",
     "pc": "SidebarPC.icns",
     "phone": "SidebariPhone.icns",
     "removabledisk": "SidebarRemovableDisk.icns",
+    "timecapsule": "SidebarTimeCapsule.icns",
     "trash": "TrashIcon.icns",
+    "xserve": "SidebarXserve.icns",
 }
 
 MAVERICKS_EJECT_SARTFILE_ENTRIES = {"normal": 257, "selected": 258}

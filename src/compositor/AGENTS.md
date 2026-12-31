@@ -1,0 +1,1 @@
+../../.claude/rules/compositor-decoration.md

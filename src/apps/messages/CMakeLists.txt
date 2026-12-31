@@ -25,10 +25,13 @@ add_executable(darwinism-messages
     src/Notifier.cpp
     src/Demo.cpp
     src/MainWindow.cpp
+    ../darwin-apps/aqua/src/OverlayScrollBar.cpp
+    ../darwin-apps/aqua/src/OverlayScrollBar.h
 )
 target_compile_definitions(darwinism-messages PRIVATE
     DARWINISM_MESSAGES_VERSION="${PROJECT_VERSION}"
     QT_NO_CAST_FROM_ASCII)
+target_include_directories(darwinism-messages PRIVATE ../darwin-apps/aqua/src)
 target_link_libraries(darwinism-messages PRIVATE Qt6::Widgets Qt6::Network Qt6::WebSockets)
 
 find_package(Qt6 QUIET COMPONENTS DBus)

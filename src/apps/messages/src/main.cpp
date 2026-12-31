@@ -43,6 +43,8 @@ int main(int argc, char *argv[])
     else if (cli.isSet(light))
         Style::instance().setMode(Style::Light, false);
 
+    Style::instance().watchScrollBars();
+
     MainWindow::Options opts;
     opts.shadow = !cli.isSet(noShadow);
     opts.systemFrame = cli.isSet(systemTitle);

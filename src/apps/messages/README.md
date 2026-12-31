@@ -5,10 +5,6 @@ C++/Qt Widgets (no browser engine, no Electron): everything in the
 conversation is painted directly and each message is laid out once, so it
 stays quick with long histories.
 
-| Conversation | Servers, with People open | Dark |
-|---|---|---|
-| ![light](docs/light.png) | ![servers](docs/servers.png) | ![dark](docs/dark.png) |
-
 > **Read this first.** Messages signs in as *your own* Discord account, the
 > way a browser does. Discord's Terms of Service don't allow third-party
 > clients on user accounts ("self-bots"), and Discord can lock or close an

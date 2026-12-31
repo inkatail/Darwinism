@@ -22,6 +22,8 @@ Item {
     }
 
     required property var settings
+    // Banners.qml, for the notifications that come while locked.
+    property var banners: null
     // What the desktop shows behind its windows.
     property var desktopFill: settings.theme.desktop.background
 
@@ -350,6 +352,16 @@ Item {
                 SystemClock {
                     id: clock
                     precision: SystemClock.Minutes
+                }
+            }
+
+            Loader {
+                anchors.fill: parent
+                active: lockScreen.banners !== null
+                sourceComponent: Item {
+                    LockNotifications {
+                        banners: lockScreen.banners
+                    }
                 }
             }
 
