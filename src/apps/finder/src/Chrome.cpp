@@ -1003,16 +1003,11 @@ void TitleToolbar::paintEvent(QPaintEvent *)
     shape.lineTo(w, height());
     shape.closeSubpath();
 
-    QLinearGradient g(0, 0, 0, gh);
-    g.setColorAt(0, active ? c.toolbarTop : c.toolbarTopInactive);
-    if (active && c.toolbarMid.isValid())
-        g.setColorAt(0.45, c.toolbarMid);
-    g.setColorAt(1, active ? c.toolbarBottom : c.toolbarBottomInactive);
-    p.fillPath(shape, g);
+    p.fillPath(shape, Glyph::barShading(0, gh, active));
     p.save();
     p.setClipPath(shape);
     p.setRenderHint(QPainter::Antialiasing, false);
-    p.fillRect(QRect(0, 0, w, 1), c.toolbarHighlight);
+    p.fillRect(QRectF(0, 0, w, 1 / p.device()->devicePixelRatioF()), c.toolbarHighlight); // one device pixel
     if (!m_tabs)
         p.fillRect(QRect(0, gh, w, 1), active ? c.toolbarLine : c.toolbarLineInactive);
     p.restore();
@@ -1068,7 +1063,7 @@ void TitleToolbar::paintEvent(QPaintEvent *)
         p.drawRoundedRect(in, in.height() / 2, in.height() / 2);
         p.restore();
     } else if (!c.mojave) {
-        Glyph::fullscreenButton(p, fullscreenRect(), c.dark);
+        Glyph::fullscreenButton(p, fullscreenRect(), c.dark, active, m_hoverFullscreen, m_pressedLight == 3);
     }
 
     const QFont f = Theme::font(13);
@@ -1088,14 +1083,7 @@ void TitleToolbar::paintEvent(QPaintEvent *)
         m_iconRect = QRect();
     }
     m_titleRect = QRect(titleStart, 0, total, m_titleHeight);
-    p.setPen(active ? c.titleText : c.titleTextInactive);
-    if (!c.dark && active) {
-        p.save();
-        p.setPen(QColor(255, 255, 255, 110));
-        p.drawText(QRect(x, 1, tw + 2, m_titleHeight), Qt::AlignLeft | Qt::AlignVCenter, text);
-        p.restore();
-    }
-    p.drawText(QRect(x, 0, tw + 2, m_titleHeight), Qt::AlignLeft | Qt::AlignVCenter, text);
+    Glyph::titleText(p, QRect(x, 0, tw + 2, m_titleHeight), Qt::AlignLeft | Qt::AlignVCenter, text, active);
 }
 
 void TitleToolbar::mousePressEvent(QMouseEvent *e)
@@ -1145,6 +1133,11 @@ void TitleToolbar::mouseMoveEvent(QMouseEvent *e)
         m_hoverLights = hover;
         update(QRect(0, 0, 80, 22));
     }
+    const bool overFullscreen = lightAt(e->pos()) == 3;
+    if (overFullscreen != m_hoverFullscreen) {
+        m_hoverFullscreen = overFullscreen;
+        update(fullscreenRect().toAlignedRect());
+    }
     if (m_armedItem >= 0 && (e->buttons() & Qt::LeftButton)) {
         if ((e->pos() - m_armedPos).manhattanLength() >= QApplication::startDragDistance()) {
             const int item = m_armedItem;
@@ -1177,6 +1170,7 @@ void TitleToolbar::mouseReleaseEvent(QMouseEvent *e)
     const int pressed = m_pressedLight;
     m_pressedLight = -1;
     update(QRect(0, 0, 80, 22));
+    update(fullscreenRect().toAlignedRect());
     if (pressed < 0 || lightAt(e->pos()) != pressed)
         return;
     switch (pressed) {
@@ -1209,6 +1203,10 @@ void TitleToolbar::leaveEvent(QEvent *)
     if (m_hoverLights) {
         m_hoverLights = false;
         update(QRect(0, 0, 80, 22));
+    }
+    if (m_hoverFullscreen) {
+        m_hoverFullscreen = false;
+        update(fullscreenRect().toAlignedRect());
     }
 }
 

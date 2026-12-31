@@ -79,6 +79,7 @@ Item {
     MouseArea {
         id: area
         anchors.fill: parent
+        hoverEnabled: true
         onClicked: button.clicked()
     }
 }

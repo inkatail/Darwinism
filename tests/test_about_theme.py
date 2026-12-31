@@ -296,7 +296,8 @@ class AboutThemeTest(unittest.TestCase):
             # _highlightColorForCell: returns nil); only the label text
             # gains a shadow (RE_SPEC U5).
             'root.looks.tab_label_shadow_color ?? "#00000066"',
-            "anchors.verticalCenterOffset: 1",
+            "anchors.verticalCenterOffset: tab.labelShift + 1",
+            "width: Math.ceil(measured.advanceWidth + 4) + 6",
             # Storage: SPInfoDiskCell/SPInfoPartitionCell/SPInfoCapacityBarView
             # runtime layout and wording (RE_SPEC, "Storage runtime logic
             # fully decoded").
@@ -589,13 +590,11 @@ button_text_baseline_row = 16
         about = source.split("# OS X 10.9's About This Mac", 1)[1].split("\n[", 1)[0]
         self.assertIn("button_height = 28", about)
         self.assertIn("button_text_baseline_row = 17", about)
-        self.assertIn('tab_label_color = "{TITLE_COLOR}"', about)
-        self.assertIn('tab_label_emboss_color = "{TITLE_EMBOSS_COLOR}"', about)
-        self.assertIn('title_color_joined = "{TITLE_COLOR}"', source)
+        self.assertIn('tab_label_color = "{TAB_LABEL_COLOR}"', about)
+        self.assertIn('tab_label_emboss_color = "{TAB_LABEL_EMBOSS_COLOR}"', about)
+        self.assertIn('title_color_joined = "{TITLE_COLORS[0]}"', source)
         self.assertIn("title_bold_joined = false", source)
         self.assertIn('title_emboss_color_joined = "{TITLE_EMBOSS_COLOR}"', source)
-        self.assertIn('TITLE_COLOR = "#000000"', source)
-        self.assertIn('TITLE_EMBOSS_COLOR = "#ffffff66"', source)
         # The verified title face and the utility title size (AppKit
         # meta-font chain, docs/re/RE_SPEC_Mavericks_Chrome.md §4).
         self.assertIn('TITLE_FONT_FAMILY = ".Lucida Grande UI"', source)
@@ -684,27 +683,53 @@ button_text_baseline_row = 16
         self.assertIn({"table": "window.buttons", "key": "edge_inset_utility",
                        "was": 6, "now": 5}, corrections)
 
-    def test_titlebar_bands_are_the_verified_pattern_rows(self):
-        """The title bar fills are the Extras2.rsrc 'pxm#' pattern rows
-        (docs/re/RE_SPEC_Mavericks_Chrome.md §7), one stop pair per row run,
-        and revision 22 brings already-imported themes to them."""
-        # Every row of the regular and utility bars, active and inactive,
-        # as decoded from the artwork.
-        self.assertEqual([row[0] for row in make_theme.TITLEBAR_ACTIVE], [
-            "#f9f9f9", "#efefef", "#e8e8e8", "#e6e6e6", "#e4e4e4", "#e3e3e3", "#e2e2e2",
-            "#e0e0e0", "#dfdfdf", "#dddddd", "#dbdbdb", "#d9d9d9", "#d7d7d7", "#d6d6d6",
-            "#d3d3d3", "#d1d1d1", "#cfcfcf", "#cccccc", "#cacaca", "#8c8c8c",
-        ])
-        self.assertEqual(sum(row[2] for row in make_theme.TITLEBAR_ACTIVE), 22)
-        self.assertEqual(sum(row[2] for row in make_theme.TITLEBAR_INACTIVE), 22)
-        self.assertEqual(sum(row[2] for row in make_theme.UTILITY_TITLEBAR_ACTIVE), 16)
-        self.assertEqual(sum(row[2] for row in make_theme.UTILITY_TITLEBAR_INACTIVE), 16)
-        # The bars' bottom rows are their separator lines, baked into the
-        # bands; the inactive utility separator is the lighter #b3b3b3.
-        self.assertEqual(make_theme.TITLEBAR_ACTIVE[-1], ("#8c8c8c", 21, 1))
-        self.assertEqual(make_theme.TITLEBAR_INACTIVE[-1], ("#8c8c8c", 21, 1))
-        self.assertEqual(make_theme.UTILITY_TITLEBAR_ACTIVE[-1], ("#8e8e8e", 15, 1))
-        self.assertEqual(make_theme.UTILITY_TITLEBAR_INACTIVE[-1], ("#b3b3b3", 15, 1))
+    def test_title_bars_are_coreuis(self):
+        """The greys, lines, grain and title shading CoreUI draws title bars
+        with (docs/re/RE_SPEC_Mavericks_Chrome.md §§3, 7), which revision 74
+        brings to imported themes."""
+        fills = {
+            "background": make_theme.titlebar_fill(
+                make_theme.TITLEBAR_ACTIVE, make_theme.TITLEBAR_LINES_ACTIVE, 22),
+            "background_inactive": make_theme.titlebar_fill(
+                make_theme.TITLEBAR_INACTIVE, make_theme.TITLEBAR_LINES_INACTIVE, 22),
+            "background_utility": make_theme.titlebar_fill(
+                make_theme.TITLEBAR_ACTIVE, make_theme.TITLEBAR_LINES_ACTIVE, 16),
+            "background_utility_inactive": make_theme.titlebar_fill(
+                make_theme.TITLEBAR_INACTIVE, make_theme.TITLEBAR_LINES_INACTIVE, 16),
+        }
+        fills = {key: tomllib.loads(f"fill = {text}")["fill"] for key, text in fills.items()}
+        active = fills["background"]
+        self.assertEqual(active["gradient"][:3], ["#ebebeb", "#d2d2d2", "#c3c3c3"])
+        self.assertEqual(active["positions"][:3], [0, 0.5, 0.75])
+        # The last two rows: a tenth of white, then 0.4 of black.
+        self.assertEqual(active["gradient"][-1], "#6c6c6c")
+        self.assertEqual(active["positions"][-1], 1)
+        self.assertAlmostEqual(active["positions"][-2], 21 / 22)
+        self.assertEqual(fills["background_inactive"]["gradient"][0], "#fafafa")
+        for fill in fills.values():
+            self.assertEqual(len(fill["gradient"]), len(fill["positions"]))
+            self.assertEqual(fill["positions"], sorted(fill["positions"]))
+            self.assertEqual(fill["overlay"]["image"], "images/titlebar-noise.png")
+
+        with open(BACKEND / "looks" / "sea-lion" / "updates.toml", "rb") as file:
+            updates = {update["revision"]: update for update in tomllib.load(file)["update"]}
+        brought = {(c["table"], c["key"]): c for c in updates[74]["corrections"]}
+        for key, fill in fills.items():
+            self.assertEqual(brought["window.titlebar", key]["now"], fill)
+        before = {c["key"]: c["now"] for c in updates[22]["corrections"]
+                  if c["table"] == "window.titlebar"}
+        self.assertEqual(brought["window.titlebar", "background"]["was"], before["background"])
+        for key, value in (("title_color", make_theme.TITLE_COLORS[0]),
+                           ("title_color_inactive", make_theme.TITLE_COLORS_INACTIVE[0]),
+                           ("title_emboss_color", make_theme.TITLE_EMBOSS_COLOR),
+                           ("title_emboss_color_inactive", make_theme.TITLE_EMBOSS_COLOR_INACTIVE)):
+            self.assertEqual(brought["window.titlebar", key]["now"], value)
+        settings = updates[74]["settings"]["window.titlebar"]
+        self.assertEqual(settings["title_color_bottom"], make_theme.TITLE_COLORS[1])
+        self.assertEqual(settings["title_color_inactive_bottom"], make_theme.TITLE_COLORS_INACTIVE[1])
+
+    def test_interface_face_is_the_hidden_one(self):
+        """Revision 22 also moves the interface fonts."""
         # The general-UI face is the hidden .LucidaGrandeUI one (§4).
         self.assertEqual(make_theme.UI_FONT_FAMILY, ".Lucida Grande UI")
 
@@ -740,16 +765,8 @@ button_text_baseline_row = 16
         self.assertEqual(background["now"]["gradient"][-1], "#8c8c8c")
 
     def test_joined_toolbar_continues_the_titlebar_slope(self):
-        """Revision 23: the About toolbar continues the joined title bar's
-        slope, so the unified 42-row ramp renders as one continuous
-        gradient — real 10.9.5 draws that area from a single smooth artwork
-        (Extras2.rsrc pxm# 5900/5910, RE_SPEC_Mavericks_Chrome.md §7,
-        RE_SPEC_SystemInformation_About.md U9). The active toolbar's top
-        sits one step ABOVE the title bar's last colour on purpose: both
-        renderers sample gradients at pixel centres, and measured live that
-        pair renders the boundary as an exact 1-value step like every other
-        row (equal values straddle the two roundings and render a doubled
-        step)."""
+        """The About toolbar runs on from where the joined title bar ends
+        (RE_SPEC_Mavericks_Chrome.md section 7)."""
         source = (BACKEND / "make_theme.py").read_text()
 
         def pair(marker):
@@ -767,16 +784,11 @@ button_text_baseline_row = 16
         bar_top_in, bar_bottom_in = pair("background_joined_inactive = {{")
         tool_top_in, tool_bottom_in = pair("toolbar_inactive = {{")
 
-        # 22 title bar rows (21 intervals) and 20 toolbar rows (19).
-        bar_slope = (bar_top - bar_bottom) / 21
-        tool_slope = (tool_top - tool_bottom) / 19
-        self.assertAlmostEqual(bar_slope, tool_slope, delta=0.1)
-        self.assertEqual(tool_top, bar_bottom + 1)  # the deliberate off-by-one
-        self.assertLess(tool_bottom, tool_top)
-        bar_slope_in = (bar_top_in - bar_bottom_in) / 21
-        tool_slope_in = (tool_top_in - tool_bottom_in) / 19
-        self.assertAlmostEqual(bar_slope_in, tool_slope_in, delta=0.1)
+        self.assertLess(bar_bottom, bar_top)
+        self.assertEqual(tool_top, bar_bottom)
         self.assertEqual(tool_top_in, bar_bottom_in)
+        # The averaged greys at the bottom of the original's bar.
+        self.assertEqual((tool_bottom, tool_bottom_in), (176, 223))
 
         with open(BACKEND / "looks" / "sea-lion" / "updates.toml", "rb") as file:
             updates = tomllib.load(file)["update"]
@@ -1079,14 +1091,22 @@ button_text_baseline_row = 16
         toolbar = tomllib.loads(source.split("[settings.toolbar]\n")[-1].split("\n\n")[0]
                                 .replace("{{", "{").replace("}}", "}"))
         tables = {"settings.overview": overview, "settings.toolbar": toolbar}
+        # Revision 76 made the bar a row higher, and put the controls one lower.
+        later = {(correction["table"], correction["key"]): correction for correction in updates[76]["corrections"]}
+        self.assertEqual(later["settings.toolbar", "height"]["now"], toolbar["height"])
         for correction in updates[30]["corrections"] + updates[31]["corrections"]:
+            if (again := later.get((correction["table"], correction["key"]))) is not None:
+                self.assertEqual(correction["now"], again["was"])
+                correction = again
             self.assertEqual(tables[correction["table"]][correction["key"]], correction["now"], correction)
         for key, value in (updates[30]["settings"]["settings.toolbar"]
                            | updates[31]["settings"]["settings.toolbar"]).items():
             self.assertEqual(toolbar[key], value)
-        # Measured: 112 points from group to group, controls 1 under the bar's top.
+        # Measured: 112 points from group to group, controls 2 under the bar's top,
+        # which has 33 rows under the title bar's 22.
         self.assertEqual(overview["line_pitch"] + overview["group_bottom"] + overview["group_gap"], 112)
-        self.assertEqual((toolbar["controls_top"], toolbar["search_field_size"]), (1, [165, 23]))
+        self.assertEqual((toolbar["height"], toolbar["controls_top"], toolbar["search_field_size"]),
+                         (33, 2, [165, 23]))
 
     def test_settings_arrows_are_engraved(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -1313,21 +1333,50 @@ button_text_baseline_row = 16
         self.assertIn("darwinism-settings", window["no_fullscreen_button_apps"])
 
     def test_button_geometry_follows_the_verified_cell_model(self):
-        """AppKit 10.9.5 lays the titlebar widgets out in 20x18pt cells at
-        x = 5, 26, 47 (regular) and 13x14pt cells at x = 5, 23, 41 (utility);
-        the centred 16x16 pictures emit edge_inset 7/spacing 5. Utility
+        """AppKit 10.9.5 lays the titlebar widgets out in 14x16pt cells at
+        x = 7, 27, 47 (regular) and 13x14pt cells at x = 5, 23, 41 (utility);
+        the centred 16x16 pictures emit edge_inset 6/spacing 4. Utility
         windows use the variant2 17x17 artwork (11x11 solid circle at offset
         3,3): picture origins x = 3, 21, 39 (pitch 18), so the solid circles
         land at x = 6, 24, 42 — the reference PNG's measured positions.
         Emits size_utility [17, 17], spacing_utility 1, edge_inset_utility 3.
         See docs/re/RE_SPEC_Mavericks_Chrome.md §6."""
-        self.assertEqual(make_theme.FIRST_BUTTON_INSET, 5)
-        self.assertEqual(make_theme.BUTTON_CELL_WIDTH, 20)
-        self.assertEqual(make_theme.BUTTON_CELL_GAP, 1)
+        self.assertEqual(make_theme.FIRST_BUTTON_INSET, 7)
+        self.assertEqual(make_theme.BUTTON_CELL_WIDTH, 14)
+        self.assertEqual(make_theme.BUTTON_CELL_GAP, 6)
         source = (BACKEND / "make_theme.py").read_text()
         self.assertIn("size_utility = [17, 17]", source)
         self.assertIn("spacing_utility = 1", source)
         self.assertIn("edge_inset_utility = 3", source)
+
+    def test_full_screen_button_is_engraved(self):
+        """CoreUI's "Fullscreen Control Effects": a plain shape lets three
+        quarters of the bar through, and is darker under its upper edge."""
+        with tempfile.TemporaryDirectory() as folder:
+            artwork, images = Path(folder, "artwork"), Path(folder, "images")
+            (artwork / "sartfile").mkdir(parents=True)
+            images.mkdir()
+            for suffix, density in (("1x", 1), ("2x", 2)):
+                Image.new("RGBA", (14 * density, 14 * density), (0, 0, 0, 255)).save(
+                    artwork / "sartfile" / f"329-{suffix}.png")
+            make_theme.write_fullscreen_button_pictures(artwork, images, (16, 16))
+            self.assertEqual(len(list(images.iterdir())), 10)
+            normal = Image.open(images / "fullscreen-normal.png")
+            pressed = Image.open(images / "fullscreen-pressed.png")
+            self.assertEqual(Image.open(images / "fullscreen-normal@2x.png").size, (32, 32))
+        self.assertEqual(normal.size, (16, 16))
+        self.assertEqual(normal.getpixel((8, 8)), (0, 0, 0, 64))
+        self.assertEqual(pressed.getpixel((8, 8)), (0, 0, 0, 140))
+        self.assertGreater(normal.getpixel((8, 1))[3], normal.getpixel((14, 8))[3])
+        self.assertEqual(normal.getpixel((8, 15)), (255, 255, 255, 128))
+        self.assertEqual(normal.getpixel((0, 8))[3], 0)
+
+    def test_window_buttons_are_twenty_apart(self):
+        with open(BACKEND / "looks/sea-lion/updates.toml", "rb") as file:
+            update = next(one for one in tomllib.load(file)["update"] if one["revision"] == 73)
+        self.assertEqual(update["settings"]["window.buttons"], {"fullscreen_edge_inset": 3})
+        self.assertIn({"table": "window.buttons", "key": "edge_inset", "was": 7, "now": 6}, update["corrections"])
+        self.assertIn({"table": "window.buttons", "key": "spacing", "was": 5, "now": 4}, update["corrections"])
 
     def test_utility_button_normal_uses_key_window_artwork(self):
         """The utility title-bar buttons' NORMAL state must use ArtFile's
@@ -1362,6 +1411,8 @@ button = { slice = [12, 20, 8, 20] }
 button_pressed = { slice = [12, 20, 8, 20] }
 button_default = { slice = [12, 20, 8, 20] }
 button_default_pressed = { slice = [12, 20, 8, 20] }
+button_default_pulse = { slice = [12, 20, 8, 20] }
+button_pulse_ms = 1000
 button_height = 32
 button_text_baseline_row = 19
 [about]
@@ -1386,6 +1437,7 @@ tab_label_emboss_color = "#ffffffcc"
         theme = make_dark_theme.ThemeText(theme_text)
         make_dark_theme.change_dialog_and_about(theme)
         tables = {name: lines for name, lines in theme.tables}
+        self.assertNotIn("pulse", "\n".join(tables["dialog"]))
         about = "\n".join(tables["about"])
         self.assertNotIn("tab_label_color", about)
         self.assertNotIn("tab_label_emboss_color", about)

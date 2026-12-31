@@ -347,9 +347,10 @@ max over `[item _allPossibleLabelsToFit]` (each candidate label is set on
 the last label view's cell and measured). So the item's content width is
 the widest possible label's cell size; the remaining per-item padding
 comes from `NSToolbarView`'s metrics (`__NSToolbarMetricsGetDefault`
-@`0x1380e6` → `defaultAquaMetrics` @`0xa45330` for this
-baseline-showing Aqua toolbar; the field-level split is not fully
-decoded — the port's `+12` total padding remains [INFERRED]).
+@`0x1380e6` → `defaultAquaMetrics` @`0xa45330`, {4, 4, 1, 0, 0, 3, 1, 1}):
+an item is `ceil(text + 4) + 6` wide, 2 at each side from the cell and 3 from
+the metrics [INFERRED which entries; the widths 59, 54 and 51 of Overview,
+Displays and Storage are VERIFIED on a screenshot of a running 10.9.5].
 `labelViewClass` @`0x134f3f` = `_NSToolbarItemViewerLabelView`; its cell
 is `_NSToolbarItemViewerLabelCell`.
 
@@ -418,7 +419,9 @@ are never set by `scanDone:` and unused by the loop.
 
 ## Title and toolbar as one ramp (U9) [VERIFIED — running session]
 
-The original draws both from one picture (`pxm#` 5900 and 5910, `_drawUnifiedToolbarBackgroundInRect:withState:` 0x742781), without a line between them; see [Chrome](RE_SPEC_Mavericks_Chrome.md) §7. In the port the title bar (22 rows) and the toolbar (20 rows) are two gradients. Their slopes must be equal, or the bend shows as a faint line: `[about] toolbar` `#d2d2d2` to `#bdbdbd` after a title bar that ends in `#d1d1d1`. The start is one step lighter on purpose, because both round at pixel centres; measured, every one of the 42 rows is one value darker than the row above.
+The original draws both with one gradient of CoreUI (`_drawUnifiedToolbarWithState:inFrame:` 0x264b30), without a line between them; see [Chrome](RE_SPEC_Mavericks_Chrome.md) §7. The bar has 43 rows, its line included, so the toolbar has 21 under the title bar's 22. In the port they are two gradients that meet at `#d1d1d1`; compared with a screenshot of a running 10.9.5 (Graphite, 1x) the 43 rows differ by 2 of 255 on average and by 6 at most.
+
+On that screenshot the first tab starts 4 from the window's left edge and the last ends 4 from its right one. The labels stand on row 12 of the toolbar.
 
 ## Separators [VERIFIED — `SPInfoSeparator drawRect:` 0x100006775]
 

@@ -33,15 +33,21 @@ static FinderColors lightColors()
     c.windowHairline = QColor(0, 0, 0, 95);
     c.contentBase = Qt::white;
 
-    c.toolbarTop = g(232);
-    c.toolbarBottom = g(175);
+    // CoreUI's title bar greys, its grain averaged in, and its title text
+    // (docs/re/RE_SPEC_Mavericks_Chrome.md, sections 3 and 7).
+    c.toolbarTop = g(234);
+    c.toolbarUpper = g(207);
+    c.toolbarLower = g(191);
+    c.toolbarBottom = g(176);
     c.toolbarHighlight = g(241);
     c.toolbarLine = g(100);
-    c.toolbarTopInactive = g(246);
-    c.toolbarBottomInactive = g(221);
+    c.toolbarTopInactive = g(250);
+    c.toolbarBottomInactive = g(223);
     c.toolbarLineInactive = g(158);
-    c.titleText = g(48);
-    c.titleTextInactive = g(165);
+    c.titleText = g(46);
+    c.titleTextBottom = g(77);
+    c.titleTextInactive = QColor(46, 46, 46, 148);
+    c.titleTextInactiveBottom = QColor(77, 77, 77, 148);
 
     c.btnBorderTop = g(127);
     c.btnBorderBottom = g(108);

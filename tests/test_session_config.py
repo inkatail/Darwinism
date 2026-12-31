@@ -2139,6 +2139,37 @@ class TestGameSettings(SessionTestCase):
         with self.assertRaises(SystemExit):
             self.make.game_vrr_section({"display": {"screens": {"DP-1": {"vrr": "sometimes"}}}})
 
+    def test_screens_can_show_the_same_picture(self):
+        screens = {name: {"width": 1920, "height": 1080, "dpi": None, "sizes": {"1920x1080"}}
+                   for name in ("DP-1", "HDMI-A-1")}
+
+        def sections(display):
+            with unittest.mock.patch.object(self.make, "connected_screens", return_value=screens), \
+                    unittest.mock.patch.object(self.make, "screen_modes", return_value={}):
+                return {section[0]: section for section in self.make.display_sections({"display": display})}
+
+        mirrored = sections({"mirror_displays": True, "main_screen": "HDMI-A-1"})
+        self.assertEqual(mirrored["[output:DP-1]"], ["[output:DP-1]", "mode = mirror HDMI-A-1"])
+        self.assertFalse(any("mirror" in line for line in mirrored["[output:HDMI-A-1]"]))
+        self.assertFalse(any("mirror" in line for section in sections({}).values() for line in section))
+        # Without a chosen main screen the first is shown; one alone mirrors nothing.
+        self.assertEqual(self.make.mirror_source({"mirror_displays": True}, ["DP-1", "HDMI-A-1"]), "DP-1")
+        self.assertIsNone(self.make.mirror_source({"mirror_displays": True}, ["DP-1"]))
+
+    def test_color_profile_per_screen(self):
+        with tempfile.TemporaryDirectory() as directory:
+            profile = Path(directory, "Screen #1.icc")
+            profile.write_bytes(b"profile")
+            config = {"display": {"screens": {"DP-1": {"profile": str(profile)},
+                                              "DP-2": {"profile": directory + "/gone.icc"}}}}
+            with unittest.mock.patch.object(self.make, "connected_screens", return_value={}):
+                sections = self.make.display_sections(config)
+        named = {section[0]: section for section in sections}
+        self.assertIn(f"icc_profile = {directory}/Screen \\#1.icc", named["[output:DP-1]"])
+        self.assertFalse(any("icc_profile" in line for line in named["[output:DP-2]"]))
+        self.assertEqual(self.make.color_plugins(sections), ["vk-color-management"])
+        self.assertEqual(self.make.color_plugins([["[output:DP-1]", "scale = 1"]]), [])
+
     def test_screens_can_be_turned_off(self):
         config = {"display": {"screens": {"HDMI-A-1": {"enabled": False}}}}
         self.assertEqual(self.make.screens_off(config, ["eDP-1", "HDMI-A-1"]), {"HDMI-A-1"})

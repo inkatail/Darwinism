@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QLinearGradient>
 #include <QColor>
 #include <QRectF>
 
@@ -30,7 +31,11 @@ enum Light { CloseLight, MinimizeLight, ZoomLight };
 void trafficLight(QPainter &p, const QRectF &r, Light which, bool active, bool showSymbol, bool pressed,
                   bool disabled = false);
 
-void fullscreenButton(QPainter &p, const QRectF &r, bool dark);
+/** A bar's shading from `top` over `height`; `share` of it is above the edge of the whole bar. */
+QLinearGradient barShading(qreal top, qreal height, bool active, qreal share = 1);
+/** The title of a window, shaded over its letters and with its light edge. */
+void titleText(QPainter &p, const QRect &r, int flags, const QString &text, bool active);
+void fullscreenButton(QPainter &p, const QRectF &r, bool dark, bool active, bool hover, bool pressed);
 
 void tagDot(QPainter &p, const QPointF &centre, qreal radius, const QColor &fill, bool outline = true);
 }

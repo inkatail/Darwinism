@@ -133,14 +133,21 @@ void Style::apply(bool dark)
     p.dark = dark;
     if (!dark) {
         p.windowLine = QColor(0x8a, 0x8a, 0x8a);
-        p.barTop = QColor(0xec, 0xec, 0xec);
-        p.barBottom = QColor(0xd3, 0xd3, 0xd3);
-        p.barLine = QColor(0xa8, 0xa8, 0xa8);
+        // The title bar's gradient with its grain averaged, RE_SPEC_Mavericks_Chrome.md section 7.
+        p.barTop = QColor(234, 234, 234);
+        p.barUpper = QColor(207, 207, 207);
+        p.barLower = QColor(191, 191, 191);
+        p.barBottom = QColor(176, 176, 176);
+        p.barLine = QColor(106, 106, 106);
         p.barHighlight = QColor(0xfa, 0xfa, 0xfa);
-        p.barTopInactive = QColor(0xf6, 0xf6, 0xf6);
-        p.barBottomInactive = QColor(0xe6, 0xe6, 0xe6);
-        p.title = QColor(0x4d, 0x4d, 0x4d);
-        p.titleInactive = QColor(0xa6, 0xa6, 0xa6);
+        p.barTopInactive = QColor(250, 250, 250);
+        p.barBottomInactive = QColor(223, 223, 223);
+        p.title = QColor(0x2e, 0x2e, 0x2e);
+        p.titleBottom = QColor(0x4d, 0x4d, 0x4d);
+        p.titleInactive = QColor(0x2e, 0x2e, 0x2e, 148);
+        p.titleBottomInactive = QColor(0x4d, 0x4d, 0x4d, 148);
+        p.titleShadow = QColor(255, 255, 255, 140);
+        p.titleShadowInactive = QColor(255, 255, 255, 77);
         p.btnTop = QColor(0xfe, 0xfe, 0xfe);
         p.btnBottom = QColor(0xf1, 0xf1, 0xf1);
         p.btnBorder = QColor(0xa5, 0xa5, 0xa5);
@@ -203,6 +210,8 @@ void Style::apply(bool dark)
         p.barHighlight = QColor(0x5e, 0x5e, 0x60);
         p.barTopInactive = QColor(0x3c, 0x3c, 0x3e);
         p.barBottomInactive = QColor(0x31, 0x31, 0x33);
+        p.titleShadow = QColor(0, 0, 0, 110);
+        p.titleShadowInactive = QColor(0, 0, 0, 110);
         p.title = QColor(0xdc, 0xdc, 0xdc);
         p.titleInactive = QColor(0x80, 0x80, 0x80);
         p.btnTop = QColor(0x5c, 0x5c, 0x5e);

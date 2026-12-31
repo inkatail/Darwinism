@@ -239,10 +239,8 @@ private:
             QPainter p(this);
             const FinderColors &c = Theme::c();
             const bool active = window()->isActiveWindow();
-            QLinearGradient g(0, 0, 0, height());
-            g.setColorAt(0, active ? c.toolbarTop.darker(108) : c.toolbarBottomInactive);
-            g.setColorAt(1, active ? c.toolbarBottom : c.toolbarBottomInactive);
-            p.fillRect(rect(), g);
+            // It runs on from the 22 rows of the title bar.
+            p.fillRect(rect(), Glyph::barShading(-22, height() + 22, active));
             p.fillRect(QRect(0, height() - 1, width(), 1), c.toolbarLine);
             p.setRenderHint(QPainter::Antialiasing, true);
             for (int i = 0; i < items.size(); ++i) {

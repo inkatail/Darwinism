@@ -20,15 +20,16 @@
 #include <QKeyEvent>
 #include <QLabel>
 #include <QListWidget>
-#include <QMouseEvent>
 #include <QPainter>
-#include <QPainterPath>
 #include <QPushButton>
 #include <QRadioButton>
 #include <QScreen>
 #include <QSlider>
 #include <QStandardPaths>
 #include <QStyledItemDelegate>
+#include <QStyleOptionTabWidgetFrame>
+#include <QStylePainter>
+#include <QTabBar>
 #include <QTimer>
 #include <QUrl>
 #include <QVariantAnimation>
@@ -42,6 +43,7 @@
 #include "pane-parts.hpp"
 #include "nib-controls.hpp"
 #include "panel-modes.hpp"
+#include "resolution-buttons.hpp"
 #include "screen-arrangement.hpp"
 #include "settings-toolbar.hpp"
 
@@ -51,27 +53,42 @@
 // measures them, and the tab pages' insides are Display.nib's, ProfilePanel's
 // and Arrange.nib's frames. See docs/re/RE_SPEC_DisplaysPane.md.
 static const int page_width_px = 668;
-static const QRect content_box(27, 21, 614, 301);
-static const int box_overhead_px = 38;
+static const QRect content_box(27, 31, 614, 297);
+// The panels begin this far under the box's top edge and end 3 above its bottom.
+static const int panel_in_box_px = 17;
+static const int box_overhead_px = 20;
 // From the box's bottom to the page's: the AirPlay row, the mirroring
 // checkbox and the buttons.
-static const int below_box_px = 88;
-static const int strip_height_px = 20;
-static const int strip_segment_padding_px = 10;
-// The tab item starts inside the box at x=28; layoutPanel: puts its first
-// panel 12 pt farther right and keeps the nib's own width.
-static const int panel_left_px = 40;
+static const int below_box_px = 92;
+// The tab view's content starts at x=30; layoutPanel: puts its first panel
+// 12 pt farther right and keeps the nib's own width.
+static const int panel_left_px = 42;
+// A text field's words begin this far inside its frame.
+static const int label_inset_px = 2;
 static const int display_panel_width_px = 609;
 static const int color_panel_width_px = 600;
 static const int arrangement_panel_width_px = 585;
 // The Display tab's right column and its first offset from the panel's top.
 static const int column_left_px = 223;
-static const int column_width_px = 386;
 static const int first_group_top_px = 16;
-static const int group_gap_px = 4;
-// The picture's reserve at the panel's left: 226 for the picture, 17 for the
-// looks-like line under it, 20 below.
-static const int picture_reserve_px = 263;
+// The groups' heights in the nib. finishSetup: stacks them without gaps.
+static const int best_for_group_px = 42;
+static const int resolution_group_px = 129;
+// What opens under Scaled covers this much of the group below it (syncCollapsed).
+static const int resolution_overlap_px = 15;
+static const int low_resolution_group_px = 27; // "Show low resolution modes", which the port leaves out
+static const int brightness_group_px = 63;
+static const int pop_up_group_px = 31;
+// Brightness is moved up into the empty rows of the group above it, and what
+// follows moves up too, further if its checkbox is missing.
+static const int brightness_raise_px = 11;
+static const int after_brightness_px = 3;
+static const int no_auto_brightness_px = 20;
+static const int below_groups_px = 8;
+// The first row of the display's picture that shows anything stands here.
+static const int picture_top_px = 20;
+// The looks-like line is 17 high and has 20 more under it.
+static const int looks_like_height_px = 17;
 static const QSize picture_size(226, 226);
 // The Color and Arrangement tabs' panels, as their nibs have them.
 static const int color_panel_height_px = 277;
@@ -185,42 +202,37 @@ static QPair<QString, QString> edid_ids(const QString& screen_name)
     return {QString::number(ids.vendor, 16), QString::number(ids.product, 16)};
 }
 
-namespace {
+namespace
+{
 
-// The Color tab's profile table rows (REA: Profile.monitorPanel,
-// tableView:heightOfRow: and MyTextFieldCell): a font-based row height with
-// the table's 2pt intercell spacing baked in, and the literal empty-string
-// separator row at 3pt, drawn as a 1px line through its middle. Separator
-// items carry no flags, so they can neither be selected nor clicked
-// (tableView:shouldSelectRow: returns NO for them).
+// The Color tab's rows (Profile.monitorPanel, tableView:heightOfRow: and
+// MyTextFieldCell): the empty name between the display's own profiles and the
+// others is a row 3 high with a line, which can't be chosen.
 constexpr int separator_role = Qt::UserRole + 2;
 
-class ProfileDelegate : public QStyledItemDelegate
+class ProfileRows : public TableRows
 {
   public:
-    using QStyledItemDelegate::QStyledItemDelegate;
+    ProfileRows(TableList* list, const QColor& line) : TableRows(list), line(line) {}
 
     QSize sizeHint(const QStyleOptionViewItem& option, const QModelIndex& index) const override
     {
-        const int width = QStyledItemDelegate::sizeHint(option, index).width();
-        if (index.data(separator_role).toBool())
-        {
-            return QSize(width, 5); // 3pt row + 2pt intercell spacing
-        }
-        return QSize(width, QFontMetrics(option.font).height() + 2); // cellSize height + 2pt intercell spacing
+        const QSize row = TableRows::sizeHint(option, index);
+        return index.data(separator_role).toBool() ? QSize(row.width(), 5) : row;
     }
 
     void paint(QPainter* painter, const QStyleOptionViewItem& option, const QModelIndex& index) const override
     {
-        if (index.data(separator_role).toBool())
+        if (!index.data(separator_role).toBool())
         {
-            painter->setPen(QPen(option.palette.color(QPalette::Mid), 1));
-            const int mid = option.rect.y() + option.rect.height() / 2;
-            painter->drawLine(option.rect.x(), mid, option.rect.right(), mid);
+            TableRows::paint(painter, option, index);
             return;
         }
-        QStyledItemDelegate::paint(painter, option, index);
+        painter->fillRect(option.rect.x() + 1, option.rect.y() + 2, option.rect.width() - 2, 1, line);
     }
+
+  private:
+    QColor line;
 };
 
 // The NSBeginAlertSheet alerts (the Color tab's delete confirmation and its
@@ -241,7 +253,14 @@ DisplayPane::DisplayPane(Choices& choices, QWidget* parent) : QWidget(parent), c
     buildArrangementTab();
     buildBottomRows();
 
+    strip = new TabStrip(choices.themeDirectory(),
+        choices.themeTable(QStringLiteral("controls")).value(QStringLiteral("tabs")).toMap(), this);
+    connect(strip, &QTabBar::currentChanged, this, [this](int index) { selectTab(tab_order[index]); });
+
     connect(modes, &DisplayModes::changed, this, [this]() {
+        // A screen's description, which may name it, comes with its modes.
+        applyWindowTitle();
+        reloadProfiles();
         showResolution();
         showRefresh();
         showVrr();
@@ -251,7 +270,6 @@ DisplayPane::DisplayPane(Choices& choices, QWidget* parent) : QWidget(parent), c
         showResolution();
         showRefresh();
         showVrr();
-        showLooksLike();
         relayout();
     });
     modes->ask();
@@ -299,13 +317,12 @@ QString DisplayPane::word(const char* key, const char* fallback) const
     return words.value(QLatin1String(key), QString::fromUtf8(fallback)).toString();
 }
 
-// A right-aligned label ending where the nib's labels end: the column's
-// left edge less 3, 108 wide.
+// A right-aligned label. Its geometry ends where its words do, 2 before the
+// nib's frame.
 static QLabel* column_label(const QString& text, QWidget* page)
 {
-    auto* label = new QLabel(text, page);
-    label->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-    label->setGeometry(column_left_px - 3, 0, 108, 17);
+    auto* label = new Words(text, baseline_px, line_px, page);
+    label->setAlignment(Qt::AlignRight);
     return label;
 }
 
@@ -319,74 +336,65 @@ void DisplayPane::buildDisplayTab()
     // the theme installer from the installer's Displays/Overrides/Icons.plist);
     // without those keys the reserve stays empty, as a display without a
     // picture leaves it. No artwork of a display may be committed here.
-    looks_like = new QLabel(display_page);
+    looks_like = new Words(QString(), small_baseline_px, small_line_px, display_page);
+    looks_like->setAlignment(Qt::AlignHCenter);
     looks_like->setEnabled(false);
     looks_like->setFont(scaled_font(looks_like->font(), small_words_scale));
 
     resolution_label = column_label(word("display_resolution", "Resolution:"), display_page);
-    best_for = new QRadioButton(word("display_best_for", "Best for display"), display_page);
-    scaled = new QRadioButton(word("display_scaled", "Scaled"), display_page);
+    best_for = new RadioButton(word("display_best_for", "Best for display"), display_page);
+    scaled = new RadioButton(word("display_scaled", "Scaled"), display_page);
     auto* radios = new QButtonGroup(display_page);
     radios->addButton(best_for);
     radios->addButton(scaled);
-    resolution_list = new QListWidget(display_page);
-    resolution_list->setFocusPolicy(Qt::ClickFocus);
+    resolution_list = new TableList(choices, display_page);
+    resolution_buttons = new ResolutionButtons(choices, words, display_page);
 
-    connect(best_for, &QRadioButton::toggled, this, [this](bool on) {
-        if (on)
+    connect(best_for, &QRadioButton::clicked, this, [this]() {
+        expanded = false;
+        if (isDense())
         {
             writeScale(QStringLiteral("auto"));
         }
-    });
-    connect(scaled, &QRadioButton::toggled, this, [this](bool on) {
-        if (!on)
+        else if (pickedScreen() != nullptr)
         {
-            return;
+            modes->chooseBest(pickedScreen()->name());
         }
-        // The stop nearest to what the screen is drawn at now, so choosing
-        // Scaled keeps the picture as it is and makes it explicit.
-        const QScreen* screen = pickedScreen();
-        if (screen == nullptr)
-        {
-            return;
-        }
-        const QList<double>& stops = DisplayModes::scaleStops();
-        int nearest = 0;
-        for (int stop = 0; stop < stops.size(); stop++)
-        {
-            if (std::abs(stops[stop] - screen->devicePixelRatio()) <
-                std::abs(stops[nearest] - screen->devicePixelRatio()))
-            {
-                nearest = stop;
-            }
-        }
-        writeScale(QString::number(stops[nearest]));
         showResolution();
         relayout();
     });
+    connect(scaled, &QRadioButton::clicked, this, [this]() {
+        // Only opens the sizes; the screen stays as it is until one is chosen.
+        expanded = true;
+        if (option_down)
+        {
+            sizes_as_list = !sizes_as_list;
+        }
+        showResolution();
+        relayout();
+    });
+    connect(resolution_buttons, &ResolutionButtons::picked, this, &DisplayPane::chooseStop);
+    connect(resolution_buttons, &ResolutionButtons::pointedAt, this, &DisplayPane::showLooksLike);
     connect(resolution_list, &QListWidget::itemClicked, this, [this](QListWidgetItem* item) {
         const QScreen* screen = pickedScreen();
         if (screen == nullptr || item == nullptr)
         {
             return;
         }
-        if (best_for->isVisible())
+        expanded = true;
+        if (isDense())
         {
-            // A scaled screen: the row is a scale stop.
-            writeScale(item->data(Qt::UserRole).toString());
-            showLooksLike();
-            relayout();
+            chooseStop(resolution_list->row(item));
             return;
         }
-        const ScreenMode mode = item->data(Qt::UserRole).value<ScreenMode>();
-        modes->chooseMode(screen->name(), mode, this);
+        modes->chooseMode(screen->name(), item->data(Qt::UserRole).value<ScreenMode>(), this);
     });
 
     brightness_label = column_label(word("display_brightness", "Brightness:"), display_page);
     brightness = new QSlider(Qt::Horizontal, display_page);
     brightness->setRange(5, 100);
     follow_slider(brightness, brightness_step_ms, [this](int percent) { set_backlight_percent(backlight, percent); });
-    auto_brightness = new QCheckBox(word("display_auto_brightness", "Automatically adjust brightness"), display_page);
+    auto_brightness = new CheckBox(word("display_auto_brightness", "Automatically adjust brightness"), display_page);
     connect(auto_brightness, &QCheckBox::toggled, this,
         [this](bool on) { choices.set(QStringLiteral("display"), QStringLiteral("auto_brightness"), on); });
 
@@ -449,16 +457,18 @@ void DisplayPane::buildColorTab()
     color_page = new QWidget(this);
     auto* label = new QLabel(word("display_profile", "Display profile:"), color_page);
     label->setGeometry(8, 17, 306, 17);
-    profile_list = new QListWidget(color_page);
+    profile_list = new TableList(choices, color_page);
     profile_list->setGeometry(11, 40, 300, 192);
-    profile_list->setFocusPolicy(Qt::ClickFocus);
-    profile_list->setUniformItemSizes(false);
-    profile_list->setItemDelegate(new ProfileDelegate(profile_list));
+    const QVariantMap list_looks =
+        choices.themeTable(QStringLiteral("settings")).value(QStringLiteral("notifications")).toMap();
+    profile_list->setItemDelegate(
+        new ProfileRows(profile_list, settings_toolbar::read_color(list_looks.value(QStringLiteral("group_line_color")),
+                                          profile_list->palette().color(QPalette::Mid))));
     // tableViewSelectionDidChange: selecting a row applies the profile at
     // once; there is no Apply button in the original either.
     connect(profile_list, &QListWidget::currentRowChanged, this, [this](int row) { applyProfileRow(row); });
 
-    profile_filter = new QCheckBox(word("display_filter_profiles", "Show profiles for this display only"), color_page);
+    profile_filter = new CheckBox(word("display_filter_profiles", "Show profiles for this display only"), color_page);
     profile_filter->setGeometry(9, 238, 236, 18);
     connect(profile_filter, &QCheckBox::toggled, this, [this](bool on) {
         const QScreen* screen = pickedScreen();
@@ -474,7 +484,8 @@ void DisplayPane::buildColorTab()
     });
 
     const auto button = [this](const char* key, const char* fallback, int top) {
-        auto* button = new QPushButton(word(key, fallback), color_page);
+        auto* button = new PushButton(word(key, fallback), choices.themeDirectory(),
+            choices.themeTable(QStringLiteral("controls")).value(QStringLiteral("button")).toMap(), color_page);
         button->setGeometry(424, top, 156, 32);
         return button;
     };
@@ -514,7 +525,8 @@ void DisplayPane::buildArrangementTab()
     note->setFont(scaled_font(note->font(), small_words_scale));
     note->setGeometry(12, 15, 585, 30);
 
-    arrangement = new ScreenArrangement(arrangement_page);
+    arrangement = new ScreenArrangement(
+        choices.themeTable(QStringLiteral("settings")).value(QStringLiteral("display")).toMap(), arrangement_page);
     arrangement->setGeometry(6, 49, 574, 224);
     connect(arrangement, &ScreenArrangement::picked, this, &DisplayPane::pick);
     connect(arrangement, &ScreenArrangement::arranged, this, [this](const QMap<QString, QRect>& screens) {
@@ -534,19 +546,18 @@ void DisplayPane::buildArrangementTab()
         readScreens();
     });
 
-    mirror_displays = new QCheckBox(word("display_mirror_displays", "Mirror Displays"), arrangement_page);
+    mirror_displays = new CheckBox(word("display_mirror_displays", "Mirror Displays"), arrangement_page);
     mirror_displays->setGeometry(4, 282, 118, 18);
+    mirror_displays->setChecked(choices.value(QStringLiteral("display"), QStringLiteral("mirror_displays")).toBool());
     connect(mirror_displays, &QCheckBox::toggled, this, [this](bool on) {
-        // No mirroring backend in the compositor yet; the state is kept.
         choices.set(QStringLiteral("display"), QStringLiteral("mirror_displays"), on);
-        qWarning("darwinism-settings: display mirroring has no backend yet");
+        modes->applyChanges();
     });
 }
 
 void DisplayPane::buildBottomRows()
 {
-    airplay_label = new QLabel(word("display_airplay", "AirPlay Display:"), this);
-    airplay_label->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    airplay_label = new Words(word("display_airplay", "AirPlay Display:"), baseline_px, line_px, this);
     airplay_list = new PopUpMenu(pop_up_looks(choices), this);
     airplay_list->addItem(word("display_airplay_off", "Off"), QStringLiteral("off"));
     airplay_list->addItem(word("display_airplay_none", "No Devices Detected"), QString());
@@ -556,17 +567,18 @@ void DisplayPane::buildBottomRows()
         // it, with nothing to connect to.
         qWarning("darwinism-settings: AirPlay displays have no backend");
     });
-    overscan = new QCheckBox(word("display_overscan", "Overscan correction"), this);
+    overscan = new CheckBox(word("display_overscan", "Overscan correction"), this);
     overscan->hide(); // only with an AirPlay device selected, as updateOverscanCheckbox does
 
     mirror_menu =
-        new QCheckBox(word("display_mirror_menu", "Show mirroring options in the menu bar when available"), this);
+        new CheckBox(word("display_mirror_menu", "Show mirroring options in the menu bar when available"), this);
     const QVariant mirror_held = choices.value(QStringLiteral("display"), QStringLiteral("mirror_menu"));
     mirror_menu->setChecked(mirror_held.isValid() ? mirror_held.toBool() : true);
     connect(mirror_menu, &QCheckBox::toggled, this,
         [this](bool on) { choices.set(QStringLiteral("display"), QStringLiteral("mirror_menu"), on); });
 
-    bottom_button = new QPushButton(word("display_gather_windows", "Gather Windows"), this);
+    bottom_button = new PushButton(word("display_gather_windows", "Gather Windows"), choices.themeDirectory(),
+        choices.themeTable(QStringLiteral("controls")).value(QStringLiteral("button")).toMap(), this);
     connect(bottom_button, &QPushButton::clicked, this, &DisplayPane::bottomButtonHit);
 
     // The shared round "?" button, as the other panes have it: the theme's
@@ -606,8 +618,8 @@ void DisplayPane::reloadProfiles()
     QList<IccProfile> found;
     for (const QString& directory : directories)
     {
-        QDirIterator it(directory, {QStringLiteral("*.icc"), QStringLiteral("*.icm")}, QDir::Files,
-            QDirIterator::Subdirectories);
+        QDirIterator it(
+            directory, {QStringLiteral("*.icc"), QStringLiteral("*.icm")}, QDir::Files, QDirIterator::Subdirectories);
         while (it.hasNext())
         {
             bool ok = false;
@@ -618,6 +630,9 @@ void DisplayPane::reloadProfiles()
             }
         }
     }
+    std::sort(found.begin(), found.end(), [](const IccProfile& one, const IccProfile& other) {
+        return QString::localeAwareCompare(one.name, other.name) < 0;
+    });
     profiles = found;
 
     // processProfile:'s match: the profile's 'mmod' tag against the display's
@@ -649,59 +664,53 @@ void DisplayPane::reloadProfiles()
         return real.startsWith(home) ? QStringLiteral("~") + real.mid(home.size()) : path;
     };
 
-    // The list around the literal empty-string separator row: with the
-    // filter off, matching profiles stand before it and the rest after it;
-    // with the filter on, non-matching profiles are hidden except for the
-    // current one appended below (the device's factory/custom lists, which
-    // would keep some others too, have no Linux counterpart yet).
+    // The display's own profiles, a separator, and the others; those are left
+    // out while only this display's are wanted. The first row is the display
+    // itself: OS X makes it a profile from its EDID, which is what a screen
+    // without a profile shows here.
     profile_list->clear();
     internal_select = true;
-    int separator_row = -1;
     const auto addSeparator = [&]() {
         auto* item = new QListWidgetItem(QString(), profile_list);
         item->setData(separator_role, true);
         item->setFlags(Qt::NoItemFlags);
-        separator_row = profile_list->count() - 1;
     };
-    const auto addProfile = [&](const IccProfile& profile, bool beforeSeparator) {
-        auto* item = new QListWidgetItem(profile.name);
-        item->setData(Qt::UserRole, profile.path);
-        item->setToolTip(tildePath(profile.path));
-        if (beforeSeparator && separator_row >= 0)
-        {
-            profile_list->insertItem(separator_row, item);
-            separator_row++;
-        }
-        else
-        {
-            profile_list->addItem(item);
-        }
+    const auto addProfile = [&](const QString& name, const QString& path) {
+        auto* item = new QListWidgetItem(name, profile_list);
+        item->setData(Qt::UserRole, path);
+        item->setToolTip(path.isEmpty() ? QString() : tildePath(path));
     };
+    if (screen != nullptr)
+    {
+        addProfile(titleOf(screen), QString());
+    }
+    QList<IccProfile> others;
     for (const IccProfile& profile : found)
     {
         if (matches(profile))
         {
-            if (!filter && separator_row < 0)
-            {
-                addSeparator();
-            }
-            addProfile(profile, !filter);
+            addProfile(profile.name, profile.path);
         }
         else if (!filter)
         {
-            if (separator_row < 0)
-            {
-                addSeparator();
-            }
-            addProfile(profile, false);
+            others.append(profile);
         }
+    }
+    if (!others.isEmpty())
+    {
+        addSeparator();
+    }
+    for (const IccProfile& profile : others)
+    {
+        addProfile(profile.name, profile.path);
     }
 
     // The current profile: the session config's assignment (the ColorSync
     // device lookup has no Linux counterpart yet), matched by real path and
     // marked only by the row selection, as the original marks it.
-    const QString current_path = screen != nullptr ? modes->screenValue(screen->name(), QStringLiteral("profile")) : QString();
-    int current_row = -1;
+    const QString current_path =
+        screen != nullptr ? modes->screenValue(screen->name(), QStringLiteral("profile")) : QString();
+    int current_row = current_path.isEmpty() && profile_list->count() > 0 ? 0 : -1;
     if (!current_path.isEmpty())
     {
         const QString wanted = QFileInfo(current_path).canonicalFilePath();
@@ -730,15 +739,20 @@ void DisplayPane::reloadProfiles()
         const IccProfile current = read_icc_profile(current_path, &ok);
         if (ok)
         {
-            if (separator_row < 0)
+            if (others.isEmpty())
             {
                 addSeparator();
             }
-            addProfile(current, false);
+            addProfile(current.name, current.path);
             current_row = profile_list->count() - 1;
             current_profile_path = current.path;
             current_profile_name = current.name;
         }
+    }
+    // A profile that is gone leaves the screen as it is without one.
+    if (current_row < 0 && profile_list->count() > 0)
+    {
+        current_row = 0;
     }
     if (current_row >= 0)
     {
@@ -781,11 +795,15 @@ void DisplayPane::applyProfileRow(int row)
     {
         return;
     }
-    // makeProfileForDisplay: the assignment is kept in the session config
-    // ([display.screens.NAME] profile); applying it to the screen itself
-    // needs compositor ICC support, which is open work (spec §9).
+    // makeProfileForDisplay:, through the session's config. The row chosen
+    // already is the one in use.
     const QString path = item->data(Qt::UserRole).toString();
+    if (path == modes->screenValue(screen->name(), QStringLiteral("profile")))
+    {
+        return;
+    }
     modes->writeScreenValue(screen->name(), QStringLiteral("profile"), path);
+    modes->applyChanges();
     current_profile_path = path;
     current_profile_name = item->text();
     updateDeleteButton();
@@ -803,6 +821,8 @@ void DisplayPane::updateDeleteButton()
         enabled = real.startsWith(home + QLatin1Char('/')) && QFileInfo(real).isWritable();
     }
     delete_profile_button->setEnabled(enabled);
+    // The display's own row stands for no file.
+    open_profile_button->setEnabled(!current_profile_path.isEmpty());
 }
 
 void DisplayPane::deleteCurrentProfile()
@@ -859,7 +879,9 @@ void DisplayPane::readScreens()
     arrangement->setScreens(shown);
     arrangement->setMain(mainName());
 
-    const bool several = found.size() > 1;
+    // While the screens mirror each other there is one to be seen, but the way
+    // back stays open.
+    const bool several = found.size() > 1 || modes->mirroring();
     arrangement_page->setVisible(several && current_tab == tab_arrangement);
     pick(pickedScreen() != nullptr ? picked : mainName());
 }
@@ -924,6 +946,11 @@ void DisplayPane::applyWindowTitle()
 
 void DisplayPane::pick(const QString& name)
 {
+    if (picked != name)
+    {
+        expanded = false;
+        sizes_as_list = false;
+    }
     picked = name;
     arrangement->setPicked(name);
     applyWindowTitle();
@@ -932,7 +959,7 @@ void DisplayPane::pick(const QString& name)
     showRefresh();
     showRotation();
     showVrr();
-    showLooksLike();
+    showLooksLike(-1);
     showPicture();
     reloadProfiles();
     relayout();
@@ -963,55 +990,88 @@ void DisplayPane::writeScale(const QString& value)
     }
     modes->writeScreenValue(screen->name(), QStringLiteral("scale"), value);
     modes->applyChanges();
-    showLooksLike();
+}
+
+bool DisplayPane::isDense() const
+{
+    const QScreen* screen = pickedScreen();
+    if (screen == nullptr)
+    {
+        return false;
+    }
+    // More Space draws a dense screen at 1, which leaves only the choice to tell.
+    const QString own = modes->screenValue(screen->name(), QStringLiteral("scale"));
+    return screen->devicePixelRatio() > 1.0 || (!own.isEmpty() && own != QLatin1String("auto"));
+}
+
+bool DisplayPane::inDefaultMode() const
+{
+    if (isDense())
+    {
+        return scaleValue() == QLatin1String("auto");
+    }
+    const ModedScreen* shown = modes->screenNamed(picked);
+    return shown == nullptr || DisplayModes::isBest(*shown);
+}
+
+void DisplayPane::chooseStop(int stop)
+{
+    expanded = true;
+    writeScale(QString::number(DisplayModes::scaleStops()[stop]));
+    showResolution();
+    relayout();
+}
+
+// How much room the screen has if it is drawn at `scale`.
+static QSize sizeAt(const QScreen& screen, double scale)
+{
+    const QSizeF native = QSizeF(screen.size()) * screen.devicePixelRatio();
+    return (native / scale).toSize();
+}
+
+// Whether a program's picture has to be scaled for the screen at `scale`.
+static bool slowerAt(double scale)
+{
+    return std::abs(scale - std::round(scale)) > 0.001;
 }
 
 void DisplayPane::showResolution()
 {
     const QScreen* screen = pickedScreen();
     const ModedScreen* shown = screen != nullptr ? modes->screenNamed(screen->name()) : nullptr;
-    const bool hidpi = screen != nullptr && screen->devicePixelRatio() > 1.0;
+    const bool dense = isDense();
     const bool has_modes = shown != nullptr && !shown->modes.isEmpty();
+    const bool present = dense || has_modes;
+    const bool opened = present && (expanded || !inDefaultMode());
 
-    resolution_label->setVisible(screen != nullptr && (hidpi || has_modes));
-    best_for->setVisible(hidpi);
-    scaled->setVisible(hidpi);
+    resolution_label->setVisible(present);
+    best_for->setVisible(present);
+    scaled->setVisible(present);
+    (opened ? scaled : best_for)->setChecked(true);
+    const bool as_pictures = dense && !sizes_as_list && resolution_buttons->usable();
+    resolution_buttons->setVisible(opened && as_pictures);
+    resolution_list->setVisible(opened && !as_pictures);
 
-    const QString scale = scaleValue();
-    const bool automatic = scale == QLatin1String("auto");
-    if (hidpi)
-    {
-        const QSignalBlocker quiet_best(best_for);
-        const QSignalBlocker quiet_scaled(scaled);
-        best_for->setChecked(automatic);
-        scaled->setChecked(!automatic);
-    }
-
-    // The list: a scaled screen's stops, or an ordinary screen's modes.
     resolution_list->clear();
-    if (hidpi)
+    if (dense)
     {
-        const QSize native(std::lround(screen->size().width() * screen->devicePixelRatio()),
-            std::lround(screen->size().height() * screen->devicePixelRatio()));
-        double current = automatic ? screen->devicePixelRatio() : scale.toDouble();
-        int nearest = 0;
+        // The stop nearest to what the screen is drawn at.
+        const double current =
+            scaleValue() == QLatin1String("auto") ? screen->devicePixelRatio() : scaleValue().toDouble();
         const QList<double>& stops = DisplayModes::scaleStops();
+        int nearest = 0;
         for (int stop = 0; stop < stops.size(); stop++)
         {
-            const QSize looks(std::lround(native.width() / stops[stop]), std::lround(native.height() / stops[stop]));
-            auto* item =
-                new QListWidgetItem(QStringLiteral("%1 × %2").arg(looks.width()).arg(looks.height()), resolution_list);
-            item->setData(Qt::UserRole, QString::number(stops[stop]));
+            const QSize looks = sizeAt(*screen, stops[stop]);
+            resolution_list->addItem(QStringLiteral("%1 × %2").arg(looks.width()).arg(looks.height()));
             if (std::abs(stops[stop] - current) < std::abs(stops[nearest] - current))
             {
                 nearest = stop;
             }
         }
-        resolution_list->setVisible(!automatic);
-        if (!automatic && resolution_list->count() > 0)
-        {
-            resolution_list->setCurrentRow(nearest);
-        }
+        resolution_list->setCurrentRow(nearest);
+        resolution_buttons->setChosen(nearest);
+        resolution_buttons->setWarning(slowerAt(stops[nearest]));
     }
     else if (has_modes)
     {
@@ -1050,11 +1110,6 @@ void DisplayPane::showResolution()
                 resolution_list->setCurrentItem(item);
             }
         }
-        resolution_list->setVisible(true);
-    }
-    else
-    {
-        resolution_list->setVisible(false);
     }
 }
 
@@ -1155,22 +1210,41 @@ void DisplayPane::showVrr()
     vrr_list->setCurrentIndex(index < 0 ? 0 : index);
 }
 
-void DisplayPane::showLooksLike()
+void DisplayPane::showLooksLike(int stop)
 {
     const QScreen* screen = pickedScreen();
-    const QString scale = scaleValue();
-    const bool scaled = screen != nullptr && scale != QLatin1String("auto");
-    looks_like->setVisible(scaled);
-    if (!scaled)
+    const bool shown = screen != nullptr && isDense() && stop >= 0;
+    looks_like->setVisible(shown);
+    resolution_buttons->setWarning(
+        slowerAt(DisplayModes::scaleStops()[shown ? stop : qMax(0, resolution_buttons->chosen())]));
+    if (!shown)
     {
         return;
     }
-    const double at = scale.toDouble();
-    const QSize native(std::lround(screen->size().width() * screen->devicePixelRatio()),
-        std::lround(screen->size().height() * screen->devicePixelRatio()));
-    looks_like->setText(word("display_looks_like", "Looks like %1 × %2")
-            .arg(std::lround(native.width() / at))
-            .arg(std::lround(native.height() / at)));
+    const double scale = DisplayModes::scaleStops()[stop];
+    const QSize size = sizeAt(*screen, scale);
+    // The panel's own pixels are what they are, and look like nothing else.
+    const QString format = scale == 1.0 ? QStringLiteral("%1 × %2") : word("display_looks_like", "Looks like %1 × %2");
+    looks_like->setText(format.arg(size.width()).arg(size.height()));
+}
+
+// The first row of the picture's frame that shows something, looked for in
+// every tenth column as finishSetup: does; 0 without a picture.
+static int first_visible_row(const QPixmap& drawn)
+{
+    const QImage image = drawn.toImage();
+    const QSizeF size = drawn.deviceIndependentSize();
+    for (int row = 0; row < image.height(); row++)
+    {
+        for (int column = 0; column < image.width(); column += 10)
+        {
+            if (qAlpha(image.pixel(column, row)) > 0.2 * 255)
+            {
+                return qRound((picture_size.height() - size.height()) / 2 + row / drawn.devicePixelRatio());
+            }
+        }
+    }
+    return 0;
 }
 
 void DisplayPane::showPicture()
@@ -1189,6 +1263,7 @@ void DisplayPane::showPicture()
     if (hidden || screen == nullptr || relative.isEmpty())
     {
         picture->setPixmap(QPixmap());
+        picture_first_row = 0;
         return;
     }
     // The same chain IOKit walks for the "display-icon" property: the
@@ -1210,17 +1285,18 @@ void DisplayPane::showPicture()
     if (!drawn.isNull() && side > 0)
     {
         // The nib's image view scales proportionally, up or down.
-        drawn = drawn.scaled(qRound(side * density), qRound(side * density), Qt::KeepAspectRatio,
-            Qt::SmoothTransformation);
+        drawn =
+            drawn.scaled(qRound(side * density), qRound(side * density), Qt::KeepAspectRatio, Qt::SmoothTransformation);
         drawn.setDevicePixelRatio(density);
     }
     picture->setPixmap(drawn);
+    picture_first_row = first_visible_row(drawn);
 }
 
 void DisplayPane::relayout()
 {
     const QList<QScreen*> screens = QGuiApplication::screens();
-    const bool several = screens.size() > 1;
+    const bool several = screens.size() > 1 || modes->mirroring();
 
     // The tab titles, in the order OS X's families come in: Display,
     // Arrangement, Color.
@@ -1238,61 +1314,52 @@ void DisplayPane::relayout()
         current_tab = tab_display;
     }
 
-    // The Display panel's height: its groups stacked from the top, and the
-    // picture's reserve at the left.
-    int groups_height = first_group_top_px;
-    const bool hidpi = pickedScreen() != nullptr && pickedScreen()->devicePixelRatio() > 1.0;
-    int resolution_height = 129;
-    if (hidpi)
+    if (strip->count() != tab_titles.size())
     {
-        resolution_height = 42;
-        if (scaled->isChecked())
+        const QSignalBlocker quiet(strip);
+        while (strip->count() > 0)
         {
-            resolution_height += group_gap_px + DisplayModes::scaleStops().size() * 22 + 4;
+            strip->removeTab(0);
+        }
+        for (const QString& title : tab_titles)
+        {
+            strip->addTab(title);
         }
     }
-    else if (modes->screenNamed(picked) == nullptr || modes->screenNamed(picked)->modes.isEmpty())
     {
-        resolution_height = 0;
+        const QSignalBlocker quiet(strip);
+        strip->setCurrentIndex(int(tab_order.indexOf(current_tab)));
     }
-    groups_height += resolution_height;
-    // Own flags, not isVisible(): the pane lays itself out while it is still
-    // hidden (built before the window shows), and isVisible() also asks the
-    // ancestors, so every group would read as hidden.
-    if (!brightness->isHidden())
-    {
-        groups_height += group_gap_px + 63;
-    }
-    if (!refresh_list->isHidden())
-    {
-        groups_height += group_gap_px + 31;
-    }
-    if (!rotation_list->isHidden())
-    {
-        groups_height += group_gap_px + 31;
-    }
-    if (!vrr_list->isHidden())
-    {
-        groups_height += group_gap_px + 31;
-    }
-    groups_height += 8;
-    const int display_panel_height = std::max(groups_height, picture_reserve_px);
+    const QSize strip_size = strip->sizeHint();
+    strip->setGeometry((page_width_px - strip_size.width()) / 2, content_box.y() + 1 - strip_size.height() / 2,
+        strip_size.width(), strip_size.height());
 
-    int panel_height = display_panel_height;
-    if (current_tab == tab_color)
+    // The Display panel's height, with room for everything it may show, so
+    // that choosing Scaled does not move the window. Own flags, not
+    // isVisible(): the pane lays itself out while it is still hidden (built
+    // before the window shows), and isVisible() also asks the ancestors, so
+    // every group would read as hidden.
+    int groups_height = first_group_top_px + (best_for->isHidden() ? 0 : best_for_group_px + resolution_group_px) +
+                        (brightness->isHidden() ? 0 : brightness_group_px) + below_groups_px;
+    for (const QWidget* pop_up :
+        {static_cast<QWidget*>(refresh_list), static_cast<QWidget*>(rotation_list), static_cast<QWidget*>(vrr_list)})
     {
-        panel_height = color_panel_height_px;
+        groups_height += pop_up->isHidden() ? 0 : pop_up_group_px;
     }
-    else if (current_tab == tab_arrangement)
-    {
-        panel_height = arrangement_panel_height_px;
-    }
+    const int picture_top = picture_top_px - picture_first_row;
+    const int display_panel_height =
+        std::max(groups_height, picture_top + picture_size.height() + looks_like_height_px);
+
+    // One height for all tabs, the tallest panel's (secondaryInit), so the
+    // window stays as it is when another tab is chosen.
+    const int panel_height =
+        std::max({display_panel_height, color_panel_height_px, several ? arrangement_panel_height_px : 0});
     box_height = panel_height + box_overhead_px;
     page_height = content_box.y() + box_height + below_box_px;
 
-    // The tab pages inside the box, the panel centered in it.
+    // The tab pages, all from the same top.
     const int box_bottom = content_box.y() + box_height;
-    const int panel_top = content_box.y() + 1 + (box_height - 2 - panel_height) / 2;
+    const int panel_top = content_box.y() + panel_in_box_px;
     display_page->setGeometry(panel_left_px, panel_top, display_panel_width_px, display_panel_height);
     color_page->setGeometry(panel_left_px, panel_top, color_panel_width_px, color_panel_height_px);
     arrangement_page->setGeometry(panel_left_px, panel_top, arrangement_panel_width_px, arrangement_panel_height_px);
@@ -1302,64 +1369,60 @@ void DisplayPane::relayout()
 
     // The Display tab's right column, stacked from the panel's top.
     int y = first_group_top_px;
-    resolution_label->setGeometry(column_left_px - 3, y + (hidpi ? 2 : 9), 108, 17);
-    best_for->setGeometry(column_left_px + 110, y + 2, 266, 18);
-    scaled->setGeometry(column_left_px + 110, y + 22, 266, 18);
-    if (hidpi)
+    if (!best_for->isHidden())
     {
-        resolution_list->setGeometry(column_left_px + 110, y + 46, 266, DisplayModes::scaleStops().size() * 22 + 4);
-    }
-    else
-    {
+        resolution_label->setGeometry(column_left_px - 3, y + 2, 108 - label_inset_px, 17);
+        best_for->setGeometry(column_left_px + 110, y + 2, 266, 18);
+        scaled->setGeometry(column_left_px + 110, y + 22, 266, 18);
+        y += best_for_group_px;
         resolution_list->setGeometry(column_left_px + 132, y + 7, 226, 107);
+        resolution_buttons->move(column_left_px, y);
+        if (!resolution_list->isHidden() || !resolution_buttons->isHidden())
+        {
+            y += resolution_group_px - resolution_overlap_px;
+        }
     }
-    y += resolution_height;
     if (!brightness->isHidden())
     {
-        y += group_gap_px;
-        brightness_label->setGeometry(column_left_px - 3, y + 8, 108, 17);
+        y += (isDense() ? low_resolution_group_px : 0) - brightness_raise_px;
+        brightness_label->setGeometry(column_left_px - 3, y + 8, 108 - label_inset_px, 17);
         brightness->setGeometry(column_left_px + 114, y + 7, 246, 21);
         auto_brightness->setGeometry(column_left_px + 114, y + 32, 277, 18);
-        y += 63;
-    }
-    if (!refresh_list->isHidden())
-    {
-        y += group_gap_px;
-        refresh_label->setGeometry(column_left_px - 3, y + 2, 108, 17);
-        refresh_list->setGeometry(column_left_px + 109, y + 1, 252, 26);
-        y += 31;
+        y += brightness_group_px + after_brightness_px - (auto_brightness->isHidden() ? no_auto_brightness_px : 0);
     }
     if (!rotation_list->isHidden())
     {
-        y += group_gap_px;
-        rotation_label->setGeometry(column_left_px - 3, y + 3, 108, 17);
-        rotation_list->setGeometry(column_left_px + 109, y + 1, 252, 26);
-        y += 31;
+        rotation_label->setGeometry(column_left_px - 3, y + 3, 108 - label_inset_px, 17);
+        rotation_list->setGeometry(column_left_px + 109, y, 252, 26);
+        y += pop_up_group_px;
+    }
+    if (!refresh_list->isHidden())
+    {
+        refresh_label->setGeometry(column_left_px - 3, y + 2, 108 - label_inset_px, 17);
+        refresh_list->setGeometry(column_left_px + 109, y - 1, 252, 26);
+        y += pop_up_group_px;
     }
     if (!vrr_list->isHidden())
     {
-        y += group_gap_px;
         // "Variable refresh rate:" is wider than the usual 108 px label, so
         // the box grows leftwards from the same right edge.
-        const int width = vrr_label->fontMetrics().horizontalAdvance(vrr_label->text()) + 2;
-        vrr_label->setGeometry(column_left_px + 105 - width, y + 3, width, 17);
-        vrr_list->setGeometry(column_left_px + 109, y + 1, 252, 26);
-        y += 31;
+        const int width = vrr_label->fontMetrics().horizontalAdvance(vrr_label->text()) + 1;
+        vrr_label->setGeometry(column_left_px + 105 - label_inset_px - width, y + 3, width, 17);
+        vrr_list->setGeometry(column_left_px + 109, y, 252, 26);
     }
 
-    // The picture and the looks-like line at the panel's left, bottom kept.
-    const bool looks = !looks_like->isHidden();
-    picture->setGeometry(8, display_panel_height - 20 - (looks ? 20 : 0) - picture_size.height(), picture_size.width(),
-        picture_size.height());
-    looks_like->setGeometry(21, display_panel_height - 20 - 17, 201, 17);
+    picture->setGeometry(8, picture_top, picture_size.width(), picture_size.height());
+    // Up to the picture's empty last rows, or under it for another display.
+    const bool built_in = pickedScreen() != nullptr && is_built_in(pickedScreen()->name());
+    looks_like->setGeometry(21, picture_top + picture_size.height() - (built_in ? 29 : -10), 201, looks_like_height_px);
 
     // Below the box: the AirPlay row, the mirroring checkbox, the buttons.
-    airplay_label->setGeometry(19, box_bottom + 9 + 6, 102, 17);
-    airplay_list->setGeometry(124, box_bottom + 9 + 3, 222, 26);
-    overscan->setGeometry(359, box_bottom + 9 + 6, 148, 18);
-    mirror_menu->setGeometry(18, box_bottom + 48, 372, 18);
-    bottom_button->setGeometry(479, box_bottom + 43, 142, 32);
-    help_button->setGeometry(625, box_bottom + 46, 25, 25);
+    airplay_label->setGeometry(19 + label_inset_px, box_bottom + 19, 100, 17);
+    airplay_list->setGeometry(124, box_bottom + 16, 222, 26);
+    overscan->setGeometry(359, box_bottom + 19, 148, 18);
+    mirror_menu->setGeometry(18, box_bottom + 52, 372, 18);
+    bottom_button->setGeometry(479, box_bottom + 47, 142, 32);
+    help_button->setGeometry(625, box_bottom + 50, 25, 25);
     bottom_button->setVisible(screens.size() > 1 || option_down);
 
     updateGeometry();
@@ -1370,6 +1433,9 @@ void DisplayPane::relayout()
 
 void DisplayPane::selectTab(Tab tab)
 {
+    // A page that hides passes the keyboard on as Tab would, which marks the
+    // control it reaches.
+    strip->setFocus(Qt::OtherFocusReason);
     current_tab = tab;
     if (tab == tab_color)
     {
@@ -1382,88 +1448,14 @@ void DisplayPane::selectTab(Tab tab)
 
 void DisplayPane::paintEvent(QPaintEvent*)
 {
-    QPainter painter(this);
-    painter.setRenderHint(QPainter::Antialiasing);
-
-    // The tab content's box.
-    const QRectF box(content_box.x(), content_box.y(), content_box.width(), box_height);
-    painter.setBrush(QColor(0xe5, 0xe5, 0xe5));
-    painter.setPen(QPen(QColor(0xa8, 0xa8, 0xa8), 1));
-    painter.drawRoundedRect(box, 4, 4);
-
-    // The tab strip, centered, straddling the box's top border.
-    const QFontMetrics metrics(font());
-    int total = 0;
-    for (const QString& title : tab_titles)
-    {
-        total += metrics.horizontalAdvance(title) + 2 * strip_segment_padding_px;
-    }
-    int x = (page_width_px - total) / 2;
-    const int top = content_box.y() - strip_height_px / 2;
-    tab_rects.clear();
-    for (int index = 0; index < tab_titles.size(); index++)
-    {
-        const int width = metrics.horizontalAdvance(tab_titles[index]) + 2 * strip_segment_padding_px;
-        const QRect segment(x, top, width, strip_height_px);
-        tab_rects.append(segment);
-        const bool selected = tab_order[index] == current_tab;
-        QPainterPath path;
-        // Rounded outer corners, square where the segments join.
-        const qreal radius = 5;
-        path.moveTo(segment.left() + (index == 0 ? radius : 0), segment.top());
-        path.lineTo(segment.right() - (index == tab_titles.size() - 1 ? radius : 0), segment.top());
-        if (index == tab_titles.size() - 1)
-        {
-            path.quadTo(segment.right(), segment.top(), segment.right(), segment.top() + radius);
-        }
-        path.lineTo(segment.right(), segment.bottom() - (index == tab_titles.size() - 1 ? radius : 0));
-        if (index == tab_titles.size() - 1)
-        {
-            path.quadTo(segment.right(), segment.bottom(), segment.right() - radius, segment.bottom());
-        }
-        path.lineTo(segment.left() + (index == 0 ? radius : 0), segment.bottom());
-        if (index == 0)
-        {
-            path.quadTo(segment.left(), segment.bottom(), segment.left(), segment.bottom() - radius);
-        }
-        path.lineTo(segment.left(), segment.top() + (index == 0 ? radius : 0));
-        if (index == 0)
-        {
-            path.quadTo(segment.left(), segment.top(), segment.left() + radius, segment.top());
-        }
-        path.closeSubpath();
-
-        QLinearGradient gradient(segment.topLeft(), segment.bottomLeft());
-        if (selected)
-        {
-            gradient.setColorAt(0, QColor(0x5e, 0x5e, 0x5e));
-            gradient.setColorAt(1, QColor(0xa9, 0xa9, 0xa9));
-        }
-        else
-        {
-            gradient.setColorAt(0, QColor(0xff, 0xff, 0xff));
-            gradient.setColorAt(1, QColor(0xed, 0xed, 0xed));
-        }
-        painter.setBrush(gradient);
-        painter.setPen(QPen(selected ? QColor(0x4a, 0x4a, 0x4a) : QColor(0xa0, 0xa0, 0xa0), 1));
-        painter.drawPath(path);
-        painter.setPen(selected ? QColor(0xff, 0xff, 0xff) : QColor(0x00, 0x00, 0x00));
-        painter.drawText(segment, Qt::AlignCenter, tab_titles[index]);
-        x += width;
-    }
-}
-
-void DisplayPane::mousePressEvent(QMouseEvent* event)
-{
-    for (int index = 0; index < tab_rects.size(); index++)
-    {
-        if (tab_rects[index].contains(event->pos()))
-        {
-            selectTab(tab_order[index]);
-            return;
-        }
-    }
-    QWidget::mousePressEvent(event);
+    QStylePainter painter(this);
+    // The tab view's box; its strip is a tab bar of its own over the top edge.
+    QStyleOptionTabWidgetFrame box;
+    box.initFrom(this);
+    box.rect = QRect(content_box.x(), content_box.y(), content_box.width(), box_height);
+    box.lineWidth = style()->pixelMetric(QStyle::PM_DefaultFrameWidth, nullptr, this);
+    box.shape = QTabBar::RoundedNorth;
+    painter.drawPrimitive(QStyle::PE_FrameTabWidget, box);
 }
 
 bool DisplayPane::eventFilter(QObject* watched, QEvent* event)
@@ -1500,9 +1492,8 @@ void DisplayPane::bottomButtonHit()
         detectDisplays();
         return;
     }
-    // Gathering every window onto the main screen needs a compositor method
-    // that does not exist yet; OS X moves them with moveWindowsTo:.
-    qWarning("darwinism-settings: gathering windows has no compositor backend yet");
+    // moveWindowsTo: brings this pane's windows on the other screens, one for
+    // each, to this one. Here the pane has a single window, which is here.
 }
 
 void DisplayPane::detectDisplays()

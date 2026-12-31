@@ -12,7 +12,6 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
-#include <QMessageBox>
 #include <QProcess>
 #include <QPushButton>
 #include <QRegularExpression>
@@ -23,6 +22,7 @@
 #include <QVBoxLayout>
 
 #include "choices.hpp"
+#include "confirm-sheet.hpp"
 #include "pane-parts.hpp"
 
 namespace {
@@ -106,7 +106,7 @@ QList<DiscoveredPrinter> parseDriverless(const QString& output)
 
 } // namespace
 
-PrintersPane::PrintersPane(Choices& choices, QWidget* parent) : QWidget(parent)
+PrintersPane::PrintersPane(Choices& choices, QWidget* parent) : QWidget(parent), choices(choices)
 {
     words = choices.configTable(QStringLiteral("settings")).value(QStringLiteral("words")).toMap();
 
@@ -432,8 +432,8 @@ void PrintersPane::removeSelected()
     if (!item)
         return;
     const QString name = item->data(Qt::UserRole).toString();
-    if (QMessageBox::question(this, word("printers_remove_title", "Remove Printer"),
-                              word("printers_remove_body", "Remove printer “%1”?").arg(name)) != QMessageBox::Yes)
+    if (!askOnSheet(this, choices, word("printers_remove_body", "Remove printer “%1”?").arg(name), QString(),
+            word("printers_remove_title", "Remove Printer"), false))
         return;
 
     error_label->hide();
@@ -486,8 +486,7 @@ void PrintersPane::printTestPage()
     }
     else
     {
-        QMessageBox::information(this, word("printers_test_page", "Print Test Page"),
-                                 word("printers_test_sent", "Test page sent to “%1”.").arg(name));
+        tellOnSheet(this, choices, word("printers_test_sent", "Test page sent to “%1”.").arg(name));
     }
 }
 

@@ -65,6 +65,8 @@ class DisplayModes : public QObject
     void ask();
 
     const QList<ModedScreen>& screens() const { return found; }
+    // Whether some screen now shows another one's picture.
+    bool mirroring() const { return mirrored; }
     const ModedScreen* screenNamed(const QString& name) const;
     ModedScreen* screenNamed(const QString& name);
 
@@ -89,6 +91,12 @@ class DisplayModes : public QObject
     // then the scaled-resolution warning asks first. Apple's separate
     // safe-mode flag is not exposed by the compositor IPC yet.
     void chooseMode(const QString& name, const ScreenMode& mode, QWidget* sheet_parent);
+
+    // The mode the screen asks for, and whether it has that size now.
+    static ScreenMode bestMode(const ModedScreen& screen);
+    static bool isBest(const ModedScreen& screen);
+    // Best for display: applied without a question, as bestForRadioHit: does.
+    void chooseBest(const QString& name);
 
     // The scales on offer for a scaled screen, from everything drawn largest
     // to most room; "Best for display" is no entry here (scale "auto").
@@ -118,4 +126,5 @@ class DisplayModes : public QObject
     Choices& choices;
     QVariantMap words;
     QList<ModedScreen> found;
+    bool mirrored = false;
 };

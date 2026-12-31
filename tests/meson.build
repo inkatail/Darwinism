@@ -261,6 +261,27 @@ test(
     timeout: 120,
 )
 
+# The five pictures a high-density screen's size is chosen with.
+resolution_buttons_test = executable(
+    'test-resolution-buttons',
+    ['test_resolution_buttons.cpp', qt.compile_moc(sources: 'test_resolution_buttons.cpp', dependencies: [qt_test, qt_widgets])],
+    include_directories: include_directories('../src/apps/settings'),
+    link_with: settings_parts,
+    dependencies: [qt_test, qt_widgets, gio],
+)
+
+test(
+    'resolution-buttons',
+    resolution_buttons_test,
+    env: {
+        'DBUS_SESSION_BUS_ADDRESS': 'unix:path=/nonexistent',
+        'DBUS_SYSTEM_BUS_ADDRESS': 'unix:path=/nonexistent',
+        'WAYFIRE_SOCKET': '',
+        'WAYLAND_DISPLAY': '',
+    },
+    timeout: 120,
+)
+
 qmltestrunner = find_program('qmltestrunner', '/usr/lib/qt6/bin/qmltestrunner', required: false)
 if qmltestrunner.found()
     # The dock's menus, their Option and Command forms, and its label.

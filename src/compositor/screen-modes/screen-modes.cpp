@@ -4,7 +4,8 @@
 //
 // IPC: screen-modes/list answers { "screens": [ { "name", "description",
 // "current": MODE, "modes": [MODE...], "vrr_supported" } ] }, a MODE being { "width",
-// "height", "refresh" (millihertz), "preferred" }.
+// "height", "refresh" (millihertz), "preferred" }. Screens that show another
+// one's picture are in "mirrored" instead, with "mirror_of" naming that one.
 
 #include <wayfire/core.hpp>
 #include <wayfire/nonstd/wlroots-full.hpp>
@@ -60,8 +61,20 @@ class plugin_t : public wf::plugin_interface_t
             screens.append(screen_to_json(output->handle));
         }
 
+        wf::json_t mirrored = wf::json_t::array();
+        for (const auto& [handle, state] : wf::get_core().output_layout->get_current_configuration())
+        {
+            if (state.source == wf::OUTPUT_IMAGE_SOURCE_MIRROR)
+            {
+                wf::json_t screen = screen_to_json(handle);
+                screen["mirror_of"] = state.mirror_from;
+                mirrored.append(screen);
+            }
+        }
+
         wf::json_t answer = wf::ipc::json_ok();
         answer["screens"] = screens;
+        answer["mirrored"] = mirrored;
         return answer;
     };
 

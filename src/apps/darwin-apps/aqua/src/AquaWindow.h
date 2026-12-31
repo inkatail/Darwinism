@@ -86,8 +86,10 @@ private:
     Background m_background;
     QColor m_backgroundText;
     bool m_hoverLights = false;
+    bool m_hoverCorner = false;
     QTimer *m_hoverPoll = nullptr;
     bool overLights(const QPoint &pos) const;
+    void setHover(const QPoint &pos);
     void updateHover();
     int m_pressed = -1;
     bool m_fsCorner = false;

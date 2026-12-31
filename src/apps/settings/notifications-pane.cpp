@@ -10,7 +10,6 @@
 #include <QLinearGradient>
 #include <QListWidget>
 #include <QLocale>
-#include <QMessageBox>
 #include <QPainter>
 #include <QProcess>
 #include <QSignalBlocker>
@@ -23,6 +22,7 @@
 #include <functional>
 
 #include "choices.hpp"
+#include "confirm-sheet.hpp"
 #include "nib-controls.hpp"
 #include "pane-parts.hpp"
 #include "settings-toolbar.hpp"
@@ -699,7 +699,7 @@ void NotificationsPane::keep(const QString& key, const QVariant& value)
     const QString problem = choices.set(QStringLiteral("notifications"), key, value);
     if (!problem.isEmpty())
     {
-        QMessageBox::warning(this, window()->windowTitle(), problem);
+        tellNotSaved(this, choices, problem);
     }
 }
 

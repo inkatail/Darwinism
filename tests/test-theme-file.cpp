@@ -136,12 +136,15 @@ class TestThemeFile : public QObject
         QTemporaryDir folder;
         const QString theme = changed_plain_theme(folder,
             QStringLiteral("title_align = \"left\""),
-            QStringLiteral("title_align = \"left\"\ntitle_color_joined = \"#4d4d4d\"\ntitle_bold_joined = false\ntitle_emboss_color_joined = \"#ffffffcc\""));
+            QStringLiteral("title_align = \"left\"\ntitle_color_joined = \"#4d4d4d\"\ntitle_bold_joined = false\ntitle_emboss_color_joined = \"#ffffffcc\"\ntitle_color_bottom = \"#4d4d4d\"\nhighlight_hairline = true"));
         const themed::window_theme_t read = themed::load_window_theme(theme.toStdString());
         QVERIFY(read.title_color_joined.has_value());
         QVERIFY(read.title_bold_joined.has_value());
         QVERIFY(!*read.title_bold_joined);
         QVERIFY(read.title_emboss_color_joined.has_value());
+        QVERIFY(read.title_color_bottom.has_value());
+        QVERIFY(!read.title_color_inactive_bottom.has_value());
+        QVERIFY(read.titlebar_highlight_hairline);
     }
 
     void a_misspelt_key_is_refused_by_name()
@@ -249,7 +252,7 @@ class TestThemeFile : public QObject
         QString theme = changed_plain_theme(folder,
             QStringLiteral("[window.buttons]\nsize = [16, 16]\nspacing = 4\nedge_inset = 6\n"),
             QStringLiteral("[window.buttons]\nsize = [16, 16]\nspacing = 4\nedge_inset = 6\n"
-                "size_utility = [17, 17]\nspacing_utility = 1\nedge_inset_utility = 3\n"));
+                "fullscreen_edge_inset = 3\nsize_utility = [17, 17]\nspacing_utility = 1\nedge_inset_utility = 3\n"));
         {
             QFile file(theme + QStringLiteral("/theme.toml"));
             QVERIFY(file.open(QIODevice::Append | QIODevice::Text));
@@ -274,6 +277,7 @@ disabled = { image = "images/grey.png" }
         }
 
         const themed::window_theme_t read = themed::load_window_theme(theme.toStdString());
+        QCOMPARE(read.fullscreen_edge_inset, 3);
         QCOMPARE(read.button_width_utility, 17);
         QCOMPARE(read.button_height_utility, 17);
         QCOMPARE(read.close_utility.looks.size(), size_t(5));

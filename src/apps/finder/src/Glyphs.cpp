@@ -1096,27 +1096,74 @@ static QImage darkVersion(const QImage &src)
     return img;
 }
 
-void fullscreenButton(QPainter &p, const QRectF &r, bool dark)
+QLinearGradient barShading(qreal top, qreal height, bool active, qreal share)
 {
-    static QIcon icons[2];
+    const FinderColors &c = Theme::c();
+    QLinearGradient shading(0, top, 0, top + height / share);
+    shading.setColorAt(0, active ? c.toolbarTop : c.toolbarTopInactive);
+    if (active && c.toolbarUpper.isValid()) {
+        shading.setColorAt(0.5, c.toolbarUpper);
+        shading.setColorAt(0.75, c.toolbarLower);
+    } else if (active && c.toolbarMid.isValid()) {
+        shading.setColorAt(0.45, c.toolbarMid);
+    }
+    shading.setColorAt(1, active ? c.toolbarBottom : c.toolbarBottomInactive);
+    return shading;
+}
+
+void titleText(QPainter &p, const QRect &r, int flags, const QString &text, bool active)
+{
+    const FinderColors &c = Theme::c();
+    const QColor top = active ? c.titleText : c.titleTextInactive;
+    const QColor bottom = active ? c.titleTextBottom : c.titleTextInactiveBottom;
+    p.save();
+    if (bottom.isValid()) {
+        p.setPen(QColor(255, 255, 255, active ? 140 : 77));
+        p.drawText(r.translated(0, 1), flags, text);
+        // Over the letters that are there, not the whole line.
+        const QFontMetricsF metrics(p.font());
+        const QRectF ink = metrics.tightBoundingRect(text);
+        const qreal baseline = metrics.boundingRect(QRectF(r), flags, text).top() + metrics.ascent();
+        QLinearGradient run(0, baseline + ink.top(), 0, baseline + ink.bottom());
+        run.setColorAt(0, top);
+        run.setColorAt(1, bottom);
+        p.setPen(QPen(QBrush(run), 1));
+    } else {
+        if (!c.dark && active) {
+            p.setPen(QColor(255, 255, 255, 110));
+            p.drawText(r.translated(0, 1), flags, text);
+        }
+        p.setPen(top);
+    }
+    p.drawText(r, flags, text);
+    p.restore();
+}
+
+void fullscreenButton(QPainter &p, const QRectF &r, bool dark, bool active, bool hover, bool pressed)
+{
+    static QHash<QString, QIcon> icons;
     static QString cachedDir;
     const QString curDir = Theme::themeDirectory();
     if (curDir != cachedDir) {
-        icons[0] = QIcon();
-        icons[1] = QIcon();
+        icons.clear();
         cachedDir = curDir;
     }
-    QIcon &icon = icons[dark ? 1 : 0];
+    const QString state = pressed ? QStringLiteral("-pressed") : hover ? QStringLiteral("-hover")
+        : active ? QStringLiteral("-normal") : QStringLiteral("-inactive");
+    QIcon &icon = icons[(dark ? QStringLiteral("dark/") : QString()) + state];
     if (icon.isNull()) {
-        for (const QString &rel : {QStringLiteral("finder/caption/fullscreen.png"),
-                                   QStringLiteral("finder/caption/fullscreen@2x.png")}) {
-            QString chosen = dark ? Theme::assetPath(QString(rel).replace(QStringLiteral("finder/caption/"), QStringLiteral("finder/caption/dark/")))
-                                  : Theme::assetPath(rel);
-            QImage img = chosen.isEmpty() ? QImage() : QImage(chosen);
+        for (const QString &size : {QString(), QStringLiteral("@2x")}) {
+            const auto picture = [&](const QString &folder) {
+                QString path = Theme::assetPath(folder + QStringLiteral("fullscreen") + state + size + QStringLiteral(".png"));
+                if (path.isEmpty())
+                    path = Theme::assetPath(folder + QStringLiteral("fullscreen") + size + QStringLiteral(".png"));
+                return path.isEmpty() ? QImage() : QImage(path);
+            };
+            QImage img = picture(dark ? QStringLiteral("finder/caption/dark/") : QStringLiteral("finder/caption/"));
             if (img.isNull() && dark) {
-                const QString lp = Theme::assetPath(rel);
-                if (!lp.isEmpty())
-                    img = darkVersion(QImage(lp));
+                img = picture(QStringLiteral("finder/caption/"));
+                if (!img.isNull())
+                    img = darkVersion(img);
             }
             if (!img.isNull())
                 icon.addPixmap(QPixmap::fromImage(img));
@@ -1125,7 +1172,7 @@ void fullscreenButton(QPainter &p, const QRectF &r, bool dark)
     p.save();
     p.setRenderHint(QPainter::SmoothPixmapTransform, true);
     if (!icon.isNull())
-        icon.paint(&p, QRect(qRound(r.x()), qRound(r.y()), 15, 16));
+        icon.paint(&p, r.toRect());
     else {
         const QPointF c = r.center();
         const qreal s = 4.4;

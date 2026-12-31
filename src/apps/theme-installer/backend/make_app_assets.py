@@ -16,7 +16,7 @@ from io import BytesIO
 from pathlib import Path
 from typing import Callable
 
-from PIL import IcnsImagePlugin, Image
+from PIL import IcnsImagePlugin, Image, ImageChops
 
 ICNS_PNG_TYPES: dict[bytes, int] = {
     b"icp4": 16,
@@ -265,20 +265,10 @@ SIDEBAR_CHUNK_SIZES: tuple[tuple[int, bytes], ...] = ((16, b"ic11"), (18, b"icsB
 
 
 def _tint_dark_glyph(src: Path, dst: Path) -> None:
-    """Writes a light-tinted copy of a monochrome dark glyph for dark titlebars."""
-    img = Image.open(src).convert("RGBA")
-    px = img.load()
-    for y in range(img.height):
-        for x in range(img.width):
-            r, g, b, a = px[x, y]
-            if a == 0:
-                continue
-            lum = (r * 299 + g * 587 + b * 114) // 1000
-            if lum > 200:
-                px[x, y] = (0, 0, 0, a * 3 // 5)
-            else:
-                px[x, y] = (196, 196, 196, a)
-    img.save(dst, "PNG")
+    """Writes the glyph for dark title bars: what is black and white changes places."""
+    with Image.open(src) as picture:
+        red, green, blue, alpha = picture.convert("RGBA").split()
+    Image.merge("RGBA", (*map(ImageChops.invert, (red, green, blue)), alpha)).save(dst, "PNG")
 
 
 def copy_caption_buttons(images_dir: Path, app_assets: Path, is_dark: bool) -> int:
@@ -304,11 +294,14 @@ def copy_caption_buttons(images_dir: Path, app_assets: Path, is_dark: bool) -> i
             if is_dark:
                 shutil.copy2(src, dest_dark / src.name)
                 count += 1
+            elif src.name.startswith("fullscreen-"):
+                _tint_dark_glyph(src, dest_dark / src.name)
+                count += 1
         for src, alias in ((fs_1x, "fullscreen.png"), (fs_2x, "fullscreen@2x.png")):
             if src.is_file():
                 shutil.copy2(src, dest / alias)
                 count += 1
-                _tint_dark_glyph(src, dest_dark / alias)
+                shutil.copy2(dest_dark / src.name, dest_dark / alias)
                 count += 1
     return count
 

@@ -162,10 +162,10 @@ private:
     int m_armedItem = -1;
     QPoint m_armedPos;
     int lightAt(const QPoint &p) const;
-    QRectF lightRect(int i) const { return QRectF(8 + i * 20, 4, 12, 12); }
+    QRectF lightRect(int i) const { return QRectF(8 + i * 20, 5, 12, 12); }
     QRectF fullscreenRect() const
     {
-        return Theme::snowLeopard() ? QRectF(width() - 31, 3, 26, 16) : QRectF(width() - 20, 1, 16, 16);
+        return Theme::snowLeopard() ? QRectF(width() - 31, 3, 26, 16) : QRectF(width() - 19, 3, 16, 16);
     }
 
     QString m_title;
@@ -179,6 +179,7 @@ private:
     bool m_square = false;
     int m_titleHeight = 22;
     bool m_hoverLights = false;
+    bool m_hoverFullscreen = false;
     int m_pressedLight = -1;
     QPoint m_pressPos;
     bool m_dragArmed = false;

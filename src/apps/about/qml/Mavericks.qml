@@ -399,6 +399,15 @@ Item {
                 ? (root.looks.toolbar_border_color ?? "#6a6a6a")
                 : (root.looks.toolbar_border_color_inactive ?? "#a6a6a6"))
         }
+        Rectangle {
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: 1
+            width: parent.width
+            height: 1
+            color: ThemeValues.color(root.host.active
+                ? (root.looks.toolbar_border_light_color ?? "#00000000")
+                : (root.looks.toolbar_border_light_color_inactive ?? "#00000000"))
+        }
 
         Row {
             x: root.looks.toolbar_left_margin ?? 0
@@ -1572,24 +1581,21 @@ Item {
                 : (root.looks.link_hover_background ?? "#d3d3d3"))
         }
 
-        Row {
-            anchors.centerIn: parent
-            spacing: 4
-            layoutDirection: link.rightToLeft ? Qt.RightToLeft : Qt.LeftToRight
+        // SPInfoLinkButton drawInteriorWithFrame: @0x10000c799 [VERIFIED —
+        // decompilation]: in LTR the arrow image is drawn at origin.x + 3
+        // (LEFT of the text) and the text at origin.x + 21 (3 + 14 + 3 + 1).
+        // In RTL the image is at the right edge and the text to its left.
+        // The image is Arrow_Right (pointing toward the text) for LTR,
+        // Arrow_Left for RTL; _Selected when pressed. The content is
+        // left-aligned (LTR) / right-aligned (RTL), not centred.
+        Item {
+            anchors.fill: parent
 
-            Text {
-                text: link.text
-                color: link.pressed
-                    ? ThemeValues.color(root.looks.link_pressed_text ?? "#ffffff")
-                    : (link.linkEnabled ? root.textColor()
-                        : ThemeValues.color(root.looks.link_disabled_text ?? "#808080"))
-                font.family: root.host.typeFor("about_button").family
-                font.pixelSize: root.host.typeFor("about_button").size
-            }
             Image {
+                x: link.rightToLeft ? parent.width - 3 - 14 : 3
+                y: 3
                 width: 14
                 height: 14
-                anchors.verticalCenter: parent.verticalCenter
                 opacity: link.linkEnabled ? 1 : 0.5
                 fillMode: Image.PreserveAspectFit
                 source: root.picture(
@@ -1598,14 +1604,30 @@ Item {
                 visible: !link.pressed
             }
             Image {
+                x: link.rightToLeft ? parent.width - 3 - 14 : 3
+                y: 3
                 width: 14
                 height: 14
-                anchors.verticalCenter: parent.verticalCenter
                 fillMode: Image.PreserveAspectFit
                 source: root.picture(
                     link.rightToLeft ? "link_arrow_left_selected" : "link_arrow_right_selected",
                     link.rightToLeft ? "images/about-arrow-left-selected.png" : "images/about-arrow-right-selected.png")
                 visible: link.pressed
+            }
+            Text {
+                x: link.rightToLeft ? 0 : 21
+                width: link.rightToLeft ? parent.width - 21 : parent.width - 21
+                anchors.verticalCenter: parent.verticalCenter
+                horizontalAlignment: link.rightToLeft ? Text.AlignRight : Text.AlignLeft
+                text: link.text
+                color: link.pressed
+                    ? ThemeValues.color(root.looks.link_pressed_text ?? "#ffffff")
+                    : (link.linkEnabled ? root.textColor()
+                        : ThemeValues.color(root.looks.link_disabled_text ?? "#808080"))
+                font.family: root.host.typeFor("about_button").family
+                font.pixelSize: root.host.typeFor("about_button").size
+                font.hintingPreference: Font.PreferNoHinting
+                renderType: Text.NativeRendering
             }
         }
 
@@ -1626,7 +1648,19 @@ Item {
         property bool selected: false
         signal chosen()
 
-        width: Math.ceil(label.implicitWidth) + 12
+        // From the middle to where the theme's line for the letters is.
+        readonly property real labelShift: root.looks.tab_label_baseline !== undefined
+            ? root.looks.tab_label_baseline - (height - label.height) / 2 - label.baselineOffset : 0
+
+        TextMetrics {
+            id: measured
+            font: label.font
+            text: tab.text
+        }
+
+        // AppKit's label cell adds 2 at each side of the text, and its
+        // toolbar metrics 3 more (defaultAquaMetrics, 0xa45330).
+        width: Math.ceil(measured.advanceWidth + 4) + 6
         height: root.toolbarHeight
 
         // SPInfoWindow.nib uses an NSToolbar with label-only, selectable
@@ -1715,7 +1749,7 @@ Item {
         // blurred shadow with a hard 1pt-down copy of the label.
         Text {
             anchors.centerIn: parent
-            anchors.verticalCenterOffset: 1
+            anchors.verticalCenterOffset: tab.labelShift + 1
             text: tab.text
             color: ThemeValues.color(root.looks.tab_label_shadow_color ?? "#00000066")
             font.family: root.host.typeFor("about_button").family
@@ -1729,7 +1763,7 @@ Item {
         // (plain) draw no emboss.
         Text {
             anchors.centerIn: parent
-            anchors.verticalCenterOffset: 1
+            anchors.verticalCenterOffset: tab.labelShift + 1
             text: tab.text
             color: ThemeValues.color(root.looks.tab_label_emboss_color ?? "#00000000")
             font.family: root.host.typeFor("about_button").family
@@ -1740,6 +1774,7 @@ Item {
         Text {
             id: label
             anchors.centerIn: parent
+            anchors.verticalCenterOffset: tab.labelShift
             text: tab.text
             color: root.looks.tab_label_color !== undefined
                 ? ThemeValues.color(root.looks.tab_label_color) : root.textColor()

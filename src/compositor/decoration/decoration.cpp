@@ -188,6 +188,36 @@ class wayfire_decoration : public wf::plugin_interface_t
         return wf::ipc::json_ok();
     };
 
+    // {"pid": N, "enabled": false} greys the close button of a program's own
+    // windows, as OS X does for a window with a sheet.
+    wf::ipc::method_callback on_set_close_enabled = [=] (const wf::json_t& data)
+    {
+        const auto wanted = wf::ipc::json_get_optional_int64(data, "pid");
+        const bool enabled = wf::ipc::json_get_optional_bool(data, "enabled").value_or(true);
+        if (!wanted)
+        {
+            return wf::ipc::json_error("pid is missing");
+        }
+
+        for (auto& view : wf::get_core().get_all_views())
+        {
+            auto toplevel = wf::toplevel_cast(view);
+            if (!toplevel || !toplevel->is_mapped() || toplevel->parent || !toplevel->get_client())
+            {
+                continue;
+            }
+
+            pid_t pid = 0;
+            wl_client_get_credentials(toplevel->get_client(), &pid, nullptr, nullptr);
+            auto deco = toplevel->toplevel()->get_data<wf::simple_decorator_t>();
+            if (deco && (pid == *wanted))
+            {
+                deco->set_close_enabled(enabled);
+            }
+        }
+        return wf::ipc::json_ok();
+    };
+
     wf::signal::connection_t<wf::ipc::client_disconnected_signal> on_client_disconnected =
         [=] (wf::ipc::client_disconnected_signal *ev)
     {
@@ -317,6 +347,7 @@ class wayfire_decoration : public wf::plugin_interface_t
         ipc_repo->register_method("themed-decoration/watch", on_watch);
         ipc_repo->register_method("themed-decoration/set-fullscreen-bar", on_set_fullscreen_bar);
         ipc_repo->register_method("themed-decoration/reload-theme", on_reload_theme);
+        ipc_repo->register_method("themed-decoration/set-close-enabled", on_set_close_enabled);
         ipc_repo->connect(&on_client_disconnected);
 
         for (auto& view : wf::get_core().get_all_views())
@@ -351,6 +382,7 @@ class wayfire_decoration : public wf::plugin_interface_t
         on_client_disconnected.disconnect();
         ipc_repo->unregister_method("themed-decoration/set-fullscreen-bar");
         ipc_repo->unregister_method("themed-decoration/reload-theme");
+        ipc_repo->unregister_method("themed-decoration/set-close-enabled");
         ipc_repo->unregister_method("themed-decoration/watch");
         watchers.clear();
         for (auto view : wf::get_core().get_all_views())

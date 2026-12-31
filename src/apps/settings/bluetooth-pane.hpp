@@ -33,6 +33,7 @@ class BluetoothPane : public QWidget
     void somethingChanged();
 
   private:
+    Choices& choices;
     void readAll();
     void showChosen();
     void call(const QString& path, const char* interface, const char* method);

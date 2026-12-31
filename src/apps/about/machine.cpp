@@ -5,6 +5,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QLocale>
 #include <QMap>
 #include <QRegularExpression>
 #include <QSet>
@@ -67,16 +68,19 @@ static QMap<QString, QString> key_value_file(const QString& path, QChar separato
     return table;
 }
 
-// A number with at most two places after the point and no zeros at its
-// end: 2.1, 1.96, 3.
+// A number with at most two places after the decimal separator and no
+// zeros at its end: 2.1, 1.96, 3. The decimal separator follows the
+// system locale (NSNumberFormatter decimal style, current locale —
+// RE_SPEC_SystemInformation_About.md "NSLocalizedFileSizeDescription").
 static QString short_number(double number)
 {
-    QString text = QString::number(number, 'f', 2);
+    const QLocale locale;
+    QString text = locale.toString(number, 'f', 2);
     while (text.endsWith(QLatin1Char('0')))
     {
         text.chop(1);
     }
-    if (text.endsWith(QLatin1Char('.')))
+    if (text.endsWith(locale.decimalPoint()))
     {
         text.chop(1);
     }

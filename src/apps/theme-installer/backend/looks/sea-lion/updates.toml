@@ -2256,3 +2256,329 @@ button_default = { gradient = ["#80b8f7", "#4495f2", "#3a89e8"], radius = 4, bor
 button_default_pressed = { gradient = ["#5ca0ee", "#307cd8", "#2a6fc2"], radius = 4, border = { color = "#2b67b5", width = 1 } }
 button = { gradient = ["#f7f7f7", "#d8d8d8"], radius = 4, border = { color = "#9a9a9a", width = 1 } }
 button_pressed = { gradient = ["#dcdcdc", "#c5c5c5"], radius = 4, border = { color = "#9a9a9a", width = 1 } }
+
+# Sheets, such as the question before a display mode changes: square, a little
+# see-through, in the shadow of the bar they hang from.
+[[update]]
+revision = 69
+themes = ["sea-lion"]
+
+[update.settings."dialog.sheet"]
+background = "#ececece6"
+background_blur = 4
+top_shadow = ["#00000044", "#0000003d", "#00000036", "#0000002d", "#00000020", "#00000017", "#0000000f", "#00000009", "#00000005", "#00000001"]
+shadow = { color = "#00000099", offset = [0, 4], blur = 4 }
+
+# The same on Sea Lion Dark's windows.
+[[update]]
+revision = 70
+themes = ["sea-lion-dark"]
+
+[update.settings."dialog.sheet"]
+background = "#2c2c2ce6"
+background_blur = 4
+top_shadow = ["#00000044", "#0000003d", "#00000036", "#0000002d", "#00000020", "#00000017", "#0000000f", "#00000009", "#00000005", "#00000001"]
+shadow = { color = "#00000099", offset = [0, 4], blur = 4 }
+
+# The Displays pane's buttons for a Retina screen's sizes, and what a default
+# button fades into (docs/re/RE_SPEC_DisplaysPane.md, docs/re/APPKIT_FACTS.md).
+[[update]]
+revision = 71
+import_brings = [
+    "The Displays settings show a high-density screen's sizes as pictures, from Larger Text to More Space.",
+    "The default button of dialogs pulses, and every push button is blue while it is pressed.",
+]
+
+[update.settings."settings.display"]
+arrangement_background = "#ffffff80"
+arrangement_border = "#bfbfbfb3"
+arrangement_screen = "#639dd6"
+arrangement_line = "#000000"
+arrangement_held = "#ff2600"
+arrangement_menu_bar = "#ffffff"
+arrangement_menu_bar_held = "#91c6fb"
+
+[[update]]
+revision = 72
+themes = ["sea-lion-dark"]
+
+# The edge of lists and the line in them were the light theme's.
+[[update.corrections]]
+table = "settings.notifications"
+key = "list_frame"
+was = ["#8e8e8e", "#bebebe"]
+now = ["#1e1e1e", "#1e1e1e"]
+
+[[update.corrections]]
+table = "settings.notifications"
+key = "group_line_color"
+was = "#cccccc"
+now = "#464646"
+
+# The window buttons are 20 apart and begin a point further left. Revision 21
+# took the numbers AppKit keeps for windows without the 10.7 look
+# (docs/re/RE_SPEC_Mavericks_Chrome.md §6).
+[[update]]
+revision = 73
+import_brings = ["The full screen button in title bars is Mavericks' own."]
+
+[update.settings."window.buttons"]
+fullscreen_edge_inset = 3
+
+[[update.corrections]]
+table = "window.buttons"
+key = "edge_inset"
+was = 7
+now = 6
+
+[[update.corrections]]
+table = "window.buttons"
+key = "spacing"
+was = 5
+now = 4
+
+# Title bars as CoreUI draws them: its four greys and grain, a dark line with
+# a lighter one over it, and titles shaded over their letters, paler in a
+# window behind. Revisions 21 and 22 took all of it from the look AppKit keeps
+# for windows older than 10.5 (docs/re/RE_SPEC_Mavericks_Chrome.md §3 and §7).
+[[update]]
+revision = 74
+themes = ["sea-lion"]
+import_brings = ["Title bars have Mavericks' fine grain."]
+
+[update.settings."window.titlebar"]
+highlight_hairline = true
+title_color_bottom = "#4d4d4d"
+title_color_inactive_bottom = "#4d4d4d94"
+
+[[update.corrections]]
+table = "window.titlebar"
+key = "background"
+was = { gradient = ["#f9f9f9", "#f9f9f9", "#efefef", "#efefef", "#e8e8e8", "#e8e8e8", "#e6e6e6", "#e6e6e6", "#e4e4e4", "#e4e4e4", "#e3e3e3", "#e3e3e3", "#e2e2e2", "#e2e2e2", "#e0e0e0", "#e0e0e0", "#dfdfdf", "#dfdfdf", "#dddddd", "#dddddd", "#dbdbdb", "#dbdbdb", "#d9d9d9", "#d9d9d9", "#d7d7d7", "#d7d7d7", "#d6d6d6", "#d6d6d6", "#d3d3d3", "#d3d3d3", "#d1d1d1", "#d1d1d1", "#cfcfcf", "#cfcfcf", "#cccccc", "#cccccc", "#cacaca", "#cacaca", "#8c8c8c", "#8c8c8c"], positions = [0, 0.0454545455, 0.0454545455, 0.0909090909, 0.0909090909, 0.136363636, 0.136363636, 0.272727273, 0.272727273, 0.318181818, 0.318181818, 0.363636364, 0.363636364, 0.409090909, 0.409090909, 0.454545455, 0.454545455, 0.5, 0.5, 0.545454545, 0.545454545, 0.590909091, 0.590909091, 0.636363636, 0.636363636, 0.681818182, 0.681818182, 0.727272727, 0.727272727, 0.772727273, 0.772727273, 0.818181818, 0.818181818, 0.863636364, 0.863636364, 0.909090909, 0.909090909, 0.954545455, 0.954545455, 1] }
+now = { gradient = ["#ebebeb", "#d2d2d2", "#c3c3c3", "#b9b9b9", "#c0c0c0", "#bebebe", "#6e6e6e", "#6c6c6c"], positions = [0, 0.5, 0.75, 0.909090909, 0.909090909, 0.954545455, 0.954545455, 1], overlay = { image = "images/titlebar-noise.png", opacity = 0.3, blend = "overlay" } }
+
+[[update.corrections]]
+table = "window.titlebar"
+key = "background_inactive"
+was = { gradient = ["#fafafa", "#fafafa", "#f1f1f1", "#f1f1f1", "#ececec", "#ececec", "#f0f0f0", "#f0f0f0", "#ececec", "#ececec", "#f0f0f0", "#f0f0f0", "#ececec", "#ececec", "#f0f0f0", "#f0f0f0", "#ececec", "#ececec", "#f0f0f0", "#f0f0f0", "#ececec", "#ececec", "#f0f0f0", "#f0f0f0", "#8c8c8c", "#8c8c8c"], positions = [0, 0.0454545455, 0.0454545455, 0.0909090909, 0.0909090909, 0.136363636, 0.136363636, 0.227272727, 0.227272727, 0.318181818, 0.318181818, 0.409090909, 0.409090909, 0.5, 0.5, 0.590909091, 0.590909091, 0.681818182, 0.681818182, 0.772727273, 0.772727273, 0.863636364, 0.863636364, 0.954545455, 0.954545455, 1] }
+now = { gradient = ["#fafafa", "#e3e3e3", "#e9e9e9", "#e8e8e8", "#aaaaaa", "#a9a9a9"], positions = [0, 0.909090909, 0.909090909, 0.954545455, 0.954545455, 1], overlay = { image = "images/titlebar-noise.png", opacity = 0.3, blend = "overlay" } }
+
+[[update.corrections]]
+table = "window.titlebar"
+key = "background_utility"
+was = { gradient = ["#f7f7f7", "#f7f7f7", "#ebebeb", "#ebebeb", "#e6e6e6", "#e6e6e6", "#e5e5e5", "#e5e5e5", "#e3e3e3", "#e3e3e3", "#e1e1e1", "#e1e1e1", "#dfdfdf", "#dfdfdf", "#dddddd", "#dddddd", "#dadada", "#dadada", "#d7d7d7", "#d7d7d7", "#d4d4d4", "#d4d4d4", "#d2d2d2", "#d2d2d2", "#cfcfcf", "#cfcfcf", "#8e8e8e", "#8e8e8e"], positions = [0, 0.0625, 0.0625, 0.125, 0.125, 0.25, 0.25, 0.3125, 0.3125, 0.375, 0.375, 0.4375, 0.4375, 0.5, 0.5, 0.5625, 0.5625, 0.625, 0.625, 0.6875, 0.6875, 0.75, 0.75, 0.8125, 0.8125, 0.9375, 0.9375, 1] }
+now = { gradient = ["#ebebeb", "#d2d2d2", "#c3c3c3", "#bcbcbc", "#c2c2c2", "#bfbfbf", "#6e6e6e", "#6c6c6c"], positions = [0, 0.5, 0.75, 0.875, 0.875, 0.9375, 0.9375, 1], overlay = { image = "images/titlebar-noise.png", opacity = 0.3, blend = "overlay" } }
+
+[[update.corrections]]
+table = "window.titlebar"
+key = "background_utility_inactive"
+was = { gradient = ["#f0f0f0", "#f0f0f0", "#ececec", "#ececec", "#f0f0f0", "#f0f0f0", "#ececec", "#ececec", "#f0f0f0", "#f0f0f0", "#ececec", "#ececec", "#f0f0f0", "#f0f0f0", "#ececec", "#ececec", "#b3b3b3", "#b3b3b3"], positions = [0, 0.125, 0.125, 0.25, 0.25, 0.375, 0.375, 0.5, 0.5, 0.625, 0.625, 0.75, 0.75, 0.875, 0.875, 0.9375, 0.9375, 1] }
+now = { gradient = ["#fafafa", "#e4e4e4", "#eaeaea", "#e8e8e8", "#aaaaaa", "#a9a9a9"], positions = [0, 0.875, 0.875, 0.9375, 0.9375, 1], overlay = { image = "images/titlebar-noise.png", opacity = 0.3, blend = "overlay" } }
+
+[[update.corrections]]
+table = "window.titlebar"
+key = "highlight"
+was = []
+now = ["#ffffff66"]
+
+[[update.corrections]]
+table = "window.titlebar"
+key = "highlight_inactive"
+was = []
+now = ["#ffffff66"]
+
+[[update.corrections]]
+table = "window.titlebar"
+key = "title_color"
+was = "#000000"
+now = "#2e2e2e"
+
+[[update.corrections]]
+table = "window.titlebar"
+key = "title_color_inactive"
+was = "#000000"
+now = "#2e2e2e94"
+
+[[update.corrections]]
+table = "window.titlebar"
+key = "title_color_joined"
+was = "#000000"
+now = "#2e2e2e"
+
+[[update.corrections]]
+table = "window.titlebar"
+key = "title_emboss_color"
+was = "#ffffff66"
+now = "#ffffff8c"
+
+[[update.corrections]]
+table = "window.titlebar"
+key = "title_emboss_color_inactive"
+was = "#ffffff66"
+now = "#ffffff4d"
+
+[[update.corrections]]
+table = "window.titlebar"
+key = "title_emboss_color_joined"
+was = "#ffffff66"
+now = "#ffffff8c"
+
+[[update.corrections]]
+table = "about"
+key = "tab_label_color"
+was = "#000000"
+now = "#3e3e3e"
+
+[[update.corrections]]
+table = "about"
+key = "tab_label_emboss_color"
+was = "#ffffff66"
+now = "#ffffff8c"
+
+# Sea Lion Dark's utility windows had the light bar, and its plain titles the
+# light theme's bright edge.
+[[update]]
+revision = 75
+themes = ["sea-lion-dark"]
+
+[[update.corrections]]
+table = "window.titlebar"
+key = "background_utility"
+was = { gradient = ["#f7f7f7", "#f7f7f7", "#ebebeb", "#ebebeb", "#e6e6e6", "#e6e6e6", "#e5e5e5", "#e5e5e5", "#e3e3e3", "#e3e3e3", "#e1e1e1", "#e1e1e1", "#dfdfdf", "#dfdfdf", "#dddddd", "#dddddd", "#dadada", "#dadada", "#d7d7d7", "#d7d7d7", "#d4d4d4", "#d4d4d4", "#d2d2d2", "#d2d2d2", "#cfcfcf", "#cfcfcf", "#8e8e8e", "#8e8e8e"], positions = [0, 0.0625, 0.0625, 0.125, 0.125, 0.25, 0.25, 0.3125, 0.3125, 0.375, 0.375, 0.4375, 0.4375, 0.5, 0.5, 0.5625, 0.5625, 0.625, 0.625, 0.6875, 0.6875, 0.75, 0.75, 0.8125, 0.8125, 0.9375, 0.9375, 1] }
+now = { gradient = ["#525252", "#383838"], positions = [0, 1] }
+
+[[update.corrections]]
+table = "window.titlebar"
+key = "background_utility_inactive"
+was = { gradient = ["#f0f0f0", "#f0f0f0", "#ececec", "#ececec", "#f0f0f0", "#f0f0f0", "#ececec", "#ececec", "#f0f0f0", "#f0f0f0", "#ececec", "#ececec", "#f0f0f0", "#f0f0f0", "#ececec", "#ececec", "#b3b3b3", "#b3b3b3"], positions = [0, 0.125, 0.125, 0.25, 0.25, 0.375, 0.375, 0.5, 0.5, 0.625, 0.625, 0.75, 0.75, 0.875, 0.875, 0.9375, 0.9375, 1] }
+now = { gradient = ["#3b3b3b", "#2e2e2e"], positions = [0, 1] }
+
+[[update.corrections]]
+table = "window.titlebar"
+key = "title_emboss_color"
+was = "#ffffff66"
+now = "#00000059"
+
+[[update.corrections]]
+table = "window.titlebar"
+key = "title_emboss_color_inactive"
+was = "#ffffff66"
+now = "#00000059"
+
+# The bar of About This Mac as in 10.9.5: one row higher, closer tabs, and
+# greys that end where the original's do. System Preferences' bar is one row
+# higher, too, with its controls one lower.
+[[update]]
+revision = 76
+themes = ["sea-lion"]
+
+[update.settings."about"]
+toolbar_border_light_color = "#ffffff1a"
+toolbar_border_light_color_inactive = "#ffffff33"
+tab_label_baseline = 12
+
+[[update.corrections]]
+table = "about"
+key = "toolbar_height"
+was = 20
+now = 21
+
+[[update.corrections]]
+table = "about"
+key = "toolbar_left_margin"
+was = 8
+now = 4
+
+[[update.corrections]]
+table = "window.titlebar"
+key = "background_joined"
+was = { gradient = ["#e8e8e8", "#d1d1d1"], positions = [0, 1] }
+now = { gradient = ["#eaeaea", "#d1d1d1"], positions = [0, 1] }
+
+[[update.corrections]]
+table = "window.titlebar"
+key = "background_joined_inactive"
+was = { gradient = ["#f8f8f8", "#eeeeee"], positions = [0, 1] }
+now = { gradient = ["#fafafa", "#eeeeee"], positions = [0, 1] }
+
+[[update.corrections]]
+table = "about"
+key = "toolbar"
+was = { gradient = ["#d2d2d2", "#bdbdbd"] }
+now = { gradient = ["#d1d1d1", "#b0b0b0"] }
+
+[[update.corrections]]
+table = "about"
+key = "toolbar_inactive"
+was = { gradient = ["#eeeeee", "#e5e5e5"] }
+now = { gradient = ["#eeeeee", "#dfdfdf"] }
+
+[[update.corrections]]
+table = "settings.toolbar"
+key = "height"
+was = 32
+now = 33
+
+[[update.corrections]]
+table = "settings.toolbar"
+key = "controls_top"
+was = 1
+now = 2
+
+# The same in the dark, where the toolbar was lighter than the title bar's end.
+[[update]]
+revision = 77
+themes = ["sea-lion-dark"]
+
+[update.settings."about"]
+toolbar_border_light_color = "#ffffff0d"
+toolbar_border_light_color_inactive = "#ffffff0d"
+tab_label_baseline = 12
+
+[[update.corrections]]
+table = "about"
+key = "toolbar_height"
+was = 20
+now = 21
+
+[[update.corrections]]
+table = "about"
+key = "toolbar_left_margin"
+was = 8
+now = 4
+
+[[update.corrections]]
+table = "about"
+key = "toolbar"
+was = { gradient = ["#515151", "#454545"] }
+now = { gradient = ["#383838", "#2c2c2c"] }
+
+[[update.corrections]]
+table = "about"
+key = "toolbar_inactive"
+was = { gradient = ["#383838", "#333333"] }
+now = { gradient = ["#2e2e2e", "#2c2c2c"] }
+
+[[update.corrections]]
+table = "about"
+key = "toolbar_border_color"
+was = "#858585"
+now = "#131313"
+
+[[update.corrections]]
+table = "about"
+key = "toolbar_border_color_inactive"
+was = "#606060"
+now = "#131313"
+
+[[update.corrections]]
+table = "settings.toolbar"
+key = "height"
+was = 32
+now = 33
+
+[[update.corrections]]
+table = "settings.toolbar"
+key = "controls_top"
+was = 1
+now = 2

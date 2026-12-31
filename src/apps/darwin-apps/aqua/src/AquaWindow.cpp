@@ -208,7 +208,7 @@ QRectF TitleBar::pillRect() const
 {
     if (!Theme::mavericks() && !Theme::mountainLion() && !m_fsCorner)
         return QRectF(width() - 28, 6, 20, 10);
-    return QRectF(width() - 22, 3, 15, 16);
+    return QRectF(width() - 19, 3, 16, 16);
 }
 
 bool TitleBar::hasCornerButton() const
@@ -266,6 +266,10 @@ void TitleBar::paintEvent(QPaintEvent *)
     QColor top = active ? c.barTop : c.barTopInactive;
     QColor bottom = active ? c.barBottom : c.barBottomInactive;
     lg.setColorAt(0, top);
+    if (active && c.barUpper.isValid()) {
+        lg.setColorAt(0.5, c.barUpper);
+        lg.setColorAt(0.75, c.barLower);
+    }
     lg.setColorAt(1, bottom);
     if (m_background) {
         p.save();
@@ -276,8 +280,12 @@ void TitleBar::paintEvent(QPaintEvent *)
     } else {
         p.fillPath(shape, lg);
         p.setRenderHint(QPainter::Antialiasing, false);
-        p.setPen(active ? c.barHighlight : c.barHighlightInactive);
-        p.drawLine(QPointF(rad, 0.5), QPointF(r.right() - rad, 0.5));
+        // One device pixel high at any scale.
+        p.fillRect(QRectF(rad, 0, r.width() - 2 * rad, 1 / p.device()->devicePixelRatioF()),
+                   active ? c.barHighlight : c.barHighlightInactive);
+        const QColor light = active ? c.barLineLight : c.barLineLightInactive;
+        if (light.isValid() && r.height() == titleHeight())
+            p.fillRect(QRectF(0, r.height() - 2, r.width(), 1), light);
         const QColor line = active ? c.barLine : c.barLineInactive;
         p.fillRect(QRectF(0, r.height() - 1, r.width(), 1), line);
     }
@@ -294,7 +302,7 @@ void TitleBar::paintEvent(QPaintEvent *)
     }
     if (hasCornerButton()) {
         if (Theme::mavericks() || Theme::mountainLion() || m_fsCorner)
-            fullscreenButton(p, pillRect(), m_pressed == 3);
+            fullscreenButton(p, pillRect(), active, m_hoverCorner, m_pressed == 3);
         else
             toolbarPill(p, pillRect(), active, m_pressed == 3);
     }
@@ -328,8 +336,7 @@ void TitleBar::paintEvent(QPaintEvent *)
                        active ? m_backgroundText : QColor(m_backgroundText.red(), m_backgroundText.green(), m_backgroundText.blue(), 170),
                        m_backgroundText.lightness() < 128 ? QColor(255, 255, 255, 110) : QColor(0, 0, 0, 120));
         else
-            embossText(p, QRectF(x + iconW, 0, tw - iconW + 2, th), Qt::AlignVCenter | Qt::AlignLeft, t,
-                       active ? c.titleText : c.titleTextInactive, c.titleShadow);
+            titleText(p, QRectF(x + iconW, 0, tw - iconW + 2, th), Qt::AlignVCenter | Qt::AlignLeft, t, active);
     }
 }
 
@@ -358,13 +365,20 @@ bool TitleBar::overLights(const QPoint &pos) const
     return lights.contains(pos);
 }
 
-void TitleBar::updateHover()
+void TitleBar::setHover(const QPoint &pos)
 {
-    const bool over = overLights(mapFromGlobal(QCursor::pos()));
-    if (over != m_hoverLights) {
-        m_hoverLights = over;
+    const bool lights = overLights(pos);
+    const bool corner = lightAt(pos) == 3;
+    if (lights != m_hoverLights || corner != m_hoverCorner) {
+        m_hoverLights = lights;
+        m_hoverCorner = corner;
         update();
     }
+}
+
+void TitleBar::updateHover()
+{
+    setHover(mapFromGlobal(QCursor::pos()));
 }
 
 void TitleBar::enterEvent(QEnterEvent *e)
@@ -381,11 +395,7 @@ void TitleBar::enterEvent(QEnterEvent *e)
 
 void TitleBar::mouseMoveEvent(QMouseEvent *e)
 {
-    const bool over = overLights(e->pos());
-    if (over != m_hoverLights) {
-        m_hoverLights = over;
-        update();
-    }
+    setHover(e->pos());
     if (m_pressed < 0)
         moveIfDragged(this, m_pressPos, e->pos(), m_dragArmed);
 }
@@ -440,6 +450,7 @@ void TitleBar::leaveEvent(QEvent *)
     if (m_hoverPoll)
         m_hoverPoll->stop();
     m_hoverLights = false;
+    m_hoverCorner = false;
     update();
 }
 

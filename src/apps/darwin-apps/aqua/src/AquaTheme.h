@@ -22,7 +22,13 @@ struct Colors {
 
     QColor barHighlight, barTop, barBottom, barLine;
     QColor barHighlightInactive, barTopInactive, barBottomInactive, barLineInactive;
+    // Where the design has them: the active bar half and three quarters down,
+    // and the lighter row above the line under a bar without tools.
+    QColor barUpper, barLower, barLineLight, barLineLightInactive;
     QColor titleText, titleTextInactive, titleShadow;
+    // At the lower edge of the letters, and the shadow of an inactive title,
+    // where the design tells them apart.
+    QColor titleTextBottom, titleTextInactiveBottom, titleShadowInactive;
     QColor toolLabel, toolLabelShadow, toolLabelDisabled;
 
     QColor bottomLine, bottomHighlight, bottomTop, bottomBottom;

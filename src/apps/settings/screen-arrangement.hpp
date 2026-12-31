@@ -1,17 +1,19 @@
 // The Display pane's picture of the screens, laid out as the desktop has
-// them, each drawn to scale with its name. Clicking one picks it for the
-// settings below; dragging one moves it, and when let go it lands beside
-// another (screen-layout.hpp). The main screen carries a bar for the menu
+// them, each drawn to scale: Arrange.monitorPanel's DisplayProxy
+// (docs/re/RE_SPEC_DisplaysPane.md §6). Clicking one picks it for the pane;
+// dragging one moves it along the others' edges (screen-layout.hpp). The main screen carries a bar for the menu
 // bar, which can be dragged onto another screen to move the menu bar and
 // dock there.
 
 #pragma once
 
+#include <QColor>
 #include <QList>
 #include <QMap>
 #include <QPoint>
 #include <QRect>
 #include <QString>
+#include <QVariantMap>
 #include <QWidget>
 
 struct ArrangedScreen
@@ -27,7 +29,8 @@ class ScreenArrangement : public QWidget
     Q_OBJECT
 
   public:
-    explicit ScreenArrangement(QWidget* parent = nullptr);
+    // `looks` is the theme's [settings.display].
+    explicit ScreenArrangement(const QVariantMap& looks, QWidget* parent = nullptr);
 
     void setScreens(const QList<ArrangedScreen>& screens);
     void setMain(const QString& name);
@@ -54,6 +57,16 @@ class ScreenArrangement : public QWidget
     QRectF drawn(const QRect& at) const;
     QRectF menuBarOf(const QRectF& screen) const;
     int screenAt(const QPointF& point) const;
+    // Where the screen `index` may stand nearest to `wanted`.
+    QPoint besideOthers(const QRect& wanted, int index) const;
+
+    QColor background;
+    QColor border;
+    QColor screen_color;
+    QColor held_line;
+    QColor bar_color;
+    QColor held_bar_color;
+    QColor line;
 
     QList<ArrangedScreen> screens;
     QString main;

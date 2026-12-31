@@ -91,10 +91,7 @@ void MacDialog::paintEvent(QPaintEvent *)
     title.quadTo(f.right() + 1, f.top(), f.right() + 1, f.top() + rad);
     title.lineTo(f.right() + 1, f.top() + titleHeight());
     title.closeSubpath();
-    QLinearGradient g(0, f.top(), 0, f.top() + titleHeight());
-    g.setColorAt(0, active ? c.toolbarTop : c.toolbarTopInactive);
-    g.setColorAt(1, active ? c.toolbarTop.darker(108) : c.toolbarBottomInactive);
-    p.fillPath(title, g);
+    p.fillPath(title, Glyph::barShading(f.top(), titleHeight(), active, m_unified ? 22.0 / 78 : 1));
     p.setRenderHint(QPainter::Antialiasing, false);
     p.fillRect(QRect(f.left() + 1, f.top(), f.width() - 2, 1), c.toolbarHighlight);
     if (!m_unified)
@@ -104,13 +101,12 @@ void MacDialog::paintEvent(QPaintEvent *)
         Glyph::trafficLight(p, lightRect(i), Glyph::Light(i), active, m_hoverLights && m_enabled[i], m_pressed == i,
                             !m_enabled[i]);
     p.setFont(Theme::font(13));
-    p.setPen(active ? c.titleText : c.titleText.lighter(c.dark ? 70 : 160));
     const int textW = p.fontMetrics().horizontalAdvance(windowTitle());
     if (textW <= f.width() - 140)
-        p.drawText(QRect(f.left() + 70, f.top(), f.width() - 140, titleHeight()), Qt::AlignCenter, windowTitle());
+        Glyph::titleText(p, QRect(f.left() + 70, f.top(), f.width() - 140, titleHeight()), Qt::AlignCenter, windowTitle(), active);
     else
-        p.drawText(QRect(f.left() + 68, f.top(), f.width() - 76, titleHeight()), Qt::AlignCenter,
-                   p.fontMetrics().elidedText(windowTitle(), Qt::ElideMiddle, f.width() - 76));
+        Glyph::titleText(p, QRect(f.left() + 68, f.top(), f.width() - 76, titleHeight()), Qt::AlignCenter,
+                         p.fontMetrics().elidedText(windowTitle(), Qt::ElideMiddle, f.width() - 76), active);
     p.setPen(QPen(c.windowHairline, 1));
     p.setBrush(Qt::NoBrush);
     p.drawRoundedRect(QRectF(f).adjusted(-0.5, -0.5, 0.5, 0.5), rad, rad);

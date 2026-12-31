@@ -109,6 +109,26 @@ class TestDisplayModes : public QObject
         QCOMPARE(DisplayModes::written(1920, 1080, 60000), QStringLiteral("1920x1080@60000"));
         QCOMPARE(DisplayModes::written(800, 600, 59940), QStringLiteral("800x600@59940"));
     }
+
+    void bestForDisplayIsTheModeTheScreenAsksFor()
+    {
+        ModedScreen screen;
+        screen.current = {1280, 800, 60000, false};
+        // A screen that reports no modes has only the one it is in.
+        QCOMPARE(DisplayModes::bestMode(screen).width, 1280);
+        QVERIFY(DisplayModes::isBest(screen));
+
+        screen.modes = {{2560, 1600, 60000, false}, {1920, 1200, 60000, true}, {1280, 800, 60000, false}};
+        QCOMPARE(DisplayModes::bestMode(screen).width, 1920);
+        QVERIFY(!DisplayModes::isBest(screen));
+        // Another rate at the same size is still best for the display.
+        screen.current = {1920, 1200, 50000, false};
+        QVERIFY(DisplayModes::isBest(screen));
+
+        // Without a preferred mode the first one counts.
+        screen.modes = {{800, 600, 60000, false}, {640, 480, 60000, false}};
+        QCOMPARE(DisplayModes::bestMode(screen).width, 800);
+    }
 };
 } // namespace
 

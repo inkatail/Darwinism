@@ -148,6 +148,8 @@ struct window_theme_t
     /** One-pixel lines drawn over the bar's first rows, topmost first. */
     std::vector<rgba_t> titlebar_highlight;
     std::vector<rgba_t> titlebar_highlight_inactive;
+    /** The highlight lines are one device pixel high instead of one logical. */
+    bool titlebar_highlight_hairline = false;
     /** For a window whose tool bar joins the title bar; default to the plain ones. */
     fill_t titlebar_background_joined;
     fill_t titlebar_background_joined_inactive;
@@ -159,6 +161,9 @@ struct window_theme_t
     /* Title text */
     rgba_t title_color;
     rgba_t title_color_inactive;
+    /** The title's color at its lower edge, if it is not the same all over. */
+    std::optional<rgba_t> title_color_bottom;
+    std::optional<rgba_t> title_color_inactive_bottom;
     /** Light emboss one pixel under the glyphs, drawn behind the text. */
     std::optional<rgba_t> title_emboss_color;
     std::optional<rgba_t> title_emboss_color_inactive;
@@ -183,6 +188,8 @@ struct window_theme_t
     int button_height = 0;
     int button_spacing = 0;
     int button_edge_inset = 0;
+    /* Of the full screen button, from the other side; -1: button_edge_inset. */
+    int fullscreen_edge_inset = -1;
     bool buttons_hover_together = false;
     button_theme_t close;
     button_theme_t minimize;

@@ -122,6 +122,7 @@ wf::geometry_t decoration_layout_t::create_buttons(int width, int)
         // on 10.9.5. The close button stays enabled and lights red when the
         // window is active; only minimize and zoom are greyed out.
         const bool disabled = (fixed_size && (type == BUTTON_TOGGLE_MAXIMIZE)) ||
+            (!close_enabled && (type == BUTTON_CLOSE)) ||
             (fullscreen_mode && (type == BUTTON_MINIMIZE)) ||
             ((type == BUTTON_MINIMIZE) && (!(theme.button_flags & BUTTON_MINIMIZE) || utility));
         this->layout_areas.back()->as_button().set_enabled(!disabled);
@@ -147,9 +148,10 @@ wf::geometry_t decoration_layout_t::create_buttons(int width, int)
     if ((theme.button_flags & BUTTON_FULLSCREEN) && theme.has_fullscreen_button() && !fixed_size
         && !theme.fullscreen_button_suppressed)
     {
+        const int fs_inset = looks.fullscreen_edge_inset >= 0 ? looks.fullscreen_edge_inset : btn_inset;
         const int fs_x = on_left
-            ? (width - btn_inset - btn_width)
-            : btn_inset;
+            ? (width - fs_inset - btn_width)
+            : fs_inset;
         wf::geometry_t fs_geometry = {
             (double)fs_x, (double)button_y,
             (double)btn_width, (double)btn_height,
@@ -229,7 +231,8 @@ void decoration_layout_t::resize(int width, int height)
         const themed::window_theme_t& looks = theme.values();
         const bool utility = theme.utility_window;
         const int fs_btn_width = (utility && looks.button_width_utility > 0) ? looks.button_width_utility : looks.button_width;
-        const int fs_btn_inset = (utility && looks.button_edge_inset_utility > 0) ? looks.button_edge_inset_utility : looks.button_edge_inset;
+        const int fs_btn_inset = looks.fullscreen_edge_inset >= 0 ? looks.fullscreen_edge_inset :
+            (utility && looks.button_edge_inset_utility > 0) ? looks.button_edge_inset_utility : looks.button_edge_inset;
         const double opposite_strip = has_fs_opposite
             ? (fs_btn_width + fs_btn_inset)
             : 0.0;
@@ -587,6 +590,11 @@ void decoration_layout_t::set_window_active(bool is_active)
             area->as_button().set_window_active(is_active);
         }
     }
+}
+
+void decoration_layout_t::set_close_enabled(bool is_enabled)
+{
+    close_enabled = is_enabled;
 }
 
 void decoration_layout_t::set_fixed_size(bool is_fixed)

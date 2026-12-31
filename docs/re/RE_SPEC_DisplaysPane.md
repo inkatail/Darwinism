@@ -8,10 +8,11 @@ artifact), `[INFERRED]` (deduced, uncertainty noted), `[UNKNOWN]`.
 
 Level 2 (see [PARITY.md](PARITY.md)). All three tabs, both warnings, the countdown and the profile list are built and tested.
 
-- Shown without effect: Gather Windows, mirroring, moving screens in Arrangement, color profiles (Wayfire has no color management), Calibrate…, AirPlay, Help.
-- Not built: a window for each display (put off by the user), the composed picture for built-in Retina screens, "Show low resolution modes", overscan, the tabs Geometry, Info and Options.
-- The countdown appears at once and not on the next load of the pane. Kept on purpose.
-- The parent's title bar stays active under a sheet. The sheet's shadow is [INFERRED].
+- Without a program behind them: Calibrate… (OS X opens Display Calibrator, a program of its own, which is not ported) and Open Profile for the display's own row, which has no file here and is greyed. AirPlay shows "Off" only.
+- Not built: a window for each display (put off by the user), the composed picture for built-in Retina screens, "Best (Retina)" with four or five sizes, "Show low resolution modes", overscan, the tabs Geometry, Info and Options.
+- In Arrangement, the red frames on the screens themselves and Option-dragging one screen onto another to mirror them.
+- Kept different: the countdown appears at once and not on the next load of the pane; "Loading Displays…" is not shown, as the pane opens at once.
+- The sheet's background alpha, its shadow's blur and the pressed look of small buttons are [INFERRED].
 
 The full table is §7; how the port does it and what is open, §9.
 
@@ -137,12 +138,24 @@ on Linux. The original's hardware rule is recorded here for later refinement.*
   instead of gathering.
 - `a_detectDisplays:` @0x7c3d calls `IOServiceRequestProbe` on every display
   service (kernel re-probe) and logs `com.apple.extendeddisplays.detectDisplays`.
-- `a_gatherWindows:` (Option up) calls `-[DisplaysPref moveWindowsTo:]`.
+- `a_gatherWindows:` (Option up) calls `-[DisplaysPref moveWindowsTo:]`
+  @0x6006. It moves only the Displays windows of the *other* displays to this
+  one, cascaded by (−22, +22) and ordered behind; it touches no other
+  program's window. With one window for all screens there is nothing to
+  gather, so the port's button rightly does nothing.
 
 **Mirror menu checkbox** [VERIFIED — nib + `a_toggleShowMirrorMenu:`
 @0x7ce0 / `updateMenuExtraState:` @0x7dda]: present only on the main
 display's window (`initWithDisplayID:` removes it otherwise); toggles the
 displays menu extra ("Show mirroring options in the menu bar when available").
+
+**Heights** [VERIFIED — `secondaryInit`, `setTabViewContentHeight:` @0x6be8,
+`layoutPanel:` @0x2e84, and the reference]: the tab view's content is as high as
+the tallest tab's panel, once, before the tabs are added. The window therefore
+keeps its size when another tab is chosen. With the Display and Color tabs it is
+Color's 277, so the box is 614×297 at (27, 31) and the page 420 high; with
+Arrangement it is 321. Every panel begins at (42, 48), 12 right of the tab
+view's content.
 
 ## 4. Display tab [VERIFIED — Display.nib + decompiled Display.x86_64]
 
@@ -174,12 +187,38 @@ resolution may affect performance." warning), `_mini4KGroup`,
 mini 4K).
 
 Stacking order in `finishSetup:` (top → bottom): mirrorMaster, bestFor,
-retina/table, lowResModes, brightness, refresh, rotate, videoBest,
+retina/table, lowResModes, brightness, rotate, refresh, videoBest,
 underscan/overscan; then `setDisplayPicture` and the image + looks-like label
 are placed bottom-left; the panel view's height becomes
 max(accumulated, image + label + 20). Mirrored displays show
 `_mirrorMasterGroup` instead of the resolution radios (Retina/Ivy Bridge:
 label hidden, radios kept).
+
+Distances in `finishSetup:` [VERIFIED — decompiled; the reference's Brightness
+row agrees]: the groups touch. Brightness is moved up 11; what follows it moves
+down 3, or up 20 if there is no "Automatically adjust brightness". On a Retina
+screen the 27 of the hidden low-resolution group stay. The table without radio
+buttons is 20 wider to the left ({112, 246}); its rows are 17 + 2. The picture is
+placed so that its first row with alpha above 0.2 (every tenth column is looked
+at) is 20 under the panel's top. The looks-like line goes 10 under the picture's
+frame, or 29 up into it on a built-in screen or 4K one.
+
+**Radio buttons** [VERIFIED — `bestForRadioHit:` 0x83f8, a recording of
+10.9.5]: every screen has them, also a plain one. Scaled only opens the sizes;
+Best for display applies the default mode without a question. `BestFor…`
+titles appear only with the "Optimize for" pop-up of mirrored screens. When the
+sizes close, the groups below move up by the group's height − 15
+(`syncCollapsed` 0x30fd).
+
+**Resolution buttons** [VERIFIED]: `-[ResolutionButtonCell awakeFromNib]`
+0x9f3a takes the picture `Resolution<tag>`; tag 1 is at the right (most
+space). `drawInterior…` 0xa1d3 puts the Selected ring behind it when on, else
+the Hover ring when pointed at or focused; disabled it draws at 0.333
+(0xae30). The box is {28, 28, 330, 94} in the group. While a button is
+pointed at, "Looks like" shows its size (`doShowResolutionPreview:` 0x2c85),
+until 0.33 s after the pointer left (`hideResolutionPreview:` 0x2c30, 0xada0).
+"Using a scaled resolution may affect performance." shows for every size but
+the native one. The port always offers five sizes (2 to 1 pixels per point).
 
 Strings [VERIFIED — Display.monitorPanel English.lproj/Localizable.strings]:
 `BestForFormat`="Best for %@", `BestForInternal`="Best for Built-in Display",
@@ -209,7 +248,8 @@ display correctly with fewer than millions of colors."
   `BlackScreenWarning` ("If your display becomes black, wait 15 seconds or
   press the Return key to return the display's settings to what they are
   now."). Cancel/Escape applies nothing.
-- On OK (or when the mode **is** marked safe): a width/height check —
+- OK in alert #1 applies at once, without alert #2 (`selectResolutionAtIndex:`
+  @0x7c09). When the mode **is** marked safe: a width/height check —
   thresholds **1024×720, swapped for 90/270 rotation**; width < min OR
   height < min → **alert #2** (`NSBeginAlertSheet`, title
   `ResolutionWarningTitle` = "Are you sure you want to switch to this scaled
@@ -313,7 +353,10 @@ that matter:
   List construction splits matching/other around a literal empty-string
   separator row (3pt, drawn as a 1px gridColor line); with the filter on,
   non-matching profiles not in the device lists are hidden.
-- Row height is font-based (`cellSize.height`); separator rows 3.0.
+- Row height is font-based (`cellSize.height`); separator rows 3.0
+  (`tableView:heightOfRow:` 0x4601), plus 2 between rows: a pitch of 19 and 5.
+  The line is 1 px of gridColor at the separator's offset 2 (0x4a18). Both
+  groups are sorted by name (`comparator` 0x23b7).
 - Calibrate… scans `Library/ColorSync/Calibrators` for `CSDisplayCalibrator`
   apps and launches via LaunchServices; Projector… dlopens AmbientDisplay.
 
@@ -327,6 +370,17 @@ drag area; `DisplayProxy` draws display rectangles, `mouseDown:` /
 displays, drag them to the desired position.\nTo relocate the menu bar, drag
 it to a different display."
 
+Drawing and dragging [VERIFIED — Arrange.monitorPanel]:
+- Scale = min(588 / (widest + sum of widths), 224 / (tallest + sum of
+  heights)) (`DefaultDrawAllDisplaysProc` 0x46f1, `initAll` 0x2095). The menu
+  bar is 7 high; edges snap within 32 while dragging, not after it.
+- `DrawRectProc` 0x210f, as sRGB: background white at 0.5, border `#bfbfbf` at
+  0.7, screen `#639dd6` with a black line of 1, menu bar white. While held: two
+  red lines `#ff2600` inside, menu bar `#91c6fb`. No names are drawn.
+- Mirrored screens are stacked, 3 apart. Dragging with Option puts one onto
+  another and mirrors them. While a screen is held, its own picture gets a red
+  frame of 10 (`selectDisplay:` 0x2b94).
+
 ## 7. Gap table — original vs current Darwinism (updated after the 1:1 rebuild)
 
 | Original (10.9.5) | Evidence | Current code | Status |
@@ -335,7 +389,8 @@ it to a different display."
 | One window per display, main display's panel inside the System Preferences window | §2 | single window for all screens | deferred (user decision: next round) |
 | Tabs Display/Arrangement/Color as a centered segmented strip overlapping the tab border | §2, §3 | tab strip in `display-pane.cpp` | done [VERIFIED visually, 1- and 2-screen captures] |
 | Display tab: picture + looks-like, resolution list, brightness, refresh, rotation, stacked per `finishSetup:` | §4 | `display-pane.cpp` + shared `pane-parts.cpp` | done; picture wired through the theme (`[settings.display]`, §10) with the EDID vendor/product → global fallback chain; brightness only with backlight hardware |
-| Resolution list (non-Retina table) with the current mode selected | §4 | `QListWidget`, modes sorted by pixels descending | done [VERIFIED in captures] |
+| Best for display / Scaled on every screen, the list under Scaled with the current mode selected | §4 | `expanded`, `chooseBest()`; `TableList` (`nib-controls.cpp`) | done [VERIFIED — next to the 10.9.5 recording at 1x; `tests/test_display_modes.cpp`] |
+| Five pictures for the sizes of a Retina screen | §4 | `ResolutionButtons` (`resolution-buttons.cpp`), pictures from the theme; without them a list | done [VERIFIED in 2x captures; `tests/test_resolution_buttons.cpp`]; no picture of the original to compare with |
 | Confirmation sheet 390×158: Revert {{192,13},{92,32}} left, Confirm {{284,13},{92,32}} right, 13 pt bold title, 10 pt body/countdown, 15 s countdown, Return/Escape revert, safe-mode memory | §4 | `ConfirmSheet` (`confirm-sheet.cpp`) via `DisplayModes::keepAsked` + `chooseMode` | done [VERIFIED in captures at 1x and 2x; the parent's title bar stays active; slide: §9] |
 | Mode-change warning alert #1 (NSBeginAlertSheet, "About to change the display mode…" + BlackScreenWarning, OK/Cancel, app icon) BEFORE applying an unmarked mode; Cancel applies nothing | §4 | `DisplayModes::warningAsked(host, false)` via shared `AlertSheet` (`confirm-sheet.cpp`) | done 2026-12-31 [VERIFIED — scale-1 and 2x captures `v1`/`x1`: gear icon left, bold title, body, Cancel+OK (OK blue/default rightmost); OK applies, Cancel/Escape applies nothing] |
 | Scaled-resolution warning alert #2 (NSBeginAlertSheet, ResolutionWarningTitle + ResolutionWarning, OK/Cancel) for marked-safe modes under 1024×720 (swapped on 90/270 rotation) | §4 | `DisplayModes::warningAsked(host, true)`; thresholds in `modeChangeAction()` | done 2026-12-31 [VERIFIED — unit test `tests/test_display_modes.cpp` pins all threshold/rotation/marked combinations] |
@@ -345,13 +400,16 @@ it to a different display."
 | A kept mode becomes the current one; the list selection follows it | §4 | `chooseMode` updates the cached `ModedScreen::current` on keep | done [VERIFIED in captures] |
 | AirPlay row: "Off" + disabled "No Devices Detected" | §3 | bottom row + popup menu | done, static (user decision: always shown; no AirPlay stack on Linux) |
 | "Show mirroring options in the menu bar when available" checkbox, main window only | §3 | checkbox → `[display] mirror_menu` | done [VERIFIED — writes config] |
-| Gather Windows ⇄ Detect Displays while Option is held | §3 | Option watched via a qApp event filter; button title/action swap | UI done [VERIFIED — 2-screen capture]; Gather Windows backend inert, Detect Displays re-probes DRM (documented in §9) |
+| Gather Windows ⇄ Detect Displays while Option is held | §3 | Option watched via a qApp event filter | done; Gather Windows does nothing, as in the original with one Displays window; Detect Displays re-probes DRM |
 | Help "?" button | §3 | shared `HelpButton` from `nib-controls.hpp` | done; logs a warning when no help URL is configured |
-| Color tab: profile list (description-tag names, separator groups, font-based row heights), selection applies, current profile appended when missing, filter checkbox, Delete alert sheet (Delete = default button, Return deletes; displayed .strings values; auto-sized to the title; app icon via shared `AlertSheet`), Open/Calibrate/Projector | §5 | `display-pane.cpp` + `icc-profile.cpp` + shared `AlertSheet` (`confirm-sheet.cpp`) | done [VERIFIED in captures at 1x and 2x]; assignment kept in config — applying ICC to the screen needs compositor support (open); colord backend and device factory/custom lists open; Calibrate…/Projector… inert/hidden |
-| Arrangement tab: display proxies + "Mirror Displays" | §6 | tab with proxies + checkbox → `[display] mirror_displays` | UI done [VERIFIED — 2-screen capture, checkbox writes config]; proxy dragging and mirroring backend inert |
-| Detect Displays = `IOServiceRequestProbe` kernel re-probe | §3 | not implemented | open |
-| "Show low resolution modes", "Best for video", overscan/underscan, Geometry/Info/Options tabs, 4K/mini-Retina groups | §2, §4 | not implemented | open (hardware-conditional in the original; none apply to the test outputs) |
-| Confirmation sheet chrome: an Aqua panel that merges into the parent's title bar, Revert as the glowing default button (Return) | §4 nib (style mask 65, Return key equivalent on Revert); rim contract docs/themes/window-frame.md, `[dialog]`/`[menu]` contracts docs/themes/menus-and-dialogs.md | `ConfirmSheet` (`confirm-sheet.cpp`) paints the body in `[controls] window_color` with the `[window.frame]` bottom corner radius, strokes the `[window.frame] rim` as one hairline just outside the edge in its per-edge colours (beside/below; none above), reuses `[menu].shadow` for the drop shadow ([INFERRED] — no sheet shadow was measured), and paints the buttons itself from the `[dialog] button*` fills so Revert keeps the default glow Kvantum cannot draw | done 2026-12-31 [VERIFIED — pixel probes at scale 1 and 2 in `/mnt/ziom2/re-workspace/confirm-sheet/` (`v1-sheet.png`, `x1-sheet.png`): side hairline value 122, bottom 111, 2 physical px wide at 2x, shadow core 165 for the 10 px offset then a fade reaching the pane background exactly at offset+blur (14 px), body #ededed over pane #e5e5e5, no line above the panel; `@2x` button artwork loaded via `settings_toolbar::picture()`] |
+| Color tab: profile list (description-tag names, separator groups, font-based row heights), selection applies, current profile appended when missing, filter checkbox, Delete alert sheet (Delete = default button, Return deletes; displayed .strings values; auto-sized to the title; app icon via shared `AlertSheet`), Open/Calibrate/Projector | §5 | `display-pane.cpp` + `icc-profile.cpp` + shared `AlertSheet` (`confirm-sheet.cpp`) | done [VERIFIED in captures at 1x and 2x]; the profile is applied by Wayfire's `vk-color-management` [VERIFIED — the captured colors change]; colord backend and device factory/custom lists open; Calibrate… without a program, Projector… hidden |
+| Arrangement tab: screens, dragging, menu bar, "Mirror Displays" | §6 | `screen-arrangement.cpp`; `mirror_source()` in `make_wayfire_config.py` | done [VERIFIED — two headless screens: a drag moves the screen, mirroring turns the second into a copy and back]; not built: red frames on the screens, Option-drag |
+| Detect Displays = `IOServiceRequestProbe` kernel re-probe | §3 | reads `/sys/class/drm/card*-*/status` | done, untested with hardware |
+| "Show low resolution modes", "Best for video", overscan/underscan, Geometry/Info/Options tabs, mini-Retina groups | §2, §4 | not implemented | open (hardware-conditional in the original; none apply to the test outputs) |
+| Sheets: the default button pulses, the window's close button is greyed | [APPKIT_FACTS](APPKIT_FACTS.md) | `SheetButton::pulseAt()`; `themed-decoration/set-close-enabled` (`decoration.cpp`) | done [VERIFIED in captures] |
+| Questions in the other panes are sheets, too | AppKit | `askOnSheet`, `tellOnSheet` (`confirm-sheet.cpp`) | done; the Wi-Fi password question is still a window |
+| Sheets: place under the toolbar, square corners, translucent blurred body, shadow, the bar's shadow on it, slide down and up; alerts with NSAlert's distances | [APPKIT_FACTS](APPKIT_FACTS.md), "Sheets" and "Alerts" | `SheetOverlay`, `AlertSheet`, `ConfirmSheet` (`confirm-sheet.cpp`), look from `[dialog.sheet]` | done [VERIFIED — the Empty Trash alert drawn by `AlertSheet` at 2x has its text and buttons on the reference's pixels, within one; looked at in Aqua, Graphite and dark] |
+| Tab strip and box, one height for all tabs, places of all groups | §3, §4 | `TabStrip`, `PushButton` (`nib-controls.cpp`), `relayout()` | done [VERIFIED — compared with the reference at 2x; the rows of a plain screen have only the nib as evidence] |
 | The UI scale does not flip when a resolution mode changes (on a Retina panel macOS keeps the 2x UI across its scaled modes) | [INFERRED — macOS behavior; not covered by the nib or decompiled methods] | `screen_scale()` now uses the panel's own dpi only, so a mode change never flips the auto scale | done 2026-12-31 [VERIFIED — `TestScreenScale` pins native/stretched/explicit cases]; the underlying propagation bug (a running Qt app keeps its old buffer scale across an output scale change) is NOT fixed and stays reachable through an explicit `[display] scale` change — see the note below |
 
 ### Changing the scale while a program runs — open
@@ -380,60 +438,34 @@ A running Qt program keeps drawing at its old scale when the output's scale chan
   imported before that revision keep the empty reserve until re-imported.
   Built-in Retina/4K composed previews are open (§10).
 - Color tab: list, names, grouping, filter and delete flow are implemented
-  (§5); profile *assignment* is config-only (compositor ICC support open),
-  and a colord backend plus the device factory/custom profile lists are open
-  items. Arrangement drag proxies, mirroring, Gather Windows and
-  secondary-display windows remain open for later rounds.
+  (§5); the chosen profile becomes `icc_profile` of the Wayfire output, and
+  `vk-color-management` is loaded once a screen has one. A colord backend and
+  the device factory/custom profile lists are open items.
+- Mirroring: `[display] mirror_displays` gives every screen but the one with
+  the menu bar `mode = mirror NAME`. While it is on, Do Not Disturb can be on,
+  too (`quiet_when_mirroring`; `screen-mirroring.cpp`).
 
 ## 9. How the port does it, and what is open
 
 - **Words** come from the nibs and the English `.strings` values, not the keys in the binary (which have straight quotes and "cannot"). Look files, `plain.toml` and the fallbacks in the code carry the same text.
 - **Which dialog comes first** is decided by `modeChangeAction()` in `display-modes.cpp`: none for the current mode, silent for a safe one of at least 1024×720 (swapped when rotated), the scaled warning for a smaller safe one, the mode warning for the rest. The compositor does not tell which modes the system calls safe (`ioModeInfoFlags` bit 1), so only modes the user confirmed count, not the preferred one.
-- **Sheets** (`confirm-sheet.cpp`) are drawn inside the window: `ConfirmSheet` with the nib's frames, and `AlertSheet` for the two warnings and for deleting a profile. `AlertSheet` is at least 390 pt wide and grows with its text, has a 64 pt icon, and 92×32 buttons 14 from the edge and 12 apart; these margins are **[INFERRED]**. A plain `QHBoxLayout` holds the buttons, since `QDialogButtonBox` changes their order.
-- **Sheet drawing:** body `[controls] window_color`, corners and rim `[window.frame]`, buttons `[dialog]`, shadow `[menu].shadow` **[INFERRED]**. The rim is one line just outside: beside and below, none above. The slide repaints the whole overlay, because rim and shadow lie outside the panel.
+- **Sheets** (`confirm-sheet.cpp`) are drawn inside the window by `SheetOverlay`: `ConfirmSheet` with the nib's frames, `AlertSheet` for the two warnings and for deleting a profile. Body, blur, shadows and corners come from `[dialog.sheet]`, buttons from `[dialog]`. The page behind is rendered into a picture and blurred, since a widget cannot blur what is under it. While a sheet is up the window refuses to close.
 - **Slide:** min(0.35, 181·ln(d/100+1)/750) s for height d, sin² curve (`APPKIT_FACTS.md`), 229 ms for 158 pt.
-- **Keys:** Return and Escape press Revert in the countdown. In an alert Return presses the right button, Escape cancels.
+- **Keys:** Return and Escape press Revert in the countdown. In an alert Return presses the default button and Escape cancels; an alert with only OK ignores Escape.
 - **Deleting a profile** **[VERIFIED]**: `deleteHit:` calls `NSBeginAlertSheet` with Delete as the default and Cancel as the alternate button; `deleteSheetDidEnd:` deletes only for code 1.
 - **Color list:** row height is the font's height + 2, a separator row 3 pt. A current profile that the filter hides is appended after the separator, as `selectCurrentDisplayProfile` (`0x3c1f`) does.
-- **Tab pages** begin at x = 40 (28 + 12, `layoutPanel:` `0x2e84`), 609 wide for Display, 600 for Color, 585 for Arrangement.
+- **Tab pages** begin at x = 42 (30 + 12, `layoutPanel:` `0x2e84`), 609 wide for Display, 600 for Color, 585 for Arrangement.
 - **Variable refresh rate** is an addition of the port, shown only when the compositor reports it.
 - **Not the same:** the countdown's number is not localized, and Escape works in it.
-- **Compared:** page, tabs, AirPlay row, check box and Help button agree with the reference, which shows a built-in Retina screen; the controls of a plain screen and the Color tab have no reference.
+- **Compared:** page, tabs, AirPlay row, check box and Help button agree with the reference, which shows a built-in Retina screen; a plain screen and the Color tab agree with a recording of 10.9.5 in QEMU ([REFERENCES](REFERENCES.md)), apart from the AirPlay row, which that machine hides.
 
 ### Open questions and inert controls (honest status)
 
-- `[INFERRED]` `BestForInternal`/`BestForRetina`/`BestForFormat`
-  ("Best for Built-in (Retina) Display", "Best for %@") exist in
-  monitorPanel's Localizable.strings but no usage site was found in the
-  decompilation; the reference screenshot shows the literal nib
-  placeholder "Best for display", which is what the code falls back to.
-- Inert pending backends: Gather Windows (logs a warning), mirroring (state
-  kept in config only), Calibrate… (no calibrator apps on Linux) and
-  Projector… (hidden; needs a projector display + AmbientDisplay), AirPlay
-  (static), help "?" (logs without a URL), automatic brightness (needs a
-  `/sys/bus/iio` sensor). Detect Displays re-probes DRM connectors.
-- Color tab backends: the profile list, names, grouping, filter and delete
-  flow are implemented (§5); the profile *assignment* is kept in the session
-  config (`[display.screens.NAME] profile`) because applying an ICC profile
-  to a screen needs compositor color-management support, which Wayfire does
-  not have yet. colord registers no display devices on this machine and the
-  headless test bus has no colord, so a colord backend is untested open work;
-  the device factory/custom profile lists (part of the filter criterion) are
-  likewise not consulted yet. The delete alert sheet uses the shared
-  `AlertSheet` with the `preferences-system` icon and theme-driven chrome; its exact AppKit margins remain unmeasured [INFERRED]; the
-  parent window is not dimmed behind it.
-- Confirmation sheet: now an
-  in-window overlay attached under the title bar — no title bar, no traffic
-  lights, empty title, nib-exact field geometry, theme-driven chrome
-  (body/rim/buttons from `[controls]`/`[window.frame]`/`[dialog]`, shadow
-  reusing `[menu].shadow` [INFERRED]), slide-down on AppKit's verified
-  `animationResizeTime` (229 ms InOutSine for 158 pt). Remaining open: the
-  shadow's parameters are inferred, not measured from the original; one
-  detail stays out of reach without compositor-level sheet support: the
-  parent window keeps its **active** title bar while the sheet is up (AppKit
-  deactivates it). The original is an NSPanel with style mask 65 =
-  NSTitledWindowMask (1) | **NSDocModalWindowMask (64)** — a document-modal
-  panel AppKit presents as a sheet (`sheetParent`/`endSheet:returnCode:`).
+- Calibrate… needs Display Calibrator, a program of its own. Projector… is
+  hidden; it needs a projector display and AmbientDisplay. Automatic brightness
+  needs a `/sys/bus/iio` sensor. Help logs without a URL.
+- Colord registers no display devices here, and the device factory/custom
+  profile lists (part of the filter criterion) are not consulted.
 - Display picture: wired through
   `[settings.display]` (theme-installer revision 65); themes imported before
   that revision keep the empty reserve until they re-import. The mojave look
@@ -444,7 +476,7 @@ A running Qt program keeps drawing at its old scale when the output's scale chan
 - Separate per-display windows: deferred by user decision.
 - Not implemented (hardware-conditional in the original): "Show low
   resolution modes", "Best for video", overscan/underscan groups,
-  Geometry/Info/Options tabs, 4K/mini-Retina resolution groups.
+  Geometry/Info/Options tabs, mini-Retina resolution groups.
 - Out of scope but seen: `printers-pane.cpp:149` logs
   `QFont::setPointSize: Point size <= 0 (0)`.
 

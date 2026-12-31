@@ -5,21 +5,32 @@
 #include <QPainter>
 
 #include <algorithm>
+#include <cmath>
 
 #include "screen-layout.hpp"
+#include "settings-toolbar.hpp"
 
 static const int picture_width_px = 460;
 static const int picture_height_px = 170;
-static const int margin_px = 12;
-// The menu bar's share of a screen's height, and its least height.
-static const double menu_bar_share = 0.08;
-static const double menu_bar_least_px = 5;
-// A screen let go this close to lining up with another's edge lines up with it.
-static const int line_up_px = 8;
+// The width the screens are centred in, wider than the view (initAll).
+static const int drawn_width_px = 588;
+static const int menu_bar_px = 7;
+// A screen this many of the desktop's pixels from lining up with another's edge lines up with it.
+static const int line_up_px = 32;
 
-ScreenArrangement::ScreenArrangement(QWidget* parent) : QWidget(parent)
+ScreenArrangement::ScreenArrangement(const QVariantMap& looks, QWidget* parent) : QWidget(parent)
 {
-    setCursor(Qt::OpenHandCursor);
+    const auto color = [&](const char* key, const QColor& plain) {
+        return settings_toolbar::read_color(looks.value(QLatin1String(key)), plain);
+    };
+    const QPalette colors = palette();
+    background = color("arrangement_background", colors.color(QPalette::Base));
+    border = color("arrangement_border", colors.color(QPalette::Mid));
+    screen_color = color("arrangement_screen", colors.color(QPalette::Highlight));
+    held_line = color("arrangement_held", colors.color(QPalette::Text));
+    bar_color = color("arrangement_menu_bar", colors.color(QPalette::Base));
+    held_bar_color = color("arrangement_menu_bar_held", colors.color(QPalette::Midlight));
+    line = color("arrangement_line", colors.color(QPalette::Text));
 }
 
 void ScreenArrangement::setScreens(const QList<ArrangedScreen>& found)
@@ -45,7 +56,6 @@ void ScreenArrangement::setMain(const QString& name)
 void ScreenArrangement::setPicked(const QString& name)
 {
     picked_name = name;
-    update();
 }
 
 QSize ScreenArrangement::sizeHint() const
@@ -60,27 +70,47 @@ void ScreenArrangement::fit()
         return;
     }
     QRect all = screens.first().at;
+    QSize widest;
+    QSize together;
     for (const ArrangedScreen& screen : screens)
     {
         all = all.united(screen.at);
+        widest = widest.expandedTo(screen.at.size());
+        together += screen.at.size();
     }
-    const double room_width = width() - 2 * margin_px;
-    const double room_height = height() - 2 * margin_px;
-    ratio = std::min(room_width / std::max(1, all.width()), room_height / std::max(1, all.height()));
-    // Centred in the widget.
-    offset = QPointF(
-        (width() - all.width() * ratio) / 2 - all.x() * ratio, (height() - all.height() * ratio) / 2 - all.y() * ratio);
+    // Small enough that the largest screen could be moved to either side of
+    // all the others in a row or a column (DefaultDrawAllDisplaysProc).
+    const QSize room = widest + together;
+    ratio = std::min(double(drawn_width_px) / std::max(1, room.width()), double(height()) / std::max(1, room.height()));
+    offset = QPointF((drawn_width_px - (all.x() * 2 + all.width()) * ratio) / 2,
+        (height() - (all.y() * 2 + all.height()) * ratio) / 2);
 }
 
 QRectF ScreenArrangement::drawn(const QRect& at) const
 {
-    return QRectF(at.x() * ratio + offset.x(), at.y() * ratio + offset.y(), at.width() * ratio, at.height() * ratio);
+    const auto placed = [](double value) { return std::floor(value + 0.5); };
+    const QPointF corner(placed(at.x() * ratio + offset.x()), placed(at.y() * ratio + offset.y()));
+    const QPointF end(
+        placed((at.x() + at.width()) * ratio + offset.x()), placed((at.y() + at.height()) * ratio + offset.y()));
+    return QRectF(corner, end);
 }
 
 QRectF ScreenArrangement::menuBarOf(const QRectF& screen) const
 {
-    return QRectF(
-        screen.x(), screen.y(), screen.width(), std::max(menu_bar_least_px, screen.height() * menu_bar_share));
+    return QRectF(screen.x(), screen.y(), screen.width(), menu_bar_px);
+}
+
+QPoint ScreenArrangement::besideOthers(const QRect& wanted, int index) const
+{
+    QList<QRect> others;
+    for (int other = 0; other < screens.size(); other++)
+    {
+        if (other != index)
+        {
+            others << screens[other].at;
+        }
+    }
+    return others.isEmpty() ? wanted.topLeft() : snapped(wanted, others, line_up_px);
 }
 
 int ScreenArrangement::screenAt(const QPointF& point) const
@@ -103,45 +133,53 @@ void ScreenArrangement::paintEvent(QPaintEvent*)
         fit();
     }
     QPainter painter(this);
-    painter.setRenderHint(QPainter::Antialiasing);
-    const QPalette colours = palette();
+    const auto frame = [&](const QRectF& box, const QColor& color) {
+        painter.fillRect(QRectF(box.x(), box.y(), box.width(), 1), color);
+        painter.fillRect(QRectF(box.x(), box.bottom() - 1, box.width(), 1), color);
+        painter.fillRect(QRectF(box.x(), box.y() + 1, 1, box.height() - 2), color);
+        painter.fillRect(QRectF(box.right() - 1, box.y() + 1, 1, box.height() - 2), color);
+    };
+    painter.fillRect(rect(), background);
+
+    // The held screen is drawn last, over the others.
+    const int marked = holding_menu_bar ? screenAt(menu_bar_at) : held;
+    QList<int> order;
     for (int index = 0; index < screens.size(); index++)
     {
-        const ArrangedScreen& screen = screens[index];
-        const QRectF box = drawn(screen.at).adjusted(1, 1, -1, -1);
-        const bool is_picked = screen.name == picked_name;
-        // Outlined in the text's colour, which stands out in any theme; a highlight may hardly.
-        painter.setPen(
-            QPen(is_picked ? colours.color(QPalette::WindowText) : colours.color(QPalette::Dark), is_picked ? 2 : 1));
-        painter.setBrush(is_picked ? colours.color(QPalette::Highlight) : colours.color(QPalette::Button));
-        painter.drawRect(box);
-
-        if (screen.name == main && !holding_menu_bar)
+        if (index != marked)
         {
-            painter.setPen(QPen(colours.color(QPalette::Dark), 1));
-            painter.setBrush(colours.color(QPalette::Light));
-            painter.drawRect(menuBarOf(box));
+            order.append(index);
         }
-
-        painter.setPen(colours.color(is_picked ? QPalette::HighlightedText : QPalette::ButtonText));
-        const QString label = fontMetrics().elidedText(screen.label, Qt::ElideRight, int(box.width()) - 8);
-        painter.drawText(box, Qt::AlignCenter, label);
     }
-    // The menu bar on its way to another screen.
-    if (holding_menu_bar)
+    if (marked >= 0)
     {
-        for (const ArrangedScreen& screen : screens)
+        order.append(marked);
+    }
+    for (const int index : std::as_const(order))
+    {
+        const QRectF box = drawn(screens[index].at);
+        painter.fillRect(box, screen_color);
+        if (index == marked)
         {
-            if (screen.name == main)
-            {
-                QRectF bar = menuBarOf(drawn(screen.at).adjusted(1, 1, -1, -1));
-                bar.moveTopLeft(bar.topLeft() + menu_bar_at - pressed_at);
-                painter.setPen(QPen(colours.color(QPalette::Dark), 1));
-                painter.setBrush(colours.color(QPalette::Light));
-                painter.drawRect(bar);
-            }
+            frame(box.adjusted(1, 1, -1, -1), held_line);
+            frame(box.adjusted(2, 2, -2, -2), held_line);
+        }
+        frame(box, line);
+        // While it is dragged the menu bar shows on the screen it would land on.
+        if (holding_menu_bar ? index == marked : screens[index].name == main)
+        {
+            painter.fillRect(menuBarOf(box), index == marked ? held_bar_color : bar_color);
+            frame(menuBarOf(box), line);
         }
     }
+    if (holding_menu_bar && dragged)
+    {
+        QRectF bar = menuBarOf(drawn(screens[held].at));
+        bar.moveTopLeft((bar.topLeft() + menu_bar_at - pressed_at).toPoint());
+        painter.fillRect(bar, bar_color);
+        frame(bar, line);
+    }
+    frame(rect(), border);
 }
 
 void ScreenArrangement::mousePressEvent(QMouseEvent* event)
@@ -161,7 +199,6 @@ void ScreenArrangement::mousePressEvent(QMouseEvent* event)
     held_from = screens[held].at.topLeft();
     dragged = false;
     holding_menu_bar = screens[held].name == main && menuBarOf(drawn(screens[held].at)).contains(pressed_at);
-    setCursor(Qt::ClosedHandCursor);
     if (screens[held].name != picked_name)
     {
         picked_name = screens[held].name;
@@ -188,7 +225,10 @@ void ScreenArrangement::mouseMoveEvent(QMouseEvent* event)
     }
     else
     {
-        screens[held].at.moveTopLeft(held_from + (moved / ratio).toPoint());
+        // It goes along the others' edges, never over them or away from them.
+        QRect wanted = screens[held].at;
+        wanted.moveTopLeft(held_from + (moved / ratio).toPoint());
+        screens[held].at.moveTopLeft(besideOthers(wanted, held));
     }
     update();
 }
@@ -201,7 +241,6 @@ void ScreenArrangement::mouseReleaseEvent(QMouseEvent* event)
     }
     int index = held;
     held = -1;
-    setCursor(Qt::OpenHandCursor);
     // Screens plugged in or taken out meanwhile: the held one, if still there, keeps where it was dragged.
     if (has_waiting)
     {
@@ -243,16 +282,8 @@ void ScreenArrangement::mouseReleaseEvent(QMouseEvent* event)
         return;
     }
 
-    QList<QRect> others;
-    for (int other = 0; other < screens.size(); other++)
-    {
-        if (other != index)
-        {
-            others << screens[other].at;
-        }
-    }
     QRect& moved = screens[index].at;
-    moved.moveTopLeft(snapped(moved, others, int(line_up_px / ratio)));
+    moved.moveTopLeft(besideOthers(moved, index));
     QMap<QString, QRect> all;
     for (const ArrangedScreen& screen : screens)
     {

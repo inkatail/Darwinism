@@ -164,21 +164,21 @@ The main preferences window uses a **unified title+toolbar** style (textured bac
 The method reads toolbar view geometry and computes the height. Based on the Sea Lion theme config (`make_theme.py` line ~2431):
 ```
 [settings.toolbar]
-height = 32   # the bar under the title bar
+height = 33   # the bar under the title bar
 ```
-This 32pt is the toolbar area **below** the 22pt title bar, giving a total unified chrome of 22+32 = 54pt.
+This 33pt is the toolbar area **below** the 22pt title bar, its line included: 55pt in all, on the 2x screenshot and on one of a running 10.9.5 at 1x.
 
 **Controls [VERIFIED — raw pixels of 10-9-Mavericks-System-Preferences-0.png, 2x], from the content's top (y = 180), window's left edge at x = 114:**
 
 | What | Pixels | Points |
 |---|---|---|
-| Capsules and field, border to border | -62 to -19 | 1 under the bar's top, 22 tall, and 1 of light under them |
+| Capsules and field, border to border | -62 to -19 | 2 under the bar's top (24 under the window's), 22 tall, and 1 of light under them |
 | Pair | x 16 to 121 | 53 wide |
 | Show All | x 138 to 297 | 80 wide, 8 after the pair |
 | Search field | x 990 to 1319 | 165 wide, 8 from the edge |
 | Focus ring | 3 px outside the field to 6 px inside | strongest on the rim |
 
-- AppKit's pictures (`tbsegments-*`, `textfieldround-*`) are 23 tall, light included. The first pass squeezed them into 22 at 2 under the bar's top, with the field 167 wide and the ring inside it.
+- AppKit's pictures (`tbsegments-*`, `textfieldround-*`) are 23 tall, light included. The first pass squeezed them into 22, with the field 167 wide and the ring inside it.
 - Arrows: SArtFile 134 (back) and 165 (its mirror), 9x9 points, not the App Store's 127 and 128. Engraved: a gradient, an inner shadow, a light edge below; at about half strength when disabled. The shading's numbers are fitted to the screenshots, mean error 2.8 of 255 against a grain of 1.0 [INFERRED].
 
 ---

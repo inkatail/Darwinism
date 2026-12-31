@@ -536,13 +536,14 @@ cairo_surface_t*decoration_theme_t::render_titlebar(int width, int height, doubl
     /* Highlight lines, stacked downwards. */
     const auto& highlight =
         active ? theme->titlebar_highlight : theme->titlebar_highlight_inactive;
+    const double highlight_height = theme->titlebar_highlight_hairline ? 1.0 : line_height;
     double line_top = 0;
     for (const themed::rgba_t& color : highlight)
     {
         themed::set_source_color(cr, color);
-        cairo_rectangle(cr, 0, line_top, width, line_height);
+        cairo_rectangle(cr, 0, line_top, width, highlight_height);
         cairo_fill(cr);
-        line_top += line_height;
+        line_top += highlight_height;
     }
 
     cairo_restore(cr);
@@ -646,7 +647,7 @@ cairo_surface_t*decoration_theme_t::render_text(std::string text, int width, int
     // 10.9.5 draws this on all windows; the joined variant keys override it
     // for unified windows when a theme distinguishes the two.
     std::optional<themed::rgba_t> emboss;
-    if (joined && theme->title_emboss_color_joined.has_value())
+    if (active && joined && theme->title_emboss_color_joined.has_value())
     {
         emboss = theme->title_emboss_color_joined;
     }
@@ -668,7 +669,23 @@ cairo_surface_t*decoration_theme_t::render_text(std::string text, int width, int
         cairo_move_to(cr, std::round(x), std::round(y) + std::max(1.0, std::round(scale)));
         pango_cairo_show_layout(cr, layout);
     }
-    themed::set_source_color(cr, color);
+    const auto& bottom = active ? theme->title_color_bottom : theme->title_color_inactive_bottom;
+    if (bottom.has_value())
+    {
+        // It runs over the letters that are there, not over the whole line.
+        PangoRectangle ink;
+        pango_layout_get_pixel_extents(layout, &ink, nullptr);
+        cairo_pattern_t *run = cairo_pattern_create_linear(0, std::round(y) + ink.y,
+            0, std::round(y) + ink.y + ink.height);
+        cairo_pattern_add_color_stop_rgba(run, 0, color.red, color.green, color.blue, color.alpha);
+        cairo_pattern_add_color_stop_rgba(run, 1, bottom->red, bottom->green, bottom->blue,
+            bottom->alpha);
+        cairo_set_source(cr, run);
+        cairo_pattern_destroy(run);
+    } else
+    {
+        themed::set_source_color(cr, color);
+    }
     cairo_move_to(cr, std::round(x), std::round(y));
     pango_cairo_show_layout(cr, layout);
 

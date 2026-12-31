@@ -51,6 +51,8 @@ class simple_decorator_t : public wf::custom_data_t
 
     void set_fullscreen_reveal(bool shown, double panel_height, int duration_ms, const std::string& curve);
     void stop_fullscreen_reveal();
+    /** Greys the close button, as while a sheet is up. */
+    void set_close_enabled(bool enabled);
     bool is_fullscreen_bar_hovered() const;
 };
 }

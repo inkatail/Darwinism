@@ -26,14 +26,16 @@ Line height for the interface is `floor(ascent + 0.5) + floor(descent + 0.5)`: 1
 |---|---|---|
 | Title bar, its separator included | 22 | 16 |
 | Corner radius | 4 | 0 |
-| Window buttons: x of the pictures | 7, 28, 49 | 4.5, 22.5, 40.5 |
+| Window buttons: x of the pictures | 6, 26, 46 | 4.5, 22.5, 40.5 |
 | Window buttons: size of the pictures | 16 | 14 |
-| Separator (last row), active | `#8c8c8c` | `#8e8e8e` |
-| Separator, inactive | `#8c8c8c` | `#b3b3b3` |
+| Window buttons: top of the pictures | 3 | 1 |
+| Full screen button (16 x 16) | 3 from the right, 3 from the top | none |
 
-- Title: black, active and inactive alike; behind it, 1 lower, white at 0.4.
-- Title bar rows: `#f9f9f9` at the top to `#cacaca` when active; when inactive, stripes two rows high of `#f0f0f0` and `#ececec`. All rows are in §7.
-- With a unified tool bar the gradient runs through both, with no line between them.
+- Title: from `#2e2e2e` at the top of the letters to `#4d4d4d` at their bottom, white at 0.55 behind it, 1 lower. Inactive: the same at opacity 0.58, white at 0.30.
+- Title bar: `#ebebeb`, `#d2d2d2` in the middle, `#c3c3c3` at three quarters, `#b4b4b4` at the bottom; inactive `#fafafa` to `#e1e1e1`. A fine grain lies on it; averaged in: 234, 207, 191, 176 and 250 to 223.
+- Lowest row black at 0.4 (inactive 0.25), the one above it white at 0.1 (0.2); one device pixel of white at 0.4 at the top.
+- With a unified tool bar the gradient runs through both, with no line between them. About This Mac has 43 rows in all, System Preferences 55, the line at the bottom included.
+- A window stays active as a whole while it is dragged, a menu is open or a picture of the screen is taken.
 
 ## Colors
 
@@ -87,6 +89,30 @@ Item height depends on who draws: menus of the menu bar have rows of 19 (measure
 - Curve `sin²(t π / 2)`: `_NSHooke1Transform` 0x37bcc0. The timer runs every 0.017 s (`_doAnimation` 0x37a94a).
 - Sheet: `_startSheet` 0x37b0d5. Times 1.5 where the window has the metal sheet effect; longer still when the sheet is wider than its window or shifted. Examples: 100 pt high 167 ms, 200 pt 265 ms, 327 pt and more 350 ms.
 - Control slows sheets down only if the default `NSSheetFactor` is set.
+- A sheet slides back up the same way when it closes (`_closeSheet:andMoveParent:` 0x37e22e).
+
+### Sheets
+
+[VERIFIED, AppKit and CoreGraphics assembly, unless marked]
+
+- Place: centred, under the title bar and the toolbar (`startRectForSheet:` 0x379f65). Square corners all round (`_topCornerSize` 0x15c409, `bottomCornerRounded` 0x167233). No rim is seen in the `Print` reference.
+- Body: the theme's translucent sheet brush (`contentFill` 0x263d9b), with what is behind it blurred by radius 4 (`CGSCreateMetalSheetWindowAnimationWithParentAndShift` 0x1046d7). Fitted to `Print`: `#ececec` at alpha 0.90 [INFERRED].
+- Shadow: type 4 (0x18eecf), 4 pt down (0x18f0f8), density 0.6 (`_setShadowParameters` 0x18ec41). `Print` fits a Gaussian of about 2 pt [INFERRED].
+- The bar casts a shadow on the sheet: 10 rows of 1 pt, table `_shadowBits` in CoreGraphics 0x834860, drawn by `_createTopShadowWindow` 0x1073c4. Alphas from the top: .265 .24 .21 .175 .125 .09 .06 .035 .02 .005. `Print` measures about 0.88 of them.
+- The window under a sheet keeps its active title bar; only its close button is greyed (`_attachSheetWindow:` calls `_updateButtonState`; `Print` shows it).
+
+### Alerts
+
+[VERIFIED, NSAlertPanel.nib, `buildAlertStyle:title:formattedMsg:first:second:third:oldStyle:` 0x373558 and its numbers at 0x376025, and the `Finder-Empty-Trash` reference] Points, from the top left of the content.
+
+- At least 420 x 131. Long texts wrap and make it higher; only buttons make it wider.
+- Icon 64 x 64 at (24, 16). Texts from x = 104 (words 2 further in) to 26 from the right, top 16, 8 between question and note. At least 6 between the texts or the icon and the buttons.
+- Question 13 bold, 17 a line; note 11, 14 a line. The spare point of a line is above its letters.
+- Buttons: frames 34 high, 14 from the right, 11 from the bottom, 2 apart. Width (`sizeButtonForThemeLayout` 0x377135): fitted width + 9, rounded up to a multiple of 6; 79 or more gets 12 added, less becomes 91. The fitted width is the title + 30 [INFERRED: 28 to 33 fit the reference].
+
+### Tab views
+
+[VERIFIED, the `System-Preferences-Displays` reference at 2x] The box begins 7 in from the sides of the view's frame and 16 under its top, and ends 10 above its bottom. The strip's capsule is 20 high, centred on the box's top edge; its segments touch and are 25 wider than their titles.
 
 ## Controls
 
@@ -144,6 +170,9 @@ Legacy ones light up 0.05 s after the pointer enters and fade over 0.125 s. Addr
 - Pop-up button (bezel 1) is as wide as its widest item's cell + 22, or + 19 when the cell is lower than 17 (`_extraWidthForCellHeight:` 0x2619df, less 1). The bezel is 3 in from the sides; the text 6 in from the bezel and 6 from the arrows, which take 6 x 14 (5 x 11 in the smaller sizes).
 - These are cell sizes, with the shadow's room in them; the drawn bezel is smaller. Heights: `cellSizeForBounds:` 0x5c420, `_preferredPopupHeight` 0xd3fe0; pictures 0x26973e.
 - Bezel styles 12 and 13 (textured round) are 19, or 17 when small.
+- The default button of the key window pulses: its blue picture fades into the brighter "pulsed" one and back, (1 − cos(2πt / 1 s)) / 2 (`heartBeat:` 0x37c5e6, period 0xd1e630; CoreUI 0x1a952). Not while pressed or disabled.
+- Every push button is blue while pressed, not only the default one [VERIFIED — CoreUI picture and a recording of 10.9.5; the small size INFERRED].
+- A table without stripes: rows of 17 with 2 between them, the selection's last row free, text 3 in. Edge 1 px, `#8e8e8e` above and `#bebebe` elsewhere.
 
 ## Behavior
 

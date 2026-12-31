@@ -10,7 +10,6 @@
 #include <QLabel>
 #include <QLinearGradient>
 #include <QLocale>
-#include <QMessageBox>
 #include <QPainter>
 #include <QProcess>
 #include <QRadioButton>
@@ -22,6 +21,7 @@
 #include <utility>
 
 #include "choices.hpp"
+#include "confirm-sheet.hpp"
 #include "nib-controls.hpp"
 #include "pane-parts.hpp"
 #include "settings-toolbar.hpp"
@@ -256,7 +256,7 @@ void GeneralPane::choose(const QString& key, const QString& value)
     const QString problem = choices.set(QStringLiteral("appearance"), key, value);
     if (!problem.isEmpty())
     {
-        QMessageBox::warning(this, window()->windowTitle(), problem);
+        tellNotSaved(this, choices, problem);
         return;
     }
     applyLook();
@@ -272,7 +272,7 @@ void GeneralPane::chooseSidebarSize(int mode)
     const QString problem = choices.set(QStringLiteral("appearance"), QStringLiteral("sidebar_icon_size"), mode);
     if (!problem.isEmpty())
     {
-        QMessageBox::warning(this, window()->windowTitle(), problem);
+        tellNotSaved(this, choices, problem);
     }
 }
 
@@ -370,7 +370,7 @@ void GeneralPane::takeMixed()
     const QString problem = choices.set(QStringLiteral("appearance"), QStringLiteral("highlight_other"), color);
     if (!problem.isEmpty())
     {
-        QMessageBox::warning(this, window()->windowTitle(), problem);
+        tellNotSaved(this, choices, problem);
         return;
     }
     choose(QStringLiteral("highlight"), color);

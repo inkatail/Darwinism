@@ -13,13 +13,13 @@
 #include <QIcon>
 #include <QLabel>
 #include <QListWidget>
-#include <QMessageBox>
 #include <QPushButton>
 #include <QSignalBlocker>
 #include <QTimer>
 #include <QVBoxLayout>
 
 #include "choices.hpp"
+#include "confirm-sheet.hpp"
 
 // GetManagedObjects' answer: object path -> interface -> properties.
 using InterfacesOfObject = QMap<QString, QVariantMap>;
@@ -40,7 +40,7 @@ static const int reading_delay_ms = 150;
 static const QSize list_size(380, 190);
 static const int device_icon_size = 32;
 
-BluetoothPane::BluetoothPane(Choices& choices, QWidget* parent) : QWidget(parent)
+BluetoothPane::BluetoothPane(Choices& choices, QWidget* parent) : QWidget(parent), choices(choices)
 {
     qDBusRegisterMetaType<InterfacesOfObject>();
     qDBusRegisterMetaType<ObjectsOfService>();
@@ -83,10 +83,9 @@ BluetoothPane::BluetoothPane(Choices& choices, QWidget* parent) : QWidget(parent
     connect(forget_button, &QPushButton::clicked, this, [this]() {
         const QString path = devices->currentItem()->data(Qt::UserRole).toString();
         const QString name = known.value(path).value(QStringLiteral("Alias")).toString();
-        const auto sure = QMessageBox::question(this, word("bluetooth_forget", "Forget"),
-            word("bluetooth_forget_question", "Forget “%1”? To use it again, it has to be paired anew.").arg(name),
-            QMessageBox::Cancel | QMessageBox::Yes, QMessageBox::Cancel);
-        if (sure != QMessageBox::Yes)
+        if (!askOnSheet(this, this->choices,
+                word("bluetooth_forget_question", "Forget “%1”? To use it again, it has to be paired anew.").arg(name),
+                QString(), word("bluetooth_forget", "Forget"), true))
         {
             return;
         }

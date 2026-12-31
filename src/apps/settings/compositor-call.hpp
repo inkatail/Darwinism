@@ -22,4 +22,5 @@ bool take_compositor_answer(QByteArray& received, QByteArray& json);
 // went wrong (no session, no answer in time, the compositor's error). It is
 // not called if `context` is gone first.
 void ask_compositor(const QString& method, QObject* context,
-    std::function<void(const QJsonObject& answer, const QString& problem)> answered);
+    std::function<void(const QJsonObject& answer, const QString& problem)> answered,
+    const QJsonObject& data = QJsonObject());

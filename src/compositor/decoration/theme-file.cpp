@@ -596,10 +596,11 @@ window_theme_t load_window_theme(const std::string& theme_directory, const std::
     reject_unknown_keys(titlebar, "window.titlebar",
         {"height", "height_utility", "background", "background_inactive",
             "background_utility", "background_utility_inactive", "separator",
-            "separator_inactive", "highlight", "highlight_inactive",
+            "separator_inactive", "highlight", "highlight_inactive", "highlight_hairline",
             "background_joined", "background_joined_inactive", "separator_joined",
             "separator_joined_inactive", "title_color",
-            "title_color_inactive", "title_emboss_color", "title_emboss_color_inactive",
+            "title_color_inactive", "title_color_bottom", "title_color_inactive_bottom",
+            "title_emboss_color", "title_emboss_color_inactive",
             "title_color_joined", "title_bold_joined",
             "title_emboss_color_joined", "title_align", "title_padding"});
     theme.titlebar_height = require_number(titlebar, "height", "window.titlebar");
@@ -624,6 +625,7 @@ window_theme_t load_window_theme(const std::string& theme_directory, const std::
     theme.titlebar_separator_inactive =
         read_color_list(titlebar, "separator_inactive", "window.titlebar");
     theme.titlebar_highlight = read_color_list(titlebar, "highlight", "window.titlebar");
+    theme.titlebar_highlight_hairline = titlebar["highlight_hairline"].value_or(false);
     theme.titlebar_highlight_inactive =
         read_color_list(titlebar, "highlight_inactive", "window.titlebar");
     // Optional: for a window with a tool bar joined to the title bar. What
@@ -644,6 +646,16 @@ window_theme_t load_window_theme(const std::string& theme_directory, const std::
     theme.title_color = require_color(titlebar, "title_color", "window.titlebar");
     theme.title_color_inactive =
         require_color(titlebar, "title_color_inactive", "window.titlebar");
+    if (titlebar.contains("title_color_bottom"))
+    {
+        theme.title_color_bottom =
+            require_color(titlebar, "title_color_bottom", "window.titlebar");
+    }
+    if (titlebar.contains("title_color_inactive_bottom"))
+    {
+        theme.title_color_inactive_bottom =
+            require_color(titlebar, "title_color_inactive_bottom", "window.titlebar");
+    }
     // Optional: a light emboss one pixel under the glyphs, drawn behind the
     // text. 10.9.5 draws this on all windows (RE_SPEC_Mavericks_Chrome.md).
     if (titlebar.contains("title_emboss_color"))
@@ -686,7 +698,7 @@ window_theme_t load_window_theme(const std::string& theme_directory, const std::
     const toml::table& buttons = require_table(window, "buttons", "window");
     reject_unknown_keys(buttons, "window.buttons",
         {"size", "spacing", "edge_inset", "hover_together", "close", "minimize", "maximize", "fullscreen",
-            "size_utility", "spacing_utility", "edge_inset_utility",
+            "fullscreen_edge_inset", "size_utility", "spacing_utility", "edge_inset_utility",
             "close_utility", "minimize_utility", "maximize_utility"});
     const toml::array *button_size = buttons["size"].as_array();
     if ((button_size == nullptr) || (button_size->size() != 2))
@@ -715,6 +727,10 @@ window_theme_t load_window_theme(const std::string& theme_directory, const std::
     if (buttons.contains("fullscreen"))
     {
         theme.fullscreen = read_button(buttons, "fullscreen", theme_directory);
+    }
+    if (buttons.contains("fullscreen_edge_inset"))
+    {
+        theme.fullscreen_edge_inset = require_number(buttons, "fullscreen_edge_inset", "window.buttons");
     }
 
     // Optional utility-window (NSUtilityWindowMask) button metrics and

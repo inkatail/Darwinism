@@ -122,12 +122,14 @@ private:
     void relayout();
     int lightAt(const QPoint &p) const;
     QRectF lightRect(int i) const { return QRectF(8 + i * 20, 5, 12, 12); }
+    QRect fullscreenRect() const { return QRect(width() - 19, 3, 16, 16); }
     QString m_title, m_toLabel, m_toText;
     int m_sidebar = 220;
     int m_titleH = 22;
     bool m_system = false;
     bool m_rounded = true;
     bool m_hoverLights = false;
+    bool m_hoverFullscreen = false;
     int m_pressedLight = -1;
     QPoint m_pressPos;
     bool m_dragArmed = false;

@@ -359,17 +359,6 @@ protected:
         p.setRenderHint(QPainter::Antialiasing, true);
         const FinderColors &c = Theme::c();
         const bool active = window()->isActiveWindow();
-        const QColor top = active ? c.toolbarTop : c.toolbarTopInactive;
-        const QColor fullBottom = active ? c.toolbarBottom : c.toolbarBottomInactive;
-        const qreal span = unified ? 1.0 : 22.0 / 55.0;
-        const QColor bottom = QColor::fromRgbF(top.redF() + (fullBottom.redF() - top.redF()) * span,
-                                               top.greenF() + (fullBottom.greenF() - top.greenF()) * span,
-                                               top.blueF() + (fullBottom.blueF() - top.blueF()) * span);
-        QLinearGradient g(0, 0, 0, height());
-        g.setColorAt(0, top);
-        if (unified && c.toolbarMid.isValid())
-            g.setColorAt(0.45, c.toolbarMid);
-        g.setColorAt(1, bottom);
         QPainterPath path;
         const qreal rad = rounded ? 5 : 0;
         path.moveTo(0, height());
@@ -379,7 +368,7 @@ protected:
         path.quadTo(width(), 0, width(), rad);
         path.lineTo(width(), height());
         path.closeSubpath();
-        p.fillPath(path, g);
+        p.fillPath(path, Glyph::barShading(0, height(), active, unified ? 1.0 : 22.0 / 55.0));
         p.setRenderHint(QPainter::Antialiasing, false);
         p.setPen(c.toolbarHighlight);
         p.drawLine(int(rad), 0, width() - int(rad) - 1, 0);
@@ -388,11 +377,11 @@ protected:
         p.setRenderHint(QPainter::Antialiasing, true);
 
         for (int i = 0; i < 3; ++i)
-            Glyph::trafficLight(p, QRectF(8 + i * 20, 4, 12, 12), Glyph::Light(i), active, m_hover && i == 0,
+            Glyph::trafficLight(p, QRectF(8 + i * 20, 5, 12, 12), Glyph::Light(i), active, m_hover && i == 0,
                                 m_pressed && i == 0, i != 0);
         p.setFont(Theme::font(13));
-        p.setPen(active ? c.titleText : c.titleTextInactive);
-        p.drawText(QRect(70, 0, width() - 140, 22), Qt::AlignCenter, p.fontMetrics().elidedText(title, Qt::ElideRight, width() - 140));
+        Glyph::titleText(p, QRect(70, 0, width() - 140, 22), Qt::AlignCenter,
+                         p.fontMetrics().elidedText(title, Qt::ElideRight, width() - 140), active);
     }
     void mousePressEvent(QMouseEvent *e) override
     {

@@ -8,6 +8,7 @@ import Quickshell
 import Quickshell.Io
 import Quickshell.Wayland
 import Quickshell.Services.Notifications
+import Shell.Native
 import "ApplicationEntry.js" as ApplicationEntry
 import "NotificationPrograms.js" as NotificationPrograms
 import "ThemeValues.js" as ThemeValues
@@ -221,9 +222,11 @@ Scope {
                                  wishes.time_today ?? "h:mm AP"))
     property bool quietChosen: false
     property string quietDay: ""
-    // Nothing in the compositor mirrors screens yet; true once it does and
-    // [notifications] quiet_when_mirroring is on.
-    readonly property bool quietMirrored: false
+    readonly property bool quietMirrored: mirroring.active
+        && (choices?.value("notifications", "quiet_when_mirroring") ?? true)
+    ScreenMirroring {
+        id: mirroring
+    }
     readonly property bool quietScheduled: choices?.value("notifications", "quiet_scheduled") ?? false
     readonly property int quietFrom: choices?.value("notifications", "quiet_from") ?? 1320
     readonly property int quietTo: choices?.value("notifications", "quiet_to") ?? 420
@@ -236,6 +239,8 @@ Scope {
     }
     readonly property string today: Qt.formatDate(quietClock.date, "yyyy-MM-dd")
     readonly property int minute: quietClock.date.getHours() * 60 + quietClock.date.getMinutes()
+    // The compositor doesn't tell when the screen with the copy is unplugged.
+    onMinuteChanged: mirroring.ask()
     SystemClock {
         id: quietClock
         precision: SystemClock.Minutes

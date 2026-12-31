@@ -18,8 +18,12 @@ struct FinderColors {
 
     QColor toolbarTop, toolbarBottom, toolbarHighlight, toolbarLine;
     QColor toolbarMid;
+    // Half and three quarters down an active bar, instead of toolbarMid.
+    QColor toolbarUpper, toolbarLower;
     QColor toolbarTopInactive, toolbarBottomInactive, toolbarLineInactive;
     QColor titleText, titleTextInactive;
+    // At the lower edge of the letters, where the design shades them.
+    QColor titleTextBottom, titleTextInactiveBottom;
 
     QColor btnBorderTop, btnBorderBottom, btnTop, btnBottom, btnUnderHighlight, btnDivider;
     QColor btnPressedTop, btnPressedBottom, btnPressedBorder, btnPressedShade;

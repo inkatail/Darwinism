@@ -37,6 +37,7 @@ class PrintersPane : public QWidget
     void showEvent(QShowEvent* event) override;
 
   private:
+    Choices& choices;
     void refreshPrinters();
     void showSelected();
     void addPrinterDialog();

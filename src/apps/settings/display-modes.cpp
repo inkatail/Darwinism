@@ -71,6 +71,7 @@ void DisplayModes::ask()
             screens.append(screen);
         }
         found = screens;
+        mirrored = !answer.value(QStringLiteral("mirrored")).toArray().isEmpty();
         emit changed();
     });
 }
@@ -177,7 +178,8 @@ void DisplayModes::chooseMode(const QString& name, const ScreenMode& mode, QWidg
         // scaled-resolution warning asks first.
         if (action == ModeChangeAction::AskScaledWarning && host != nullptr && !warningAsked(host, true))
         {
-            return; // Cancel or Escape: nothing is applied.
+            emit changed(); // nothing is applied; the list goes back to the mode in use
+            return;
         }
         writeScreenValue(name, QStringLiteral("mode"), wanted);
         applyChanges();
@@ -194,6 +196,7 @@ void DisplayModes::chooseMode(const QString& name, const ScreenMode& mode, QWidg
     // or Escape leaves the screen as it was.
     if (host != nullptr && !warningAsked(host, false))
     {
+        emit changed();
         return;
     }
 
@@ -214,6 +217,38 @@ void DisplayModes::chooseMode(const QString& name, const ScreenMode& mode, QWidg
         applyChanges();
         emit changed();
     }
+}
+
+ScreenMode DisplayModes::bestMode(const ModedScreen& screen)
+{
+    for (const ScreenMode& mode : screen.modes)
+    {
+        if (mode.preferred)
+        {
+            return mode;
+        }
+    }
+    return screen.modes.value(0, screen.current);
+}
+
+bool DisplayModes::isBest(const ModedScreen& screen)
+{
+    const ScreenMode best = bestMode(screen);
+    return best.width == screen.current.width && best.height == screen.current.height;
+}
+
+void DisplayModes::chooseBest(const QString& name)
+{
+    ModedScreen* screen = screenNamed(name);
+    if (screen == nullptr || isBest(*screen))
+    {
+        return;
+    }
+    // Without a mode of its own the compositor gives a screen the one it asks for.
+    writeScreenValue(name, QStringLiteral("mode"), QString());
+    applyChanges();
+    screen->current = bestMode(*screen);
+    emit modeKept(name, screen->current);
 }
 
 // One of the two NSBeginAlertSheet warnings of Display.monitorPanel

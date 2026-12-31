@@ -641,20 +641,18 @@ def change_theme_header(theme):
 
 def change_window(theme, prokit):
     table = "window.titlebar"
-    gradient = "[" + ", ".join(f'"{c}"' for c in TITLE_BAR_GRADIENT) + "], positions = [0, 1]"
-    theme.substitute(table, "background", r"gradient = \[[^\]]*\], positions = \[[^\]]*\]",
-                     f"gradient = {gradient}",
-                     "PROKIT, TitleBar_WindowBackgroundGradient, state 0 (a window in front).")
-    gradient = "[" + ", ".join(f'"{c}"' for c in TITLE_BAR_GRADIENT_INACTIVE) + "], positions = [0, 1]"
-    theme.substitute(table, "background_inactive", r"gradient = \[[^\]]*\], positions = \[[^\]]*\]",
-                     f"gradient = {gradient}",
-                     "PROKIT, the same gradient's state 4 (a window behind).")
-    theme.substitute(table, "background_joined", r"gradient = \[[^\]]*\], positions = \[[^\]]*\]",
-                     "gradient = [" + ", ".join(f'"{c}"' for c in TITLE_BAR_GRADIENT) + "], positions = [0, 1]",
-                     "PROKIT, the plain title bar's gradient: the tool bars run on from its last grey.")
-    theme.substitute(table, "background_joined_inactive", r"gradient = \[[^\]]*\], positions = \[[^\]]*\]",
-                     "gradient = [" + ", ".join(f'"{c}"' for c in TITLE_BAR_GRADIENT_INACTIVE) + "], positions = [0, 1]",
-                     "PROKIT, the plain inactive title bar's gradient, as above.")
+    # The whole fill goes, with the light bar's grain and lines.
+    for state, colors, note in (
+            ("", TITLE_BAR_GRADIENT, "PROKIT, TitleBar_WindowBackgroundGradient, state 0 (a window in front)."),
+            ("_inactive", TITLE_BAR_GRADIENT_INACTIVE, "PROKIT, the same gradient's state 4 (a window behind).")):
+        fill = "{ gradient = [" + ", ".join(f'"{color}"' for color in colors) + "], positions = [0, 1] }"
+        for bar in ("background", "background_utility", "background_joined"):
+            if theme.has_key(table, bar + state):
+                theme.set(table, bar + state, fill, note)
+    # ProKit's titles have one color all over.
+    for key in ("title_color_bottom", "title_color_inactive_bottom"):
+        if theme.has_key(table, key):
+            theme.remove(table, key, "As above.")
     theme.set(table, "separator", f'["{prokit.colour("windowTitlebarSeparatorActiveColor")}"]',
               "PROKIT, windowTitlebarSeparatorActiveColor.")
     theme.set(table, "separator_inactive", f'["{prokit.colour("windowTitlebarSeparatorInactiveColor")}"]',
@@ -673,8 +671,10 @@ def change_window(theme, prokit):
                   "PROKIT, windowFrameTextColor, as the plain title.")
         theme.set(table, "title_bold_joined", "true",
                   "CHOSEN: the dark look keeps its bold titles everywhere.")
-        theme.set(table, "title_emboss_color_joined", '"#00000059"',
-                  "CHOSEN: a dark emboss under the light title, about half strength.")
+    for key in ("title_emboss_color", "title_emboss_color_inactive", "title_emboss_color_joined"):
+        if theme.has_key(table, key):
+            theme.set(table, key, '"#00000059"',
+                      "CHOSEN: a dark emboss under the light title, about half strength.")
 
 
 def change_panel(theme, prokit):
@@ -729,6 +729,8 @@ def change_controls(theme, prokit):
     lines.insert(number + 1, "dark = true")
     theme.set("controls", "window_color", f'"{prokit.colour("windowBackgroundColor")}"',
               "PROKIT, windowBackgroundColor.")
+    theme.set("dialog.sheet", "background", f'"{prokit.colour("windowBackgroundColor")[:7]}e6"',
+              "PROKIT, windowBackgroundColor, as see-through as the light theme's.")
     theme.set("controls", "text_color", f'"{prokit.colour("controlTextColor")}"', "PROKIT, controlTextColor.")
     theme.set("controls", "base_color", f'"{prokit.colour("controlBackgroundColor")}"',
               "PROKIT, controlBackgroundColor.")
@@ -797,6 +799,9 @@ def change_dialog_and_about(theme):
     for key in ("mini_button", "mini_button_pressed", "mini_button_disabled"):
         theme.substitute("about", key, r"slice = \[[^\]]*\]", f"slice = [5, {BUTTON_CAP}, 5, {BUTTON_CAP}]",
                          "PROKIT, the cropped button's 14-pixel caps.")
+    for key in ("button_default_pulse", "button_pulse_ms"):
+        if theme.has_key("dialog", key):
+            theme.remove("dialog", key, "PROKIT, it has no second picture of its default button to fade into.")
     theme.set("dialog", "button_height", str(DIALOG_BUTTON_HEIGHT),
               "PROKIT, the height of PushButton_RG_HUD, drawn at its own size.")
     theme.set("dialog", "button_text_baseline_row", str(DIALOG_BUTTON_TEXT_ROW),
@@ -892,6 +897,19 @@ SETTINGS_TOOLBAR_CONTROLS = {
 }
 
 
+def change_about_toolbar(theme, prokit):
+    """Runs after change_programs, as the App Store's. The light theme's
+    toolbar runs on from the title bar, so this one does, too."""
+    background = prokit.colour("windowBackgroundColor")
+    for key, gradient in (("toolbar", TITLE_BAR_GRADIENT), ("toolbar_inactive", TITLE_BAR_GRADIENT_INACTIVE)):
+        theme.set("about", key, f'{{ gradient = ["{gradient[1]}", "{background}"] }}',
+                  "PROKIT, as the App Store's toolbar.")
+    for key in ("toolbar_border_color", "toolbar_border_color_inactive"):
+        theme.set("about", key, f'"{prokit.colour("paneSeparatorColor")}"', "PROKIT, paneSeparatorColor.")
+    for key in ("toolbar_border_light_color", "toolbar_border_light_color_inactive"):
+        theme.set("about", key, '"#ffffff0d"', "CHOSEN, faint on the dark bar.")
+
+
 def change_settings_toolbar(theme):
     """Runs after change_programs, so these values aren't turned by the rule
     again. updates.toml's Sea Lion Dark update was made with it, too."""
@@ -910,6 +928,15 @@ GENERAL_PANE_LIGHT_CONTROLS = ["pop_up", "pop_up_pressed", "pop_up_disabled",
 def change_general_pane(theme):
     for key in GENERAL_PANE_LIGHT_CONTROLS:
         theme.remove("settings.general", key, "the light theme's picture is AppKit's light artwork.")
+
+
+DARK_LISTS = {"list_frame": '["#1e1e1e", "#1e1e1e"]', "group_line_color": '"#464646"'}
+
+
+def change_lists(theme):
+    for key, value in DARK_LISTS.items():
+        if theme.has_key("settings.notifications", key):
+            theme.set("settings.notifications", key, value, "CHOSEN, the light theme's stand out here.")
 
 
 def change_text_highlight(theme):
@@ -1186,6 +1213,9 @@ def build(work_dir, light_dir, output_dir):
     make_other_control_pictures(prokit, images_dir / "controls")
     make_panel_pictures(prokit, images_dir, light_dir / "images")
     make_inactive_button_pictures(images_dir)
+    # CHOSEN: engraved the other way round, as black doesn't show on this bar.
+    with Image.open(images_dir / "close-normal.png") as button:
+        make_theme.write_fullscreen_button_pictures(work_dir / "artwork", images_dir, button.size, face=255, edge=0)
     make_about_picture(images_dir)
 
     theme = ThemeText((light_dir / "theme.toml").read_text())
@@ -1206,6 +1236,9 @@ def build(work_dir, light_dir, output_dir):
     change_app_store(theme, prokit)
     change_search(theme)
     change_settings_toolbar(theme)
+    if theme.has_key("about", "toolbar"):
+        change_about_toolbar(theme, prokit)
+    change_lists(theme)
     change_general_pane(theme)
     change_text_highlight(theme)
     paint_app_store_glyphs(work_dir, images_dir)

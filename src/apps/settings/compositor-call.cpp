@@ -41,7 +41,7 @@ bool take_compositor_answer(QByteArray& received, QByteArray& json)
 }
 
 void ask_compositor(const QString& method, QObject* context,
-    std::function<void(const QJsonObject& answer, const QString& problem)> answered)
+    std::function<void(const QJsonObject& answer, const QString& problem)> answered, const QJsonObject& data)
 {
     const QString path = qEnvironmentVariable("WAYFIRE_SOCKET");
     if (path.isEmpty())
@@ -65,8 +65,8 @@ void ask_compositor(const QString& method, QObject* context,
         answered(answer, problem);
     };
 
-    QObject::connect(socket, &QLocalSocket::connected, socket, [socket, give_up, method]() {
-        socket->write(compositor_message(method));
+    QObject::connect(socket, &QLocalSocket::connected, socket, [socket, give_up, method, data]() {
+        socket->write(compositor_message(method, data));
         socket->flush();
         give_up->start(answer_wait_ms);
     });

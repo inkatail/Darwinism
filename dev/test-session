@@ -210,6 +210,8 @@ class Session:
             for fonts in (self.arguments.looks_from / "themes").glob("*/fonts"):
                 link(fonts.resolve(), self.home / ".local/share/fonts" / fonts.parent.name)
         (self.home / ".config/darwinism/plain.json").write_text(choices_json(self.arguments.choice))
+        # The programs learn from it, as after a login, which look they are under and whether it is dark.
+        (self.home / ".config/darwinism/desktop").write_text(self.arguments.look + "\n")
 
     def set_environment(self):
         plugins = sorted({str(path.parent) for path in (self.build / "src/compositor").rglob("*.so")})

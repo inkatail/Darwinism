@@ -1107,6 +1107,12 @@ class simple_decoration_node_t : public wf::scene::node_t, public wf::pointer_in
         }
     }
 
+    void set_close_enabled(bool enabled)
+    {
+        layout.set_close_enabled(enabled);
+        resize(size);
+    }
+
     // A program fixes its window's size by giving the same least and largest
     // size (Qt's setFixedSize); 0 means "no limit" for either.
     static bool has_fixed_size(const std::shared_ptr<wf::toplevel_view_interface_t>& view)
@@ -1241,7 +1247,8 @@ wf::simple_decorator_t::simple_decorator_t(wayfire_toplevel_view view, bool tool
         wf::scene::add_front(view->get_surface_root_node(), inner_rim);
     }
 
-    if (!tool_bar_joined && deco->theme.get_tool_bar_top())
+    // A panel's bar goes with no tool bar; its grey page would be taken for one.
+    if (!tool_bar_joined && !utility_window && deco->theme.get_tool_bar_top())
     {
         tool_bar_watch = std::make_unique<tool_bar_watch_t>(view, *deco->theme.get_tool_bar_top(),
             [this] (bool joined) { deco->set_tool_bar_joined(joined); });
@@ -1306,6 +1313,11 @@ void wf::simple_decorator_t::set_fullscreen_reveal(bool shown, double panel_heig
     int duration_ms, const std::string& curve)
 {
     deco->set_fullscreen_reveal(shown, panel_height, duration_ms, curve);
+}
+
+void wf::simple_decorator_t::set_close_enabled(bool enabled)
+{
+    deco->set_close_enabled(enabled);
 }
 
 void wf::simple_decorator_t::stop_fullscreen_reveal()

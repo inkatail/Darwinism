@@ -294,28 +294,30 @@ static Colors mavericksLight()
 {
     Colors c = lightColors();
     c.mavericks = true;
-    c.barHighlight = g(240);
-    c.barTop = g(232);
-    c.barBottom = g(180);
+    // CoreUI's four greys with its grain averaged in, and the lines at the
+    // bar's edges (docs/re/RE_SPEC_Mavericks_Chrome.md, section 7).
+    c.barHighlight = g(241);
+    c.barTop = g(234);
+    c.barUpper = g(207);
+    c.barLower = g(191);
+    c.barBottom = g(176);
+    c.barLineLight = QColor(255, 255, 255, 26);
     c.barLine = g(106);
-    c.barHighlightInactive = g(250);
-    c.barTopInactive = g(246);
-    c.barBottomInactive = g(221);
-    c.barLineInactive = g(158);
-    // 10.9.5 draws the title regular weight in black with a light emboss at
-    // alpha 0.4 (docs/re/RE_SPEC_Mavericks_Chrome.md §§3,5 — [VERIFIED] chain:
-    // _currentTitleColor @0x16e959 → windowFrameTextColor → blackDeviceColor
-    // → initWithWhite:0.0 alpha:1.0, in BOTH the active and inactive state;
-    // emboss = _engravedOffsetTextColor, white 1.0 at DAT_00a3f098 = 0.4).
-    // The inactive look comes from the lighter titlebar pattern and greyed
-    // traffic lights, not from dimmed text.
-    c.titleText = g(0);
-    c.titleTextInactive = g(0);
-    c.titleShadow = QColor(255, 255, 255, 102);
-    // Toolbar item labels follow the title ([INFERRED] — the label colour
-    // chain through NSToolbarItemViewer was not re-traced this session).
-    c.toolLabel = g(0);
-    c.toolLabelShadow = QColor(255, 255, 255, 102);
+    c.barHighlightInactive = g(252);
+    c.barTopInactive = g(250);
+    c.barBottomInactive = g(223);
+    c.barLineLightInactive = QColor(255, 255, 255, 51);
+    c.barLineInactive = g(168);
+    // CoreUI's text on a title or tool bar (the same file, section 3).
+    c.titleText = g(46);
+    c.titleTextBottom = g(77);
+    c.titleTextInactive = QColor(46, 46, 46, 148);
+    c.titleTextInactiveBottom = QColor(77, 77, 77, 148);
+    c.titleShadow = QColor(255, 255, 255, 140);
+    c.titleShadowInactive = QColor(255, 255, 255, 77);
+    // The labels run between the same two greys; this is their middle.
+    c.toolLabel = g(62);
+    c.toolLabelShadow = QColor(255, 255, 255, 140);
 
     c.bottomLine = g(130);
     c.bottomHighlight = g(226);

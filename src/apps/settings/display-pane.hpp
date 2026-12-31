@@ -36,8 +36,11 @@ class QPushButton;
 class QRadioButton;
 class QScreen;
 class QSlider;
+class QTabBar;
 class QTimer;
+class ResolutionButtons;
 class ScreenArrangement;
+class TableList;
 
 class DisplayPane : public QWidget
 {
@@ -51,7 +54,6 @@ class DisplayPane : public QWidget
 
   protected:
     void paintEvent(QPaintEvent* event) override;
-    void mousePressEvent(QMouseEvent* event) override;
     void showEvent(QShowEvent* event) override;
     // Watches the Option key everywhere in the program, as OS X's local
     // event monitor does: the bottom button becomes Detect Displays.
@@ -82,14 +84,22 @@ class DisplayPane : public QWidget
     // The screen's name as the window title and the pane's labels give it.
     QString titleOf(const QScreen* screen) const;
     void applyWindowTitle();
-    // Fills the resolution controls for the picked screen: the radios of a
-    // scaled screen, or the list of modes of an ordinary one.
+    // Fills the resolution controls for the picked screen: Best for display
+    // and Scaled, and what Scaled opens: a dense screen's five sizes as
+    // pictures (as a list if Scaled was clicked with Option held, or without
+    // the pictures), an ordinary screen's modes as a list.
     void showResolution();
+    // Whether the picked screen is chosen a size to look like, not a mode.
+    bool isDense() const;
+    // Whether the screen shows what Best for display would give it.
+    bool inDefaultMode() const;
+    void chooseStop(int stop);
     void showBrightness();
     void showRefresh();
     void showRotation();
     void showVrr();
-    void showLooksLike();
+    // "Looks like 1920 × 1080" while a size is pointed at; none for -1.
+    void showLooksLike(int stop);
     // The display's picture at the panel's left: the theme's picture for the
     // screen's EDID vendor and product, else the theme's generic one; empty
     // when the theme has no pictures (no import yet) and on the built-in
@@ -99,7 +109,7 @@ class DisplayPane : public QWidget
     void writeScale(const QString& value);
     QString scaleValue() const;
     // The bottom button: Gather Windows, or Detect Displays while Option is
-    // held. Gathering has no compositor backend yet; detecting re-probes.
+    // held.
     void bottomButtonHit();
     void detectDisplays();
     void setOptionDown(bool down);
@@ -122,7 +132,7 @@ class DisplayPane : public QWidget
     DisplayModes* modes;
 
     Tab current_tab = tab_display;
-    QList<QRect> tab_rects;
+    QTabBar* strip = nullptr;
     QStringList tab_titles;
     QList<Tab> tab_order;
 
@@ -137,7 +147,8 @@ class DisplayPane : public QWidget
     QLabel* resolution_label = nullptr;
     QRadioButton* best_for = nullptr;
     QRadioButton* scaled = nullptr;
-    QListWidget* resolution_list = nullptr;
+    TableList* resolution_list = nullptr;
+    ResolutionButtons* resolution_buttons = nullptr;
     QLabel* brightness_label = nullptr;
     QSlider* brightness = nullptr;
     QCheckBox* auto_brightness = nullptr;
@@ -149,7 +160,7 @@ class DisplayPane : public QWidget
     QComboBox* vrr_list = nullptr;
 
     // Color tab.
-    QListWidget* profile_list = nullptr;
+    TableList* profile_list = nullptr;
     QCheckBox* profile_filter = nullptr;
     QPushButton* calibrate_button = nullptr;
     QPushButton* open_profile_button = nullptr;
@@ -175,12 +186,19 @@ class DisplayPane : public QWidget
     QPushButton* bottom_button = nullptr;
     QAbstractButton* help_button = nullptr;
 
+    // The empty rows at the top of the picture now shown.
+    int picture_first_row = 0;
+
     QString picked;
     bool option_down = false;
+    // Scaled was clicked and its sizes are open though the screen is still at
+    // its best one; and whether a dense screen's are a list.
+    bool expanded = false;
+    bool sizes_as_list = false;
     // The backlight's name under /sys/class/backlight; empty without one.
     QString backlight;
     // The page's height and the content box's, as relayout computed them.
-    int page_height = 410;
-    int box_height = 301;
+    int page_height = 420;
+    int box_height = 297;
     QTimer* read_later = nullptr;
 };

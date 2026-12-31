@@ -135,13 +135,21 @@ button_pressed = { color = "#e0e0e0", radius = 4, border = { color = "#b0b0b0", 
 button_default = { color = "#3a6ea5", radius = 4 }           # the button the Return key presses
 button_default_pressed = { color = "#2f5c8c", radius = 4 }
 button_default_text_color = "#ffffff"                        # optional
-button_default_pulse = { color = "#5a8ec5", radius = 4 }    # optional: fades in and out over button_default
+button_default_pulse = { color = "#5a8ec5", radius = 4 }    # optional: fades in and out over button_default, in the settings' sheets, too
 button_pulse_ms = 1000                                      # optional: how long once in and out takes
 button_text_baseline_row = 19  # optional: the row of the button's box the label sits on; centred without it
 top_share = 0.35               # how much of the free height lies above the dialog; 0.5 centres it
 
 [dialog.icons]                 # any names; optional: your theme's own picture for an icon name
 "system-shutdown" = "images/dialog/shut-down.png"
+
+[dialog.sheet]                    # optional: a question that hangs from a window's bar and keeps the window waiting
+background = "#ededede6"          # a translucent one shows the window's content under it
+background_blur = 4               # optional: how far that content is blurred, in points; without it none shows
+corner_radius = 0                 # optional: of the two lower corners
+rim = "#00000042"                 # optional: a line outside the edge, or a list like [window.frame] rim
+top_shadow = ["#00000040", "#00000020"]  # optional: what the bar above casts on it, a colour for each row from the top
+shadow = { color = "#00000099", offset = [0, 4], blur = 4 }   # optional; blur as in [window.shadow] blur_radius
 
 [dialog.authentication]        # optional, as is each value: the question for a password or a fingerprint
 background = "#ededed"
@@ -165,4 +173,4 @@ A button's fill can be a picture with empty room around the visible button (for 
 
 The dialog's words, its icon and whether it counts down are set in the desktop config, along with the menu entry that opens it. The icon is given by name: your theme's own picture from `[dialog.icons]` if there is one, otherwise the icon theme's.
 
-An application that paints its own dialog (the settings program's display-mode confirmation sheet) reads the same table: its buttons use the `[dialog]` `button*` fills (the default button's glow included) and `button_text_baseline_row`, while its body colour comes from `[controls]` `window_color`, its bottom corner radius and edge hairline from `[window.frame]` (`bottom_corner_radius`, `rim` — one hairline just outside the edge, a list colouring the edge above, beside and below), and the shadow it casts on the content under it from `[menu]` `shadow`.
+The settings program's sheets take their buttons from this table too (the `button*` fills with the default button's glow, `button_height` and `button_text_baseline_row`). The rest of their look is `[dialog.sheet]`. A theme without that table gets sheets in the colour of `[controls]` `window_color`, with the lower corners and the rim of `[window.frame]` and the shadow of `[menu]`.

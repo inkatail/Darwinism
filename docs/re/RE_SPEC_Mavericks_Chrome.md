@@ -21,11 +21,14 @@ table (e.g. `0xd12748` = `_OBJC_CLASS_$_NSThemeFrame`).
 
 Level 2 (see [PARITY.md](PARITY.md)). Title bars, buttons, borders, fonts and colors are recovered and built.
 
-- No state of its own for a main window that is not key; the port draws the key one (§7).
-- The gradient of a joined title and tool bar is close, not exact (§7).
+- Bars, buttons, the full screen button and the titles were compared with 10.9 screenshots and a video of a running system: grey steps within 4 of 255, titles within 4.
+- The compositor's joined bar has one fixed slope without grain; the original's depends on the height of the tool bar (§7).
+- The programs that draw their own bar use the greys with the grain averaged in, not the grain.
+- Tab and tool bar labels have the middle grey of the title's gradient, not the gradient.
+- The pressed full screen button was not compared. Graphite was, with a screenshot of a running 10.9.5: its bars, titles and the active full screen button are the same as in Aqua.
+- The row of white above a unified tool bar's line is drawn in About This Mac and in the programs with a bar of their own, not in other programs' tool bars.
 - One font key serves the classic About panel and the tabbed window, though the original has two faces (§4).
 - The programs' Aqua style has its colors in code, by design (§14).
-- Not compared with a running Mac: title and emboss colors.
 
 ## 1. Title bar height — [VERIFIED]
 
@@ -75,7 +78,23 @@ shape. The port therefore sets `corner_radius_utility = 0` and
 had guessed ~1px for the top corners only). Both keys are `std::optional`
 in the parser because 0 (square) is a real value, not "unset".
 
-## 3. Title colour — [VERIFIED: #000000, active AND inactive]
+## 3. Title colour — [VERIFIED: a gradient, #2e2e2e to #4d4d4d]
+
+The cell's color is black, as traced below, but the letters on the screen are
+not: CoreUI draws the title as styled text (`_updateStyledTextOptions:`
+@`0x18aad2`; in CoreUI `DrawStyledGlyphsWithAdvances` 0x8ea4 and
+`CUITextEffectStack` 0x5bfcb, 0x5d3bd). Fonts up to 14pt use the effects
+named "TB Segment Effects":
+
+| | Letters, top to bottom of the ink | Drop, 1pt below |
+|---|---|---|
+| Active | `#2e2e2e` to `#4d4d4d` | white at 0.55 |
+| Inactive | the same at opacity 0.58 | white at 0.30 |
+
+Measured in five screenshots: 48 to 70-75. Inactive in the video: 128, with
+129 calculated. The labels of the About window's tabs have the same gradient.
+On many screenshots the letters are smoothed for an LCD, with coloured edges,
+and look heavier; the port smooths in grey.
 
 ### The color source
 
@@ -148,10 +167,9 @@ list) — legacy/dead code in 10.9.5.
 
 ### Port values
 
-- `TITLE_COLOR = "#000000"` — [VERIFIED].
-- `title_color_inactive = "#000000"` (same; the old 0.63-alpha mechanism is
-  removed for regular windows) — [VERIFIED].
-- HUD/custom-drawing windows are not drawn by the port's decoration.
+`title_color`, `title_color_bottom` and their `_inactive` forms carry the
+gradient; the compositor lays it over the ink of the whole title. HUD and
+custom-drawing windows are not drawn by the port's decoration.
 
 ## 4. Title font — [VERIFIED: .LucidaGrandeUI 13pt regular / 11pt utility]
 
@@ -241,7 +259,10 @@ Port:
   and still use the public face for both; splitting them is a known
   limitation (§14).
 
-## 5. Title emboss — [VERIFIED: #ffffff66, 1pt below, both states]
+## 5. Title emboss — [VERIFIED: white, 1pt below; 0.55 active, 0.30 inactive]
+
+What is seen is the drop of CoreUI's text effect (§3). The cell's own emboss,
+traced here, has white at 0.4 and is not what a title bar shows.
 
 - `-[NSFrameView initTitleCell:]` @`0x64965`: alignment center, font =
   titleFont, **setBackgroundStyle:2 (Dark)** for dark windows, wraps = NO.
@@ -266,10 +287,9 @@ Port:
   path (creates the title text field view once, when `_titleTextFieldView`
   is nil) — regular windows draw through the cell directly.
 
-Port: `TITLE_EMBOSS_COLOR = "#ffffff66"`, emitted for
-`title_emboss_color`, `title_emboss_color_inactive` and
-`title_emboss_color_joined` (all [VERIFIED]); the compositor draws the
-emboss copy 1px below, behind the text (already correct).
+Port: `title_emboss_color` and `title_emboss_color_joined` are `#ffffff8c`,
+`title_emboss_color_inactive` is `#ffffff4d`; the compositor draws the copy
+1px below, behind the text.
 
 ## 6. Traffic-light button geometry — [VERIFIED cell model]
 
@@ -278,7 +298,8 @@ emboss copy 1px below, behind the text (already correct).
 `+[NSThemeFrame sizeOfTitlebarButtons:]` @`0x5256e` and
 `_[NSThemeWidgetCell cellSizeForBounds:]` @`0x4c520`:
 - Regular close/min/zoom (CoreUI button IDs 0x19/0x1a/0x1b, 0x7f–0x81):
-  **20.0 × 18.0** (`DAT_00a3f568` / `DAT_00a3f820`).
+  **14 × 16**. `_drawsBaroloFrame` @`0x46ba2` answers YES for them, which
+  picks the second entry of the tables (0xa45040 {20, 14}, 0xa45030 {18, 16}).
 - Utility (0x23/0x24/0x25, 0x9f): **13.0 × 14.0** (`DAT_00a3f130` /
   `DAT_00a3f1b8`); utility v2 (0x94): 8.0 × 9.0; toolbar pill (0x26):
   21.0 × 11.0; lock (0x9d): 19.0 × 20.0.
@@ -289,33 +310,36 @@ emboss copy 1px below, behind the text (already correct).
 
 ### Layout
 
-- `_minXTitlebarWidgetInset` @`0x50a1f`: regular **5.0** (`DAT_00a3f038`);
-  utility 5.0 (side-utility 2.0, `DAT_00a450b0`); textured 7.0.
-- `_windowTitlebarButtonSpacingWidth` @`0x52644`: regular **1.0**
-  (`DAT_00a3f078`); utility **5.0**.
-- `_minYTitlebarButtonsOffset` @`0x50b32`: regular **−1.0**
-  (`DAT_00a3f0a0`); utility 0.0; HUD −2.0.
+- `_minXTitlebarWidgetInset` @`0x50a1f`: regular **7.0** (0xa450c0 {5, 7});
+  utility 5.0 (side-utility 2.0, `DAT_00a450b0`).
+- `_windowTitlebarButtonSpacingWidth` @`0x52644`: regular **6.0** (0xa450a0
+  {1, 6}); utility 5.0.
+- `_minYTitlebarButtonsOffset` @`0x50b32`: regular **−2.0** (0xa45060
+  {−1, −2}); utility 0.0; HUD −2.0.
 - `_closeButtonOrigin` @`0x505f8`: x = titlebarRect.x + inset;
   y = titlebarRect.y + 1.0 − offset (bottom-left origin). Min/zoom x =
   previous x + cell width + spacing (`_collapseButtonOrigin` @`0x524b7`,
   `_zoomButtonOrigin` @`0x526ef`).
 
-→ **Cell origins x = 5, 26, 47 (pitch 21) regular; x = 5, 23, 41 (pitch 18)
-utility.** The 16×16 (regular) / 14×14 (utility) pictures are centred in
-their cells: picture origins x = **7, 28, 49** regular (integer) and
-**4.5, 22.5, 40.5** utility (half-pixel — the 14px picture overhangs the
-13pt cell by 0.5pt per side). Vertically: regular cell top at 2px from the
-window top (22 − (2 + 18)), picture top at 3; utility cell top at 1
-(16 − (1 + 14)), picture top at 1.
+→ **Regular: cells at x = 7, 27, 47, pitch 20.** The 16×16 pictures are
+centred in them, at x = **6, 26, 46** and 3 below the window's top; the
+circles start at 8, 28, 48 and 5 below. Seen so in the screenshots.
+**Utility: cells at x = 5, 23, 41, pitch 18**; the 14×14 pictures are at
+x = 4.5, 22.5, 40.5 and 1 below the top, which the port rounds to 5, 23, 41.
 
-Port emission (picture-based, whole pixels): regular `edge_inset = 7`,
-`spacing = 5` (origins 7, 28, 49, pitch 21 — exact); utility
-`edge_inset_utility = 5`, `spacing_utility = 4` (origins 5, 23, 41, pitch
-18 — the verified cell origins; the true centred picture x = 4.5 is rounded
-to the cell origin because the theme format and compositor lay pictures out
-on whole pixels — [INFERRED] rounding of a [VERIFIED] half-pixel position).
-Vertical placement in the compositor ((bar − picture)/2 = 3 regular, 1
-utility) matches the verified picture tops exactly.
+### Full screen button [VERIFIED]
+
+- Place: `_fullScreenButtonOrigin` @`0x5fc9f`. The arrows are 14×14, their
+  right edge 4 from the window's and their top 4 below it. The port's picture
+  is 16×16, 3 from the right and 3 from the top.
+- Shape: SArtFile entry 329, a mask, drawn with CoreUI's "Fullscreen Control
+  Effects" (`g_EffectStyleLibrary` 0x1195d0, style 2). All parts are black
+  except the drop, white at 0.5, 1 below:
+
+| | Fill | Inner shadow | Inner glow |
+|---|---|---|---|
+| Active: normal, hover, pressed | .25, .40, .55 | .30, .35, .40 | .20, .25, .30 |
+| Inactive: normal, hover, pressed | .15, .30, .45 | .15, .20, .25 | .20, .25, .30 |
 
 ### Button image sizes and states (ArtFile.bin) — [VERIFIED]
 
@@ -374,145 +398,53 @@ x=6/24/42. Emitted as `size_utility = [17, 17]`, `spacing_utility = 1`,
 `_maxXWindowBorderWidth` @`0x5095e`, `_minYWindowBorderHeight` @`0x143fb7`,
 `_maxYWindowBorderHeight` @`0x33df30` — all return **0.0**.
 
-## 7. Titlebar background — [VERIFIED end-to-end: mechanism AND exact rows]
+## 7. Titlebar background — [VERIFIED]
 
-- `-[NSThemeFrame _drawNormalTitleBar]` @`0x742b32` makes exactly ONE fill
-  call: `_normalTitleBarFillColor` (a pattern color) over
-  `_normalTitleBarFrame`, phase (0,0), fraction 1.0 (helper @`0x317b3c`).
-  **No second pass, no noise overlay** — the bar is exactly the pattern.
-- `-[NSThemeFrame _normalTitleBarFrame]` @`0x742a2d` = the window `bounds`
-  with height set to `_[NSTitledFrame _titlebarHeight]` (22 regular /
-  16 utility) and y adjusted so the bottom edge stays — the bar is anchored
-  at the window's top and is exactly 22/16pt tall, **separator row
-  included** (the pattern's last row is the separator line; content starts
-  at y = 22/16, not 23/17).
-- `-[NSThemeFrame _normalTitleBarFillColor]` @`0x742ac0` =
-  `__NSGetThemePartPattern(partID, _currentThemeState)`:
-  part **0x14 (20)** regular, **0x1e (30)** utility, **0x93 (147)**
-  side-utility (`styleMask & 0x200`); state from `_currentThemeState`
-  @`0x264993`: **0** key, **1** main-not-key, **3** inactive.
-- `__NSGetThemePartPattern` @`0x7b8ffe` tail-jumps to the AppKit-local
-  `_GetThemePattern` @`0x7b8e41` with patternID = `part << 19 + 0x2000 +
-  state` (AppKit imports no Carbon `GetThemePattern` — the earlier
-  "HIToolbox → CoreUI" mechanism note was wrong). `_GetThemePattern` →
-  cache `_gPatternCache` → miss → `_GetThemeImage` @`0x99356` → cache
-  `_gImageCache` → miss → scans **`_gThemeResourceTable`** @`0xa45fc0`
-  (AppKit `__DATA`, 1944 entries × 16B: {u64 key, i16 imageID@+8,
-  i16 variant@+0xa, i16 @+0xc, i16 @+0xe}) for key == patternID.
-- Table hits [VERIFIED]: `0xa02000` (regular, key) → image **2005**
-  variant 0; `0xa02001` (main-not-key) → 2005 variant 2; `0xa02003`
-  (inactive) → 2005 variant 1; `0xf02000`/`0xf02003` (utility) → image
-  **2210** variants 0/1; `0x4982000`/`0x4982003` (side-utility) → image
-  **2216** variants 0/1.
-- `_GetThemeImage` → `__NSReadThemeImageFromRsrc` @`0x38cbf3(imageID,
-  variant)` → `__NSOpenThemeFile` @`0x997f9` → HIToolbox
-  `OpenThemeResFileMapped` → `MakeThemeFSRef` @`0x289fc`, which looks up
-  the CFString **"Extras2.rsrc"** in the HIToolbox bundle:
-  `/System/Library/Frameworks/Carbon.framework/Versions/A/Frameworks/
-  HIToolbox.framework/Versions/A/Resources/Extras2.rsrc`, resource type
-  **'pxm#'**, resource ID = imageID.
-- 'pxm#' format [VERIFIED from the parsing code @`0x38cd5f`–`0x38cf16`]:
-  header 24B (u16 version=3 @0, u16 flags @2 — bit0 shared mask, bit2
-  force bpp=32; Rect top/left/bottom/right u16 @4; u16 bpp @12; u16
-  imageCount @22), then masks ((flags&1 ? 1 : count) × h × 16-bit-aligned
-  1bpp rows), then count × RGBA32 images (rowBytes = ((bpp×w+15)>>3)&~1,
-  rows top→bottom). Variant selects the image. Resources: 2005
-  "Document Window Titlebar Stretch" 8×22 count 3; 2004 endcaps 24×22;
-  2210 "Util Window Title w/Text" 8×16 count 2; 2208 8×12; 2216 side-util
-  12×8; 2217 16×8.
+Every standard and utility window is a "dark" one (§3), and for those
+`_drawTitleBarBackgroundInClipRect:` @`0x2647b3` finds `_wantsUnifiedToolbar`
+@`0x2648c8` true, with a tool bar or without. The way from there:
+`_drawUnifiedToolbarWithState:inFrame:` @`0x264b30`, `_NSDrawThemeBackground`
+@`0x1880fa`, `CUIDraw`, and in CoreUI
+`CUIArtFileRenderer::DrawWindowFrameStandard` 0x254ee with
+`CopyWindowTitlebarImage` 0x24d90.
 
-### Exact rows [VERIFIED from the artwork pixels]
+`_drawNormalTitleBar` @`0x742b32` with the pxm# pictures 2005, 2210, 5900 and
+5910 of `Extras2.rsrc` (stripes when inactive, `#cacaca` at the end, a line of
+`#8c8c8c`) is the old branch, and these windows never take it.
 
-Regular 22pt bar, pxm# 2005 (row = y from the window top; the last row is
-the separator line):
+| | Active | Inactive |
+|---|---|---|
+| Greys (color table 234-239), from the top | `#ebebeb` 0, `#d2d2d2` .5, `#c3c3c3` .75, `#b4b4b4` 1 | `#fafafa` 0, `#e1e1e1` 1 |
+| Lowest row | black at .4 | black at .25 |
+| Row above it | white at .1 | white at .2 |
 
-- **Active (variant 0)**: `#f9f9f9 #efefef #e8e8e8 #e6e6e6 ×3 #e4e4e4
-  #e3e3e3 #e2e2e2 #e0e0e0 #dfdfdf #dddddd #dbdbdb #d9d9d9 #d7d7d7
-  #d6d6d6 #d3d3d3 #d1d1d1 #cfcfcf #cccccc #cacaca`, row 21 `#8c8c8c`.
-- **Inactive (variant 1)**: `#fafafa #f1f1f1 #ececec`, then alternating
-  2-row stripes `#f0f0f0`/`#ececec` (rows 3–20), row 21 `#8c8c8c`. The
-  stripes are baked into the artwork (this is what
-  `_drawTitleBarBackgroundInClipRect:` @`0x2647b3` "disabling dithering
-  for non-key windows" relates to).
-- **Main-not-key (variant 2)**: smooth `#fefefe`→`#e3e3e3` rows 0–20,
-  row 21 `#9d9d9d`. (The port has no main-not-key state; its "active" is
-  the key variant — documented limitation.)
+- The gradient runs over the title bar **and** the tool bar together.
+- Grain: SArtFile entry 112, blended "overlay" at 0.3
+  (`CreateBlendedTextureImage` 0x3793b). It darkens the greys on average to
+  234, 207, 191, 176 and 250 to 223.
+- Highlight: SArtFile entries 86, 88 and 90, one *device* pixel of white at
+  0.4 at the top, at both densities.
+- The two lines belong to the bar when there is no tool bar
+  (`_needsTitlebarSeparator` @`0x264e42`); otherwise the tool bar has them.
+- State (`_currentThemeState` @`0x264993`): inactive only when the window is
+  neither key nor main. A main window behind a panel looks active.
 
-Utility 16pt bar, pxm# 2210:
-
-- **Active**: `#f7f7f7 #ebebeb #e6e6e6 ×2 #e5e5e5 #e3e3e3 #e1e1e1
-  #dfdfdf #dddddd #dadada #d7d7d7 #d4d4d4 #d2d2d2 #cfcfcf ×2`, row 15
-  `#8e8e8e`.
-- **Inactive**: 2-row stripes `#f0f0f0`/`#ececec` (rows 0–14), row 15
-  **`#b3b3b3`** — lighter than the active separator.
-
-Side-utility, pxm# 2216 (12×8, horizontal gradient): active `#f5f5f5` →
-`#d1d1d1` with an `#8e8e8e` right edge column; inactive `#f0f0f0`/`#ececec`
-columns with a `#b3b3b3` right edge. (Side-utility windows are not
-implemented in the port.)
+Checked: a calculated bar differs from Force Quit, Notes, a Finder window and
+the utility About panel by 1 or 2 of 255. In 14 screenshots of 10.9 bars
+without tool bar the rows are alike.
 
 ### Port
 
-- `make_theme.py` encodes each row run as a pair of gradient stops at the
-  run's row boundaries (positions = row/22 or row/16, top = 0.0); shared
-  boundary positions render as hard edges in cairo (verified with a
-  pixel-exact render test: all 76 rows of the four fills come out in their
-  exact colours at 1x). The bottom row (separator) and top row (highlight)
-  are baked into the bands, so the theme's `separator`/`highlight` keys are
-  empty and the bar is exactly 22/16pt tall — the earlier port drew a 22pt
-  gradient PLUS a separator row below (23pt total), one pixel too tall.
-- The earlier stops (CoreUI colour table idx 234–239: #ebebeb/#d2d2d2/
-  #c3c3c3/#b4b4b4 active, #fafafa/#e1e1e1 inactive, at positions
-  1.0/0.5/0.25/0.0 and 1.0/0.0) **do not match this artwork** — those
-  table entries belong to other theme parts. The CoreUI colour-table
-  extraction (`coreui_colors.py`) is no step of Sea Lion's import (Snow Leopard's uses it);
-  the titlebar no longer derives from it.
-- The earlier noise overlay (SArtFile entry 112 at 0.3, "overlay" blend)
-  was an artifact of the misread stops: the pattern artwork carries no
-  noise and `_drawNormalTitleBar` makes a single fill. Removed;
-  `titlebar-noise.png` is no longer extracted. SArtFile entry 47 remains
-  unconfirmed and unneeded.
-- Utility windows got no distinct bar before (the decorator painted the
-  regular 22pt fill and used the regular height for the top margin); the
-  theme now carries `background_utility`/`background_utility_inactive`
-  and the decorator uses `get_title_height()` for the bar and the top
-  margin, so utility windows (e.g. the classic About panel) draw the
-  verified 16pt bar.
-- The unified/joined toolbar path is now traced (see below): the real
-  artwork is Extras2.rsrc 'pxm#' 5900 + 5910, both smooth opaque gradients
-  with no separator row, so a joined window must never paint the regular
-  bar's baked bottom row. `background_joined*` keeps its earlier approximate
-  endpoints; revision 23 made the About toolbar continue the joined title
-  bar's slope so the 42-row ramp renders as one continuous gradient.
-
-### Unified title+toolbar artwork [VERIFIED]
-
-- `-[NSThemeFrame _drawUnifiedToolbar:]` @`0x2649ee` forwards to
-  `_drawUnifiedToolbarWithState:inFrame:` @`0x264b30`, which calls
-  `_drawUnifiedToolbarBackgroundInRect:withState:` @`0x742781` with the
-  FULL unified frame (title bar + tool bar together).
-- The background comes from theme parts **150** and **151**
-  (`__NSGetThemePartImages`), resolved through `_gThemeResourceTable`
-  @`0xa45fc0` (key = `part << 19 + 0x2000 + state`): part 150 → image
-  **5900** (8×80, variants 0 key / 1 main-not-key), part 151 → image
-  **5910** (8×62, variants 0/1). State 3 (inactive) takes a different path
-  in the caller (part 0x98 = 152, not traced further).
-- Both artworks are smooth, fully opaque vertical gradients with **no
-  separator row and no hard bands** — unlike the regular title bar pattern
-  (pxm# 2005), whose last row is the separator:
-  - pxm# 5900 variant 0 (key): row 0 `#eaeaea` → row 79 `#c7c7c7`/`#c8c8c8`;
-    variant 1: `#fcfcfc` → `#d7d7d7`.
-  - pxm# 5910 variant 0 (key): row 0 `#ebebeb`/`#ececec` → row 61
-    `#d6d6d6`/`#d7d7d7`.
-- Compositing [INFERRED from the disassembly, not pixel-verified]: for a
-  frame shorter than 62pt, pxm# 5900 is drawn stretched into the frame with
-  `NSCompositeCopy`, then pxm# 5910 stretched into the same frame with
-  `NSCompositeSourceOver` at fraction = frameHeight/62, but only when the
-  frame is taller than `_titlebarHeight`. The visual result is one
-  continuous ramp across title bar and tool bar — which is why the port's
-  two-gradient approximation must keep one slope across the boundary
-  (revision 23) and why a joined window must never show the regular bar's
-  baked separator row.
+- `make_theme.py` writes the four greys, the lines and the grain
+  (`images/titlebar-noise.png`, blended by the compositor) for regular and
+  utility windows. The lowest rows are part of the fill, so the bar is
+  exactly 22 or 16pt tall. `highlight_hairline` makes the highlight one device
+  pixel.
+- `background_joined*` is one slope that the tool bar carries on. The
+  original's slope depends on the height of the tool bar; the port differs by
+  up to 6 of 255 on single rows, 2 on average.
+- Utility windows never count as joined, whatever color their page has.
+- Side-utility windows (`styleMask & 0x200`) are not implemented.
 
 ## 8. Utility window detection — [VERIFIED]
 
@@ -584,19 +516,20 @@ NSDynamicSystemColor (§3).
 
 | Address    | Value         | Used by                              |
 |------------|---------------|--------------------------------------|
-| `0xa3f038` | 5.0           | `_minXTitlebarWidgetInset` (regular) |
+| `0xa450c0` | {5, 7}        | `_minXTitlebarWidgetInset` (regular uses 7) |
+| `0xa450a0` | {1, 6}        | button spacing (regular uses 6)      |
+| `0xa45060` | {−1, −2}      | `_minYTitlebarButtonsOffset` (regular uses −2) |
+| `0xa45040` | {20, 14}      | button cell width (regular uses 14)  |
+| `0xa45030` | {18, 16}      | button cell height (regular uses 16) |
 | `0xa3f060` | −2.0          | `_minYTitlebarButtonsOffset` (HUD)   |
 | `0xa3f070` | 0.5           | blend fraction (notActiveWindowTitlebarTextColor) |
-| `0xa3f078` | 1.0           | button spacing (regular), y formula, blackDeviceColor alpha |
+| `0xa3f078` | 1.0           | y formula, blackDeviceColor alpha    |
 | `0xa3f098` | 0.4           | `_engravedOffsetTextColor` alpha     |
-| `0xa3f0a0` | −1.0          | `_minYTitlebarButtonsOffset` (regular) |
 | `0xa3f130` | 13.0          | utility button cell width            |
 | `0xa3f1b8` | 14.0          | utility button cell height           |
 | `0xa3f140` | 19.0          | titlebar min height (& 0x2000)       |
 | `0xa3f818` | 16.0          | titlebar min height (utility)        |
 | `0xa3f860` | 22.0          | titlebar min height (regular)        |
-| `0xa3f568` | 20.0          | regular button cell width            |
-| `0xa3f820` | 18.0          | regular button cell height           |
 | `0xa3f270` | 7.0           | `_minXTitlebarWidgetInset` (textured) |
 | `0xa40320` | [−1.0, 1.0]   | emboss offset table                  |
 | `0xa40618` | 0.6667        | lightGrayDeviceColor (windowFrameColor) |
@@ -607,15 +540,12 @@ NSDynamicSystemColor (§3).
 
 ## 13. Still open
 
-1. No live 10.9.5 was sampled for the title's and emboss' colors; the static chains in §§3–5 are complete.
-2. The height of the title's text cell (padding of `NSTextFieldCell`) is **[INFERRED]**, see §15.
-3. How the joined title and tool bar pictures (pxm# 5900 and 5910) are stretched and blended is **[INFERRED]**, see §7; the port's `background_joined*` values are close, not exact.
+1. The height of the title's text cell (padding of `NSTextFieldCell`) is **[INFERRED]**, see §15.
 
 ## 14. Known limits of the port
 
 - The programs' Aqua style (`AquaTheme.cpp`) has its colors in code, because it draws several designs.
 - `about_label`, `about_value` and `about_heading` serve both the classic About panel (Lucida Grande in its nib) and System Information (`.LucidaGrandeUI`); separate keys are open (§4).
-- No state of its own for a main window that is not key: "active" is the key variant, pxm# 2005 variant 0 (§7).
 - `make_dark_theme.py` takes its title colors from ProKit and is no Mavericks look.
 
 ## 15. Title rect and baseline inside the bar — [VERIFIED algorithm, INFERRED numbers]
@@ -675,7 +605,7 @@ matches the regular bar exactly and the utility bar within 0.5px
   `_minXTitlebarWidgetInset`; for normal and utility windows Y =
   titlebarRect.y + 1.0 − `_minYTitlebarButtonsOffset` (bottom-left
   coordinates). `_minYTitlebarButtonsOffset` @`0x50b32`: **utility window
-  = 0.0**, regular Aqua = −1.0 (via `_drawsBaroloFrame` = NO), HUD = −2.0.
+  = 0.0**, regular = −2.0 (via `_drawsBaroloFrame` = YES), HUD = −2.0.
   So AppKit places the 14pt utility button cell at top-down row 1 of the
   16pt bar — the cell is NOT naively centred ((16−14)/2 = 1 coincides).
 - The extracted utility button PNGs (14×14) carry the circle at image rows

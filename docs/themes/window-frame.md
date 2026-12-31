@@ -23,6 +23,9 @@ separator_inactive  = ["#00000020"]
 # Optional thin lines along the top of the bar, drawn over its first rows.
 highlight           = ["#ffffff60"]
 highlight_inactive  = ["#ffffff40"]
+# Optional: those lines are one device pixel high, also on a dense screen,
+# instead of one logical pixel (false).
+highlight_hairline  = true
 # Optional, and each falls back to the plain key if left out. These are for
 # windows with a tool bar right under the title bar, so the two look like one
 # piece. A window counts as one while its own top row has the first colour of
@@ -30,7 +33,7 @@ highlight_inactive  = ["#ffffff40"]
 # that is the windows' own colour too. Programs that draw another tool bar are
 # listed in the desktop config's joined_tool_bar_apps.
 # A theme that bakes a separator row into the plain `background` (as Sea
-# Lion does, matching the 10.9.5 pattern artwork) MUST also give
+# Lion does, so the bar stays 22 rows high with it) MUST also give
 # `background_joined` without that row and empty `separator_joined`,
 # otherwise a joined window paints the regular bar's dark bottom row as a
 # line above its tool bar. The tool bar's gradient should continue the slope
@@ -40,20 +43,18 @@ background_joined_inactive = { gradient = ["#f6f6f6", "#e8e8e8"] }
 separator_joined           = ["#00000000"]     # no line between bar and tool bar
 separator_joined_inactive  = ["#00000000"]
 title_color          = "#000000"
-# 10.9.5 draws the title in the SAME black in the active and inactive state
-# (verified: _currentTitleColor returns windowFrameTextColor for regular
-# themed windows in both states — docs/re/RE_SPEC_Mavericks_Chrome.md §3);
-# the inactive look comes from the lighter bar pattern and greyed buttons.
-title_color_inactive = "#000000"
-# Optional: a light emboss one pixel under the glyphs, drawn behind the
-# text. OS X 10.9.5 draws this on ALL windows in both states (verified
-# against AppKit 10.9.5 NSThemeFrame: white at alpha 0.4, 1pt below —
-# docs/re/RE_SPEC_Mavericks_Chrome.md §5).
-title_emboss_color          = "#ffffff66"
-title_emboss_color_inactive = "#ffffff66"
+title_color_inactive = "#909090"
+# Optional: the color at the lower edge of the title's letters; it runs there
+# from title_color (title_color_joined over a joined tool bar) at their top.
+# OS X 10.9.5 shades titles so: docs/re/RE_SPEC_Mavericks_Chrome.md, section 3.
+title_color_bottom          = "#404040"
+title_color_inactive_bottom = "#a0a0a0"
+# Optional: a light emboss one pixel under the glyphs, drawn behind the text.
+title_emboss_color          = "#ffffff8c"
+title_emboss_color_inactive = "#ffffff4d"
 # Optional, each falling back to the plain title style if left out: how a
 # joined window draws its title. On 10.9.5 the joined and ordinary title
-# styles are the same (regular weight, black, light emboss); these
+# styles are the same (shaded grey, light emboss); these
 # keys remain for themes that distinguish the two.
 title_color_joined        = "#000000"
 title_bold_joined         = false
@@ -68,6 +69,7 @@ title_padding = 8                      # space kept free at both ends of the tit
 size = [16, 16]          # width and height of each button's box
 spacing = 8
 edge_inset = 8
+fullscreen_edge_inset = 4   # optional (edge_inset if left out): the full screen button, from the other edge
 hover_together = true    # optional: all buttons show their hover state while the pointer is over any one
 # Optional utility-window (NSUtilityWindowMask) button metrics and artwork.
 # Each falls back to the regular value when left out or 0/empty. The

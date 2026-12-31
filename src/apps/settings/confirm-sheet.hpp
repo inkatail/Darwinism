@@ -1,19 +1,22 @@
-// The confirmation sheet a display-mode change asks for: the panel of
-// ConfirmationPanel.nib (docs/re/RE_SPEC_DisplaysPane.md §4), hosted as an
-// overlay attached under the window's title bar, since Qt has no sheets and
-// the compositor draws no attached panels.
+// The sheets of the settings window: panels that hang from its tool bar and
+// keep it waiting for an answer. Qt has no sheets and the compositor draws no
+// attached panels, so a sheet is an overlay over the window's content.
 //
-// Its look comes from the theme, not from here: the body's colour from
-// [controls] window_color, the bottom corner radius and rim from
-// [window.frame], the buttons from [dialog] button* (the pictures with the
-// room the default button's glow needs; Kvantum has no default-button state,
-// so the sheet paints its buttons itself), and the shadow on the content
-// under it from [menu] shadow, the closest contract an attached overlay has
-// ([INFERRED] — the sheet's own shadow was not measured, see the spec).
+// ConfirmSheet is the panel of ConfirmationPanel.nib, AlertSheet what AppKit
+// makes for NSBeginAlertSheet. Where everything goes is in
+// docs/re/RE_SPEC_DisplaysPane.md §4.
+//
+// The look comes from the theme: [dialog.sheet], and the buttons from
+// [dialog] (Kvantum has no default-button state, so the sheet paints them
+// itself). A theme without [dialog.sheet] gets a sheet made from its windows'
+// frame and its menus' shadow.
 
 #pragma once
 
+#include <QAbstractButton>
 #include <QColor>
+#include <QElapsedTimer>
+#include <QImage>
 #include <QList>
 #include <QPixmap>
 #include <QPoint>
@@ -23,70 +26,142 @@
 
 #include "settings-toolbar.hpp"
 
-class QAbstractButton;
 class Choices;
 class QEventLoop;
 class QKeyEvent;
-class QLabel;
 class QPaintEvent;
 class QTimer;
+class QVariantAnimation;
 
-// The theme's look for the sheet; empty values mean "not described", and the
-// sheet keeps the toolkit's own look for what is missing.
+// The theme's look for a sheet; empty values mean "not described".
 struct ConfirmSheetLooks
 {
-    QColor background;               // [controls] window_color
-    int bottom_radius = 0;           // [window.frame] bottom_corner_radius, else corner_radius
-    // [window.frame] rim: one colour, or a list whose entries colour the edge
-    // above, beside and below; stroked as one hairline just outside the edge
-    // (none above: the sheet hangs from the title bar).
+    QColor background;       // [dialog.sheet] background, else [controls] window_color
+    int background_blur = 0; // how far a translucent background blurs what is behind it
+    int bottom_radius = 0;   // [dialog.sheet] corner_radius, else [window.frame]'s
+    // The line just outside the edge: one colour, or a list for the edge above
+    // (a sheet has none), beside and below.
     QList<QColor> rim;
-    settings_toolbar::Fill button;   // [dialog] button*
+    // What the bar above casts on the sheet: a colour for each row, from the top.
+    QList<QColor> top_shadow;
+    QColor shadow_color; // [dialog.sheet] shadow, else [menu] shadow
+    QPoint shadow_offset;
+    int shadow_blur = 0;           // twice the blur's standard deviation
+    settings_toolbar::Fill button; // [dialog] button*
     settings_toolbar::Fill button_pressed;
     settings_toolbar::Fill button_default;
     settings_toolbar::Fill button_default_pressed;
-    QString pictures;                // where the fills' images are (the theme directory)
-    int button_baseline_row = 0;     // [dialog] button_text_baseline_row, counting from 1
-    QColor shadow_color;             // [menu] shadow
-    QPoint shadow_offset;
-    int shadow_blur = 0;
-    bool buttons_described = false;  // the theme gives [dialog] button fills
+    settings_toolbar::Fill button_default_pulse; // [dialog] button_default_pulse; empty for none
+    int pulse_ms = 1000;                         // [dialog] button_pulse_ms: once in and out
+    QString pictures;                            // where the fills' images are (the theme directory)
+    int button_height = 0;                       // [dialog] button_height: the pictures' own; 0 fills the frame
+    int button_baseline_row = 0;                 // [dialog] button_text_baseline_row, counting from 1
+    bool buttons_described = false;              // the theme gives [dialog] button fills
 };
 
 // The look the theme describes, read from the session's settings.
 ConfirmSheetLooks confirmSheetLooks(const Choices& choices);
 
-// The sheet's slide-down time in milliseconds, as AppKit's
-// animationResizeTime: takes it with d the sheet's height:
-// min(0.35, 181 ln(d/100 + 1) / 750) s, curve sin²(tπ/2) — QEasingCurve's
-// InOutSine. The examples in docs/re/APPKIT_FACTS.md match: 100 pt 167 ms,
-// 200 pt 265 ms, 327 pt and more the 350 ms cap. A metal window takes 1.5x;
-// System Preferences has no metal.
+// How long a sheet slides, in milliseconds: AppKit's animationResizeTime:
+// with the sheet's height (docs/re/APPKIT_FACTS.md).
 int confirmSheetSlideMs(int height);
 
-// One of the sheet's buttons, painted from the theme's [dialog] fills so the
-// default button keeps the glow Kvantum cannot draw. No focus of its own:
-// Return and Escape are the sheet's, and both revert.
+// How wide an alert makes a button, from the width of its title: the visible
+// button is a multiple of 6 points, at least 79, with 6 points of room at
+// each side.
+int alertButtonWidth(int title_width);
+
+// One of a sheet's buttons, painted from the theme's [dialog] fills. It takes
+// no focus: Return and Escape belong to the sheet.
 class SheetButton : public QAbstractButton
 {
   public:
     SheetButton(const QString& text, bool defaultButton, const ConfirmSheetLooks& looks, QWidget* parent = nullptr);
 
     bool isDefaultButton() const { return default_button; }
+    // How much of the pulse's picture shows over the plain one, `ms` after it began.
+    static qreal pulseAt(int ms, int period_ms);
+
+  protected:
+    void paintEvent(QPaintEvent* event) override;
+    void showEvent(QShowEvent* event) override;
+    void hideEvent(QHideEvent* event) override;
+
+  private:
+    bool pulses() const;
+
+    QTimer* beat = nullptr;
+    QElapsedTimer beating;
+    ConfirmSheetLooks looks;
+    bool default_button;
+};
+
+// Text as an NSTextField label sets it: wrapped 2 points inside the frame at
+// each side, lines a fixed distance apart, the first at the top.
+class SheetText : public QWidget
+{
+  public:
+    SheetText(const QString& text, const QFont& font, int line_height, QWidget* parent = nullptr);
+
+    QString text() const { return shown; }
+    void setText(const QString& text);
+    int heightForWidth(int width) const override;
 
   protected:
     void paintEvent(QPaintEvent* event) override;
 
   private:
-    ConfirmSheetLooks looks;
-    bool default_button;
+    // Lays the text out in `width` and, with a painter, draws it. The number of lines.
+    int layOut(int width, QPainter* painter) const;
+
+    QString shown;
+    int line_height;
 };
 
-// The sheet itself: a 390x158 panel centered under the title bar, its fields
-// at the nib's places, sliding down over the window's content. True from
-// exec() only when Confirm was clicked; Revert, Return, Escape and the count
-// running out all revert.
-class ConfirmSheet : public QWidget
+// What both sheets share: the panel's place under the bar, its slide, its
+// chrome and the wait for an answer.
+class SheetOverlay : public QWidget
+{
+  public:
+    // The panel's top, in the window: under the tool bar if it has one.
+    int attachedTop() const;
+
+  protected:
+    SheetOverlay(QWidget* host, const ConfirmSheetLooks& looks);
+
+    QAbstractButton* addButton(const QString& text, bool is_default);
+    // Slides the panel down, waits for finish(), slides it up again.
+    int run();
+    void finish(int result);
+    // The answer Return and Escape give; false for none.
+    virtual bool answerFor(int key, int& result) const = 0;
+
+    bool eventFilter(QObject* watched, QEvent* event) override;
+    void keyPressEvent(QKeyEvent* event) override;
+    void paintEvent(QPaintEvent* event) override;
+
+    ConfirmSheetLooks looks;
+    QWidget* panel = nullptr; // holds the fields; the overlay paints its body
+
+  private:
+    void place();
+    void slide(int from, int to);
+    void takeBackdrop();
+    // Tells the compositor, which draws the title bar, to grey the close button.
+    void setCloseEnabled(bool enabled);
+
+    QWidget* stage = nullptr; // the room under the bar, which cuts the panel off while it slides
+    QImage shadow;            // of the whole panel, drawn once
+    QImage backdrop;          // the window's content, blurred, for a translucent body
+    QEventLoop* loop_ = nullptr;
+    int result_ = -1;
+    bool answered = false;
+};
+
+// Asks whether to keep a new display mode, and counts down. True from exec()
+// only when Confirm was clicked; Revert, Return, Escape and the end of the
+// count all revert.
+class ConfirmSheet : public SheetOverlay
 {
   public:
     ConfirmSheet(QWidget* host, const QVariantMap& words, const ConfirmSheetLooks& looks);
@@ -94,55 +169,47 @@ class ConfirmSheet : public QWidget
     bool exec();
 
   protected:
-    bool eventFilter(QObject* watched, QEvent* event) override;
-    void keyPressEvent(QKeyEvent* event) override;
-    void paintEvent(QPaintEvent* event) override;
+    bool answerFor(int key, int& result) const override;
 
   private:
     QString word(const char* key, const char* fallback) const;
     void showCountdown();
-    void finish(bool kept);
 
-    ConfirmSheetLooks looks;
     QVariantMap words;
-    QWidget* panel = nullptr;
-    QLabel* countdown = nullptr;
+    SheetText* countdown = nullptr;
     QTimer* tick = nullptr;
-    QEventLoop* loop_ = nullptr;
-    bool kept_ = false;
     int seconds_left;
 };
 
-// An NSBeginAlertSheet alert hosted the same way as the confirmation sheet:
-// an overlay over the host window's content, the panel centered at its top,
-// no title bar of its own, sliding down on the same AppKit timing. AppKit's
-// alert sizes its panel to its text (390 pt is the floor here) and carries
-// the application icon at the left of the texts; the icon is drawn when the
-// theme names one, else the texts keep the whole width ([INFERRED] margins —
-// docs/re/RE_SPEC_DisplaysPane.md §9). Used for the display-mode warning
-// alerts and the Color tab's delete confirmation and its error sheet.
-class AlertSheet : public QWidget
+// An alert with the program's icon, a bold question, a note under it and its
+// buttons.
+class AlertSheet : public SheetOverlay
 {
   public:
-    // buttons: label -> is_default; the default button sits rightmost and
-    // takes Return. exec() returns the clicked button's index, or -1 for
-    // Escape (NSBeginAlertSheet's Cancel return code path).
+    // buttons: label -> is_default, from left to right. exec() returns the
+    // index of the clicked button, or -1 for Escape.
     AlertSheet(QWidget* host, const ConfirmSheetLooks& looks, const QString& title, const QString& message,
-               const QList<QPair<QString, bool>>& buttons, const QPixmap& icon = QPixmap());
+        const QList<QPair<QString, bool>>& buttons, const QPixmap& icon = QPixmap());
 
     int exec();
 
   protected:
-    bool eventFilter(QObject* watched, QEvent* event) override;
-    void keyPressEvent(QKeyEvent* event) override;
-    void paintEvent(QPaintEvent* event) override;
+    bool answerFor(int key, int& result) const override;
 
   private:
-    void finish(int index);
-
-    ConfirmSheetLooks looks;
-    QWidget* panel = nullptr;
-    QEventLoop* loop_ = nullptr;
-    int result_ = -1;
     int default_index = 0;
+    int button_count = 0;
 };
+
+// The two everyday alerts, on the window `pane` is in, with the program's icon.
+
+// A question with the button `yes` and Cancel. Return presses the default
+// button: Cancel for what can't be undone.
+bool askOnSheet(QWidget* pane, const Choices& choices, const QString& question, const QString& note, const QString& yes,
+    bool cancel_is_default);
+
+// Something to know, with OK.
+void tellOnSheet(QWidget* pane, const Choices& choices, const QString& title, const QString& note = QString());
+
+// Says that a setting couldn't be saved, and why.
+void tellNotSaved(QWidget* pane, const Choices& choices, const QString& problem);

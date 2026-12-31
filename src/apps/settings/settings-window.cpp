@@ -17,7 +17,6 @@
 #include <QLabel>
 #include <QMenu>
 #include <QMenuBar>
-#include <QMessageBox>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
@@ -46,6 +45,7 @@
 #include "accessibility-pane.hpp"
 #include "bluetooth-pane.hpp"
 #include "choices.hpp"
+#include "confirm-sheet.hpp"
 #include "datetime-pane.hpp"
 #include "desktop-pane.hpp"
 #include "desktops-pane.hpp"
@@ -847,8 +847,9 @@ SettingsWindow::SettingsWindow(Choices& choices) : choices(choices)
     });
     search->installEventFilter(this);
     // The overview takes the focus itself, so no pane button stands marked
-    // before a key is touched; Tab still reaches the buttons.
-    overview->setFocusPolicy(Qt::ClickFocus);
+    // before a key is touched; Tab still reaches the buttons. A click leaves
+    // the keyboard where it is, in the search field at first.
+    overview->setFocusPolicy(Qt::NoFocus);
     QWidget* placeholder = pages->widget(0);
     pages->removeWidget(placeholder);
     delete placeholder;
@@ -989,18 +990,7 @@ QString SettingsWindow::word(const char* key, const char* fallback) const
 
 bool SettingsWindow::askFirst(const QString& question, const QString& note, const QString& button)
 {
-    QMessageBox asking(this);
-    asking.setWindowTitle(windowTitle());
-    asking.setIcon(QMessageBox::Warning);
-    asking.setText(question);
-    asking.setInformativeText(note);
-    QPushButton* go = asking.addButton(button, QMessageBox::DestructiveRole);
-    QPushButton* cancel = asking.addButton(word("cancel", "Cancel"), QMessageBox::RejectRole);
-    // Return and Escape leave everything as it is.
-    asking.setDefaultButton(cancel);
-    asking.setEscapeButton(cancel);
-    asking.exec();
-    return asking.clickedButton() == go;
+    return askOnSheet(this, choices, question, note, button, true);
 }
 
 void SettingsWindow::restoreDefaults(const QString& name)
@@ -1016,7 +1006,7 @@ void SettingsWindow::restoreDefaults(const QString& name)
     const QString problem = choices.remove(pane_choices(name));
     if (!problem.isEmpty())
     {
-        QMessageBox::warning(this, windowTitle(), problem);
+        tellNotSaved(this, choices, problem);
     }
     remakePane(name);
 }
@@ -1384,7 +1374,7 @@ void SettingsWindow::organize(bool by_name)
             by_name ? QStringLiteral("alphabetical") : QStringLiteral("categories"));
         if (!problem.isEmpty())
         {
-            QMessageBox::warning(this, windowTitle(), problem);
+            tellNotSaved(this, choices, problem);
         }
         arrangeOverview();
     }
@@ -1437,7 +1427,7 @@ void SettingsWindow::keepPane(const QString& name, bool kept)
     const QString problem = choices.set(table, key, hidden);
     if (!problem.isEmpty())
     {
-        QMessageBox::warning(this, windowTitle(), problem);
+        tellNotSaved(this, choices, problem);
     }
 }
 
@@ -1715,7 +1705,7 @@ void SettingsWindow::showEvent(QShowEvent* event)
         return;
     }
     search_took_keyboard = true;
-    if (search != nullptr && pages->currentIndex() == 0)
+    if (search != nullptr)
     {
         search->setFocus(Qt::OtherFocusReason);
     }

@@ -71,16 +71,17 @@ TITLEBAR_HEIGHT = 22
 UTILITY_TITLEBAR_HEIGHT = 16
 # Button geometry, as AppKit lays the titlebar widgets out ([VERIFIED] against
 # AppKit 10.9.5, docs/re/RE_SPEC_Mavericks_Chrome.md §6): the widget CELLS are
-# 20x18 pt on regular windows (`+[NSThemeFrame sizeOfTitlebarButtons:]`
-# @0x5256e, DAT_00a3f568/DAT_00a3f820), the first cell's left edge sits
-# `_minXTitlebarWidgetInset` = DAT_00a3f038 = 5.0 pt from the window's left
-# edge, and cells are `_windowTitlebarButtonSpacingWidth` = DAT_00a3f078 =
-# 1.0 pt apart — cell origins x = 5, 26, 47 (pitch 21). The 16x16 button
-# pictures are centred in their cells, so the emitted picture layout is
-# edge_inset 7, spacing 5 (picture origins x = 7, 28, 49).
-FIRST_BUTTON_INSET = 5       # from the window's left edge to the first button CELL
-BUTTON_CELL_WIDTH = 20
-BUTTON_CELL_GAP = 1
+# 14x16 pt on regular windows (`+[NSThemeFrame sizeOfTitlebarButtons:]`
+# @0x5256e), the first begins 7 pt from the window's left edge
+# (`_minXTitlebarWidgetInset`) and they are 6 pt apart
+# (`_windowTitlebarButtonSpacingWidth`): x = 7, 27, 47. The 16x16 pictures are
+# centred in their cells, at x = 6, 26, 46.
+FIRST_BUTTON_INSET = 7       # from the window's left edge to the first button CELL
+BUTTON_CELL_WIDTH = 14
+BUTTON_CELL_GAP = 6
+# The full screen button's 14x14 shape ends 4 pt from the right edge
+# (`_fullScreenButtonOrigin` @0x5fc9f); its picture has 1 pt of room around it.
+FULLSCREEN_BUTTON_INSET = 3
 # Utility-window button metrics [VERIFIED]: cells 13x14 pt (DAT_00a3f130 /
 # DAT_00a3f1b8), first inset 5.0, spacing 5.0 — cell origins x = 5, 23, 41
 # (pitch 18). The variant2 17x17 pictures are centred in the 13pt cells,
@@ -92,49 +93,21 @@ BUTTON_CELL_GAP = 1
 # origins x = 3, 21, 39 (pitch 18) — [VERIFIED] against the reference
 # screenshot.
 
-# The title bar's fill, row by row, decoded from the pattern artwork
-# AppKit actually tiles: HIToolbox's Extras2.rsrc 'pxm#' resources 2005
-# (regular 22-row bar, "Document Window Titlebar Stretch"), 2210 (utility
-# 16-row bar) and 2216 (side-utility), reached through AppKit's
-# _gThemeResourceTable — NOT through CoreUI's colour table, whose numbers
-# the earlier revisions used (they belong to other theme parts and do not
-# match this artwork). [VERIFIED] end-to-end in
-# docs/re/RE_SPEC_Mavericks_Chrome.md §7. Each entry is
-# (colour, first row, row count); the bar's bottom row is its separator
-# line, baked in here, so the theme's separator keys stay empty.
-TITLEBAR_ROWS = 22
-TITLEBAR_ACTIVE = [
-    ("#f9f9f9", 0, 1), ("#efefef", 1, 1), ("#e8e8e8", 2, 1), ("#e6e6e6", 3, 3),
-    ("#e4e4e4", 6, 1), ("#e3e3e3", 7, 1), ("#e2e2e2", 8, 1), ("#e0e0e0", 9, 1),
-    ("#dfdfdf", 10, 1), ("#dddddd", 11, 1), ("#dbdbdb", 12, 1), ("#d9d9d9", 13, 1),
-    ("#d7d7d7", 14, 1), ("#d6d6d6", 15, 1), ("#d3d3d3", 16, 1), ("#d1d1d1", 17, 1),
-    ("#cfcfcf", 18, 1), ("#cccccc", 19, 1), ("#cacaca", 20, 1),
-    ("#8c8c8c", 21, 1),
-]
-# The inactive bar alternates 2-row stripes; the artwork bakes the pattern
-# in (AppKit disables dithering for non-key windows and the stripes are
-# part of the pattern itself).
-TITLEBAR_INACTIVE = [
-    ("#fafafa", 0, 1), ("#f1f1f1", 1, 1), ("#ececec", 2, 1),
-    ("#f0f0f0", 3, 2), ("#ececec", 5, 2), ("#f0f0f0", 7, 2), ("#ececec", 9, 2),
-    ("#f0f0f0", 11, 2), ("#ececec", 13, 2), ("#f0f0f0", 15, 2), ("#ececec", 17, 2),
-    ("#f0f0f0", 19, 2),
-    ("#8c8c8c", 21, 1),
-]
-UTILITY_TITLEBAR_ROWS = 16
-UTILITY_TITLEBAR_ACTIVE = [
-    ("#f7f7f7", 0, 1), ("#ebebeb", 1, 1), ("#e6e6e6", 2, 2), ("#e5e5e5", 4, 1),
-    ("#e3e3e3", 5, 1), ("#e1e1e1", 6, 1), ("#dfdfdf", 7, 1), ("#dddddd", 8, 1),
-    ("#dadada", 9, 1), ("#d7d7d7", 10, 1), ("#d4d4d4", 11, 1), ("#d2d2d2", 12, 1),
-    ("#cfcfcf", 13, 2),
-    ("#8e8e8e", 15, 1),
-]
-# The utility bar's inactive separator is lighter than the active one.
-UTILITY_TITLEBAR_INACTIVE = [
-    ("#f0f0f0", 0, 2), ("#ececec", 2, 2), ("#f0f0f0", 4, 2), ("#ececec", 6, 2),
-    ("#f0f0f0", 8, 2), ("#ececec", 10, 2), ("#f0f0f0", 12, 2), ("#ececec", 14, 1),
-    ("#b3b3b3", 15, 1),
-]
+# The title bar's fill, as CoreUI draws it for every standard and utility
+# window (AppKit's _NSDrawThemeBackground, docs/re/RE_SPEC_Mavericks_Chrome.md
+# §7): color numbers 234 to 239 of its table, from the bar's top to its
+# bottom, under a grain; then a line over the lowest row and a lighter one
+# above it (numbers 240 to 243).
+TITLEBAR_ACTIVE = ((0, 0xeb), (0.5, 0xd2), (0.75, 0xc3), (1, 0xb4))
+TITLEBAR_INACTIVE = ((0, 0xfa), (1, 0xe1))
+# How much black the lowest row gets, and white the one above it.
+TITLEBAR_LINES_ACTIVE = (0.4, 0.1)
+TITLEBAR_LINES_INACTIVE = (0.25, 0.2)
+# The grain: 128 by 128 points, tiled.
+TITLEBAR_NOISE_ENTRY = 112
+TITLEBAR_NOISE_OPACITY = 0.3
+# The light first pixel row, one device pixel at any density (shared art 86).
+TITLEBAR_HIGHLIGHT = "#ffffff66"
 
 CORNER_RADIUS = 4
 # Utility windows (NSUtilityWindowMask) draw a perfect rectangle on 10.9.5:
@@ -152,33 +125,20 @@ UTILITY_CORNER_RADIUS = 0
 # highlight line; the title bar's first row is baked into the bands above).
 TOP_LINE = "#ffffff4d"
 
-# The window title: 10.9.5 draws it regular weight (not bold) in black with a
-# light emboss one pixel under the glyphs, on ALL windows — not only
-# unified/joined ones. [VERIFIED] chain (docs/re/RE_SPEC_Mavericks_Chrome.md
-# §3): `-[NSThemeFrame _currentTitleColor]` @0x16e959 returns
-# `+[NSColor windowFrameTextColor]` for regular themed windows in BOTH the
-# active and the inactive state (the inactive branch re-checks
-# `-[NSWindow _isDarkWindow]` @0x50c3d, which is YES for every NSThemeFrame
-# window: `__NSUseLeopardWindowValues` @0x3e709 returns constant 1 and
-# `_-usesCustomDrawing` @0x50c89 is NO because the border view is a member of
-# NSThemeFrame). `windowFrameTextColor` resolves on screen through
-# `-[NSDynamicSystemColor recacheColor]` @0x6434a →
-# `+[NSDynamicSystemColor windowFrameTextColor]` @0x799c2 →
-# `+[NSColor blackDeviceColor]` @0x64762 → block invoke @0x6479e →
-# `initWithWhite:0.0 alpha:1.0` = device black #000000. The inactive look
-# comes from the lighter inactive titlebar pattern (CoreUI state 3) and the
-# greyed traffic lights, not from dimmed text; the black@0.63 alpha path
-# (DAT_00a44e80) applies only to non-dark custom-drawing windows, and
-# white@0.63 only to HUD windows.
-TITLE_COLOR = "#000000"
-# [VERIFIED] emboss: the title cell's backgroundStyle is 2 (Dark) — set in
-# `-[NSFrameView initTitleCell:]` @0x64965 and not changed by activation — so
-# `__NSDrawTextCell` @0x189010 draws a copy of the glyphs 1pt BELOW them
-# (offset DAT_00a40320[0] = −1.0 in the unflipped title view) behind the main
-# text, in `+[NSColor _engravedOffsetTextColor]` @0x1a718d = white 1.0 at
-# alpha DAT_00a3f098 = 0.4 → #ffffff66, in both the active and inactive
-# state.
-TITLE_EMBOSS_COLOR = "#ffffff66"
+# The window title. AppKit gives its cell black, but draws the text of a cell
+# in a title bar through CoreUI ("TB Segment Effects" at text size): grey from
+# the top of the letters to their bottom, over a white copy one point lower.
+# Behind another window the same with less of both
+# (docs/re/RE_SPEC_Mavericks_Chrome.md §3).
+TITLE_COLORS = ("#2e2e2e", "#4d4d4d")
+TITLE_COLORS_INACTIVE = ("#2e2e2e94", "#4d4d4d94")
+TITLE_EMBOSS_COLOR = "#ffffff8c"
+TITLE_EMBOSS_COLOR_INACTIVE = "#ffffff4d"
+
+# The labels of About This Mac's tabs run between the title's two greys;
+# this is their middle.
+TAB_LABEL_COLOR = "#3e3e3e"
+TAB_LABEL_EMBOSS_COLOR = "#ffffff8c"
 
 # The window-title face in LucidaGrande.ttc. [VERIFIED] AppKit 10.9.5
 # meta-font chain (docs/re/RE_SPEC_Mavericks_Chrome.md §4): the title font is
@@ -477,59 +437,79 @@ def load_json(path):
         return json.load(file)
 
 
-def write_fullscreen_button_pictures(images_dir, picture_size):
-    """Writes OS X 10.7-10.9 style engraved right-side fullscreen button pictures."""
-    from PIL import ImageDraw
+# The full screen button: SArtFile 329 ([VERIFIED] NSTitlebarEnterFullScreen by
+# its pixels in the references), which CoreUI engraves into the bar with its
+# "Fullscreen Control Effects" (0x1195d0, docs/re/RE_SPEC_Mavericks_Chrome.md
+# §6). For each state how dark the shape is, the shadow falling into it from
+# above, and the glow along its edge.
+FULLSCREEN_BUTTON_ENTRY = 329
+FULLSCREEN_BUTTON_EFFECTS = {
+    "normal": (0.25, 0.30, 0.20), "hover": (0.40, 0.35, 0.25), "pressed": (0.55, 0.40, 0.30),
+    "inactive": (0.15, 0.15, 0.20), "disabled": (0.15, 0.15, 0.20),
+}
+FULLSCREEN_BUTTON_LIGHT = 0.5
+# How much of the shadow reaches the first, second... row under an edge, and of
+# the glow the outermost pixel. Measured at 2x in four references [VERIFIED].
+FULLSCREEN_BUTTON_SHADOW_ROWS = {1: (1.0,), 2: (0.80, 0.76, 0.25)}
+FULLSCREEN_BUTTON_GLOW = 0.83
+FULLSCREEN_BUTTON_LIGHT_SHARE = {1: 1.0, 2: 0.74}
 
-    w, h = picture_size
-    states = {
-        "normal": ((92, 92, 92, 240), (255, 255, 255, 165)),
-        "hover": ((52, 52, 52, 255), (255, 255, 255, 180)),
-        "pressed": ((24, 24, 24, 255), (255, 255, 255, 130)),
-        "inactive": ((150, 150, 150, 165), (255, 255, 255, 100)),
-        "disabled": ((160, 160, 160, 120), (255, 255, 255, 70)),
-    }
 
-    def draw_pair(draw, cx, cy, s, head, shaft, gap, rgba, dy=0.0):
-        d = shaft * 0.5 * (2 ** 0.5)
-        tx, ty = cx + s, cy - s + dy
-        draw.polygon([
-            (tx, ty),
-            (tx - head, ty),
-            (tx - head * 0.5 - d * 0.5, ty + head * 0.5 - d * 0.5),
-            (cx + gap - d * 0.5, cy - gap + dy - d * 0.5),
-            (cx + gap + d * 0.5, cy - gap + dy + d * 0.5),
-            (tx - head * 0.5 + d * 0.5, ty + head * 0.5 + d * 0.5),
-            (tx, ty + head),
-        ], fill=rgba)
-        bx, by = cx - s, cy + s + dy
-        draw.polygon([
-            (bx, by),
-            (bx + head, by),
-            (bx + head * 0.5 + d * 0.5, by - head * 0.5 + d * 0.5),
-            (cx - gap + d * 0.5, cy + gap + dy + d * 0.5),
-            (cx - gap - d * 0.5, cy + gap + dy - d * 0.5),
-            (bx + head * 0.5 - d * 0.5, by - head * 0.5 - d * 0.5),
-            (bx, by - head),
-        ], fill=rgba)
-        r_cap = shaft * 0.5
-        for px_c, py_c in ((cx + gap, cy - gap + dy), (cx - gap, cy + gap + dy)):
-            draw.ellipse([px_c - r_cap, py_c - r_cap, px_c + r_cap, py_c + r_cap], fill=rgba)
+def engrave_fullscreen_button(shape, size, density, effects, face=0, edge=255):
+    """The template `shape` engraved into a picture of `size` pixels: `face` is
+    the grey it darkens (or lightens) the bar with, `edge` that of the line
+    under it."""
+    fill, shadow, glow = effects
+    width, height = size
+    alpha = Image.new("L", size)
+    # AppKit centres it in the bar without its line, half a point lower.
+    alpha.paste(shape.convert("RGBA").getchannel("A"),
+                ((width - shape.width) // 2, (height - shape.height) // 2 + density - 1))
 
-    for state, (rgba, highlight) in states.items():
-        canvas = Image.new("RGBA", (w * 4, h * 4), (0, 0, 0, 0))
-        draw = ImageDraw.Draw(canvas)
-        cw, ch = canvas.size
-        cx, cy = cw * 0.5, ch * 0.5
-        s = min(cw, ch) * 0.26
-        head = s * 0.90
-        shaft = s * 0.26
-        gap = s * 0.14
-        # 1px engraved white highlight below the arrows, matching OS X 10.7-10.9.
-        draw_pair(draw, cx, cy, s, head, shaft, gap, highlight, dy=4.0)
-        draw_pair(draw, cx, cy, s, head, shaft, gap, rgba, dy=0.0)
-        canvas.resize((w * 2, h * 2), Image.LANCZOS).save(images_dir / f"fullscreen-{state}@2x.png")
-        canvas.resize((w, h), Image.LANCZOS).save(images_dir / f"fullscreen-{state}.png")
+    def moved(x, y):
+        """What is outside the shape, moved."""
+        return ImageChops.offset(outside, x, y)
+
+    outside = ImageChops.invert(alpha)
+    shades = [*FULLSCREEN_BUTTON_SHADOW_ROWS[density], 0]
+    shaded = Image.new("L", size)
+    for row, share in enumerate(shades[:-1]):
+        step = share - shades[row + 1]
+        reach = outside
+        for distance in range(1, row + 2):
+            reach = ImageChops.lighter(reach, moved(0, distance))
+        shaded = ImageChops.add(shaded, reach.point(lambda value, step=step: round(value * step)))
+    near = outside
+    for x, y in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+        near = ImageChops.lighter(near, moved(x, y))
+    under = ImageChops.offset(alpha, 0, 1)
+
+    engraved = Image.new("RGBA", size)
+    light = FULLSCREEN_BUTTON_LIGHT * FULLSCREEN_BUTTON_LIGHT_SHARE[density]
+    for y in range(height):
+        for x in range(width):
+            covered = alpha.getpixel((x, y)) / 255
+            left = ((1 - fill) * (1 - shadow * shaded.getpixel((x, y)) / 255)
+                    * (1 - glow * FULLSCREEN_BUTTON_GLOW * near.getpixel((x, y)) / 255))
+            dark = covered * (1 - left)
+            lit = (1 - covered) * light * under.getpixel((x, y)) / 255
+            if dark + lit > 0:
+                grey = round((face * dark + edge * lit) / (dark + lit))
+                engraved.putpixel((x, y), (grey, grey, grey, round(255 * (dark + lit))))
+    return engraved
+
+
+def write_fullscreen_button_pictures(artwork_dir, images_dir, picture_size, face=0, edge=255):
+    """Writes images/fullscreen-STATE.png, as large as the other buttons."""
+    for suffix, theme_suffix, density in (("1x", "", 1), ("2x", "@2x", 2)):
+        source = artwork_dir / "sartfile" / f"{FULLSCREEN_BUTTON_ENTRY:03d}-{suffix}.png"
+        if not source.is_file():
+            fail(f"{source} is missing. Decode SArtFile.bin first.")
+        size = tuple(length * density for length in picture_size)
+        with Image.open(source) as shape:
+            for state, effects in FULLSCREEN_BUTTON_EFFECTS.items():
+                engrave_fullscreen_button(shape, size, density, effects, face, edge).save(
+                    images_dir / f"fullscreen-{state}{theme_suffix}.png")
 
 
 def copy_button_pictures(artwork_dir, images_dir):
@@ -569,7 +549,8 @@ def copy_button_pictures(artwork_dir, images_dir):
     if len(sizes) != 1:
         fail(f"the button pictures are not all the same size: {sorted(sizes)}")
     size = sizes.pop()
-    write_fullscreen_button_pictures(images_dir, size)
+    write_fullscreen_button_pictures(artwork_dir, images_dir, size)
+    copy_shared_art(artwork_dir, images_dir, TITLEBAR_NOISE_ENTRY, "titlebar-noise")
     return size
 
 
@@ -732,10 +713,13 @@ DOCK_TILE_APPEAR_MS = 350
 # Theme picture name -> the tags of the original control picture.
 CONTROL_PICTURES = {
     "button": "pushbutton-clear-regular",
-    "button-pressed": "pushbutton-clear-pressed-regular",
+    # Pressed, a push button is blue whether it is the default one or not.
+    "button-pressed": "pushbutton-blue-pressed-regular",
     "button-disabled": "pushbutton-clear-disabled-regular",
     "button-default": "pushbutton-blue-regular",
     "button-default-pressed": "pushbutton-blue-pressed-regular",
+    # What the default button fades into and back, once a second.
+    "button-default-pulse": "pushbutton-blue-pulsed-regular",
     # The App Store's toolbar: the ◀ ▶ capsule, its pressed half, the line
     # between the halves, and the round search field made for toolbars.
     # "active" is the one a window in front draws; the plain tag is darker.
@@ -749,7 +733,7 @@ CONTROL_PICTURES = {
     "search-field": "textfieldround-active-regular",
     # The small size, which the About window's buttons have.
     "button-small": "pushbutton-clear-small",
-    "button-small-pressed": "pushbutton-clear-pressed-small",
+    "button-small-pressed": "pushbutton-blue-pressed-small",
     "button-small-disabled": "pushbutton-clear-disabled-small",
     "checkbox-off": "checkbox-active-clear-off-regular",
     "checkbox-off-pressed": "checkbox-clear-off-pressed-regular",
@@ -899,6 +883,14 @@ ABOUT_GENERIC_DISPLAY_PICTURE = "public.generic-lcd.icns"
 # the product entry, then the vendor entry, then the plist's global entry.
 DISPLAY_PANE_ICONS_PLIST = "System/Library/Displays/Overrides/Icons.plist"
 DISPLAY_PICTURE_SIZE = 226  # Display.nib's _displayImage frame, {226, 226}
+# The buttons a Retina screen's sizes are chosen with: Resolution1 is the one
+# with the most space, at the right. -[ResolutionButtonCell awakeFromNib].
+DISPLAY_PANE_RESOURCES = "System/Library/MonitorPanels/Display.monitorPanel/Contents/Resources"
+DISPLAY_RESOLUTIONS = 5
+DISPLAY_RESOLUTION_MARKS = {
+    "resolution_selected": "Selected", "resolution_hover": "Hover",
+    "resolution_line_right": "FadeLineRight",
+}
 # The Storage tab's drive icon. Verified from System Information.app
 # (RE_SPEC, "Storage drive icon"): SPInfoDiskCell setDisk: @0x100007ffe sets
 # the cell's 80x80 _iconView to the first partition's image, else
@@ -1123,22 +1115,30 @@ def make_logo_mask(root, images_dir):
         halves.save(images_dir / f"panel-logo-mask{suffix}.png")
 
 
-def titlebar_fill(rows, height):
-    """The theme's fill for a title bar whose rows are known exactly.
+def titlebar_fill(stops, lines, rows):
+    """The fill of a title bar of `rows` rows, with the two lines that end it.
 
-    Each run of equal-coloured rows becomes two gradient stops at the
-    run's first and last row boundary; neighbouring runs share a boundary
-    position, which cairo renders as a hard edge (verified), so every row
-    comes out in its exact colour at any display scale. Positions count
-    from the top of the bar (0.0) to the bottom (1.0).
+    `stops` are (place, grey) from the top (0) to the bottom (1). The lines
+    are part of the fill, so the bar stays `rows` high with them; two stops
+    at one place make a hard edge.
     """
-    stops = []
-    for color, first, count in rows:
-        stops.append((first / height, color))
-        stops.append(((first + count) / height, color))
-    gradient_colors = ", ".join(f'"{color}"' for _, color in stops)
-    positions = ", ".join(f"{position:.9g}" for position, _ in stops)
-    return f"{{ gradient = [{gradient_colors}], positions = [{positions}] }}"
+    def grey_at(place):
+        for (start, first), (end, last) in zip(stops, stops[1:]):
+            if place <= end:
+                return first + (last - first) * (place - start) / (end - start)
+        return stops[-1][1]
+
+    black, white = lines
+    lighter, darker = (rows - 2) / rows, (rows - 1) / rows
+    filled = [stop for stop in stops if stop[0] < lighter] + [(lighter, grey_at(lighter))]
+    filled += [(place, grey + (255 - grey) * white)
+               for place, grey in ((lighter, grey_at(lighter)), (darker, grey_at(darker)))]
+    filled += [(place, grey_at(place) * (1 - black)) for place in (darker, 1)]
+    colors = ", ".join('"#' + f"{round(grey):02x}" * 3 + '"' for _, grey in filled)
+    places = ", ".join(f"{place:.9g}" for place, _ in filled)
+    return (f'{{ gradient = [{colors}], positions = [{places}], '
+            f'overlay = {{ image = "images/titlebar-noise.png", '
+            f'opacity = {TITLEBAR_NOISE_OPACITY}, blend = "overlay" }} }}')
 
 
 def copy_dock_pictures(resources_dir, images_dir):
@@ -2074,7 +2074,24 @@ def make_display_pane_pictures(root, images_dir):
         lines.append("picture_vendors = { " + ", ".join(vendor_lines) + " }")
     if product_lines:
         lines.append("picture_products = { " + ", ".join(product_lines) + " }")
-    return lines
+    return lines + make_resolution_pictures(root, images_dir)
+
+
+def make_resolution_pictures(root, images_dir):
+    """Writes the pictures of the Displays pane's resolution buttons. Returns
+    their [settings.display] keys as TOML lines."""
+
+    def picture_file(source):
+        name = f"display-{source.lower()}"
+        path = root / DISPLAY_PANE_RESOURCES / f"{source}.tiff"
+        if not path.is_file():
+            fail(f"{path} is missing")
+        save_densities(tiff_pages(path), images_dir, name)
+        return f"images/{name}.png"
+
+    buttons = ", ".join(f'"{picture_file(f"Resolution{number + 1}")}"' for number in range(DISPLAY_RESOLUTIONS))
+    return [f"resolution_pictures = [{buttons}]"] + [
+        f'{key} = "{picture_file(source)}"' for key, source in DISPLAY_RESOLUTION_MARKS.items()]
 
 
 def decode_pxm_list(blob):
@@ -2532,12 +2549,8 @@ button_disabled_text_color = "#00000060"
 def build_theme_text(picture_size, status_icons, dialog_icons, banner_backgrounds, display_picture_lines):
     picture_width, picture_height = picture_size
 
-    # The button pictures are centred on their cells ([VERIFIED] AppKit cell
-    # model: 20x18pt cells at x = 5, 26, 47 with 1pt gaps; the 16x16 pictures
-    # sit 2pt inside each cell), so each picture is offset from its cell by
-    # half the difference on both sides — negative here, since the pictures
-    # are NARROWER than the cells. With the verified constants this emits
-    # edge_inset 7 and spacing 5: picture origins x = 7, 28, 49, pitch 21.
+    # The pictures are centred on the button cells, so each begins half the
+    # difference before its cell: x = 6, 26, 46.
     overhang = (picture_width - BUTTON_CELL_WIDTH) // 2
     edge_inset = FIRST_BUTTON_INSET - overhang
     spacing = BUTTON_CELL_GAP - 2 * overhang
@@ -2545,16 +2558,12 @@ def build_theme_text(picture_size, status_icons, dialog_icons, banner_background
     banner_background_list = ", ".join(
         '{ image = "' + path + '", slice = ' + str(BANNER_SLICE) + ' }' for path in banner_backgrounds)
 
-    active_gradient = titlebar_fill(TITLEBAR_ACTIVE, TITLEBAR_ROWS)
-    inactive_gradient = titlebar_fill(TITLEBAR_INACTIVE, TITLEBAR_ROWS)
-    utility_active_gradient = titlebar_fill(UTILITY_TITLEBAR_ACTIVE, UTILITY_TITLEBAR_ROWS)
-    utility_inactive_gradient = titlebar_fill(UTILITY_TITLEBAR_INACTIVE, UTILITY_TITLEBAR_ROWS)
-
-    # [VERIFIED] the inactive title is the same windowFrameTextColor black as
-    # the active one (AppKit _currentTitleColor @0x16e959: the inactive branch
-    # returns windowFrameTextColor for _isDarkWindow = YES, which every
-    # NSThemeFrame window is); only HUD and custom-drawing windows dim.
-    inactive_title_color = TITLE_COLOR
+    active_gradient = titlebar_fill(TITLEBAR_ACTIVE, TITLEBAR_LINES_ACTIVE, TITLEBAR_HEIGHT)
+    inactive_gradient = titlebar_fill(TITLEBAR_INACTIVE, TITLEBAR_LINES_INACTIVE, TITLEBAR_HEIGHT)
+    utility_active_gradient = titlebar_fill(
+        TITLEBAR_ACTIVE, TITLEBAR_LINES_ACTIVE, UTILITY_TITLEBAR_HEIGHT)
+    utility_inactive_gradient = titlebar_fill(
+        TITLEBAR_INACTIVE, TITLEBAR_LINES_INACTIVE, UTILITY_TITLEBAR_HEIGHT)
 
     about_tab_well_lines = "\n".join(f'{key} = "{value}"' for key, value in ABOUT_TAB_WELL.items())
     display_picture_text = "\n".join(display_picture_lines)
@@ -2618,13 +2627,8 @@ app_grid_label = {{ family = "{UI_FONT_FAMILY}", size = 13, bold = true }}
 [window.titlebar]
 height = {TITLEBAR_HEIGHT}
 
-# The bars' fills are the verified Extras2.rsrc 'pxm#' pattern rows
-# (docs/re/RE_SPEC_Mavericks_Chrome.md §7), one gradient stop pair per row
-# run, so each row keeps its exact colour. The bottom row of each bar is
-# its separator line and the top row its highlight, both baked into the
-# bands, so the separator and highlight keys stay empty. The pattern
-# artwork carries no noise texture — _drawNormalTitleBar makes a single
-# pattern fill — so there is no overlay either.
+# The bars' last two rows are a lighter and a dark line, part of the fill, so
+# the separator keys stay empty.
 background          = {active_gradient}
 background_inactive = {inactive_gradient}
 
@@ -2635,29 +2639,25 @@ background_utility_inactive = {utility_inactive_gradient}
 separator          = []
 separator_inactive = []
 
-highlight          = []
-highlight_inactive = []
+highlight          = ["{TITLEBAR_HIGHLIGHT}"]
+highlight_inactive = ["{TITLEBAR_HIGHLIGHT}"]
+highlight_hairline = true
 
-background_joined = {{ gradient = ["#e8e8e8", "#d1d1d1"], positions = [0, 1] }}
+background_joined = {{ gradient = ["#eaeaea", "#d1d1d1"], positions = [0, 1] }}
 separator_joined = []
-background_joined_inactive = {{ gradient = ["#f8f8f8", "#eeeeee"], positions = [0, 1] }}
+background_joined_inactive = {{ gradient = ["#fafafa", "#eeeeee"], positions = [0, 1] }}
 separator_joined_inactive = []
 
-title_color          = "{TITLE_COLOR}"
-title_color_inactive = "{inactive_title_color}"
-# 10.9.5 draws the title with a light emboss one pixel under the glyphs on
-# ALL windows ([VERIFIED] against the AppKit 10.9.5 NSThemeFrame drawing
-# chain; see docs/re/RE_SPEC_Mavericks_Chrome.md §5): a copy of the glyphs 1pt
-# below, drawn behind the text, in white at alpha 0.4 — the title cell keeps
-# backgroundStyle 2 (Dark) in both the active and inactive state, so the
-# emboss is the same for both.
+# The title's grey runs from the top of its letters to their bottom.
+title_color                 = "{TITLE_COLORS[0]}"
+title_color_bottom          = "{TITLE_COLORS[1]}"
+title_color_inactive        = "{TITLE_COLORS_INACTIVE[0]}"
+title_color_inactive_bottom = "{TITLE_COLORS_INACTIVE[1]}"
 title_emboss_color          = "{TITLE_EMBOSS_COLOR}"
-title_emboss_color_inactive = "{TITLE_EMBOSS_COLOR}"
+title_emboss_color_inactive = "{TITLE_EMBOSS_COLOR_INACTIVE}"
 
-# A window whose tool bar joins the title bar draws its title the same way
-# as any other window on 10.9.5 (regular weight, black, light emboss); these
-# keys remain for themes that distinguish the two.
-title_color_joined = "{TITLE_COLOR}"
+# The same over a joined tool bar.
+title_color_joined = "{TITLE_COLORS[0]}"
 title_bold_joined = false
 title_emboss_color_joined = "{TITLE_EMBOSS_COLOR}"
 
@@ -2675,6 +2675,7 @@ size = [{picture_width}, {picture_height}]
 
 spacing = {spacing}
 edge_inset = {edge_inset}
+fullscreen_edge_inset = {FULLSCREEN_BUTTON_INSET}
 
 hover_together = true
 
@@ -2834,8 +2835,17 @@ button = {{ image = "images/controls/button.png", slice = {CONTROL_BUTTON_SLICE}
 button_pressed = {{ image = "images/controls/button-pressed.png", slice = {CONTROL_BUTTON_SLICE} }}
 button_default = {{ image = "images/controls/button-default.png", slice = {CONTROL_BUTTON_SLICE} }}
 button_default_pressed = {{ image = "images/controls/button-default-pressed.png", slice = {CONTROL_BUTTON_SLICE} }}
+button_default_pulse = {{ image = "images/controls/button-default-pulse.png", slice = {CONTROL_BUTTON_SLICE} }}
+button_pulse_ms = 1000
 button_text_baseline_row = 19
 top_share = 0.22
+
+# A sheet: see docs/re/APPKIT_FACTS.md, "Sheets".
+[dialog.sheet]
+background = "#ececece6"
+background_blur = 4
+top_shadow = ["#00000044", "#0000003d", "#00000036", "#0000002d", "#00000020", "#00000017", "#0000000f", "#00000009", "#00000005", "#00000001"]
+shadow = {{ color = "#00000099", offset = [0, 4], blur = 4 }}
 
 [dialog.authentication]
 background = "#ededed"
@@ -2883,31 +2893,18 @@ link_arrow_right = "images/about-arrow-right.png"
 link_arrow_right_selected = "images/about-arrow-right-selected.png"
 link_arrow_left = "images/about-arrow-left.png"
 link_arrow_left_selected = "images/about-arrow-left-selected.png"
-# The compositor's 22-row title bar runs on into this 20-row toolbar.
-toolbar_height = 20
-# Left margin before the first toolbar tab. The tab bar sits BELOW the
-# traffic lights (the compositor draws the title bar above the QML content),
-# so the tabs only need a small leading margin aligning near the red
-# button's left edge (~5pt cell inset + ~2-3pt padding), not the full
-# traffic-light width. [VERIFIED] against the 10.9.5 appearance: the
-# Overview well starts ~7-8px from the left window border.
-toolbar_left_margin = 8
-# The toolbar continues the joined title bar as ONE continuous ramp: real
-# 10.9.5 draws the unified title+toolbar area from a single smooth gradient
-# artwork (Extras2.rsrc 'pxm#' 5900/5910 via _drawUnifiedToolbarBackgroundInRect:
-# [VERIFIED] docs/re/RE_SPEC_Mavericks_Chrome.md §7), with no line where the
-# title bar meets the toolbar. The compositor's 22-row background_joined runs
-# #e8e8e8->#d1d1d1; this 20-row toolbar keeps that slope (~1.05/row) down to
-# #bdbdbd — a steeper bottom (the old #b4b4b4, ~1.53/row) kinked the ramp at
-# the boundary and read as a faint horizontal line above the tabs. The top is
-# #d2d2d2, one step ABOVE the title bar's last #d1d1d1 on purpose: both
-# renderers sample gradients at pixel centres, and measured live that pair
-# renders the boundary as an exact 1-value step like every other row (with
-# #d1d1d1 the two roundings straddle and render a doubled step). Do not
-# "fix" the apparent off-by-one. Inactive likewise continues
-# background_joined_inactive's #f8f8f8->#eeeeee (~0.45/row) to #e5e5e5.
-toolbar = {{ gradient = ["#d2d2d2", "#bdbdbd"] }}
-toolbar_inactive = {{ gradient = ["#eeeeee", "#e5e5e5"] }}
+# 10.9.5's bar has 43 rows: the compositor's 22-row title bar and these. The
+# toolbar's gradient runs on from where background_joined ends to the bar's
+# lowest grey (docs/re/RE_SPEC_Mavericks_Chrome.md section 7).
+toolbar_height = 21
+# Beside the tabs, at both ends of the bar.
+toolbar_left_margin = 4
+toolbar = {{ gradient = ["#d1d1d1", "#b0b0b0"] }}
+toolbar_inactive = {{ gradient = ["#eeeeee", "#dfdfdf"] }}
+toolbar_border_light_color = "#ffffff1a"
+toolbar_border_light_color_inactive = "#ffffff33"
+# The labels stand on this row of the toolbar.
+tab_label_baseline = 12
 toolbar_border_color = "#6a6a6a"
 toolbar_border_color_inactive = "#a6a6a6"
 tab_selected_top = "#c4c4c4"
@@ -2930,15 +2927,10 @@ tab_selected = {{ image = "images/about-tab-selected.png", slice = [7, 7, 7, 7] 
 # with a black shadow (alpha 1-0.3, 1pt down, blur 1.0); the port
 # approximates the blurred shadow with a hard 1pt-down label copy.
 tab_label_shadow_color = "#00000066"
-# The tab labels themselves, as 10.9.5 draws them (RE_SPEC U7.3): regular
-# weight with a light emboss 1pt under the glyphs. They follow the window
-# title colour (TITLE_COLOR — [VERIFIED] black via the windowFrameTextColor
-# chain, docs/re/RE_SPEC_Mavericks_Chrome.md §3) and emboss
-# (TITLE_EMBOSS_COLOR — [VERIFIED] white at alpha 0.4); that the tab labels
-# match the title exactly is [INFERRED] from the 10.9.5 appearance. Themes
-# without these keys (plain) keep the table's text colour and draw no emboss.
-tab_label_color = "{TITLE_COLOR}"
-tab_label_emboss_color = "{TITLE_EMBOSS_COLOR}"
+# The tab labels themselves, drawn as the window's title. Themes without
+# these keys (plain) keep the table's text color and draw no emboss.
+tab_label_color = "{TAB_LABEL_COLOR}"
+tab_label_emboss_color = "{TAB_LABEL_EMBOSS_COLOR}"
 # Memory page: the blue capacity badge and the slot tiles (SPInfoMemoryView).
 # [VERIFIED] SPInfoMemoryBadgeView drawRect: @0x10000cccc — HSB(0.55, 0.8, 0.8)
 # at the top = #299bcc, HSB(0.55, 0.8, 0.5) at the bottom = #1a6180, angle 90.
@@ -3093,15 +3085,15 @@ selected_text_color = "#ffffff"
 # segment of that capsule with its words in it, and the toolbar's rounded
 # search field. The numbers are read off 10-9-Mavericks-System-Preferences-0.png,
 # in points: 53 for the pair, 8 between it and Show All, 80 for Show All, 165
-# for the field, 8 from the window's edge to the controls at its ends, 1 from
-# the bar's top to them, and 32 for the bar under the title bar. The pictures
+# for the field, 8 from the window's edge to the controls at its ends, 2 from
+# the bar's top to them, and 33 for the bar under the title bar. The pictures
 # are 23 tall, 22 of control and a line of light under it (light_below). The
 # ring's strengths are those of its blue over what lies under it there.
 [settings.toolbar]
-height = 32
+height = 33
 margin = 8
 gap = 8
-controls_top = 1
+controls_top = 2
 text_size = 13
 back_forward_size = [53, 23]
 back_forward = {{ image = "images/controls/toolbar-segments.png", slice = [0, 5, 0, 5] }}
@@ -3129,8 +3121,18 @@ focus_color = "#599bd7"
 # The Displays pane's picture of the display (RE_SPEC_DisplaysPane.md §10).
 # IOKit merges the installer's Displays/Overrides/Icons.plist into each
 # display's info dictionary; the pane walks the same chain for the picture
-# it loads: picture_products, then picture_vendors, then picture.
+# it loads: picture_products, then picture_vendors, then picture. The
+# resolution pictures are its buttons for a Retina screen's sizes, the most
+# space first.
 [settings.display]
+# The Arrangement tab's screens, from Generic RGB (DrawRectProc in Arrange).
+arrangement_background = "#ffffff80"
+arrangement_border = "#bfbfbfb3"
+arrangement_screen = "#639dd6"
+arrangement_line = "#000000"
+arrangement_held = "#ff2600"
+arrangement_menu_bar = "#ffffff"
+arrangement_menu_bar_held = "#91c6fb"
 {display_picture_text}
 
 # The Notifications pane (docs/re/RE_SPEC_NotificationsPane.md): its nibs'

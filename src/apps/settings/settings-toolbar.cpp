@@ -596,9 +596,13 @@ void ShowAllButton::paintEvent(QPaintEvent*)
     face.setPixelSize(looks.text_size);
     painter.setFont(face);
     QColor colour = looks.show_all_text_color;
-    if (!isEnabled() || !active)
+    if (!isEnabled())
     {
         colour.setAlphaF(0.45);
+    } else if (!active)
+    {
+        // The same strength as an inactive window's title.
+        colour.setAlphaF(0.58);
     }
     painter.setPen(colour);
     // Centred to the screen's own pixels; the toolkit would round to points.

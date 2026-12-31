@@ -368,13 +368,15 @@ void trafficLight(QPainter &p, const QRectF &r, int which, bool active, bool hov
     p.restore();
 }
 
-void fullscreenButton(QPainter &p, const QRectF &r, bool pressed)
+void fullscreenButton(QPainter &p, const QRectF &r, bool active, bool hover, bool pressed)
 {
-    const QIcon icon = captionIcon(Theme::dark() ? QStringLiteral("dark/fullscreen") : QStringLiteral("fullscreen"));
+    const QString name = Theme::dark() ? QStringLiteral("dark/fullscreen") : QStringLiteral("fullscreen");
+    const QLatin1String state(pressed ? "-pressed" : hover ? "-hover" : active ? "-normal" : "-inactive");
+    QIcon icon = captionIcon(name + state);
+    if (icon.isNull())
+        icon = captionIcon(name);
     p.save();
     p.setRenderHint(QPainter::SmoothPixmapTransform, true);
-    if (pressed)
-        p.setOpacity(0.6);
     if (!icon.isNull())
         icon.paint(&p, r.toRect());
     else
@@ -460,6 +462,28 @@ void embossText(QPainter &p, const QRectF &r, int flags, const QString &text, co
         p.drawText(r.translated(0, darkShadow ? -1 : 1), flags, text);
     }
     p.setPen(color);
+    p.drawText(r, flags, text);
+    p.restore();
+}
+
+void titleText(QPainter &p, const QRectF &r, int flags, const QString &text, bool active)
+{
+    const Colors &c = Theme::c();
+    const QColor top = active ? c.titleText : c.titleTextInactive;
+    const QColor bottom = active ? c.titleTextBottom : c.titleTextInactiveBottom;
+    const QColor shadow = !active && c.titleShadowInactive.isValid() ? c.titleShadowInactive : c.titleShadow;
+    embossText(p, r, flags, text, bottom.isValid() ? QColor(Qt::transparent) : top, shadow);
+    if (!bottom.isValid())
+        return;
+    // The shading runs over the letters that are there, not the whole line.
+    const QFontMetricsF metrics(p.font());
+    const QRectF ink = metrics.tightBoundingRect(text);
+    const qreal baseline = metrics.boundingRect(r, flags, text).top() + metrics.ascent();
+    QLinearGradient run(0, baseline + ink.top(), 0, baseline + ink.bottom());
+    run.setColorAt(0, top);
+    run.setColorAt(1, bottom);
+    p.save();
+    p.setPen(QPen(QBrush(run), 1));
     p.drawText(r, flags, text);
     p.restore();
 }

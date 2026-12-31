@@ -9,6 +9,8 @@ struct Palette {
     bool dark = false;
     QColor windowLine;
     QColor barTop, barBottom, barLine, barHighlight, barTopInactive, barBottomInactive, title, titleInactive;
+    // Set where the title bar has the four-step gradient and the shaded title.
+    QColor barUpper, barLower, titleBottom, titleBottomInactive, titleShadow, titleShadowInactive;
     QColor btnTop, btnBottom, btnBorder, btnGlyph, btnPressedTop, btnPressedBottom;
     QColor fieldFill, fieldBorder, fieldText, fieldPlaceholder;
     QColor listBg, listLine, listName, listPreview, listTime, listSelTop, listSelBottom, listSelLine, listSelText, listSelTime;

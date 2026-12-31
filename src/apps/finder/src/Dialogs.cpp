@@ -621,10 +621,9 @@ void QuickLook::paintPanel(QPainter &p, const QRect &panel, bool drawTextSnap, c
     Glyph::trafficLight(p, QRectF(panel.left() + 8, panel.top() + 5, 12, 12), Glyph::CloseLight, true, m_closePressed, m_closePressed);
 
     p.setFont(Theme::font(13));
-    p.setPen(c.titleText);
     const int titleW = qMax(0, panel.width() - 240);
-    p.drawText(QRect(panel.left() + 120, panel.top(), titleW, kTitleHeight), Qt::AlignCenter,
-               p.fontMetrics().elidedText(FileUtil::displayName(fi), Qt::ElideMiddle, titleW));
+    Glyph::titleText(p, QRect(panel.left() + 120, panel.top(), titleW, kTitleHeight), Qt::AlignCenter,
+                     p.fontMetrics().elidedText(FileUtil::displayName(fi), Qt::ElideMiddle, titleW), true);
 
     p.setRenderHint(QPainter::Antialiasing, true);
     const QRect obRect = openRect(panel);

@@ -563,6 +563,30 @@ void Segmented::mousePressEvent(QMouseEvent *e)
     }
 }
 
+static QIcon fullscreenIcon(bool active, bool hover, bool pressed)
+{
+    static QHash<QString, QIcon> icons;
+    static QString cachedDir;
+    if (Style::themeDirectory() != cachedDir) {
+        icons.clear();
+        cachedDir = Style::themeDirectory();
+    }
+    const QString name = Style::dark() ? QStringLiteral("messages/caption/dark/fullscreen") : QStringLiteral("messages/caption/fullscreen");
+    const QString state = pressed ? QStringLiteral("-pressed") : hover ? QStringLiteral("-hover")
+        : active ? QStringLiteral("-normal") : QStringLiteral("-inactive");
+    QIcon &icon = icons[name + state];
+    if (icon.isNull()) {
+        for (const QString &size : {QString(), QStringLiteral("@2x")}) {
+            QString path = Style::assetPath(name + state + size + QStringLiteral(".png"));
+            if (path.isEmpty())
+                path = Style::assetPath(name + size + QStringLiteral(".png"));
+            if (!path.isEmpty())
+                icon.addPixmap(QPixmap::fromImage(QImage(path)));
+        }
+    }
+    return icon;
+}
+
 TitleBar::TitleBar(QWidget *parent)
     : QWidget(parent)
     , compose(new ToolButton(Glyphs::Compose, this))
@@ -646,6 +670,10 @@ void TitleBar::paintEvent(QPaintEvent *)
     }
     QLinearGradient g(r.topLeft(), r.bottomLeft());
     g.setColorAt(0, active ? c.barTop : c.barTopInactive);
+    if (active && c.barUpper.isValid()) {
+        g.setColorAt(0.5, c.barUpper);
+        g.setColorAt(0.75, c.barLower);
+    }
     g.setColorAt(1, active ? c.barBottom : c.barBottomInactive);
     p.setPen(Qt::NoPen);
     p.setBrush(g);
@@ -658,31 +686,12 @@ void TitleBar::paintEvent(QPaintEvent *)
     if (!m_system) {
         for (int i = 0; i < 3; ++i)
             Glyphs::trafficLight(p, lightRect(i), Glyphs::Light(i), active, m_hoverLights, m_pressedLight == i);
-        static QIcon fsIcons[2];
-        static QString fsCachedDir;
-        const QString fsCurDir = Style::themeDirectory();
-        if (fsCurDir != fsCachedDir) {
-            fsIcons[0] = QIcon();
-            fsIcons[1] = QIcon();
-            fsCachedDir = fsCurDir;
-        }
-        QIcon &fsIcon = fsIcons[Style::dark() ? 1 : 0];
-        if (fsIcon.isNull()) {
-            const QString prefix = Style::dark() ? QStringLiteral("messages/caption/dark/fullscreen") : QStringLiteral("messages/caption/fullscreen");
-            const QString fp1 = Style::assetPath(prefix + QStringLiteral(".png"));
-            const QString fp2 = Style::assetPath(prefix + QStringLiteral("@2x.png"));
-            if (!fp1.isEmpty())
-                fsIcon.addFile(fp1, QSize(15, 16));
-            if (!fp2.isEmpty())
-                fsIcon.addFile(fp2, QSize(30, 32));
-        }
+        const QIcon fsIcon = fullscreenIcon(active, m_hoverFullscreen, m_pressedLight == 3);
         p.save();
-        if (m_pressedLight == 3)
-            p.setOpacity(0.6);
         if (!fsIcon.isNull())
-            fsIcon.paint(&p, QRect(width() - 22, 3, 15, 16));
+            fsIcon.paint(&p, fullscreenRect());
         else {
-            const QPointF ctr(width() - 14.5, 11);
+            const QPointF ctr = QRectF(fullscreenRect()).center();
             const qreal s = 4.4;
             const qreal head = 3.9;
             const QColor col = Style::dark() ? QColor(200, 200, 200) : QColor(78, 78, 78);
@@ -703,11 +712,24 @@ void TitleBar::paintEvent(QPaintEvent *)
         }
         p.restore();
         p.setFont(Style::font(13));
-        p.setPen(Style::dark() ? QColor(0, 0, 0, 110) : QColor(255, 255, 255, 190));
+        p.setPen(active ? c.titleShadow : c.titleShadowInactive);
         const QRectF tr(80, 0, width() - 160, m_titleH);
         const QString t = QFontMetrics(p.font()).elidedText(m_title, Qt::ElideRight, int(tr.width()));
         p.drawText(tr.translated(0, 1), Qt::AlignCenter, t);
-        p.setPen(active ? c.title : c.titleInactive);
+        const QColor top = active ? c.title : c.titleInactive;
+        const QColor bottom = active ? c.titleBottom : c.titleBottomInactive;
+        if (bottom.isValid()) {
+            // Over the letters that are there, not the whole line.
+            const QFontMetricsF metrics(p.font());
+            const QRectF ink = metrics.tightBoundingRect(t);
+            const qreal baseline = metrics.boundingRect(tr, Qt::AlignCenter, t).top() + metrics.ascent();
+            QLinearGradient run(0, baseline + ink.top(), 0, baseline + ink.bottom());
+            run.setColorAt(0, top);
+            run.setColorAt(1, bottom);
+            p.setPen(QPen(QBrush(run), 1));
+        } else {
+            p.setPen(top);
+        }
         p.drawText(tr, Qt::AlignCenter, t);
     }
 
@@ -745,7 +767,7 @@ int TitleBar::lightAt(const QPoint &pos) const
     for (int i = 0; i < 3; ++i)
         if (lightRect(i).adjusted(-2, -2, 2, 2).contains(pos))
             return i;
-    if (QRect(width() - 25, 0, 22, m_titleH).contains(pos))
+    if (fullscreenRect().contains(pos))
         return 3;
     return -1;
 }
@@ -772,6 +794,11 @@ void TitleBar::mouseMoveEvent(QMouseEvent *e)
     const bool hover = !m_system && QRectF(4, 0, 68, m_titleH).contains(e->position());
     if (hover != m_hoverLights) {
         m_hoverLights = hover;
+        update();
+    }
+    const bool overFullscreen = lightAt(e->position().toPoint()) == 3;
+    if (overFullscreen != m_hoverFullscreen) {
+        m_hoverFullscreen = overFullscreen;
         update();
     }
     if (m_dragArmed && (e->buttons() & Qt::LeftButton) && (e->position().toPoint() - m_pressPos).manhattanLength() > 3) {
@@ -812,8 +839,9 @@ void TitleBar::mouseDoubleClickEvent(QMouseEvent *e)
 
 void TitleBar::leaveEvent(QEvent *)
 {
-    if (m_hoverLights) {
+    if (m_hoverLights || m_hoverFullscreen) {
         m_hoverLights = false;
+        m_hoverFullscreen = false;
         update();
     }
 }

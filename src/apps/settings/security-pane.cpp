@@ -10,7 +10,6 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QListWidget>
-#include <QMessageBox>
 #include <QProcess>
 #include <QProgressBar>
 #include <QPushButton>
@@ -20,6 +19,7 @@
 #include <QVBoxLayout>
 
 #include "choices.hpp"
+#include "confirm-sheet.hpp"
 #include "pane-parts.hpp"
 
 namespace
@@ -321,7 +321,7 @@ SecurityPane::SecurityPane(Choices& choices, QWidget* parent) : QWidget(parent),
     clear_recent->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
     connect(clear_recent, &QPushButton::clicked, this, [this]() {
         this->choices.set(QStringLiteral("panel"), QStringLiteral("recent_items"), QStringList());
-        QMessageBox::information(this, QStringLiteral("Privacy"), QStringLiteral("Recent items cleared."));
+        tellOnSheet(this, this->choices, QStringLiteral("Recent items cleared."));
     });
     auto* priv_form = new QFormLayout(priv);
     priv_form->setLabelAlignment(Qt::AlignRight | Qt::AlignTop);
@@ -472,8 +472,7 @@ void SecurityPane::setPamServiceEnabled(const QString& service, bool enable)
     {
         const QString err = QString::fromUtf8(proc.readAllStandardError()).trimmed();
         if (!err.isEmpty())
-            QMessageBox::warning(this, QStringLiteral("Fingerprint Setup"),
-                                 QStringLiteral("Could not update /etc/pam.d/%1:\n%2").arg(service, err));
+            tellOnSheet(this, choices, QStringLiteral("Could not update /etc/pam.d/%1.").arg(service), err);
     }
     refreshPamState();
 }
@@ -712,8 +711,7 @@ void SecurityPane::removeSelectedFinger()
     if (proc.exitCode() != 0)
     {
         const QString err = QString::fromUtf8(proc.readAllStandardError()).trimmed();
-        QMessageBox::warning(this, QStringLiteral("Remove Fingerprint"),
-                             err.isEmpty() ? QStringLiteral("Could not remove fingerprint.") : err);
+        tellOnSheet(this, choices, QStringLiteral("Could not remove fingerprint."), err);
     }
     refreshFingerprint();
 }
@@ -722,11 +720,8 @@ void SecurityPane::removeAllFingers()
 {
     if (fp_enrolled.isEmpty())
         return;
-    const auto answer = QMessageBox::question(
-        this,
-        QStringLiteral("Remove All Fingerprints"),
-        QStringLiteral("Delete all enrolled fingerprints for %1?").arg(fp_user));
-    if (answer != QMessageBox::Yes)
+    if (!askOnSheet(this, choices, QStringLiteral("Delete all enrolled fingerprints for %1?").arg(fp_user), QString(),
+            QStringLiteral("Delete"), true))
         return;
 
     QProcess proc;
@@ -735,8 +730,7 @@ void SecurityPane::removeAllFingers()
     if (proc.exitCode() != 0)
     {
         const QString err = QString::fromUtf8(proc.readAllStandardError()).trimmed();
-        QMessageBox::warning(this, QStringLiteral("Remove All Fingerprints"),
-                             err.isEmpty() ? QStringLiteral("Could not remove fingerprints.") : err);
+        tellOnSheet(this, choices, QStringLiteral("Could not remove fingerprints."), err);
     }
     refreshFingerprint();
 }

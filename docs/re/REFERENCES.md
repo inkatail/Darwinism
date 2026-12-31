@@ -24,6 +24,10 @@ Seen by looking through all of them. For these, use the binaries and resources, 
 
 Inactive windows do appear, but only behind others, as in `Command-Tab`, `Mail`, `iBooks` and `Finder-Quick-Look`.
 
+## Recording
+
+`2026-12-31 18-30-53.mp4` (kept by the user, outside git) shows the Displays pane of 10.9.5 in QEMU at **1x**: opening it, Best for display and Scaled, the Color tab, pressed buttons, and the window inactive. It has one plain screen of one size, so no Arrangement tab, no mode change and no sheet. Cut-out frames: `../re-workspace/displays-verify/vid/`.
+
 ## Useful for more than their subject
 
 | Picture | Also shows |
