@@ -2,10 +2,10 @@
 
 #include "FileOps.h"
 #include "FileUtil.h"
+#include "FolderReader.h"
 #include "Versions.h"
 
 #include <QApplication>
-#include <QDirIterator>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileSystemModel>
@@ -20,6 +20,9 @@
 #include <QXmlStreamReader>
 
 #include <algorithm>
+#include <limits>
+#include <numeric>
+#include <vector>
 
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
 #include <QAbstractFileIconProvider>
@@ -60,16 +63,18 @@ QString columnTitle(int column)
     return headerTitle(column);
 }
 
-QString columnKey(int column)
+QString columnKey(int column, const QString &scope)
 {
     static const char *const names[Col::Count] = {"Name", "Size", "Kind", "Date", "Created", "LastOpened", "Added", "Tags", "Version",
                                                     "Comments"};
-    return QStringLiteral("View/Show%1Column").arg(QLatin1String(names[column]));
+    return (scope.isEmpty() ? QStringLiteral("View") : scope) + QStringLiteral("/Show%1Column").arg(QLatin1String(names[column]));
 }
 
-bool columnShown(int column)
+bool columnShown(int column, const QString &scope)
 {
-    return column == Col::Name || QSettings().value(columnKey(column), column <= Col::Date).toBool();
+    // All My Files, the one place with columns of its own, starts with these.
+    const bool usual = scope.isEmpty() ? column <= Col::Date : column == Col::Kind || column == Col::LastOpened;
+    return column == Col::Name || QSettings().value(columnKey(column, scope), usual).toBool();
 }
 
 static QVariant initialOrder(int section)
@@ -145,18 +150,14 @@ qint64 FolderSizes::size(const QString &dir)
         QStack<QString> dirs;
         dirs.push(dir);
         while (!dirs.isEmpty() && self && m_generation.loadRelaxed() == generation) {
-            QDirIterator it(dirs.pop(), QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System);
-            while (it.hasNext()) {
-                const QString p = it.next();
-                const QFileInfo fi = it.fileInfo();
-                if (fi.isSymLink())
+            FolderReader reader(dirs.pop(), FolderReader::WithHidden);
+            while (reader.next()) {
+                if (reader.isLink())
                     continue;
-                if (fi.isDir()) {
-                    if (!skip.contains(p))
-                        dirs.push(p);
-                } else {
-                    total += fi.size();
-                }
+                if (!reader.isFolder())
+                    total += reader.size();
+                else if (const QString p = reader.path(); !skip.contains(p))
+                    dirs.push(p);
             }
         }
         if (!self || m_generation.loadRelaxed() != generation)
@@ -200,7 +201,7 @@ QVariant fileCellData(const QFileInfo &fi, int column, int role, const QStringLi
         if (role == Qt::DisplayRole)
             return FileUtil::displayName(fi);
         if (role == Qt::EditRole)
-            return fi.fileName();
+            return !FileUtil::prefs().showExtensions && FileUtil::hidesExtension(fi) ? fi.completeBaseName() : fi.fileName();
         if (role == Qt::DecorationRole)
             return FileUtil::icon(fi);
         break;
@@ -245,41 +246,43 @@ QVariant fileCellData(const QFileInfo &fi, int column, int role, const QStringLi
     return QVariant();
 }
 
-bool fileLessThan(const QFileInfo &a, const QFileInfo &b, int column, const QCollator &collator)
+SortKey::SortKey(const QFileInfo &file, int column)
+    : folder(file.isDir())
+    , name(FileUtil::displayName(file))
 {
-    auto byName = [&] { return collator.compare(FileUtil::displayName(a), FileUtil::displayName(b)) < 0; };
     switch (column) {
-    case Col::Size: {
-        const qint64 sa = sortSize(a);
-        const qint64 sb = sortSize(b);
-        return sa != sb ? sa < sb : byName();
-    }
-    case Col::Kind: {
-        const int k = collator.compare(FileUtil::kind(a), FileUtil::kind(b));
-        return k != 0 ? k < 0 : byName();
-    }
+    case Col::Size:
+        number = sortSize(file);
+        break;
+    case Col::Kind:
+        text = FileUtil::kind(file);
+        break;
     case Col::Date:
     case Col::Created:
     case Col::LastOpened:
     case Col::Added: {
-        const QDateTime da = columnDate(a, column), db = columnDate(b, column);
-        return da != db ? da < db : byName();
+        const QDateTime date = columnDate(file, column);
+        number = date.isValid() ? date.toMSecsSinceEpoch() : std::numeric_limits<qint64>::min();
+        break;
     }
-    case Col::Tags: {
-        const FileGroup ga = Groups::of(a, GroupBy::Tags), gb = Groups::of(b, GroupBy::Tags);
-        return ga.rank != gb.rank ? ga.rank < gb.rank : byName();
-    }
+    case Col::Tags:
+        number = Groups::of(file, GroupBy::Tags).rank;
+        break;
     case Col::Version:
-    case Col::Comments: {
-        auto text = [column](const QFileInfo &f) {
-            return column == Col::Version ? Versions::instance().of(f.absoluteFilePath()) : FileUtil::comment(f.absoluteFilePath());
-        };
-        const int k = collator.compare(text(a), text(b));
-        return k != 0 ? k < 0 : byName();
+        text = Versions::instance().of(file.absoluteFilePath());
+        break;
+    case Col::Comments:
+        text = FileUtil::comment(file.absoluteFilePath());
+        break;
     }
-    default:
-        return byName();
-    }
+}
+
+int SortKey::compare(const SortKey &other, const QCollator &collator) const
+{
+    if (number != other.number)
+        return number < other.number ? -1 : 1;
+    const int k = text == other.text ? 0 : collator.compare(text, other.text);
+    return k != 0 ? k : collator.compare(name, other.name);
 }
 
 FinderModel::FinderModel(QObject *parent)
@@ -294,6 +297,13 @@ FinderModel::FinderModel(QObject *parent)
     setShowHidden(false);
     m_collator.setNumericMode(true);
     m_collator.setCaseSensitivity(Qt::CaseInsensitive);
+    // Before the sorting itself hears of the change.
+    connect(m_fs, &QAbstractItemModel::dataChanged, this, [this](const QModelIndex &first, const QModelIndex &last) {
+        for (int row = first.row(); row <= last.row() && !m_keys.empty(); ++row)
+            m_keys.erase(first.sibling(row, 0).internalPointer());
+    });
+    connect(m_fs, &QAbstractItemModel::rowsAboutToBeRemoved, this, [this] { m_keys.clear(); });
+    connect(m_fs, &QAbstractItemModel::modelReset, this, [this] { m_keys.clear(); });
     setSourceModel(m_fs);
     setDynamicSortFilter(true);
     setRecursiveFilteringEnabled(false);
@@ -310,7 +320,7 @@ FinderModel::FinderModel(QObject *parent)
     });
     m_resort.setSingleShot(true);
     m_resort.setInterval(400);
-    connect(&m_resort, &QTimer::timeout, this, [this] { invalidate(); });
+    connect(&m_resort, &QTimer::timeout, this, &FinderModel::resort);
     connect(&FolderSizes::instance(), &FolderSizes::ready, this, [this](const QString &dir) {
         const QModelIndex i = indexForPath(dir);
         if (!i.isValid())
@@ -363,13 +373,19 @@ void FinderModel::setOpenPath(const QString &path)
         invalidateFilter();
 }
 
+void FinderModel::resort()
+{
+    m_keys.clear();
+    invalidate();
+}
+
 void FinderModel::refreshTags()
 {
     m_tags.clear();
-    if (m_groupBy == GroupBy::Tags) {
+    if (m_groupBy == GroupBy::Tags)
         m_groups.clear();
-        invalidate();
-    }
+    if (m_groupBy == GroupBy::Tags || sortColumn() == Col::Tags)
+        resort();
     emit dataChanged(index(0, 0), index(rowCount() - 1, 0), {Roles::Tags});
 }
 
@@ -379,7 +395,7 @@ void FinderModel::setGroupBy(GroupBy by)
         return;
     m_groupBy = by;
     m_groups.clear();
-    invalidate();
+    resort();
 }
 
 const FileGroup &FinderModel::group(const QFileInfo &file) const
@@ -444,12 +460,14 @@ QVariant FinderModel::data(const QModelIndex &index, int role) const
 bool FinderModel::setData(const QModelIndex &index, const QVariant &value, int role)
 {
     const QFileInfo fi = info(index);
-    if (role != Qt::EditRole || !index.isValid() || value.toString().trimmed().isEmpty() ||
-        !FileOps::renameChangesExtension(fi, value.toString()))
+    if (role != Qt::EditRole || !index.isValid() || value.toString().trimmed().isEmpty())
         return QSortFilterProxyModel::setData(index, value, role);
+    const QString name = FileUtil::typedName(fi, value.toString());
+    if (!FileOps::renameChangesExtension(fi, name))
+        return QSortFilterProxyModel::setData(index, name, role);
     // The name field is still closing: ask once it is gone.
     const QPersistentModelIndex at(index);
-    QTimer::singleShot(0, this, [this, at, fi, name = value.toString()] {
+    QTimer::singleShot(0, this, [this, at, fi, name] {
         const QString chosen = FileOps::askAboutExtension(QApplication::activeWindow(), fi, name);
         if (at.isValid() && chosen != fi.fileName())
             QSortFilterProxyModel::setData(at, chosen, Qt::EditRole);
@@ -471,18 +489,32 @@ bool FinderModel::hasChildren(const QModelIndex &parent) const
     return m_fs->hasChildren(mapToSource(parent));
 }
 
+const FinderModel::Key &FinderModel::key(const QModelIndex &source) const
+{
+    if (m_keysColumn != source.column()) {
+        m_keys.clear();
+        m_keysColumn = source.column();
+    }
+    const void *item = source.internalPointer();
+    const auto known = m_keys.find(item);
+    if (known != m_keys.end())
+        return known->second;
+    const QFileInfo file = m_fs->fileInfo(source);
+    return m_keys.emplace(item, Key{SortKey(file, source.column()), m_groupBy == GroupBy::None ? FileGroup() : group(file)})
+        .first->second;
+}
+
 bool FinderModel::lessThan(const QModelIndex &left, const QModelIndex &right) const
 {
-    const QFileInfo a = m_fs->fileInfo(left), b = m_fs->fileInfo(right);
+    const Key &a = key(left), &b = key(right);
     if (m_groupBy != GroupBy::None) {
-        const FileGroup ga = group(a), gb = group(b);
-        const int k = ga.rank != gb.rank ? ga.rank - gb.rank : m_collator.compare(ga.title, gb.title);
+        const int k = a.group.rank != b.group.rank ? a.group.rank - b.group.rank : m_collator.compare(a.group.title, b.group.title);
         if (k != 0)
             return (sortOrder() == Qt::AscendingOrder) == (k < 0);
     }
-    if (FileUtil::prefs().foldersFirst && a.isDir() != b.isDir())
-        return (sortOrder() == Qt::AscendingOrder) == a.isDir();
-    return fileLessThan(a, b, left.column(), m_collator);
+    if (FileUtil::prefs().foldersFirst && a.file.folder != b.file.folder)
+        return (sortOrder() == Qt::AscendingOrder) == a.file.folder;
+    return a.file.compare(b.file, m_collator) < 0;
 }
 
 bool FinderModel::filterAcceptsRow(int row, const QModelIndex &parent) const
@@ -683,7 +715,8 @@ bool ResultsModel::setData(const QModelIndex &index, const QVariant &value, int 
 {
     if (role != Qt::EditRole || !index.isValid() || isHeading(index.row()) || !rename)
         return false;
-    const QString name = value.toString().trimmed(), before = path(index.row());
+    const QString before = path(index.row());
+    const QString name = FileUtil::typedName(m_rows[index.row()].file, value.toString());
     if (name.isEmpty() || name == m_rows[index.row()].file.fileName())
         return false;
     // The name field is still closing: ask about the extension once it is gone.
@@ -712,18 +745,31 @@ void ResultsModel::sort(int column, Qt::SortOrder order)
     for (const QModelIndex &i : before)
         beforePaths << path(i.row());
     const int by = column < 0 ? int(Col::Name) : column;
-    std::stable_sort(m_rows.begin(), m_rows.end(), [&](const Row &x, const Row &y) {
-        if (x.group.rank != y.group.rank)
-            return x.group.rank < y.group.rank;
-        if (x.group.title != y.group.title)
-            return m_collator.compare(x.group.title, y.group.title) < 0;
-        const QFileInfo &a = x.file, &b = y.file;
-        if (FileUtil::prefs().foldersFirst && a.isDir() != b.isDir())
-            return a.isDir();
+    std::vector<SortKey> keys;
+    keys.reserve(size_t(m_rows.size()));
+    for (const Row &row : std::as_const(m_rows))
+        keys.emplace_back(row.file, by);
+    std::vector<int> places(keys.size());
+    std::iota(places.begin(), places.end(), 0);
+    std::stable_sort(places.begin(), places.end(), [&](int x, int y) {
+        const FileGroup &gx = m_rows.at(x).group, &gy = m_rows.at(y).group;
+        if (gx.rank != gy.rank)
+            return gx.rank < gy.rank;
+        if (gx.title != gy.title)
+            return m_collator.compare(gx.title, gy.title) < 0;
+        const SortKey &a = keys[size_t(x)], &b = keys[size_t(y)];
+        if (FileUtil::prefs().foldersFirst && a.folder != b.folder)
+            return a.folder;
         if (column < 0)
             return false;
-        return order == Qt::AscendingOrder ? fileLessThan(a, b, by, m_collator) : fileLessThan(b, a, by, m_collator);
+        const int k = a.compare(b, m_collator);
+        return order == Qt::AscendingOrder ? k < 0 : k > 0;
     });
+    QVector<Row> sorted;
+    sorted.reserve(m_rows.size());
+    for (const int place : places)
+        sorted.append(m_rows.at(place));
+    m_rows = sorted;
     QHash<QString, int> rowOf;
     for (int i = 0; i < m_rows.size(); ++i)
         rowOf.insert(path(i), i);
@@ -786,25 +832,21 @@ void SearchJob::run()
     QStack<QString> dirs;
     for (const QString &root : std::as_const(m_roots))
         dirs.push(root);
-    QDir::Filters filters = QDir::AllEntries | QDir::NoDotAndDotDot | QDir::System;
-    if (m_hidden)
-        filters |= QDir::Hidden;
     while (!dirs.isEmpty() && !m_cancel.loadRelaxed() && total < kMostFound) {
-        QDirIterator it(dirs.pop(), filters);
-        while (it.hasNext() && !m_cancel.loadRelaxed()) {
-            const QString p = it.next();
-            const QFileInfo fi = it.fileInfo();
-            if (fi.isDir() && !fi.isSymLink() && !skip.contains(p) && !m_roots.contains(p))
+        FolderReader reader(dirs.pop(), m_hidden ? FolderReader::WithHidden : FolderReader::WithoutHidden);
+        while (!m_cancel.loadRelaxed() && reader.next()) {
+            const QString p = reader.path();
+            if (reader.isFolder() && !skip.contains(p) && !m_roots.contains(p))
                 dirs.push(p);
             bool match;
             if (m_match)
-                match = m_match(p, fi);
+                match = m_match(p, QFileInfo(p));
             else if (m_kind == ByName)
-                match = fi.fileName().contains(m_query, Qt::CaseInsensitive) ||
+                match = reader.name().contains(m_query, Qt::CaseInsensitive) ||
                         (FileUtil::isDesktopFile(p) && FileUtil::desktopEntry(p).name.contains(m_query, Qt::CaseInsensitive));
             else
                 match = FileUtil::tags(p).contains(m_query, Qt::CaseInsensitive);
-            if (match && (!m_filter || m_filter(p, fi))) {
+            if (match && (!m_filter || m_filter(p, QFileInfo(p)))) {
                 batch << p;
                 seen.insert(p);
                 if (++total >= kMostFound) {
@@ -874,15 +916,14 @@ void SearchJob::allMyFiles()
         QStack<QString> dirs;
         dirs.push(root);
         while (!dirs.isEmpty() && !m_cancel.loadRelaxed()) {
-            QDirIterator it(dirs.pop(), QDir::AllEntries | QDir::NoDotAndDotDot);
-            while (it.hasNext() && !m_cancel.loadRelaxed()) {
-                const QString p = it.next();
-                const QFileInfo fi = it.fileInfo();
-                if (fi.isSymLink())
+            FolderReader reader(dirs.pop(), FolderReader::WithoutHidden);
+            while (!m_cancel.loadRelaxed() && reader.next()) {
+                if (reader.isLink())
                     continue;
-                if (fi.isDir())
+                const QString p = reader.path();
+                if (reader.isFolder())
                     dirs.push(p);
-                else if (Groups::isDocument(fi))
+                else if (const QFileInfo fi(p); Groups::isDocument(fi))
                     files.append({fi.lastRead(), p});
             }
         }

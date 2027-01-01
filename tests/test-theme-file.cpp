@@ -105,6 +105,32 @@ class TestThemeFile : public QObject
         QVERIFY(!read.title_emboss_color_joined.has_value());
     }
 
+    void a_picture_replaced_on_disk_is_drawn_once_forgotten()
+    {
+        QTemporaryDir folder;
+        const QString path = folder.filePath(QStringLiteral("button.png"));
+        const QString late_path = folder.filePath(QStringLiteral("late.png"));
+        themed::fill_t button;
+        button.kind = themed::fill_t::kind_t::IMAGE;
+        button.image_path = path.toStdString();
+        themed::fill_t late = button;
+        late.image_path = late_path.toStdString();
+
+        write_circle_png(path, 16, QColor(255, 0, 0));
+        QCOMPARE(painted_center(button, 16, 16), QColor(255, 0, 0));
+        const QColor missing = painted_center(late, 16, 16);
+
+        // As an import does while the session runs.
+        write_circle_png(path, 16, QColor(0, 0, 255));
+        write_circle_png(late_path, 16, QColor(0, 255, 0));
+        QCOMPARE(painted_center(button, 16, 16), QColor(255, 0, 0));
+        QCOMPARE(painted_center(late, 16, 16), missing);
+
+        themed::forget_pictures();
+        QCOMPARE(painted_center(button, 16, 16), QColor(0, 0, 255));
+        QCOMPARE(painted_center(late, 16, 16), QColor(0, 255, 0));
+    }
+
     void the_title_font_weight_is_read()
     {
         QTemporaryDir folder;
@@ -177,6 +203,21 @@ class TestThemeFile : public QObject
         QCOMPARE(metal.titlebar_background_joined.color.red, metal.titlebar_background.color.red);
         QCOMPARE(metal.button_width, ordinary.button_width);
         QCOMPARE(unknown.titlebar_height, ordinary.titlebar_height);
+    }
+
+    void a_program_has_a_joined_bar_of_its_own()
+    {
+        QTemporaryDir folder;
+        const QString theme = changed_plain_theme(folder, QStringLiteral("[window.buttons.close]\n"),
+            QStringLiteral("[window.titlebar.background_joined_for]\nabout = { color = \"#ff0000\" }\n\n"
+                           "[window.styles.metal.titlebar]\nbackground = { color = \"#112233\" }\n\n"
+                           "[window.buttons.close]\n"));
+        const auto ordinary = themed::load_window_theme(theme.toStdString());
+        QCOMPARE(ordinary.titlebar_background_joined_for.size(), 1u);
+        QCOMPARE(ordinary.titlebar_background_joined_for.at("about").color.red, 1.0);
+        QVERIFY(ordinary.titlebar_background_joined_inactive_for.empty());
+        // It does not go with another style's bar.
+        QVERIFY(themed::load_window_theme(theme.toStdString(), "metal").titlebar_background_joined_for.empty());
     }
 
     void a_misspelt_key_of_a_style_is_refused()

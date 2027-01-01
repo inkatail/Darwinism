@@ -24,15 +24,23 @@ public:
     void setTitle(const QString &title);
     QString title() const { return m_title; }
     void setProxyIcon(const QIcon &icon);
+    // The file or folder the window is about: a click on the title with Command
+    // lists the folders it is in.
+    void setProxyPath(const QString &path) { m_proxyPath = path; }
+    QMenu *pathMenu();
     void setDocumentEdited(bool edited);
     void setButtonsEnabled(bool close, bool minimise, bool zoom);
+    bool canMinimize() const { return m_enabled[1]; }
     void setUtility(bool on);
 
     QHBoxLayout *toolbarLayout() const { return m_toolLayout; }
     QWidget *toolbar() const { return m_toolbar; }
     void setToolbarVisible(bool visible);
     bool toolbarVisible() const;
-    void setUnified(bool on);
+    // One surface with the tool bar, or a textured window: its sheets bend.
+    void setUnified(bool on) { m_unified = on; }
+    void setTextured(bool on) { m_textured = on; }
+    bool sheetsBend() const { return m_textured || (m_unified && toolbarVisible()); }
     void setSquareCorners(bool square);
     void setVerticalLights(bool on);
     void setFullScreenCorner(bool on) { m_fsCorner = on; update(); }
@@ -74,10 +82,13 @@ private:
 
     QString m_title;
     QIcon m_proxy;
+    QString m_proxyPath;
+    QRect m_titleRect;
     bool m_edited = false;
     bool m_enabled[3] = {true, true, true};
     bool m_utility = false;
     bool m_unified = true;
+    bool m_textured = false;
     bool m_square = false;
     bool m_vertical = false;
     bool m_compact = false;
@@ -140,9 +151,15 @@ public:
     BottomBar *bottomBar(int height = 22);
     QMenuBar *menuBar() const { return m_menuBar; }
     void publishMenus();
+    // A program has one menu bar: a window without menus of its own (a panel,
+    // the preferences) shows those of the window used before it. Close and
+    // Minimize chosen there are meant for the window in front; true if it
+    // was one of them and is done.
+    static bool frontWindowTakes(const QAction *action);
 
     void setTitle(const QString &title);
     void setProxyIcon(const QIcon &icon);
+    void setProxyPath(const QString &path) { m_title->setProxyPath(path); }
     void setDocumentEdited(bool edited);
     QRect frameRect() const;
     void saveFrame(const QString &key) const;
@@ -159,6 +176,7 @@ protected:
     void mouseMoveEvent(QMouseEvent *e) override;
     void resizeEvent(QResizeEvent *e) override;
     void leaveEvent(QEvent *e) override;
+    void keyPressEvent(QKeyEvent *e) override;
     bool eventFilter(QObject *o, QEvent *e) override;
 
 private:
@@ -168,6 +186,7 @@ private:
     void setFullscreenTitleShown(bool shown, int panelHeight, int durationMs, const QString &curve);
     void sendFullscreenTitlebarHover(bool hovered);
     void registerMenus();
+    Window *menuOwner() const;
     void setMenusOnShell(bool on);
 
     QWidget *m_frame;

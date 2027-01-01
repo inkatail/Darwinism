@@ -3,7 +3,8 @@
 //
 // A press of one of the keys in "keys", with no modifier held, reaches the
 // focused window rather than the compositor's bindings when that window is
-// full screen, or a game: its app ID (an X11 program's WM_CLASS) matches one
+// full screen (with "full_screen" = "x11", only if it also is an X11
+// program's, as a game's under Wine is), or a game: its app ID (an X11 program's WM_CLASS) matches one
 // of "programs", such as "steam_app_*" for Steam's games, or, with
 // "all_x11", any X11 program. Over any other window, or the desktop, the key
 // does what the shortcut says.
@@ -76,6 +77,8 @@ class plugin_t : public wf::plugin_interface_t
     wf::option_wrapper_t<std::string> keys{"game-keys/keys"};
     wf::option_wrapper_t<std::string> programs{"game-keys/programs"};
     wf::option_wrapper_t<bool> all_x11{"game-keys/all_x11"};
+    // Which full-screen windows count as games: "all" or "x11".
+    wf::option_wrapper_t<std::string> full_screen{"game-keys/full_screen"};
     bool switched_off = false;
 
     bool is_game(wayfire_view view)
@@ -84,7 +87,8 @@ class plugin_t : public wf::plugin_interface_t
         {
             return false;
         }
-        if (auto toplevel = wf::toplevel_cast(view); toplevel && toplevel->pending_fullscreen())
+        if (auto toplevel = wf::toplevel_cast(view); toplevel && toplevel->pending_fullscreen() &&
+            (std::string(full_screen) != "x11" || is_x11(view)))
         {
             return true;
         }

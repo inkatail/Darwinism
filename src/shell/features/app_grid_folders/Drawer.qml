@@ -1,6 +1,8 @@
 // A folder of the application grid as a drawer: the rows part under it, and
 // a band opens between them with a notch that points at the folder. Theme:
-// [app_grid.folder_drawer], with pictures or drawn from two colours.
+// [app_grid.folder_drawer], with pictures or drawn from two colours. With
+// `covers_rows` the rows stay: the band brings its own backdrop and lies over
+// them, and the page moves up only as far as the band needs.
 
 import QtQuick
 import QtQuick.Shapes
@@ -11,9 +13,16 @@ Item {
     id: drawer
 
     required property var grid
+    readonly property alias programsPage: page
 
+    readonly property bool covers: !tiled && (looks.covers_rows ?? false) && grid.filled !== null
     readonly property real lift: shown * Math.max(0, naturalTop + band.wantedHeight - lowestEdge)
-    readonly property real gap: shown * band.wantedHeight
+    readonly property real gap: covers ? 0 : shown * band.wantedHeight
+    readonly property real grey: (looks.others_grey ?? 0) * shown
+    readonly property real darker: (looks.others_darker ?? 0) * shown
+    readonly property string sparedId: shown > 0 ? folder?.id ?? "" : ""
+    readonly property bool hidesName: covers
+    readonly property bool keepsSearchField: covers
     readonly property real fade: 1 - (1 - (looks.others_opacity ?? 0.45)) * shown
 
     readonly property var looks: grid.looks.folder_drawer ?? ({})
@@ -41,7 +50,7 @@ Item {
     Behavior on shown {
         NumberAnimation {
             duration: drawer.looks.duration_ms ?? 260
-            easing.type: ThemeValues.easing(drawer.looks.curve ?? "ease-in-out")
+            easing.bezierCurve: ThemeValues.bezier(drawer.looks.curve ?? "ease-in-out")
         }
     }
     Connections {
@@ -53,13 +62,15 @@ Item {
         const open = grid.openFolder
         if (open !== null) {
             folder = open
-            folderX = grid.openFolderPlace.x
-            naturalTop = grid.openFolderPlace.y + grid.scaledRowPitch - notch
+            const place = grid.placeOfOpenFolder()
+            folderX = place.x
+            naturalTop = place.y + grid.scaledRowPitch - notch
+                - (covers ? grid.filled.iconTop + (looks.overlap ?? 0) : 0)
         }
     }
 
     // The dots and, on a short screen, the dock stay free.
-    readonly property real lowestEdge: height - grid.dotsReserve
+    readonly property real lowestEdge: covers ? grid.filled.foot : height - grid.dotsReserve
 
     anchors.fill: parent
     visible: shown > 0
@@ -75,14 +86,28 @@ Item {
         id: band
         // Rows below the band's foot that its lower edge's picture takes.
         readonly property real foot: drawer.pictures?.foot ?? 0
-        readonly property real wantedHeight: page.wantedHeight + drawer.notch + 20
+        readonly property real wantedHeight: page.wantedHeight + drawer.notch + (drawer.covers ? 0 : 20)
+        // The page lies between the upper and the lower line.
+        readonly property int lines: drawer.covers ? 2 : 0
         y: Math.round(drawer.naturalTop - drawer.lift)
         width: parent.width
-        height: Math.round((wantedHeight + foot) * drawer.shown)
+        height: drawer.covers ? Math.round(drawer.notch + foot + lines + page.wantedHeight * drawer.shown)
+                              : Math.round((wantedHeight + foot) * drawer.shown)
         clip: true
 
+        ShaderEffectSource {
+            visible: drawer.covers
+            sourceItem: drawer.covers && drawer.visible ? drawer.grid.backdropItem : null
+            y: drawer.notch
+            width: parent.width
+            height: Math.max(0, parent.height - drawer.notch - band.foot)
+            sourceRect: Qt.rect(0, band.y + drawer.notch, width, height)
+        }
+
         MouseArea {
-            anchors.fill: parent
+            y: drawer.notch
+            width: parent.width
+            height: parent.height - y - band.foot
         }
 
         // From the theme's pictures: the band, its upper edge around the
@@ -123,6 +148,7 @@ Item {
                     anchors.bottom: parent.bottom
                     width: parent.width
                     source: drawer.picture("lower_edge")
+                    opacity: drawer.covers ? drawer.shown : 1
                 }
             }
         }
@@ -182,17 +208,29 @@ Item {
             }
         }
 
-        AppGridFolderPage {
-            id: page
-            y: drawer.notch + 6
+        Item {
+            y: drawer.notch
             width: parent.width
-            height: wantedHeight
-            host: drawer.grid
-            folder: drawer.folder
-            titleSize: Math.round((drawer.looks.title_size ?? 20) * Math.max(0.85, Math.min(1.2, drawer.grid.gridScale)))
-            titleHeight: Math.round(46 * drawer.grid.gridScale)
-            // The folder's own row stays in view above it.
-            mostHeight: drawer.lowestEdge - drawer.grid.scaledRowPitch - drawer.notch - 20
+            height: Math.max(0, parent.height - y - band.foot)
+            clip: true
+
+            AppGridFolderPage {
+                id: page
+                y: drawer.covers ? 1 : 6
+                width: parent.width
+                height: wantedHeight
+                host: drawer.grid
+                folder: drawer.folder
+                titleSize: drawer.covers ? drawer.looks.title_size ?? 20
+                    : Math.round((drawer.looks.title_size ?? 20) * Math.max(0.85, Math.min(1.2, drawer.grid.gridScale)))
+                titleBold: drawer.looks.title_bold ?? false
+                titleHeight: drawer.covers ? drawer.looks.title_height ?? 30 : Math.round(46 * drawer.grid.gridScale)
+                inGrid: drawer.covers
+                // The folder's own row stays in view above it.
+                mostHeight: drawer.covers
+                    ? drawer.lowestEdge - drawer.grid.scaledRowPitch + (drawer.looks.overlap ?? 0)
+                    : drawer.lowestEdge - drawer.grid.scaledRowPitch - drawer.notch - 20
+            }
         }
     }
 }

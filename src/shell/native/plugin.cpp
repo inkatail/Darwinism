@@ -25,6 +25,7 @@
 #include "launcher-badges.hpp"
 #include "lid-watch.hpp"
 #include "main-screen.hpp"
+#include "menu-keys.hpp"
 #include "menu-registrar.hpp"
 #include "overview-gesture.hpp"
 #include "recent-items.hpp"
@@ -89,6 +90,7 @@ void ShellNativePlugin::registerTypes(const char* uri)
     qmlRegisterType<SessionWatch>(uri, major_version, minor_version, "SessionWatch");
     qmlRegisterType<ShortcutPause>(uri, major_version, minor_version, "ShortcutPause");
     qmlRegisterType<SoundPack>(uri, major_version, minor_version, "SoundPack");
+    qmlRegisterType<MenuKeys>(uri, major_version, minor_version, "MenuKeys");
     qmlRegisterType<WindowAttention>(uri, major_version, minor_version, "WindowAttention");
     qmlRegisterType<WindowPictures>(uri, major_version, minor_version, "WindowPictures");
     qmlRegisterSingletonType<WindowPrograms>(uri, major_version, minor_version, "WindowPrograms",

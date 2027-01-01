@@ -152,6 +152,29 @@ class TestWrittenSettings(SessionTestCase):
                 settings = configparser.ConfigParser(interpolation=None, strict=False)
                 settings.read(written)
                 self.assertEqual(settings["fullscreen-spaces"]["zoom"], f"500ms {wanted}")
+                # The desktops slide like it, with nothing behind, unless the theme says otherwise.
+                self.assertEqual(settings["fullscreen-spaces"]["slide"], f"500ms {wanted}")
+                self.assertEqual(settings["fullscreen-spaces"]["backdrop"], "")
+
+    def test_the_themes_slide_and_backdrop_reach_the_plugin(self):
+        plain = (THEMES_DIR / "plain" / "theme.toml").read_text()
+        self.assertIn("\n[desktops]\n", plain)
+        glow = '{ gradient = ["#ff0000", "#000000"], radial = { from = [0.5, 0.4], to = [1.2, -0.5] } }'
+        self.user_theme("sliding", plain.replace("\n[desktops]\n", f"\n[desktops]\nfull_screen_backdrop = {glow}\n", 1)
+                        + "\n[animation.fullscreen]\nduration_ms = 1000\ncurve = [0.25, 0.1, 0.25, 1.0]\n"
+                        + 'slide_curve = "ease-in-out-sine"\n')
+        desktop = self.home / "sliding.toml"
+        desktop.write_text(re.sub(r'(?m)^theme = "plain"', 'theme = "sliding"',
+                                  (CONFIG_DIR / "plain.toml").read_text(), count=1))
+        written = self.home / "sliding.ini"
+        self.run_script("make_wayfire_config.py", desktop, written)
+        settings = configparser.ConfigParser(interpolation=None, strict=False)
+        settings.read(written)
+        spaces = settings["fullscreen-spaces"]
+        self.assertEqual(spaces["zoom"], "1000ms cubic-bezier 0.25 0.1 0.25 1.0")
+        self.assertEqual(spaces["slide"], "1000ms cubic-bezier 0.37 0 0.63 1")
+        # Two colours, the middle and how far it reaches.
+        self.assertEqual(spaces["backdrop"].split()[-4:], ["0.5", "0.4", "0.7", "0.9"])
 
     def test_only_the_dashboard_takes_no_windows(self):
         text = re.sub(r"(?m)^dashboard = .*\n", "", (CONFIG_DIR / "plain.toml").read_text())
@@ -224,6 +247,57 @@ class TestWrittenSettings(SessionTestCase):
         written = self.home / "plain.json"
         self.run_script("make_shell_config.py", CONFIG_DIR / "plain.toml", written)
         self.assertEqual(list(json.loads(written.read_text())["extensions"]), ["echo"])
+
+
+class TestUserFolders(SessionTestCase):
+    """The configs say ~/Desktop; the user's folder may be ~/Pulpit."""
+
+    def setUp(self):
+        super().setUp()
+        config_home = self.home / ".config"
+        (config_home / "darwinism").mkdir(parents=True)
+        (config_home / "user-dirs.dirs").write_text(textwrap.dedent("""\
+            # A comment
+            XDG_DESKTOP_DIR="$HOME/Pulpit"
+            XDG_DOWNLOAD_DIR="$HOME/Moje \\"Pobrane\\""
+            XDG_DOCUMENTS_DIR="/srv/dokumenty"
+            XDG_PICTURES_DIR="$HOME/"
+            """))
+
+    def shell_settings(self, name="plain"):
+        written = self.home / "shell.json"
+        self.run_script("make_shell_config.py", CONFIG_DIR / f"{name}.toml", written)
+        return json.loads(written.read_text())
+
+    def test_settings_name_the_users_folders(self):
+        settings = self.shell_settings()
+        for part in ("config", "default_config"):
+            config = settings[part]
+            self.assertEqual(config["desktop_files"]["folder"], "~/Pulpit")
+            text = json.dumps(config, ensure_ascii=False)
+            self.assertNotRegex(text, r"(~|\$HOME)/(Desktop|Documents|Downloads)\b")
+            self.assertIn('"/srv/dokumenty"', text)
+            # Switched off, so there is no other place to name.
+            self.assertIn('"~/Pictures"', text)
+
+    def test_screenshots_go_to_the_users_desktop(self):
+        written = self.home / "plain.ini"
+        self.run_script("make_wayfire_config.py", CONFIG_DIR / "plain.toml", written)
+        self.assertNotIn("/Desktop/", written.read_text())
+        self.assertIn(f"{self.home}/Pulpit/Screenshot", written.read_text())
+
+    def test_a_folder_the_user_picked_stays(self):
+        choices = self.home / ".config" / "darwinism" / "plain.json"
+        choices.write_text(json.dumps({"dock": {"groups": [[{"name": "D", "folder": "~/Downloads"}]]}}))
+        folder = self.shell_settings()["config"]["dock"]["groups"][0][0]["folder"]
+        self.assertEqual(folder, '~/Moje "Pobrane"')
+        (self.home / "Downloads").mkdir()
+        folder = self.shell_settings()["config"]["dock"]["groups"][0][0]["folder"]
+        self.assertEqual(folder, "~/Downloads")
+
+    def test_without_the_file_nothing_changes(self):
+        (self.home / ".config" / "user-dirs.dirs").unlink()
+        self.assertEqual(self.shell_settings()["config"]["desktop_files"]["folder"], "~/Desktop")
 
 
 class TestRefreshedExtensions(SessionTestCase):
@@ -1499,6 +1573,39 @@ class TestWindowAnimations(SessionTestCase):
             self.assertIs(make_wayfire_config.with_minimize_effect(theme, effect), theme)
         self.assertEqual(make_wayfire_config.with_minimize_effect({}, "scale"), {})
 
+    def test_windows_that_pop_fade_or_come_out_of_icons(self):
+        sys.path[:0] = [self.folder.name, str(SESSION_SOURCE_DIR)]
+        try:
+            import make_wayfire_config
+        finally:
+            del sys.path[:2]
+        sections, plugins = make_wayfire_config.animation_sections({"animation": {
+            "window_open": {"kind": "pop", "duration_ms": 200, "programs": ["one", "two"],
+                            "fading_programs": ["three"], "from_icon_ms": [150, 270]},
+            "window_close": {"kind": "return", "duration_ms": 150}}})
+        ours = next(section for section in sections if section[0] == "[themed-open-close]")
+        for line in ("popping = one two", "fading = three", "from_icon_ms = 150", "from_far_icon_ms = 120",
+                     "return_duration = 150ms linear"):
+            self.assertIn(line, ours)
+        self.assertIn("close_animation = return", sections[0])
+        self.assertIn("themed-open-close", plugins)
+
+    def test_session_start_grows_the_first_desktop(self):
+        sys.path[:0] = [self.folder.name, str(SESSION_SOURCE_DIR)]
+        try:
+            import make_wayfire_config
+        finally:
+            del sys.path[:2]
+        motion = {"duration_ms": 800, "scale": 0.8, "curve": "linear"}
+        section = make_wayfire_config.session_start_section({}, {"animation": {"session_start": motion}})
+        self.assertEqual(section[:3], ["[session-start]", "motion = 800ms linear", "scale = 0.8"])
+        section = make_wayfire_config.session_start_section(
+            {}, {"animation": {"session_start": {**motion, "dock_ms": 370}}})
+        self.assertIn("rise_motion = 370ms linear", section)
+        self.assertIsNone(make_wayfire_config.session_start_section({}, {}))
+        with self.assertRaises(SystemExit):
+            make_wayfire_config.session_start_section({}, {"animation": {"session_start": {**motion, "scale": 2}}})
+
     def test_overlay_windows_never_fade_on_map_or_unmap(self):
         """Wayfire's animate defaults its separate map/unmap fade to
         overlay-layer windows (400 ms), which faded the shell's menus open;
@@ -1513,6 +1620,53 @@ class TestWindowAnimations(SessionTestCase):
         sections, _plugins = make_wayfire_config.animation_sections({})
         self.assertIn("fade_enabled_for = none", sections[0])
         self.assertIn('enabled_for = type equals "toplevel"', sections[0])
+
+
+class TestReopeningPrograms(unittest.TestCase):
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+        self.state = Path(self.folder.name)
+        self.list = self.state / "darwinism" / "reopen-programs.json"
+        self.programs = [{"id": "notes", "folder": "", "command": ["notes", "--new"]},
+                         {"id": "terminal", "folder": "/srv", "command": ["terminal"]}]
+
+    def end_session(self, programs):
+        """Ends a session whose command leaves a file behind."""
+        ended = self.state / "ended"
+        result = subprocess.run(
+            [sys.executable, SESSION_SOURCE_DIR / "bin" / "darwinism-end-session", programs, "touch", str(ended)],
+            env={**os.environ, "XDG_STATE_HOME": str(self.state)}, capture_output=True, text=True)
+        return result.returncode, ended.exists()
+
+    def reopened(self):
+        """The commands at_login.py starts."""
+        script = ("import at_login\n"
+                  "at_login.start = lambda command: print(*command)\n"
+                  "at_login.reopen_programs()\n")
+        (self.state / "paths.py").write_text(
+            "from pathlib import Path\nLIBRARY_DIR = Path('/nowhere')\n"
+            "def __getattr__(name): return Path('/nowhere')\n")
+        result = subprocess.run(
+            [sys.executable, "-c", script],
+            env={**os.environ, "XDG_STATE_HOME": str(self.state),
+                 "PYTHONPATH": f"{self.state}:{SESSION_SOURCE_DIR}"}, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout.splitlines()
+
+    def test_programs_open_again_once(self):
+        self.assertEqual(self.end_session(json.dumps(self.programs)), (0, True))
+        self.assertEqual(json.loads(self.list.read_text()), self.programs)
+        self.assertEqual(self.reopened(), ["darwinism-start-program notes notes --new",
+                                           "darwinism-start-program --in /srv terminal terminal"])
+        self.assertFalse(self.list.exists())
+        self.assertEqual(self.reopened(), [])
+
+    def test_a_broken_list_is_dropped(self):
+        self.list.parent.mkdir()
+        self.list.write_text("{")
+        self.assertEqual(self.reopened(), [])
+        self.assertFalse(self.list.exists())
 
 
 class TestLoginProgram(unittest.TestCase):
@@ -1846,6 +2000,50 @@ class TestWifiDetails(unittest.TestCase):
         self.assertIn("secret password", run.call_args.kwargs["input"])
 
 
+class TestDiscDrives(unittest.TestCase):
+    """darwinism-disc-drives, for the menu bar's Eject menu."""
+
+    def setUp(self):
+        self.program = session_program("darwinism-disc-drives")
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        self.program.BLOCK_DEVICES = self.root / "block"
+        self.program.UDEV_DATA = self.root / "udev"
+        self.program.BLOCK_DEVICES.mkdir()
+        self.program.UDEV_DATA.mkdir()
+
+    def add_drive(self, name, bus, number, label=None):
+        real = self.root / "devices" / bus / name
+        (real / "device").mkdir(parents=True)
+        (real / "device/vendor").write_text("ACME    \n")
+        (real / "device/model").write_text("DVD  RW \n")
+        (real / "dev").write_text(f"11:{number}\n")
+        (self.program.BLOCK_DEVICES / name).symlink_to(real)
+        if label is not None:
+            (self.program.UDEV_DATA / f"b11:{number}").write_text(f"E:ID_CDROM=1\nE:ID_FS_LABEL_ENC={label}\n")
+
+    def test_no_drives(self):
+        self.assertEqual(self.program.drives(), [])
+
+    def test_drives_and_the_disc_in_one(self):
+        self.add_drive("sr1", "usb2", 1)
+        self.add_drive("sr0", "ata1", 0, "Summer\\x202013")
+        answers = {"/dev/sr0": ("disc", 3), "/dev/sr1": ("empty", 0)}
+        with unittest.mock.patch.object(self.program, "ask", side_effect=answers.get):
+            first, second = self.program.drives()
+        self.assertEqual(first, {"device": "/dev/sr0", "name": "ACME DVD RW", "external": False, "state": "disc",
+                                 "volume": "Summer 2013", "can_open": True, "can_close": True})
+        self.assertEqual((second["external"], second["volume"], second["can_open"]), (True, "", False))
+
+    def test_what_the_actions_run(self):
+        for action, command in (("open", ["eject", "/dev/sr0"]), ("eject", ["eject", "/dev/sr0"]),
+                                ("close", ["eject", "-t", "/dev/sr0"])):
+            with unittest.mock.patch.object(self.program.os, "execvp") as run:
+                self.program.main([action, "/dev/sr0"])
+            run.assert_called_once_with("eject", command)
+
+
 class TestSeaLionMusic(unittest.TestCase):
     """Bandstand's [music] table names pictures make_music_pictures cuts from
     iTunes' resource files, which the import must take from the installer;
@@ -2083,6 +2281,18 @@ class TestGtkSettingsFile(SessionTestCase):
         self.assertIn("gtk-cursor-theme-name=Aqua", written)
         self.assertIn("gtk-cursor-theme-size=32", written)
 
+    def test_scroll_bars_stay_in_view_while_a_mouse_is_connected(self):
+        sys.path[:0] = [self.folder.name, str(SESSION_SOURCE_DIR)]
+        try:
+            import make_app_theme
+        finally:
+            del sys.path[:2]
+        mouse = 'N: Name="A mouse"\nH: Handlers=event4 mouse1 \nB: EV=17\n'
+        touchpad = 'N: Name="A touchpad"\nH: Handlers=event5 mouse2 \nB: EV=b\n'
+        keyboard = 'N: Name="Keys"\nH: Handlers=sysrq kbd event1 \nB: EV=120017\n'
+        self.assertTrue(make_app_theme.lists_mouse(touchpad + mouse))
+        self.assertFalse(make_app_theme.lists_mouse(touchpad + keyboard))
+
     def test_gtk_csd_window_buttons_and_scaled_syntax(self):
         sys.path[:0] = [self.folder.name, str(SESSION_SOURCE_DIR)]
         try:
@@ -2267,9 +2477,12 @@ class TestGameKeys(SessionTestCase):
             "commands": {"terminal": {"key": "KEY_F12", "run": ["foot"]}, "gone": None},
         })
         self.assertEqual(section, ["[game-keys]", "keys = KEY_F3 KEY_F4 KEY_F12",
-                                   "programs = steam_app_* Minecraft*", "all_x11 = false"])
+                                   "programs = steam_app_* Minecraft*", "all_x11 = false",
+                                   "full_screen = all"])
         own = make_wayfire_config.game_keys_section({"game_keys": {"games": ["osu!"], "all_x11": True}})
-        self.assertEqual(own[2:], ["programs = osu!", "all_x11 = true"])
+        self.assertEqual(own[2:], ["programs = osu!", "all_x11 = true", "full_screen = all"])
+        apart = make_wayfire_config.game_keys_section({"game_keys": {"full_screen": "x11"}})
+        self.assertEqual(apart[-1], "full_screen = x11")
         with self.assertRaises(SystemExit):
             make_wayfire_config.game_keys_section({"game_keys": {"games": "steam_app_*"}})
 

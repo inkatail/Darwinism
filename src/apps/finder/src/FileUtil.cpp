@@ -1,4 +1,6 @@
 #include "FileUtil.h"
+
+#include "FolderReader.h"
 #include <QFileInfo>
 
 #include "AlbumArt.h"
@@ -9,7 +11,6 @@
 #include <QDesktopServices>
 #include <QDateTime>
 #include <QDir>
-#include <QDirIterator>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QHash>
@@ -128,40 +129,6 @@ QString rootDiskName()
     return QSettings().value(QStringLiteral("Sidebar/RootDiskName"), QStringLiteral("Macintosh HD")).toString();
 }
 
-static QString darwinismAppIconChoice(const QString &id)
-{
-    static QElapsedTimer age;
-    static QString cachedId, cached;
-    if (age.isValid() && age.elapsed() < 2000 && cachedId == id)
-        return cached;
-    age.start();
-    cachedId = id;
-    cached.clear();
-    const QStringList roots = {
-        QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + QStringLiteral("/darwinism"),
-        QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + QStringLiteral("/darwinism"),
-        QDir::homePath() + QStringLiteral("/.local/state/darwinism")};
-    QDateTime newest;
-    for (const QString &root : roots) {
-        QDirIterator it(root, {QStringLiteral("*.json")}, QDir::Files, QDirIterator::Subdirectories);
-        while (it.hasNext()) {
-            const QString path = it.next();
-            const QFileInfo fi(path);
-            if (fi.size() > 4 * 1024 * 1024 || (newest.isValid() && fi.lastModified() <= newest))
-                continue;
-            QFile f(path);
-            if (!f.open(QIODevice::ReadOnly))
-                continue;
-            const QJsonValue table = QJsonDocument::fromJson(f.readAll()).object().value(QStringLiteral("app_icons"));
-            if (!table.isObject())
-                continue;
-            newest = fi.lastModified();
-            cached = table.toObject().value(id).toString();
-        }
-    }
-    return cached;
-}
-
 static bool iconUsable(const QString &icon)
 {
     if (icon.isEmpty())
@@ -171,7 +138,7 @@ static bool iconUsable(const QString &icon)
 
 QString hardDiskIconChoice()
 {
-    const QString chosen = darwinismAppIconChoice(QStringLiteral("darwinism-macintosh-hd"));
+    const QString chosen = userChoice(QStringLiteral("app_icons"), QStringLiteral("darwinism-macintosh-hd")).toString();
     return iconUsable(chosen) ? chosen : QString();
 }
 
@@ -245,14 +212,17 @@ void setListedHidden(const QStringList &paths, bool hidden)
 
 QString applicationsPath()
 {
-    return QSettings()
-        .value(QStringLiteral("Sidebar/ApplicationsPath"), QStringLiteral("/usr/share/applications"))
-        .toString();
+    // Asked for the name of every file.
+    static const QString path =
+        QSettings().value(QStringLiteral("Sidebar/ApplicationsPath"), QStringLiteral("/usr/share/applications")).toString();
+    return path;
 }
 
 QString trashFilesPath()
 {
-    return QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + QStringLiteral("/Trash/files");
+    static const QString path =
+        QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + QStringLiteral("/Trash/files");
+    return path;
 }
 
 QString trashInfoPath()
@@ -292,9 +262,15 @@ QString searchLocationText(const QString &location)
     return QUrl::fromPercentEncoding(location.mid(kSearchScheme.size()).toUtf8());
 }
 
+QString defaultNewWindowPath()
+{
+    // -[TBrowserWindowController defaultWindowTarget] @0x100067dea: 'PfAF'.
+    return Theme::mavericks() ? QStringLiteral("recents:") : QDir::homePath();
+}
+
 QString newWindowLocation()
 {
-    const QString p = QSettings().value(QStringLiteral("General/NewWindowPath"), QDir::homePath()).toString();
+    const QString p = QSettings().value(QStringLiteral("General/NewWindowPath"), defaultNewWindowPath()).toString();
     if (p == QLatin1String("recents:"))
         return p;
     if (p == QLatin1String("computer:"))
@@ -329,12 +305,8 @@ QString displayName(const QFileInfo &fi)
     }
     if (fi.fileName().endsWith(QLatin1String(".fpbf")) && fi.isDir())
         return fi.completeBaseName();
-    if (!prefs().showExtensions && fi.isFile()) {
-        const QString n = fi.fileName();
-        const int dot = n.lastIndexOf(QLatin1Char('.'));
-        if (dot > 0)
-            return n.left(dot);
-    }
+    if (!prefs().showExtensions && hidesExtension(fi))
+        return fi.completeBaseName();
     return fi.fileName();
 }
 
@@ -476,8 +448,9 @@ static QIcon artFolderIcon(const QString &path)
         add(QStandardPaths::MusicLocation, "music");
         add(QStandardPaths::PicturesLocation, "pictures");
         add(QStandardPaths::MoviesLocation, "movies");
+        add(QStandardPaths::PublicShareLocation, "public");
         names.insert(home, QStringLiteral("home"));
-        for (const char *n : {"Public", "Sites", "Library", "Applications"})
+        for (const char *n : {"Sites", "Library", "Applications"})
             names.insert(home + QLatin1Char('/') + QLatin1String(n), QString::fromLatin1(n).toLower());
         names.insert(QStringLiteral("/Applications"), QStringLiteral("applications"));
     }
@@ -491,7 +464,9 @@ static QIcon artFolderIcon(const QString &path)
     if (it == cache.end()) {
         QIcon icon;
         const QString base = QStringLiteral("finder/art/%1-folder-%2").arg(design, name);
-        for (const QString &rel : {base + QStringLiteral(".png"), base + QStringLiteral("@2x.png")}) {
+        // The small sizes have drawings of their own.
+        for (const QString &rel : {base + QStringLiteral(".png"), base + QStringLiteral("@2x.png"), base + QStringLiteral("-32.png"),
+                                   base + QStringLiteral("-32@2x.png"), base + QStringLiteral("-16.png"), base + QStringLiteral("-16@2x.png")}) {
             const QString file = Theme::assetPath(rel);
             if (file.isEmpty())
                 continue;
@@ -572,7 +547,8 @@ QString dateString(const QDateTime &dt, int style)
     const QDate today = QDate::currentDate();
     static const QString timeFormat =
         QLocale::system().timeFormat(QLocale::ShortFormat).remove(QRegularExpression(QStringLiteral("[:.]ss?"))).trimmed();
-    const QString time = loc.toString(dt.time(), timeFormat);
+    // Lucida Grande has no narrow space.
+    const QString time = loc.toString(dt.time(), timeFormat).replace(QChar(0x202f), QLatin1Char(' '));
     const QString when = style >= 3 ? QString() : QLatin1Char(' ') + time;
     if (d == today && prefs().relativeDates)
         return QApplication::translate("Finder", "Today") + when;
@@ -803,7 +779,7 @@ void loadPrefs()
 {
     QSettings s;
     Prefs &p = prefs();
-    p.showExtensions = s.value(QStringLiteral("Advanced/ShowExtensions"), true).toBool();
+    p.showExtensions = s.value(QStringLiteral("Advanced/ShowExtensions"), false).toBool();
     p.relativeDates = s.value(QStringLiteral("View/RelativeDates"), true).toBool();
     p.foldersFirst = s.value(QStringLiteral("View/FoldersFirst"), false).toBool();
     p.iconPreview = s.value(QStringLiteral("View/IconPreview"), true).toBool();
@@ -835,6 +811,52 @@ void setComment(const QString &path, const QString &text)
     }
     const QByteArray v = text.toUtf8();
     setxattr(p.constData(), kCommentAttr, v.constData(), size_t(v.size()), 0);
+}
+
+static const char kHideExtensionAttr[] = "user.darwinism.hide-extension";
+
+bool hidesExtension(const QFileInfo &fi)
+{
+    if (!fi.isFile() || fi.completeBaseName().isEmpty() || fi.suffix().isEmpty())
+        return false;
+    // Views ask for names while they sort. Setting the attribute changes the
+    // file's change time.
+    static QHash<QString, QPair<QDateTime, bool>> known;
+    static QMutex lock; // searches ask from their own thread
+    const QString path = fi.absoluteFilePath();
+    const QDateTime changed = fi.metadataChangeTime();
+    QMutexLocker locked(&lock);
+    const auto seen = known.constFind(path);
+    if (seen != known.constEnd() && seen->first == changed)
+        return seen->second;
+    char value = 0;
+    const bool hides = getxattr(QFile::encodeName(path).constData(), kHideExtensionAttr, &value, 1) == 1 && value == '1';
+    if (known.size() > 20000)
+        known.clear();
+    known.insert(path, {changed, hides});
+    return hides;
+}
+
+void setHidesExtension(const QString &path, bool on)
+{
+    const QByteArray p = QFile::encodeName(path);
+    if (on)
+        setxattr(p.constData(), kHideExtensionAttr, "1", 1, 0);
+    else
+        removexattr(p.constData(), kHideExtensionAttr);
+}
+
+QString typedName(const QFileInfo &fi, const QString &typed)
+{
+    const QString name = typed.trimmed();
+    if (name.isEmpty() || prefs().showExtensions || !hidesExtension(fi))
+        return name;
+    const QString extension = QLatin1Char('.') + fi.suffix();
+    if (name.size() > extension.size() && name.endsWith(extension, Qt::CaseInsensitive)) {
+        setHidesExtension(fi.absoluteFilePath(), false);
+        return name;
+    }
+    return name + extension;
 }
 
 bool isScript(const QFileInfo &fi)
@@ -872,44 +894,66 @@ bool isImage(const QString &path)
     return mimeFor(QFileInfo(path)).name().startsWith(QLatin1String("image/"));
 }
 
+static QJsonObject jsonFile(const QString &path)
+{
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? QJsonDocument::fromJson(file.readAll()).object() : QJsonObject();
+}
+
+// The same, read again only when it changed: the desktop's disk icon is looked
+// up every other second.
+static QJsonObject knownJsonFile(const QString &path)
+{
+    struct Known {
+        QDateTime changed;
+        qint64 size = -1;
+        QJsonObject held;
+    };
+    static QHash<QString, Known> files;
+    const QFileInfo now(path);
+    Known &known = files[path];
+    if (known.size != now.size() || known.changed != now.lastModified())
+        known = {now.lastModified(), now.size(), jsonFile(path)};
+    return known.held;
+}
+
 static QString darwinismUserChoicesPath()
 {
-    const QString settingsPath = qEnvironmentVariable("DESKTOP_SHELL_SETTINGS");
-    if (!settingsPath.isEmpty()) {
-        QFile f(settingsPath);
-        if (f.open(QIODevice::ReadOnly)) {
-            const QJsonObject obj = QJsonDocument::fromJson(f.readAll()).object();
-            const QString p = obj.value(QStringLiteral("user_choices_file")).toString();
-            if (!p.isEmpty())
-                return p;
-        }
-    }
-    return QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation)
-           + QStringLiteral("/darwinism/plain.json");
+    const QString own = knownJsonFile(Theme::shellSettingsPath()).value(QStringLiteral("user_choices_file")).toString();
+    return !own.isEmpty() ? own
+                          : QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation)
+                                + QStringLiteral("/darwinism/plain.json");
+}
+
+QVariant userChoice(const QString &table, const QString &key)
+{
+    const QJsonValue own = knownJsonFile(darwinismUserChoicesPath()).value(table).toObject().value(key);
+    if (!own.isUndefined())
+        return own.toVariant();
+    const QJsonObject settings = knownJsonFile(Theme::shellSettingsPath());
+    const QJsonValue defaults = settings.value(settings.contains(QStringLiteral("default_config")) ? QStringLiteral("default_config")
+                                                                                                    : QStringLiteral("config"));
+    return defaults.toObject().value(table).toObject().value(key).toVariant();
+}
+
+bool setUserChoice(const QString &table, const QString &key, const QVariant &value)
+{
+    // The shell and the settings write this file too, so it is read afresh.
+    const QString path = darwinismUserChoicesPath();
+    if (path.isEmpty())
+        return false;
+    QJsonObject held = jsonFile(path);
+    QJsonObject part = held.value(table).toObject();
+    part.insert(key, QJsonValue::fromVariant(value));
+    held.insert(table, part);
+    QDir().mkpath(QFileInfo(path).absolutePath());
+    QSaveFile out(path);
+    return out.open(QIODevice::WriteOnly) && out.write(QJsonDocument(held).toJson()) >= 0 && out.commit();
 }
 
 bool setDesktopPicture(const QString &path)
 {
-    bool ok = false;
-
-    const QString choicesPath = darwinismUserChoicesPath();
-    if (!choicesPath.isEmpty()) {
-        QJsonObject held;
-        QFile existing(choicesPath);
-        if (existing.open(QIODevice::ReadOnly))
-            held = QJsonDocument::fromJson(existing.readAll()).object();
-        QJsonObject desktop = held.value(QStringLiteral("desktop")).toObject();
-        desktop.insert(QStringLiteral("picture"), path);
-        held.insert(QStringLiteral("desktop"), desktop);
-
-        QDir().mkpath(QFileInfo(choicesPath).absolutePath());
-        QSaveFile out(choicesPath);
-        if (out.open(QIODevice::WriteOnly)
-            && out.write(QJsonDocument(held).toJson()) >= 0
-            && out.commit()) {
-            ok = true;
-        }
-    }
+    bool ok = setUserChoice(QStringLiteral("desktop"), QStringLiteral("picture"), path);
 
     const QString gs = QStandardPaths::findExecutable(QStringLiteral("gsettings"));
     if (!gs.isEmpty()) {
@@ -1004,7 +1048,25 @@ QColor tagPaletteColor(int colour)
     static const QColor colours[kTagColours] = {QColor(252, 75, 70),  QColor(253, 156, 48),  QColor(253, 214, 56),
                                                 QColor(84, 200, 76),  QColor(56, 146, 250),  QColor(196, 110, 226),
                                                 QColor(160, 160, 164)};
+    // The dots of 10.9.5's sidebar (two captures).
+    static const QColor mavericks[kTagColours] = {QColor(253, 122, 125), QColor(254, 191, 52),  QColor(245, 233, 52),
+                                                  QColor(182, 229, 37),  QColor(130, 199, 255), QColor(227, 159, 255),
+                                                  QColor(200, 200, 200)};
+    if (Theme::mavericks() && colour >= 1 && colour <= kTagColours)
+        return mavericks[colour - 1];
     return colour >= 1 && colour <= kTagColours ? colours[colour - 1] : QColor(0, 0, 0, 0);
+}
+
+QColor tagEdgeColor(const QColor &fill)
+{
+    static const QColor edges[kTagColours] = {QColor(211, 84, 89),   QColor(233, 151, 19), QColor(212, 201, 19),
+                                              QColor(165, 191, 78),  QColor(109, 160, 190), QColor(214, 93, 254),
+                                              QColor(165, 165, 165)};
+    if (Theme::mavericks())
+        for (int i = 1; i <= kTagColours; ++i)
+            if (fill == tagPaletteColor(i))
+                return edges[i - 1];
+    return fill.darker(135);
 }
 
 QString tagPaletteName(int colour)
@@ -1137,12 +1199,19 @@ void removeTag(const QString &name)
 QStringList filesTagged(const QString &root, const QString &name)
 {
     QStringList out;
-    QDirIterator it(root, QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System, QDirIterator::Subdirectories);
-    while (it.hasNext()) {
-        const QString p = it.next();
-        // The tags of a link are those of the file it leads to, maybe elsewhere.
-        if (!it.fileInfo().isSymLink() && tags(p).contains(name, Qt::CaseInsensitive))
-            out << p;
+    QStringList folders{root};
+    while (!folders.isEmpty()) {
+        FolderReader reader(folders.takeLast(), FolderReader::WithHidden);
+        while (reader.next()) {
+            // The tags of a link are those of the file it leads to, maybe elsewhere.
+            if (reader.isLink())
+                continue;
+            const QString p = reader.path();
+            if (reader.isFolder())
+                folders << p;
+            if (tags(p).contains(name, Qt::CaseInsensitive))
+                out << p;
+        }
     }
     return out;
 }
@@ -1202,6 +1271,7 @@ Thumbnails &Thumbnails::instance()
 void Thumbnails::clear()
 {
     m_cache.clear();
+    m_large.clear();
     m_failed.clear();
 }
 
@@ -1212,7 +1282,7 @@ static QString thumbPath(const QString &uri, const char *flavour)
            QLatin1String(flavour) + QLatin1Char('/') + QString::fromLatin1(md5) + QStringLiteral(".png");
 }
 
-static QImage readPicture(const QString &path);
+static QImage readPicture(const QString &path, int side = 256);
 
 static bool runThumbProcess(const QString &program, const QStringList &args, int timeoutMs = 8000)
 {
@@ -1229,12 +1299,12 @@ static bool runThumbProcess(const QString &program, const QStringList &args, int
     return proc.exitStatus() == QProcess::NormalExit && proc.exitCode() == 0;
 }
 
-static QImage scaleThumb(QImage img)
+static QImage scaleThumb(QImage img, int side = 256)
 {
     if (img.isNull())
         return {};
-    if (img.width() > 256 || img.height() > 256)
-        img = img.scaled(256, 256, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    if (img.width() > side || img.height() > side)
+        img = img.scaled(side, side, Qt::KeepAspectRatio, Qt::SmoothTransformation);
     return img;
 }
 
@@ -1281,7 +1351,7 @@ static QImage readVideoThumbnail(const QString &path)
     return {};
 }
 
-static QImage readPdfThumbnail(const QString &path)
+static QImage readPdfThumbnail(const QString &path, int side = 256)
 {
     QTemporaryDir dir;
     if (!dir.isValid())
@@ -1294,11 +1364,11 @@ static QImage readPdfThumbnail(const QString &path)
         if (runThumbProcess(pdftoppmBin, {QStringLiteral("-png"), QStringLiteral("-singlefile"),
                                           QStringLiteral("-f"), QStringLiteral("1"),
                                           QStringLiteral("-l"), QStringLiteral("1"),
-                                          QStringLiteral("-scale-to"), QStringLiteral("256"),
+                                          QStringLiteral("-scale-to"), QString::number(side),
                                           path, prefix})) {
             const QImage img(out);
             if (!img.isNull())
-                return scaleThumb(img);
+                return scaleThumb(img, side);
         }
     }
 
@@ -1309,17 +1379,17 @@ static QImage readPdfThumbnail(const QString &path)
                                     QStringLiteral("-dNOPAUSE"), QStringLiteral("-q"),
                                     QStringLiteral("-sDEVICE=png16m"),
                                     QStringLiteral("-dFirstPage=1"), QStringLiteral("-dLastPage=1"),
-                                    QStringLiteral("-r72"),
+                                    side > 256 ? QStringLiteral("-r110") : QStringLiteral("-r72"),
                                     QStringLiteral("-dTextAlphaBits=4"),
                                     QStringLiteral("-dGraphicsAlphaBits=4"),
                                     QStringLiteral("-sOutputFile=") + out, path})) {
             const QImage img(out);
             if (!img.isNull())
-                return scaleThumb(img);
+                return scaleThumb(img, side);
         }
     }
 
-    return readPicture(path);
+    return readPicture(path, side);
 }
 
 static QImage loadThumbnail(const QString &path)
@@ -1365,7 +1435,7 @@ static QImage loadThumbnail(const QString &path)
     return img;
 }
 
-static QImage readPicture(const QString &path)
+static QImage readPicture(const QString &path, int side)
 {
     auto tryRead = [&](bool decideFromContent, bool useScaledSize) -> QImage {
         QImageReader reader(path);
@@ -1375,8 +1445,8 @@ static QImage readPicture(const QString &path)
             return {};
         if (useScaledSize) {
             const QSize s = reader.size();
-            if (s.isValid() && (s.width() > 256 || s.height() > 256))
-                reader.setScaledSize(s.scaled(256, 256, Qt::KeepAspectRatio));
+            if (s.isValid() && (s.width() > side || s.height() > side))
+                reader.setScaledSize(s.scaled(side, side, Qt::KeepAspectRatio));
         }
         return reader.read();
     };
@@ -1390,7 +1460,7 @@ static QImage readPicture(const QString &path)
         img = tryRead(false, true);
     if (img.isNull())
         img = tryRead(false, false);
-    return scaleThumb(img);
+    return scaleThumb(img, side);
 }
 
 static QThreadPool *thumbnailPool()
@@ -1401,6 +1471,37 @@ static QThreadPool *thumbnailPool()
         return p;
     }();
     return pool;
+}
+
+QImage Thumbnails::large(const QString &path)
+{
+    const auto it = m_large.constFind(path);
+    if (it != m_large.constEnd())
+        return *it;
+    const QImage meanwhile = get(path);
+    QMimeDatabase db;
+    const QString mime = db.mimeTypeForFile(path, QMimeDatabase::MatchExtension).name();
+    const bool pdf = mime == QLatin1String("application/pdf");
+    // Films and covers of albums stay as they are.
+    if (meanwhile.isNull() || m_largePending.contains(path) || !(pdf || mime.startsWith(QLatin1String("image/"))))
+        return meanwhile;
+    m_largePending.insert(path);
+    QPointer<Thumbnails> self(this);
+    thumbnailPool()->start([self, path, pdf, meanwhile] {
+        const QImage img = pdf ? readPdfThumbnail(path, 1024) : readPicture(path, 1024);
+        if (!self)
+            return;
+        QMetaObject::invokeMethod(self.data(), [self, path, img, meanwhile] {
+            if (!self)
+                return;
+            self->m_largePending.remove(path);
+            if (self->m_large.size() > 40)
+                self->m_large.clear();
+            self->m_large.insert(path, img.isNull() ? meanwhile : img);
+            emit self->ready(path);
+        }, Qt::QueuedConnection);
+    });
+    return meanwhile;
 }
 
 QImage Thumbnails::get(const QString &path)

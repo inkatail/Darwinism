@@ -4,7 +4,10 @@
 
 #include <QHash>
 #include <QPointer>
+#include <QStringDecoder>
+#include <QStringEncoder>
 #include <QVector>
+#include <QUrl>
 #include <QWidget>
 
 #include <deque>
@@ -16,6 +19,50 @@ extern "C" {
 class QScrollBar;
 class QSocketNotifier;
 class QTimer;
+
+class TermView;
+
+// Marked text: from and to a place between characters, as { line, column }.
+struct TermSelection {
+    QPair<qint64, int> start{0, 0}, end{0, 0}, anchor{0, 0};
+    int mode = 0; // 0 characters, 1 a word, 2 lines
+};
+
+// A pane above the live text that shows the same text at a place of its own.
+class TermPane : public QWidget {
+    Q_OBJECT
+public:
+    explicit TermPane(TermView *view);
+
+    // The first line shown, counted as TermView counts them.
+    qint64 top() const;
+    void linesChanged();
+    void setHeightWanted(int height) { m_heightWanted = height; }
+    int heightWanted() const { return m_heightWanted; }
+    // Lines that fit into it.
+    int rows() const;
+    void scrollLines(int lines);
+    // Puts `line` at its top, as far as there are lines.
+    void scrollTo(qint64 line);
+    TermSelection selection;
+
+protected:
+    void paintEvent(QPaintEvent *e) override;
+    void resizeEvent(QResizeEvent *e) override;
+    void contextMenuEvent(QContextMenuEvent *e) override;
+    void wheelEvent(QWheelEvent *e) override;
+    void mousePressEvent(QMouseEvent *e) override;
+    void mouseMoveEvent(QMouseEvent *e) override;
+    void mouseReleaseEvent(QMouseEvent *e) override;
+    void mouseDoubleClickEvent(QMouseEvent *e) override;
+
+private:
+    TermView *m_view;
+    QScrollBar *m_bar;
+    QWidget *m_buttons;
+    int m_heightWanted = 0;
+    bool m_atEnd = true;
+};
 
 class TermView : public QWidget {
     Q_OBJECT
@@ -59,23 +106,52 @@ public:
     // backslash-escapes every character of its set; a leading '~' is left
     // alone unless escapeInitialTilde (escapedFilename, Paste Escaped Text).
     static QString escapePath(const QString &text, bool escapeInitialTilde);
+    // Control-V before each byte beyond ASCII.
+    static QByteArray escapeEightBit(const QByteArray &data);
     void reset(bool hard);
     void scrollToTop();
     void scrollToBottom();
     void scrollLines(int n);
     void scrollPages(int n);
     void zoomFont(int delta);
-    bool hasSelection() const { return m_selStart != m_selEnd; }
+    // Splits the live pane, or `above`; the new pane comes over it.
+    void splitPane(TermPane *above = nullptr);
+    // Closes `pane`, or the last one over the live text.
+    void closePane(TermPane *pane = nullptr);
+    // The pane clicked last, null for the live text. Selecting, copying,
+    // splitting, closing and scrolling are about it; typing never is.
+    TermPane *chosenPane() const { return m_chosenPane; }
+    void choosePane(TermPane *pane);
+    bool isSplit() const { return !m_panes.isEmpty(); }
+    bool canBeSplit(const TermPane *pane = nullptr) const;
+    bool hasSelection() const { return sel().start != sel().end; }
     QString selectedText() const;
     QString allText() const;
     bool find(const QString &needle, bool backwards, bool caseSensitive);
     void sendText(const QString &text);
 
+    // What a context menu is about: the selection under the pointer, or the
+    // word there, which gets selected.
+    struct Target {
+        QString text;
+        QUrl url;
+        QString folder; // of a path that exists
+    };
+    Target targetAt(const QPoint &pos);
+    // What `text`, read in a shell whose folder is `folder`, stands for.
+    static Target targetFor(const QString &text, const QString &folder);
+    // The command it was started with instead of a shell, or nothing.
+    QString command() const { return m_command; }
+
 signals:
+    void textMenuWanted(const QPoint &globalPos, const TermView::Target &target);
+    // On the scroll bar.
+    void edgeMenuWanted(const QPoint &globalPos);
     void titleChanged();
     void finished(int exitCode, bool clean);
     void bell();
     void gridChanged(int cols, int rows);
+    void panesChanged();
     void selectionChanged();
 
 protected:
@@ -88,6 +164,7 @@ protected:
     void mouseMoveEvent(QMouseEvent *e) override;
     void mouseReleaseEvent(QMouseEvent *e) override;
     void mouseDoubleClickEvent(QMouseEvent *e) override;
+    void contextMenuEvent(QContextMenuEvent *e) override;
     void wheelEvent(QWheelEvent *e) override;
     void dragEnterEvent(QDragEnterEvent *e) override;
     void dragMoveEvent(QDragMoveEvent *e) override;
@@ -98,6 +175,13 @@ protected:
     bool event(QEvent *e) override;
 
 private:
+    friend class TermPane;
+    static constexpr int DividerHeight = 7;
+    void layoutPanes();
+    int panesHeight() const;
+    TermPane *dividerAt(const QPoint &pos) const;
+    void paintText(QPainter &p, const QRect &clip, int width, int originY, int rows, qint64 top, const TermSelection &selection, bool chosen);
+
     struct Cell {
         char32_t ch = 0;
         VTermColor fg, bg;
@@ -130,19 +214,37 @@ private:
     QColor readable(const QColor &fg, const QColor &bg) const;
     void readPty();
     void writePty(const QByteArray &data);
+    void writeBytes(const QByteArray &data);
+    QByteArray encoded(const QByteArray &typed);
     void childExited();
     void updateScrollBar();
     void scheduleUpdate(const QRect &rect = QRect());
     void applyFont();
     void resizeGrid();
-    void clearSelection();
+    void clearSelections();
+    void updateAll();
+    void scrollText(int lines);
+    void followOutput();
+    // The chosen pane's selection, lines and place.
+    TermSelection &sel() { return m_chosenPane ? m_chosenPane->selection : m_selection; }
+    const TermSelection &sel() const { return m_chosenPane ? m_chosenPane->selection : m_selection; }
+    qint64 chosenTop() const { return m_chosenPane ? m_chosenPane->top() : topAbs(); }
+    int chosenRows() const { return m_chosenPane ? m_chosenPane->rows() : m_rows; }
+    int chosenTextTop() const { return m_chosenPane ? m_padTop : textTop(); }
+    void scrollChosenTo(qint64 line);
+    void startSelecting(QMouseEvent *e);
+    void goOnSelecting(QMouseEvent *e, int height);
+    void endSelecting();
+    void selectWordAt(QMouseEvent *e);
     void selectWord(qint64 line, int col);
+    void askForMenu(QContextMenuEvent *e, const QScrollBar *bar);
     void flashBell();
     bool mouseReporting() const;
     VTermModifier mods(Qt::KeyboardModifiers m) const;
 
     Profile m_profile;
     Profile m_shown;
+    QString m_command;
     VTerm *m_vt = nullptr;
     VTermScreen *m_screen = nullptr;
     int m_rows = 24, m_cols = 80;
@@ -152,20 +254,35 @@ private:
     QString m_shellName;
     QSocketNotifier *m_notifier = nullptr;
     QScrollBar *m_bar;
-    QTimer *m_blink, *m_paintTimer, *m_titleTimer;
+    QWidget *m_buttons;
+    QList<TermPane *> m_panes;
+    TermPane *m_draggedDivider = nullptr;
+    TermPane *m_chosenPane = nullptr;
+    QTimer *m_blink, *m_textBlink, *m_paintTimer, *m_titleTimer;
+    // Only for programs that speak something else than UTF-8.
+    QString m_codec = QStringLiteral("UTF-8");
+    QStringDecoder m_decoder;
+    QStringEncoder m_encoder;
 
     std::deque<Line> m_scrollback;
     qint64 m_dropped = 0;
     int m_scroll = 0;
 
     QFont m_font, m_boldFont;
-    qreal m_cw = 7;
+    int m_cw = 7;
     int m_ch = 14, m_ascent = 11;
-    int m_pad = 2;
+    // Left, right and below the text; above it, the font's descent less.
+    int m_pad = 5, m_padTop = 2;
+    // Where the live text's pane begins, under the other panes.
+    int m_paneTop = 0;
+    int textTop() const { return m_paneTop + m_padTop; }
 
     VTermPos m_cursor{0, 0};
     bool m_cursorVisible = true;
     bool m_cursorBlinkOn = true;
+    bool m_textBlinkOn = true;
+    bool m_sawBlinkingText = false;
+    void sendCharacter(uint ch, int modifiers);
     bool m_appCursorBlink = false;
     int m_cursorShape = 0;
     bool m_altScreen = false;
@@ -176,9 +293,8 @@ private:
     QString m_customTitle;
     QString m_preedit;
 
-    QPair<qint64, int> m_selStart{0, 0}, m_selEnd{0, 0}, m_selAnchor{0, 0};
+    TermSelection m_selection;
     bool m_selecting = false;
-    int m_selMode = 0;
     bool m_bellPending = false;
     qreal m_flash = 0;
     mutable QHash<quint64, QColor> m_contrastCache;

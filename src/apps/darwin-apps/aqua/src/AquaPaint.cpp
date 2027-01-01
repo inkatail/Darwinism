@@ -104,10 +104,6 @@ void glossy(QPainter &p, const QPainterPath &shape, const QRectF &b, Gloss g, bo
     QLinearGradient border(b.topLeft(), b.bottomLeft());
     border.setColorAt(0, borderTop);
     border.setColorAt(1, borderBottom);
-    p.setPen(Qt::NoPen);
-    p.setBrush(border);
-    p.drawPath(shape);
-
     const QRectF ib = b.adjusted(1, 1, -1, -1);
     QPainterPath inner;
     {
@@ -118,6 +114,11 @@ void glossy(QPainter &p, const QPainterPath &shape, const QRectF &b, Gloss g, bo
         t.translate(-b.center().x(), -b.center().y());
         inner = t.map(shape);
     }
+    // A disabled control is see-through: its rim must not show under its face.
+    p.setPen(Qt::NoPen);
+    p.setBrush(border);
+    p.drawPath(g == Gloss::Disabled ? shape.subtracted(inner) : shape);
+
     QLinearGradient body(ib.topLeft(), ib.bottomLeft());
     body.setColorAt(0, top);
     if (c.mavericks) {

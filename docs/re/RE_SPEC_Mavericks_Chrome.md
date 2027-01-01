@@ -441,8 +441,11 @@ without tool bar the rows are alike.
   exactly 22 or 16pt tall. `highlight_hairline` makes the highlight one device
   pixel.
 - `background_joined*` is one slope that the tool bar carries on. The
-  original's slope depends on the height of the tool bar; the port differs by
-  up to 6 of 255 on single rows, 2 on average.
+  original's slope depends on the height of the tool bar. For a program whose
+  tool bar's height is known, `background_joined_for` gives the title bar's
+  part of it (About This Mac); others differ by up to 6 of 255 or more.
+- A title that does not divide evenly stands half a pixel to the left
+  `[INFERRED — About This Mac in the recording]`.
 - Utility windows never count as joined, whatever color their page has.
 - Side-utility windows (`styleMask & 0x200`) are not implemented.
 
@@ -718,4 +721,4 @@ frame.
 
 - Wayfire's `enable_snap_off` is always on, or a dragged maximized window would snap back; `enable_snap` follows `window.snap_to_edges`.
 - The title bar's MOVE action (`deco-subsurface.cpp`, `handle_action`) floats a tiled window at its current size first. Dragging with Super uses Wayfire's own way and restores the old size **[INFERRED]** from its source.
-- The decoration reads `theme.toml` again when the file's time changed, or when `themed-decoration/reload-theme` is called, as the Theme Installer does.
+- The decoration reads `theme.toml` again when the file's time changed, or when `themed-decoration/reload-theme` is called, as the Theme Installer does. Both also drop the pictures it keeps in memory; a new import writes new ones under the same names.

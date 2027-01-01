@@ -1,12 +1,23 @@
 #include "storage_scanner.hpp"
 
 #include <dirent.h>
+#include <fcntl.h>
 #include <strings.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <unistd.h>
 
+#include <algorithm>
+#include <condition_variable>
 #include <cstring>
+#include <fstream>
+#include <iterator>
+#include <mutex>
+#include <set>
+#include <sstream>
 #include <string>
+#include <thread>
+#include <vector>
 
 namespace
 {
@@ -94,66 +105,148 @@ bool is_backup_dir(const char* name)
         || strcmp(name, "timeshift") == 0;
 }
 
-struct Walker
+// The mounted parts of the root's own file system below the root: on Btrfs
+// each subvolume (often /home) is a mount of its own with another st_dev, but
+// its files fill the same disk.
+std::set<std::string> own_mounts(const std::string& root)
 {
-    dev_t device;
+    // Lines of /proc/self/mountinfo: "... MOUNT-POINT OPTIONS [TAGS] - TYPE SOURCE ...".
+    struct Mount
+    {
+        std::string point, type, source;
+    };
+    std::vector<Mount> mounts;
+    std::ifstream table("/proc/self/mountinfo");
+    for (std::string line; std::getline(table, line);)
+    {
+        std::istringstream fields(line);
+        Mount mount;
+        std::string field;
+        for (int i = 0; i < 4; ++i)
+        {
+            fields >> field;
+        }
+        fields >> mount.point;
+        while (fields >> field && field != "-")
+        {
+        }
+        fields >> mount.type >> mount.source;
+        mounts.push_back(mount);
+    }
+    std::string source;
+    for (const Mount& mount : mounts)
+    {
+        if (mount.point == (root.empty() ? "/" : root) && mount.type == "btrfs")
+        {
+            source = mount.source;
+        }
+    }
+    std::set<std::string> points;
+    for (const Mount& mount : mounts)
+    {
+        if (!source.empty() && mount.type == "btrfs" && mount.source == source)
+        {
+            points.insert(mount.point);
+        }
+    }
+    return points;
+}
+
+// Walks the tree with a few threads, which share one list of folders to read.
+// Reading the sizes of the files is what takes long, so a file is asked for
+// its size only if its name, or the folder it is in, puts it in a category.
+class Walker
+{
+  public:
+    Walker(const std::string& root_path, dev_t device, const std::atomic<bool>* cancel_flag)
+        : root(root_path), cancel(cancel_flag), mounts(own_mounts(root_path))
+    {
+        folders.push_back({root, device, Whole::None, 0});
+    }
+
+    StorageCategories run()
+    {
+        const unsigned count = std::clamp(std::thread::hardware_concurrency(), 1u, 4u);
+        std::vector<StorageCategories> parts(count);
+        std::vector<std::thread> threads;
+        for (unsigned i = 1; i < count; ++i)
+        {
+            threads.emplace_back([this, &parts, i] { work(parts[i]); });
+        }
+        work(parts[0]);
+        StorageCategories sum;
+        for (std::thread& thread : threads)
+        {
+            thread.join();
+        }
+        for (const StorageCategories& part : parts)
+        {
+            sum.music += part.music;
+            sum.movies += part.movies;
+            sum.photos += part.photos;
+            sum.apps += part.apps;
+            sum.backups += part.backups;
+        }
+        return sum;
+    }
+
+  private:
+    // A folder that counts whole as one category: an app or a backup.
+    enum class Whole
+    {
+        None,
+        Apps,
+        Backups
+    };
+    struct Folder
+    {
+        std::string path;
+        dev_t device;
+        Whole whole;
+        int depth;
+    };
+
+    const std::string root;
     const std::atomic<bool>* cancel;
-    StorageCategories categories;
-    std::string root;
+    const std::set<std::string> mounts;
+    std::mutex lock;
+    std::condition_variable changed;
+    std::vector<Folder> folders;
+    int reading = 0;
 
     bool cancelled() const
     {
         return cancel != nullptr && cancel->load(std::memory_order_relaxed);
     }
 
-    // The whole subtree's regular-file bytes, on this device only. Used for
-    // app bundles and backup directories, which count as one category whole.
-    unsigned long long subtree_size(const std::string& path, int depth)
+    void work(StorageCategories& categories)
     {
-        if (cancelled() || depth > 128)
+        std::vector<Folder> found;
+        std::unique_lock hold(lock);
+        while (true)
         {
-            return 0;
+            changed.wait(hold, [this] { return !folders.empty() || reading == 0; });
+            if (folders.empty())
+            {
+                return;
+            }
+            const Folder folder = std::move(folders.back());
+            folders.pop_back();
+            reading++;
+            hold.unlock();
+            found.clear();
+            if (!cancelled())
+            {
+                read(folder, categories, found);
+            }
+            hold.lock();
+            reading--;
+            folders.insert(folders.end(), std::make_move_iterator(found.begin()), std::make_move_iterator(found.end()));
+            changed.notify_all();
         }
-        unsigned long long total = 0;
-        DIR* dir = opendir(path.c_str());
-        if (dir == nullptr)
-        {
-            return 0;
-        }
-        while (dirent* entry = readdir(dir))
-        {
-            if (cancelled())
-            {
-                break;
-            }
-            if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0)
-            {
-                continue;
-            }
-            if (entry->d_type == DT_LNK)
-            {
-                continue;
-            }
-            const std::string child = path + '/' + entry->d_name;
-            struct stat st;
-            if (lstat(child.c_str(), &st) != 0 || st.st_dev != device)
-            {
-                continue;
-            }
-            if (S_ISDIR(st.st_mode))
-            {
-                total += subtree_size(child, depth + 1);
-            }
-            else if (S_ISREG(st.st_mode))
-            {
-                total += static_cast<unsigned long long>(st.st_size);
-            }
-        }
-        closedir(dir);
-        return total;
     }
 
-    // The name of the last path component, and of its parent's.
+    // The name of the last path component.
     static std::string base_name(const std::string& path)
     {
         const size_t slash = path.find_last_of('/');
@@ -169,80 +262,82 @@ struct Walker
         {
             return true;
         }
-        if (base_name(path) != "app")
-        {
-            return false;
-        }
         const size_t slash = path.find_last_of('/');
-        const std::string parent = slash == std::string::npos ? "" : path.substr(0, slash);
-        return base_name(parent) == "flatpak";
+        return base_name(path) == "app" && slash != std::string::npos && base_name(path.substr(0, slash)) == "flatpak";
     }
 
-    void walk(const std::string& path, int depth)
+    // The category a file's size goes to, or null for "Other".
+    static unsigned long long* category(const char* name, Whole whole, StorageCategories& categories)
     {
-        if (cancelled() || depth > 128)
+        if (whole != Whole::None)
+        {
+            return whole == Whole::Apps ? &categories.apps : &categories.backups;
+        }
+        return is_app_image_file(name) ? &categories.apps
+            : is_audio(name)           ? &categories.music
+            : is_movie(name)           ? &categories.movies
+            : is_photo(name)           ? &categories.photos
+                                       : nullptr;
+    }
+
+    void read(const Folder& folder, StorageCategories& categories, std::vector<Folder>& found) const
+    {
+        const int descriptor = open(folder.path.empty() ? "/" : folder.path.c_str(),
+            O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
+        if (descriptor < 0)
         {
             return;
         }
-        const bool children_are_apps = children_count_whole_as_apps(path);
-        DIR* dir = opendir(path.c_str());
+        // Another file system begins here, unless it is a part of this one.
+        struct stat here;
+        if (fstat(descriptor, &here) != 0 || (here.st_dev != folder.device && mounts.count(folder.path) == 0))
+        {
+            close(descriptor);
+            return;
+        }
+        DIR* dir = fdopendir(descriptor);
         if (dir == nullptr)
         {
+            close(descriptor);
             return;
         }
-        while (dirent* entry = readdir(dir))
+        const bool children_are_apps = folder.whole == Whole::None && children_count_whole_as_apps(folder.path);
+        while (const dirent* entry = readdir(dir))
         {
             if (cancelled())
             {
                 break;
             }
-            if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0)
+            const char* name = entry->d_name;
+            if (strcmp(name, ".") == 0 || strcmp(name, "..") == 0)
             {
                 continue;
             }
-            if (entry->d_type == DT_LNK)
+            struct stat status;
+            unsigned char type = entry->d_type;
+            const bool asked = type == DT_UNKNOWN;
+            if (asked)
             {
-                continue;
+                if (fstatat(descriptor, name, &status, AT_SYMLINK_NOFOLLOW) != 0)
+                {
+                    continue;
+                }
+                type = S_ISDIR(status.st_mode) ? DT_DIR : S_ISREG(status.st_mode) ? DT_REG : DT_LNK;
             }
-            const std::string child = path + '/' + entry->d_name;
-            struct stat st;
-            if (lstat(child.c_str(), &st) != 0 || st.st_dev != device)
+            if (type == DT_DIR && folder.depth < 128)
             {
-                continue;
+                const Whole whole = folder.whole != Whole::None        ? folder.whole
+                    : is_app_bundle_dir(name) || children_are_apps ? Whole::Apps
+                    : is_backup_dir(name)                          ? Whole::Backups
+                                                                   : Whole::None;
+                found.push_back({folder.path + '/' + name, here.st_dev, whole, folder.depth + 1});
             }
-            if (S_ISDIR(st.st_mode))
+            else if (type == DT_REG)
             {
-                if (is_app_bundle_dir(entry->d_name) || children_are_apps)
+                unsigned long long* const sum = category(name, folder.whole, categories);
+                if (sum != nullptr && (asked || fstatat(descriptor, name, &status, AT_SYMLINK_NOFOLLOW) == 0))
                 {
-                    categories.apps += subtree_size(child, depth + 1);
-                }
-                else if (is_backup_dir(entry->d_name))
-                {
-                    categories.backups += subtree_size(child, depth + 1);
-                }
-                else
-                {
-                    walk(child, depth + 1);
-                }
-            }
-            else if (S_ISREG(st.st_mode))
-            {
-                const unsigned long long size = static_cast<unsigned long long>(st.st_size);
-                if (is_app_image_file(entry->d_name))
-                {
-                    categories.apps += size;
-                }
-                else if (is_audio(entry->d_name))
-                {
-                    categories.music += size;
-                }
-                else if (is_movie(entry->d_name))
-                {
-                    categories.movies += size;
-                }
-                else if (is_photo(entry->d_name))
-                {
-                    categories.photos += size;
+                    *sum += static_cast<unsigned long long>(status.st_size);
                 }
             }
         }
@@ -253,18 +348,16 @@ struct Walker
 
 StorageCategories scan_storage_tree(const char* root_path, const std::atomic<bool>* cancel)
 {
-    StorageCategories categories;
     struct stat root_stat;
     if (root_path == nullptr || lstat(root_path, &root_stat) != 0 || !S_ISDIR(root_stat.st_mode))
     {
-        return categories;
+        return {};
     }
-    Walker walker{root_stat.st_dev, cancel, categories, root_path};
     // No trailing slash, so root + "/opt" is "/opt" when the root is "/".
-    while (walker.root.size() > 1 && walker.root.back() == '/')
+    std::string root = root_path;
+    while (!root.empty() && root.back() == '/')
     {
-        walker.root.pop_back();
+        root.pop_back();
     }
-    walker.walk(walker.root, 0);
-    return walker.categories;
+    return Walker(root, root_stat.st_dev, cancel).run();
 }

@@ -33,7 +33,7 @@ SESSION = REPOSITORY / "src/session"
 
 # Would change the machine, or start the user's own programs.
 RECORDED_COMMANDS = """darwinism-reconfigure darwinism-start-program darwinism-restart-shell darwinism-dock-geometry
-    darwinism-file-action darwinism-login-program systemctl loginctl nmcli gio pkexec""".split()
+    darwinism-end-session darwinism-file-action darwinism-login-program systemctl loginctl nmcli gio pkexec eject""".split()
 # Kept from the caller's environment; everything else could lead to the live session.
 KEPT_VARIABLES = ("USER", "LOGNAME", "TERM", "TZ")
 # Harmless lines, and Wayfire's that only inform.
@@ -62,6 +62,10 @@ def parse_arguments():
     parser.add_argument("--size", default="1440x900", help="screen in points (default 1440x900, as the references)")
     parser.add_argument("--scale", type=int, default=2, help="pixels per point (default 2, as the references)")
     parser.add_argument("--locale", default="en_US.UTF-8")
+    parser.add_argument("--user-folder", action="append", default=[], metavar="KEY=NAME",
+                        help="where a folder of the user's is, as in user-dirs.dirs, e.g. DESKTOP=Pulpit")
+    parser.add_argument("--autostart", action="append", default=[], metavar="NAME=COMMAND",
+                        help="a program the compositor starts first of all; also shows the theme's session start")
     parser.add_argument("--seconds", type=int, default=60, help="end the session after this long")
     arguments = parser.parse_args(words)
     if not (arguments.driver or program or arguments.shell):
@@ -191,6 +195,10 @@ class Session:
             link(target, share / part)
         # The shell looks for its compiled shaders beside its QML.
         shutil.copytree(REPOSITORY / "src/shell", share / "shell", ignore=shutil.ignore_patterns("AGENTS.md"))
+        # No polkit here: a stand-in asks when a driver tells it to.
+        link(REPOSITORY / "dev/PolkitAgentStandIn.qml", share / "shell/PolkitAgentStandIn.qml")
+        authentication = share / "shell/Authentication.qml"
+        authentication.write_text(authentication.read_text().replace("    PolkitAgent {", "    PolkitAgentStandIn {"))
         for shader in (self.build / "src/shell").glob("*.qsb"):
             link(shader, share / "shell/shaders" / shader.name)
         (share / "python").mkdir()
@@ -209,7 +217,15 @@ class Session:
             # Where the Theme Installer registers a look's fonts.
             for fonts in (self.arguments.looks_from / "themes").glob("*/fonts"):
                 link(fonts.resolve(), self.home / ".local/share/fonts" / fonts.parent.name)
+        # The shell notices only programs added to a folder that was there when it started.
+        (self.home / ".local/share/applications").mkdir(parents=True, exist_ok=True)
         (self.home / ".config/darwinism/plain.json").write_text(choices_json(self.arguments.choice))
+        if self.arguments.user_folder:
+            places = [folder.partition("=") for folder in self.arguments.user_folder]
+            for _, _, name in places:
+                (self.home / name).mkdir(exist_ok=True)
+            (self.home / ".config/user-dirs.dirs").write_text(
+                "".join(f'XDG_{key}_DIR="$HOME/{name}"\n' for key, _, name in places))
         # The programs learn from it, as after a login, which look they are under and whether it is dark.
         (self.home / ".config/darwinism/desktop").write_text(self.arguments.look + "\n")
 
@@ -282,7 +298,8 @@ class Session:
         extra.write_text(f"[output:HEADLESS-1]\nmode = {width}x{height}\nscale = {self.arguments.scale}\n")
         ini = self.folder / "wayfire.ini"
         self.generate("make_wayfire_config.py", config, ini, "--extra", extra,
-                      "--extra-plugins", "ipc ipc-rules stipc window-rules")
+                      "--extra-plugins", "ipc ipc-rules stipc window-rules",
+                      *(part for entry in self.arguments.autostart for part in ("--autostart", entry)))
         lines = [line for line in ini.read_text().splitlines() if not line.startswith("xwayland")]
         lines.insert(lines.index("[core]") + 1, "xwayland = false")
         ini.write_text("\n".join(lines) + "\n")

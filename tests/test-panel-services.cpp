@@ -89,7 +89,7 @@ class TestPanelServices : public QObject
         const auto codes = KeyboardLayouts::codesFrom("! model\n  pc104  Generic\n! layout\n  pl              Polish\n"
                                                       "! variant\n  dvorak          pl: Polish (Dvorak)\n");
         QCOMPARE(codes.value("Polish"), QString("pl"));
-        QCOMPARE(codes.value("Polish (Dvorak)"), QString("pl"));
+        QCOMPARE(codes.value("Polish (Dvorak)"), QString("pl(dvorak)"));
         QVERIFY(!codes.contains("Generic"));
     }
 };

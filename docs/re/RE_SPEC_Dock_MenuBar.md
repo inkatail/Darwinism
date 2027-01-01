@@ -15,7 +15,6 @@ Level 2 (see [PARITY.md](PARITY.md)). Not audited: Graphite.
 | Apple menu › Location, with Network Preferences… | Missing |
 | Recent Items has a Servers part (when it shows is [UNKNOWN]) | Applications and Documents only |
 | Extras: Time Machine, displays, AirPlay; Browse Files; Wireless Diagnostics | Missing |
-| Input menu shows a flag | Two letters (`status/input.qml`) |
 | The bar over a full screen window does not hide while a mouse button is down or spaces move | Only an open menu keeps it (`Panel.qml`) |
 | An icon dragged off the bar goes up in smoke; Escape puts it back | Neither |
 | Volume with Shift and Option; Quit and Keep Windows | Missing |
@@ -276,7 +275,29 @@ From SystemUIServer and the bundles in Menu Extras; [VERIFIED] unless marked.
   current one greyed, those with a session behind this one ticked; Login Window…; Users
   & Groups Preferences…. The title is the full name, the account name or an icon.
 - **Input** (TextInput.menu, strings only): the layouts, Show or Hide Name of Source in
-  Menu Bar, Keyboard Preferences. The original shows a flag, the port two letters.
+  Menu Bar, Keyboard Preferences. The shipped English words are "Show Input Source Name",
+  "Hide Input Source Name" and "Open Keyboard Preferences…" [VERIFIED] (TIMCore's `Localizable.strings`).
+  The flags [VERIFIED] are in `AppleKeyboardLayouts-L.dat` of `AppleKeyboardLayouts.bundle`: 32-bit
+  little-endian words, the count (142) in the second, from byte 36 twelve words a layout: word 0
+  the name's offset, 3 the language's, 9 and 10 the length and offset of an `.icns` of 16 points at
+  both densities. Five have none (KANA, 2SetHangul, CangjieKeyboard, Tamil99, Zhuyin Bopomofo; input
+  methods bring their own). `keyboard_pictures.py` maps them to XKB's layouts. The flag stands left
+  of the name when both are shown [INFERRED].
+- **Order** [VERIFIED] (`-[SUISStartupObject mapPosition:]` 0x10001bc45, places counted from the right): user -1, clock -2, input -3, battery -4, volume -5, Eject -6, AirPort -8, PPP -10, Bluetooth -13, Time Machine -21. So the network stands left of Eject. An extra switched on later can land one place off when those before it are missing, and Command-drag moves any.
+- **Eject** (`Eject.menu` 2.0.3, `EjectExtra`):
+  - *When it is there* (`-[SUISStartupObject _ejectCanLoad]` @0x1000096f7): by itself with two or
+    more internal disc drives, or when a keyboard ejects with F12 (`HIDKeyboardSupportsF12Eject`)
+    and none has an Eject key. So not on a Mac with Apple's keyboard and at most one drive, but with
+    a PC's keyboard, even without a drive: a virtual 10.9.5 shows it with "No Drives". Keyboard
+    preferences have "Show eject in menu bar", only with two internal drives (`Keyboard.prefPane` @0x3d7e).
+  - *Menu* (`menuNeedsUpdate:` @0x23fc): internal drives, a line, external ones; "No Drives", greyed,
+    without any. Internal ones show the Eject key or F12; the lower or right one of two has Option.
+  - *Each drive* (`validateMenuItem:` @0x2bbb), first match: busy "Eject NAME", greyed; with a disc
+    `Eject "VOLUME"`, or the drive's name; tray open "Close NAME" if it can close, else "Eject NAME" with
+    Option, else NAME greyed; empty "Open NAME" if it can eject, greyed if it can't open; else NAME greyed.
+  - *In the port* (`status/eject.qml`, `darwinism-disc-drives`): always there, as with a PC's keyboard;
+    dragged off with Command or switched off in Dock & Menu Bar. Missing: keys beside the
+    drives, and leaving it out for a keyboard that has an Eject key.
 
 Not ported: see "Status and gaps".
 
@@ -310,7 +331,16 @@ soon as the pointer leaves, with no wait (`DOCKMouseLeaveEvent` -> 0x100073608 -
 | Hiding time | the formula above | fixed 240 ms | `[animation.dock_hide] step_ms` |
 | Wait before hiding | none | 300 ms | `hide_delay_ms` |
 
-A tile's label is `.LucidaGrandeUI-Bold` 14: private type 0x3EA [VERIFIED].
+A tile's label is `.LucidaGrandeUI-Bold` 14: private type 0x3EA [VERIFIED]. Its
+baseline is 14 below the bubble's top (1x capture).
+
+Default size: `tilesize` without a valid value (1 to 256) is 64, or 52 on a main
+display up to 800 points high (@0x1000244b5, table 0x100244cf8); `largesize` is 128
+(@0x10002458b). The port has the same [VERIFIED].
+
+The Finder's tile always runs. A click brings the Finder to the front without a
+bounce (@0x1000c4892); it cannot be dragged or removed (flag 0x80 of its byte 9,
+`isRemovable` 0), and no gap opens before it, so nothing lands to its left [VERIFIED].
 
 ## Dock: menus
 
@@ -319,8 +349,8 @@ From `DockMenus.plist` and the code that edits it. All [VERIFIED] unless marked.
 - **Program** (`-[DOCKProcessTile createMenu:options:]` @0x1000c0845; one that is
   kept and runs, `-[DOCKFileTile ...]` @0x1000becb5): windows, the program's own
   items, Options (Keep in Dock, ticked when kept; Open at Login; Show in
-  Finder), Show All Windows, Hide, Quit. Remove from Dock and Show Recents are
-  dropped (below); 0x1000ce72b makes the ticked Keep in Dock remove it.
+  Finder), Show All Windows, Hide, Quit. Remove from Dock and, while it runs, Show
+  Recents are dropped (below); 0x1000ce72b makes the ticked Keep in Dock remove it.
 - **System Preferences' panes** head its menu. Running:
   `-[NSPrefPanesManager applicationDockMenu:]` @0x10000a54c returns what
   `_populatePrefPaneMenu` @0x1000074b3 fills together with the View menu: every
@@ -332,9 +362,22 @@ From `DockMenus.plist` and the code that edits it. All [VERIFIED] unless marked.
   panes, and choosing one opens the program there. Both give the items 16 px
   icons; that the Dock leaves these out is [INFERRED], and the port has none.
 - **Not running**: Options (Remove from Dock, Open at Login, Show in Finder),
-  Open.
-- **Show Recents** (1044) is in the plist for both and always removed again:
-  `sub_1000CE6EC(menu, 0x414)` at 0x1000c0905 and 0x1000bed52. No menu shows it.
+  Show Recents, Open. The `fileapp` menu loses only Show All Windows (1043)
+  [VERIFIED, also in a 10.9.5 capture].
+- **Show Recents** (1044) is always enabled and, like Show All Windows, calls
+  `-[WVExpose showForTile:allowSlow:]`: App Exposé of that tile, which closes
+  again if it already shows it. Running programs lose the item
+  (`sub_1000CE6EC(menu, 0x414)` at 0x1000c0905 and 0x1000bed52).
+- **App Exposé's row of recents** (`-[WVExpose
+  _setupMinimizedAndRecentsOnTile:duration:]` @0x10014c9e4): only if the program
+  has minimised windows or recent documents; a cover flow 25 from the stage's
+  edge, as wide as the stage, at least 128 high, with a separator line, fading in
+  with the windows. See "App Exposé" below.
+- **Windows** have a 16 px picture before the title: HIToolbox's
+  `_CreateWindowMenuForDock` @0x239991 gives each a `system-icon`, CoreTypes'
+  `GenericWindowIcon` (equal in a 10.9.5 capture). Its marks: tick for the front
+  window, diamond for a minimised one, and a dot for unsaved changes (the port
+  cannot tell). The arrow of a submenu and the tick are grey 178 in captures.
 - **Recent documents** head the menu instead, running or not, with a separator
   under them (`-[Tile addRecentsToMenu:]` @0x1000b3423): icon and name, commands
   from 10001, from the shared file list
@@ -351,6 +394,10 @@ From `DockMenus.plist` and the code that edits it. All [VERIFIED] unless marked.
   reports the hang.
 - **Alternates**: `dynamic` 1 is Option (Hide Others, Force Quit), 2 is Command
   (Secure Empty Trash).
+- **Finder's own entries** (capture): New Finder Window, New Smart Folder, Find…,
+  a separator, Go to Folder…, Connect to Server…. The port's Finder gives them
+  over the session bus from its background service, so they are there without a
+  window, as is the rest of the menu.
 - **Finder** (`-[DOCKDesktopTile createMenu:]` @0x1000c51f5): no Quit, and Options
   only for Assign To, removed when that adds nothing;
   Relaunch only if a modifier was held when the menu opened, or it hangs.
@@ -463,13 +510,67 @@ HIToolbox, `MenuBarInstance`: `UpdateAutoShowVisibility` @0x8a4f8, `SetShowHideT
 - Not while a mouse button is down, a menu is open or the spaces are moving.
 - Slides for 0.25 s along `(1 + sin(pi / 2 * (2t - 1))) / 2`, half a cosine wave ("Hooke 1"). The window's title bar follows the same value.
 
+### The button that leaves full screen [VERIFIED]
+
+At the far right of the bar over a full screen window: SArtFile entry 330 (21 x 15), coloured blue by CoreUI; HIToolbox sends `ExitFullScreenModeOnSpaceFromDockMenubarButton` (0x176ef1). The extras move 39 to the left. Its blues at rest, under the pointer and pressed were measured in the recording. Port: `src/shell/LeaveFullScreen.qml`, theme `[panel.leave_full_screen]`.
+
+A full screen window has no title bar, not even while the menu bar is down: AppKit gives its chrome the height 0 (`_hidesChromeWhenFullScreen` @0x2c4e8c, default on). A tool bar that stays is a window of its own and moves down by the menu bar's 22 with it (`-[NSToolbarFullScreenWindowManager correctWindowTopTarget]` @0x3165d3). The bar itself is solid there; its greys were measured in the recording. Port: theme `[panel] full_screen_titles`, `background` and `background_translucent`; the tool bars of the aqua programs do not move yet.
+
 ## Full screen [VERIFIED]
 
-AppKit, `_NSFullScreenTransitionDuration` @0x31d2da, `-[_NSFullScreenTransitionOverlayWindow startEnter/ExitFullScreenAnimationWithDuration:...]` @0x8e3e2a, 0x8e47b4.
+The Dock runs it, not the window's own program:
 
-- 0.5 s (`NSFullScreenTransitionDuration` changes it) on Core Animation's default curve, (0.25, 0.1, 0.25, 1).
-- A picture of the old window and one of the new both grow from the old frame to the new one; the old stays solid and the new fades in over it, for the whole time. Leaving is the same.
-- [INFERRED] the spaces slide in the same time: the Dock runs that part, and it was not traced.
+- **1.0 s** in both directions, 5 s if the message says `slow` (Shift `[INFERRED]`): `-[WVSpaces _msgTakeFullscreen:dictionary:]` @0x10015e1f7, `_msgLeaveFullscreen:` @0x10015e946. AppKit's `_NSFullScreenTransitionDuration` (0.5 s, @0x31d2da) is not what one sees; what uses it instead is `[UNKNOWN]`.
+- The spaces slide in the same time along half a cosine wave (`-[WVJumpSpaceSwitcher animateScrollPosition]` @0x1001bef1d), with 64 black between them.
+- A picture of the old window and one of the new both grow from the old frame to the new one; the new fades in over the old, which stays solid (AppKit, `-[_NSFullScreenTransitionOverlayWindow startEnter/ExitFullScreenAnimationWithDuration:...]` @0x8e3e2a, 0x8e47b4).
+- Behind the window its space has a glow, not the desktop's picture: `-[DPBackgroundDesktopPictureInfo gradientLayer]` @0x10000ef88, radial from (0.5, 0.6) to (1.2, 1.5) in the screen's unit square (y upwards), generic RGB (0.251, 0.254, 0.284) to (0.132, 0.132, 0.147).
+
+Compared with the recording of 2026-12-31, entering and leaving. Port: `src/compositor/fullscreen-spaces/`, theme `[animation.fullscreen]` and `[desktops] full_screen_backdrop`.
+
+## Mission Control [VERIFIED, unless marked]
+
+Port: `src/shell/WindowOverview.qml`, theme `[window_overview]`. Compared with the recording at 1280 x 800 and a picture at 1440 x 900.
+
+- **Places** (y down; H the screen's height, D the Dock's less 8): the stage's room begins at 0.1 · H + 28 and ends at H − D. Its height is that of the screen less D (`_setupDisplays` @0x10007b2d7), less the strip's 0.1 · H + 52 (`heightForDisplayBounds:` 0x10007e437) + 16 − 40 (0x10007dddc). The desktop keeps 5.5 % of it free at each side (`_scaledDesktopWindowForSpace:onDisplay:immediate:` 0x100085d23) and the screen's shape. So its size depends on the Dock's, and is no fixed share of the screen: 142 from the top at 1280 x 800 and 156.5 at 1440 x 900 with the Docks of the references, and measured so in both.
+- The strip's pictures begin at 21, one apart from the mark of 2 around the chosen one; a picture and its gap take max(0.1 · W + 80, 0.1 · H + 52) (0x10007e95b, `spaceFrameForLayerFrame:withDisplayBounds:` 0x100081534).
+- The windows' room in the original is the desktop's, 9 lower and 13 less high, and up to 32 from the screen's sides (0x100088817, 0x10008a040), before it is shared out. The port shares it out differently, and its own insets (22 and 85) are fitted to the recording `[INFERRED]`.
+
+- The backdrop is the glow of a full screen space (above). The windows keep 5.5 % of the stage free at its sides; their shadow is black at 55 %. No window has a close button, and the programs' icons stay in front of the window under the pointer.
+- Programs' icons (`-[WVAppIconWindow initWithPSN:showLabel:scaleFactor:small:]` @0x10019c055): 48 with a name of 13 on a screen up to 1280 wide, else 64 and 18.
+- Mark of the window under the pointer: opacity 0.8, 10 beyond the window (0x100245ea8).
+- Strip (0x100080dba): spaces at 0.1 of their size, shadow radius 16, 10 down, black at 55 %. Names Lucida Grande Bold 16 with a shadow of blur 3, 2 down (0x100083537). Dashboard's picture is the bare backdrop until it was shown once `[INFERRED]` from the recording.
+- **Opened from Dashboard or a full screen window** (`_missionControlEnterOnDisplay:toUserSpace:fromNonUserSpace:dpSpaceChange:` @0x100146697): that space shrinks into its picture in the strip, while the first desktop is on the stage at once. The strip marks the space one came from.
+- **Left to another space** (`_missionControlExitOnDisplay:toSpace:fromSpace:doSpaceChange:` @0x100147300): the chosen space grows from its picture to the whole screen, above the stage and below the Dock, in the overview's own time. Without a choice one returns to the space one came from (`exposeSpaceToSelect`, 0x10008fe49). Marks are off while it moves (`setDisableSelections:`).
+
+## App Exposé [VERIFIED, unless marked]
+
+Show Recents and Show All Windows. `_enterShowFrontWindowsForApplication:tile:duration:` @0x100143c47; port: `WindowOverview.qml` with `[window_overview.programs_only]`, `WindowOverviewDocuments.qml`, `WindowNamePlate.qml`.
+
+- 0.25 s, ease-in-out. The desktop keeps its size and is darkened: `-[DPDesktopPicture setDarkened:]` @0x100202506 multiplies it by generic grey 0.4. The port lays a veil `#00000084` over it, from the picture of 2027-01-01, where the desktop is at 0.48 to 0.49 of itself. The menu bar is gone.
+- The stage is the screen less the Dock, which it overlaps by 8 (0x10007b2d7); 5.5 % stay free (0x1000874be). It shows the program's windows of all desktops (0x10014846d).
+- Grid (`_layoutWindows:createCells:` @0x100158f00): ceil(sqrt(n)) columns, then one row fewer as long as the windows' shown areas do not add up to less (0x10015413d). So three windows stand as two and one, four as two and two.
+- Cell (0x100154571): 8 inside, the name on a plate 23 high, 8 above the cell's foot, and the window 12 above that. 12 bold on `expose-window-label.png`; no plate on a cell under 110 wide, and it goes while the pointer is on the window (0x100154aa6).
+- Minimised windows, then recent documents, in a cover flow 25 above the stage's foot, max(128, min(200, 0.15 · height)) high (0x10014c9e4), under a line of dark and white at 20 % (0x10016895a).
+- **More than fit** (`-[ECCoverFlowLayer _layoutGeometries]` 0x10017183b): floor(width / height) − 1 of them stand side by side; the next three at each end stand turned by 0.79 rad, seen from 420 away, 20 apart, without a name, the outermost of them invisible. The wheel moves the row by one, not with momentum (after 0x10016ef00); a click on a stack by a page (0x100173871). Ease-in-ease-out (0x1001724df) in 0.25 s, Core Animation's default `[INFERRED]`. The list of recent documents here ends at ten, so a stack is rarely seen.
+
+## A shortcut lights its menu's title [VERIFIED]
+
+HIToolbox, `HIMenuBar::HandleKeyboardEvent` 0x1731f8: when a key belongs to an item that is not disabled (`IsMenuKeyEvent`), the title of its menu is lit (`_HiliteMenuTitle`), the item's event is sent, and a timer that runs once puts the light out after 0.1 s (`UnhiliteTimer`). Not while a menu is open.
+
+Port: `src/compositor/menu-keys/` watches the keys without taking them, `src/shell/native/menu-keys.cpp` and `MenuShortcuts.js` find the menu; theme `[panel] title_flash_ms`. **Differs:** a key held down does not light the title again.
+
+## The Help menu's search [VERIFIED, unless marked]
+
+`Shortcut.framework`, class `SCTSearchManager`. Port: `src/shell/MenuSearch*`, theme `[menu.search]`, config `[panel]`; compared with the picture of 2027-01-01.
+
+- Nib: 350 x 31; label 46 x 17 at (55, 7), field 235 x 22 at (109, 5), size 12. The bar is `NSDrawHelpAreaBar` 0x5c6c: (100, 127, 245) to (40, 80, 242), last line (23, 62, 232).
+- Results: the kind takes 30 % (11, grey 0.3, right), the name 70 % (12, with an icon of 16 at 7). Rows of 20, the first of a kind 24, later kinds 27. Behind the names black at 2 %, the line `#d6d6d6`.
+- An item matches where the words begin a word of it; words in quotes match anywhere. Menus are read 10 deep, without hidden items and separators. The name shown is the last two parts of the path (0x4939).
+- Marking a result opens the item's menu after 1 ms (0xd0bf) with a pointer of 100 x 32, 54 into the menu; it pops up in 0.2 s from a scale of 1.1 and then circles with a radius of 2, once in about 0.83 s `[INFERRED]`. Shadow 5 down, blur 18, 50 %.
+- What was typed is forgotten 480 s after closing.
+- The items below are smaller than in other menus: size 12, rows of 17 `[measured]`.
+- ⌘? is a system-wide key that opens and shuts the menu (`_HandleHelpSymbolicHotKey` 0x1735e2, `SCTToggleHelpMenu`); an item that has this key does not show it (`SuppressValidatedItemCommandKey` 0x4fa48) [VERIFIED]. Port: the shell's action `help_menu`, on the Super key as for all system-wide keys. Ctrl+?, which is Command within programs here, still goes to the program.
+- **Differs:** Help Topics are not searched, as there is no help index; more than ten results are cut off more simply.
 
 ## Quit in the application's menu [VERIFIED]
 
@@ -485,3 +586,13 @@ Not from OS X, where a window belongs to its process's bundle. Here an entry is 
 2. The same without spaces, dots and dashes, then the entry's name, then its command if only one entry has it (`src/shell/EntryNames.js`). X11 programs made with Qt go by their full name: Free Download Manager's WM_CLASS is "Free Download Manager" under XWayland and `fdm` on Wayland.
 3. A game's Steam number.
 4. The systemd unit the window's process runs in, named after the entry (`src/shell/native/window-programs.cpp`). Only the process with the unit's first window counts, and never one started inside a unit of the session's own programs, so a game does not turn into its launcher.
+
+## Force Quit [VERIFIED]
+
+loginwindow's own window; addresses in `loginwindow.app`.
+
+- `ProcessPanel.nib`; set up at 0x100020564, sorted at 0x100020b69, shown at 0x100020f57 with the program in front chosen. Finder stands last, and with it alone chosen the button says Relaunch.
+- Force Quit (0x1000227ee) asks with a sheet first; the answer arrives at 0x100022efd.
+- A program that hangs is red, with "(not responding)" behind its name.
+- After the program in front is ended, the menu bar shows Finder's menus.
+- Port: `src/shell/ForceQuitDialog.qml`, words and `restarted` in `[force_quit]`, measures in `[dialog.force_quit]`. **Differs:** the recording's sheet opens as a trapezoid, ours slides.

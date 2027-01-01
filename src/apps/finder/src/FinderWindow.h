@@ -52,6 +52,10 @@ public:
         // A search's criteria: SmartQuery's kind, and days since a change.
         QString onlyKind = QString();
         int onlyDays = 0;
+        // How a search was begun: typed into the tool bar, by Find, or as a
+        // New Smart Folder.
+        enum Begun { Typed, Found, NewSmartFolder } begun = Typed;
+        // A search from All My Files has no path.
         bool operator==(const Location &o) const
         {
             return kind == o.kind && path == o.path && query == o.query && scope == o.scope && onlyKind == o.onlyKind &&
@@ -79,7 +83,9 @@ public:
     static bool canShowAllApplications();
     void reveal(const QStringList &paths);
     void setViewMode(ViewMode mode);
-    void newSmartFolder(bool fromSearch = false);
+    void newSmartFolder();
+    void beginSmartFolder();
+    void saveSearch();
 
 protected:
     void paintEvent(QPaintEvent *e) override;
@@ -128,6 +134,7 @@ private:
     void applyLocation();
     void syncFolderRoot();
     void attachModel(QAbstractItemModel *m);
+    void attachColumns(QAbstractItemModel *m);
     void watchView(QAbstractItemView *v);
     void updateChrome();
     void updateStatus();
@@ -138,6 +145,13 @@ private:
     void applySort(int column, Qt::SortOrder order, bool persist = true);
     void applyFolderViewSettings(const Location &loc);
     static QString locationViewKey(const Location &loc);
+    static bool offersColumns(const Location &loc);
+    struct ViewDefaults {
+        int iconSize;
+        int sortColumn;
+        Qt::SortOrder sortOrder;
+    };
+    static ViewDefaults viewDefaults(const Location &loc);
 
     TabState &tab() { return m_tabs[m_tab]; }
     const TabState &tab() const { return m_tabs[m_tab]; }
@@ -195,6 +209,7 @@ private:
     void fillGroups();
     QString statusText(int total, int selected) const;
     void openInWindow(bool closeThis);
+    QString searchPlace(const Location &loc) const;
     QStringList searchRoots(const Location &loc) const;
     void populateViewMenu(QMenu *menu);
     void hidePaths(const QStringList &paths, bool hide);
@@ -287,6 +302,8 @@ private:
     void sendFullscreenTitlebarHover(bool hovered);
     QMargins m_surfaceMargins;
     bool m_surfaceSet = false;
+    bool fullscreenToolbarStays() const;
+    int fullscreenRestY() const;
     bool m_fsBarShown = false;
     bool m_fsPendingHide = false;
     bool m_fsFilterInstalled = false;

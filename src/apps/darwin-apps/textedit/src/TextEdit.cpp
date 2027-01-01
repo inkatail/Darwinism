@@ -82,23 +82,28 @@ void Prefs::load()
     richText = s.value(QStringLiteral("NewDoc/RichText"), true).toBool();
     wrapToPage = s.value(QStringLiteral("NewDoc/WrapToPage"), false).toBool();
     darkBackground = s.value(QStringLiteral("View/DarkBackground"), true).toBool();
-    widthChars = s.value(QStringLiteral("NewDoc/Width"), 75).toInt();
+    widthChars = s.value(QStringLiteral("NewDoc/Width"), 90).toInt();
     heightLines = s.value(QStringLiteral("NewDoc/Height"), 30).toInt();
     const QString helvetica = firstInstalled({QStringLiteral("Helvetica"), QStringLiteral("Nimbus Sans"), QStringLiteral("Nimbus Sans L"),
                                               QStringLiteral("Liberation Sans"), QStringLiteral("Arimo"), QStringLiteral("TeX Gyre Heros"),
                                               QStringLiteral("FreeSans")},
                                              QApplication::font().family());
-    plainFamily = s.value(QStringLiteral("Fonts/Plain"), Theme::monoFamily()).toString();
-    plainSize = s.value(QStringLiteral("Fonts/PlainSize"), 10).toReal();
+    plainFamily = s.value(QStringLiteral("Fonts/Plain"), firstInstalled({QStringLiteral("Menlo"), QStringLiteral("DejaVu Sans Mono")}, Theme::monoFamily())).toString();
+    plainSize = s.value(QStringLiteral("Fonts/PlainSize"), 11).toReal();
     richFamily = s.value(QStringLiteral("Fonts/Rich"), helvetica).toString();
     richSize = s.value(QStringLiteral("Fonts/RichSize"), 12).toReal();
     showRuler = s.value(QStringLiteral("NewDoc/ShowRuler"), true).toBool();
     smartQuotes = s.value(QStringLiteral("Options/SmartQuotes"), true).toBool();
     smartDashes = s.value(QStringLiteral("Options/SmartDashes"), true).toBool();
     smartLinks = s.value(QStringLiteral("Options/SmartLinks"), false).toBool();
-    ignoreRichCommands = s.value(QStringLiteral("Open/IgnoreRich"), false).toBool();
+    // One switch for both until they were told apart.
+    const bool ignoreBoth = s.value(QStringLiteral("Open/IgnoreRich"), false).toBool();
+    ignoreHtml = s.value(QStringLiteral("Open/IgnoreHtml"), ignoreBoth).toBool();
+    ignoreRtf = s.value(QStringLiteral("Open/IgnoreRtf"), ignoreBoth).toBool();
+    openEncoding = s.value(QStringLiteral("Open/Encoding")).toString();
+    saveEncoding = s.value(QStringLiteral("Save/Encoding")).toString();
     addTxtExtension = s.value(QStringLiteral("Save/AddTxt"), true).toBool();
-    author = s.value(QStringLiteral("Properties/Author"), qEnvironmentVariable("USER")).toString();
+    author = s.value(QStringLiteral("Properties/Author")).toString();
     company = s.value(QStringLiteral("Properties/Company")).toString();
     copyright = s.value(QStringLiteral("Properties/Copyright")).toString();
 }
@@ -119,7 +124,10 @@ void Prefs::save() const
     s.setValue(QStringLiteral("Options/SmartQuotes"), smartQuotes);
     s.setValue(QStringLiteral("Options/SmartDashes"), smartDashes);
     s.setValue(QStringLiteral("Options/SmartLinks"), smartLinks);
-    s.setValue(QStringLiteral("Open/IgnoreRich"), ignoreRichCommands);
+    s.setValue(QStringLiteral("Open/IgnoreHtml"), ignoreHtml);
+    s.setValue(QStringLiteral("Open/IgnoreRtf"), ignoreRtf);
+    s.setValue(QStringLiteral("Open/Encoding"), openEncoding);
+    s.setValue(QStringLiteral("Save/Encoding"), saveEncoding);
     s.setValue(QStringLiteral("Save/AddTxt"), addTxtExtension);
     s.setValue(QStringLiteral("Properties/Author"), author);
     s.setValue(QStringLiteral("Properties/Company"), company);
@@ -147,6 +155,61 @@ TextView::TextView(QWidget *parent)
             adaptColors();
         });
     });
+}
+
+namespace {
+// The viewport with more dots to the inch. A document's layout measures
+// letters, pictures and indents with the device it is given.
+class ScaledDevice : public QPaintDevice {
+public:
+    ScaledDevice(const QWidget *screen, qreal scale)
+        : m_screen(screen), m_scale(scale)
+    {
+    }
+    QPaintEngine *paintEngine() const override { return nullptr; }
+
+protected:
+    int metric(PaintDeviceMetric what) const override
+    {
+        switch (what) {
+        case PdmWidth: return m_screen->width();
+        case PdmHeight: return m_screen->height();
+        case PdmWidthMM: return m_screen->widthMM();
+        case PdmHeightMM: return m_screen->heightMM();
+        case PdmNumColors: return m_screen->colorCount();
+        case PdmDepth: return m_screen->depth();
+        case PdmDpiX: return qRound(m_screen->logicalDpiX() * m_scale);
+        case PdmDpiY: return qRound(m_screen->logicalDpiY() * m_scale);
+        case PdmPhysicalDpiX: return m_screen->physicalDpiX();
+        case PdmPhysicalDpiY: return m_screen->physicalDpiY();
+        case PdmDevicePixelRatio: return qRound(m_screen->devicePixelRatio());
+        case PdmDevicePixelRatioScaled: return qRound(m_screen->devicePixelRatio() * devicePixelRatioFScale());
+        default: return QPaintDevice::metric(what);
+        }
+    }
+
+private:
+    const QWidget *m_screen;
+    qreal m_scale;
+};
+}
+
+void TextView::setScaleFactor(qreal scale)
+{
+    constexpr qreal least = 0.1, most = 16;
+    scale = qBound(least, scale, most);
+    if (qFuzzyCompare(scale, m_scale))
+        return;
+    m_scale = scale;
+    QAbstractTextDocumentLayout *layout = document()->documentLayout();
+    const std::unique_ptr<QPaintDevice> before = std::move(m_scaled);
+    if (!qFuzzyCompare(scale, 1.0))
+        m_scaled = std::make_unique<ScaledDevice>(viewport(), scale);
+    layout->setPaintDevice(m_scaled ? m_scaled.get() : static_cast<QPaintDevice *>(viewport()));
+    document()->markContentsDirty(0, document()->characterCount());
+    setWrapToPage(m_page);
+    ensureCursorVisible();
+    viewport()->update();
 }
 
 class Gutter : public QWidget {
@@ -323,7 +386,7 @@ void TextView::setWrapToPage(bool page)
     const qreal px = Ruler::pxPerPt();
     if (page) {
         setLineWrapMode(QTextEdit::FixedPixelWidth);
-        setLineWrapColumnOrWidth(int(612 * px));
+        setLineWrapColumnOrWidth(int(612 * px * m_scale));
         document()->setDocumentMargin(72 * px);
         setAutoFillBackground(true);
         setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
@@ -342,7 +405,7 @@ void TextView::layoutPage()
 {
     if (!m_page)
         return;
-    const int pageW = int(612 * Ruler::pxPerPt());
+    const int pageW = int(612 * Ruler::pxPerPt() * m_scale);
     const int avail = width() - verticalScrollBar()->sizeHint().width();
     const int m = qMax(12 + gutterWidth(), (avail - pageW) / 2);
     setViewportMargins(m, 12, qMax(12, avail - pageW - m), 0);
@@ -511,12 +574,15 @@ DocWindow::DocWindow(bool rich)
     publishMenus();
     updateTitle();
 
-    QFont f(p.richFamily);
-    f.setPointSizeF(p.richSize);
+    // As many of the font's x as Preferences ask for, its lines, and the five
+    // points the text keeps free on both sides.
+    QFont f(rich ? p.richFamily : p.plainFamily);
+    f.setPointSizeF(rich ? p.richSize : p.plainSize);
     const QFontMetricsF fm(f);
-    const int w = int(fm.averageCharWidth() * p.widthChars + 40);
-    const int h = int(fm.lineSpacing() * p.heightLines + (m_ruler->isVisible() ? m_ruler->height() : 0) + 22);
-    restoreFrame(QString(), QSize(qMax(420, w), qMax(300, h)));
+    const int w = qRound(fm.horizontalAdvance(QLatin1Char('x')) * p.widthChars) + 10;
+    const int ruler = rich && p.showRuler ? m_ruler->sizeHint().height() + m_ruler->formatBarHeight() : 0;
+    const int h = qRound(fm.ascent() + fm.descent()) * p.heightLines + ruler + titleBar()->sizeHint().height();
+    restoreFrame(QString(), QSize(w, h));
     if (s_windows.size() > 1)
         move(pos() + QPoint(22, 22) * int((s_windows.size() - 1) % 10));
 }
@@ -615,7 +681,7 @@ bool DocWindow::load(const QString &path)
     rf.setPointSizeF(p.richSize);
     doc->setDefaultFont(rf);
     Formats::Kind kind = Formats::kindForPath(path);
-    if (p.ignoreRichCommands && (kind == Formats::Kind::Html || kind == Formats::Kind::Rtf))
+    if ((p.ignoreHtml && kind == Formats::Kind::Html) || (p.ignoreRtf && kind == Formats::Kind::Rtf))
         kind = Formats::Kind::Plain;
     Formats::LoadResult r;
     if (kind == Formats::Kind::Plain && Formats::kindForPath(path) != Formats::Kind::Plain) {
@@ -625,12 +691,12 @@ bool DocWindow::load(const QString &path)
             QTextCharFormat cf;
             cf.setFontFamilies({p.plainFamily});
             cf.setFontPointSize(p.plainSize);
-            QTextCursor(doc).insertText(QString::fromUtf8(f.readAll()), cf);
+            QTextCursor(doc).insertText(Formats::decode(f.readAll(), QString(), &r.encoding), cf);
             r.ok = true;
             r.rich = false;
         }
     } else {
-        r = Formats::load(path, doc, p.plainFamily, p.plainSize);
+        r = Formats::load(path, doc, p.plainFamily, p.plainSize, p.openEncoding);
     }
     if (!r.ok) {
         alert(this->isVisible() ? this : nullptr,
@@ -717,6 +783,7 @@ void DocWindow::updateTitle()
         QFileIconProvider prov;
         setProxyIcon(prov.icon(QFileInfo(m_path)));
     }
+    setProxyPath(m_path);
     setTitle(title);
 }
 
@@ -730,12 +797,12 @@ void DocWindow::changeEvent(QEvent *e)
     }
 }
 
-bool DocWindow::writeTo(const QString &path, Formats::Kind kind)
+bool DocWindow::writeTo(const QString &path, Formats::Kind kind, const QString &encoding)
 {
     QString err;
     QTextDocument *doc = m_view->document();
     doc->setMetaInformation(QTextDocument::DocumentTitle, QFileInfo(path).completeBaseName());
-    if (!Formats::save(doc, path, kind, &err)) {
+    if (!Formats::save(doc, path, kind, &err, encoding)) {
         alert(this, tr("The document “%1” could not be saved as “%2”.").arg(windowTitle(), QFileInfo(path).fileName()),
               err, {tr("OK")});
         return false;
@@ -743,11 +810,21 @@ bool DocWindow::writeTo(const QString &path, Formats::Kind kind)
     return true;
 }
 
+// The codec of an encoding Formats::load named, so that saving a file does not
+// change it.
+static QString codecNamed(const QString &name)
+{
+    for (const Formats::Encoding &encoding : Formats::encodings())
+        if (encoding.name == name)
+            return QString::fromLatin1(encoding.codec);
+    return name == QLatin1String("UTF-16") ? name : QString();
+}
+
 bool DocWindow::save()
 {
     if (m_path.isEmpty())
         return saveAs();
-    if (!writeTo(m_path, m_kind))
+    if (!writeTo(m_path, m_kind, codecNamed(m_encoding)))
         return false;
     m_view->document()->setModified(false);
     return true;
@@ -779,7 +856,8 @@ bool DocWindow::saveAs()
     const QString ext = Formats::extension(kind);
     if (QFileInfo(path).suffix().isEmpty() && (kind != Formats::Kind::Plain || Prefs::get().addTxtExtension))
         path += QLatin1Char('.') + ext;
-    if (!writeTo(path, kind))
+    // Automatic keeps the encoding the file was opened with, UTF-8 for a new one.
+    if (!writeTo(path, kind, Prefs::get().saveEncoding.isEmpty() ? codecNamed(m_encoding) : Prefs::get().saveEncoding))
         return false;
     QSettings().setValue(QStringLiteral("LastDir"), QFileInfo(path).absolutePath());
     m_path = path;
@@ -875,6 +953,7 @@ void DocWindow::setList(int style)
 void DocWindow::attachFormatBar()
 {
     QWidget *bar = m_ruler->formatBar();
+    titleBar()->setUnified(false);
     if (bar) {
         titleBar()->toolbarLayout()->setContentsMargins(0, 0, 0, 0);
         auto *clip = new QWidget;
@@ -1275,6 +1354,15 @@ void DocWindow::buildMenus()
     darkBg->setCheckable(true);
     QAction *hyph = act(format, QStringLiteral("hyphen"), tr("Allow Hyphenation"), QKeySequence(), [] {});
     hyph->setCheckable(true);
+
+    QMenu *view = bar->addMenu(tr("View"));
+    const auto zoom = [this](qreal scale) {
+        m_view->setScaleFactor(scale);
+        m_ruler->setScale(m_view->scaleFactor());
+    };
+    act(view, QString(), tr("Actual Size"), seq("Ctrl+0"), [zoom] { zoom(1); });
+    act(view, QString(), tr("Zoom In"), seq("Ctrl+Shift+."), [this, zoom] { zoom(TextView::zoomedIn(m_view->scaleFactor())); });
+    act(view, QString(), tr("Zoom Out"), seq("Ctrl+Shift+,"), [this, zoom] { zoom(TextView::zoomedOut(m_view->scaleFactor())); });
 
     addWindowMenu(bar, this);
     addHelpMenu(bar, QStringLiteral("TextEdit"),

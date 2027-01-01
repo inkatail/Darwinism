@@ -19,5 +19,10 @@
 			<_long>Every X11 program gets the keys, as games run under Wine do.</_long>
 			<default>false</default>
 		</option>
+		<option name="full_screen" type="string">
+			<_short>Full screen windows</_short>
+			<_long>Which full screen windows get the keys: "all", or "x11" for those of X11 programs.</_long>
+			<default>all</default>
+		</option>
 	</plugin>
 </wayfire>

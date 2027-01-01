@@ -57,6 +57,7 @@ from paths import EXTENSIONS_DIR
 from themes import find_theme, usable_icon_theme
 from user_choices import (borrowed_parts, choices_path, default_desktop_path, desktop_names, load_desktop_config,
                           with_strings, with_user_choices)
+from user_folders import user_folders, with_user_folders
 
 
 def user_details():
@@ -133,7 +134,7 @@ def main():
     parser.add_argument("output", type=Path, help="JSON file to write")
     arguments = parser.parse_args()
 
-    default_config = load_desktop_config(arguments.config)
+    default_config = with_user_folders(load_desktop_config(arguments.config), user_folders())
     config = with_user_choices(default_config, arguments.config)
     if isinstance(config.get("theme"), dict):
         legacy_font = str(config["theme"].get("font_family", "")).strip()

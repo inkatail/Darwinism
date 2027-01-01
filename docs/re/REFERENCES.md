@@ -24,9 +24,19 @@ Seen by looking through all of them. For these, use the binaries and resources, 
 
 Inactive windows do appear, but only behind others, as in `Command-Tab`, `Mail`, `iBooks` and `Finder-Quick-Look`.
 
-## Recording
+## Recordings
 
 `2026-12-31 18-30-53.mp4` (kept by the user, outside git) shows the Displays pane of 10.9.5 in QEMU at **1x**: opening it, Best for display and Scaled, the Color tab, pressed buttons, and the window inactive. It has one plain screen of one size, so no Arrangement tab, no mode change and no sheet. Cut-out frames: `../re-workspace/displays-verify/vid/`.
+
+`2026-12-31 23-54-26.mp4` (the same place, 10.9.5 in QEMU at **1x**, 1280x800) shows entering and leaving full screen, the menu bar over a full screen window, Launchpad with its search (no folder is opened), the Dashboard with its choice of widgets and a widget being removed, Mission Control from a desktop, the Dashboard and a full screen window, Notification Center, and an icon dragged out of the Dock. The virtual machine lost frames, most of all while Launchpad fades, so times are to be taken from the code. Cut-out frames: `../re-workspace/video-2027/scenes/`.
+
+`2027-01-01 00-31-32.mp4` and `2027-01-01 00-32-37.mp4` (the same place, 1x, 1280x800) show logging in with the change to the desktop, and menus lit by shortcuts. Ten screenshots of the same day (kept by the user, 1x, 1280x800) show among others the lock screen, the login window, Log Out's question, an alert with its menu, an open folder in Launchpad, App Exposé, a Help menu being searched and Terminal.
+
+`2027-01-01 13-40-11.mp4`, `14-27-26.mp4` and `14-43-39.mp4` (the same place, 1x). The first: Clean Up, Get Info with its lock, the sheet for choosing a user (wider than its window, so it bends and then spreads), Shut Down. The second: Launchpad with the folder Other, Terminal opening, its Shell menu, a search in Help with Help Topics. The third: the Finder tool bar's menu and Customize Toolbar with its Show menu, the View menu, View Options in Cover Flow, the menus of places, disks and tags in the side bar, All Tags in columns, a file's menu, Open With and Choose Application, and shutting down.
+
+`2027-01-01 02-16-32.mp4`, `02-03-06.mp4` and `05-02-53.mp4` (the same place, 1x). The first: Get Info with its sections, the desktop's menu, New Folder, View Options, names of two lines. The second: System Information's report, TextEdit's and Terminal's Preferences, Force Quit with its question, About This Mac with Storage. The third: starting up, typing the password, the login window while it checks, the change to the desktop. In these films the VM's screen is scaled by 1.293; scale frames back to 1280x800 before comparing.
+
+`2026-12-31 18-06-12.mp4` (the same place) shows About This Mac with all six tabs, pressed tabs included. There the VM's screen is at exactly 1x.
 
 ## Useful for more than their subject
 

@@ -83,12 +83,12 @@ DesktopMenu::DesktopMenu(WindowOpener openWindow, QObject *parent)
     m_extensionActions.append(add(finder, tr("Quit Finder"), key("Ctrl+Q"), [] { QApplication::quit(); }));
 
     QMenu *file = menu(tr("File"));
-    add(file, tr("New Finder Window"), key("Ctrl+N"), [this] { m_open(FileUtil::newWindowLocation()); });
+    QAction *newWindow = add(file, tr("New Finder Window"), key("Ctrl+N"), [this] { m_open(FileUtil::newWindowLocation()); });
     add(file, tr("New Folder"), key("Ctrl+Shift+N"), [] { FileOps::newFolder(nullptr, desktopDir()); });
     grey(file, tr("New Folder with Selection"), "Ctrl+Meta+N");
-    add(file, tr("New Smart Folder"), key("Ctrl+Alt+N"), [this] {
+    QAction *newSmartFolder = add(file, tr("New Smart Folder"), key("Ctrl+Alt+N"), [this] {
         if (FinderWindow *w = m_open(QDir::homePath()))
-            w->newSmartFolder();
+            w->beginSmartFolder();
     });
     m_newDocument = file->addMenu(tr("New Document"));
     m_extensionActions.append(m_newDocument->menuAction());
@@ -114,7 +114,7 @@ DesktopMenu::DesktopMenu(WindowOpener openWindow, QObject *parent)
     grey(file, tr("Eject"), "Ctrl+E");
     grey(file, tr("Burn to Disc…"));
     file->addSeparator();
-    add(file, tr("Find"), key("Ctrl+F"), [this] {
+    QAction *find = add(file, tr("Find"), key("Ctrl+F"), [this] {
         if (FinderWindow *w = m_open(QDir::homePath()))
             w->focusSearch();
     });
@@ -156,7 +156,11 @@ DesktopMenu::DesktopMenu(WindowOpener openWindow, QObject *parent)
     grey(view, tr("Hide Toolbar"), "Ctrl+Alt+T");
     grey(view, tr("Customize Toolbar…"));
     line(view);
-    grey(view, tr("Show View Options"), "Ctrl+J");
+    if (Theme::mavericks())
+        DesktopViewOptions::setMenuItem(
+            add(view, tr("Show View Options"), key("Ctrl+J"), [] { DesktopViewOptions::toggle(QStringLiteral("toggle")); }));
+    else
+        grey(view, tr("Show View Options"), "Ctrl+J");
     line(view);
     grey(view, tr("Enter Full Screen"), "Ctrl+Meta+F");
     QMenu *look = view->addMenu(tr("Appearance"));
@@ -206,7 +210,7 @@ DesktopMenu::DesktopMenu(WindowOpener openWindow, QObject *parent)
     go->addSeparator();
     m_recent = go->addMenu(tr("Recent Folders"));
     go->addSeparator();
-    add(go, tr("Go to Folder…"), key("Ctrl+Shift+G"), [this] {
+    QAction *goToFolder = add(go, tr("Go to Folder…"), key("Ctrl+Shift+G"), [this] {
         bool ok = false;
         QString target = Alerts::getText(nullptr, tr("Go to Folder"), tr("Go to the folder:"), QDir::homePath(), &ok).trimmed();
         if (!ok || target.isEmpty())
@@ -220,12 +224,19 @@ DesktopMenu::DesktopMenu(WindowOpener openWindow, QObject *parent)
         else
             Alerts::warning(nullptr, tr("The folder can’t be found."));
     });
-    add(go, tr("Connect to Server…"), key("Ctrl+K"), [this] {
+    QAction *connectToServer = add(go, tr("Connect to Server…"), key("Ctrl+K"), [this] {
         auto *dlg = new ConnectDialog(nullptr);
         connect(dlg, &ConnectDialog::connected, this, [this](const QString &mount) { m_open(mount); });
         connect(dlg, &ConnectDialog::browsed, this, [this] { m_open(QStringLiteral("/run/user/%1/gvfs").arg(getuid())); });
         dlg->show();
     });
+
+    // Finder.app's DockMenu, named by the Dock itself (docs/re/RE_SPEC_Dock_MenuBar.md).
+    m_dockMenu = new QMenu;
+    m_dockMenu->addActions({newWindow, newSmartFolder});
+    add(m_dockMenu, tr("Find…"), K(), [find] { find->trigger(); });
+    m_dockMenu->addSeparator();
+    m_dockMenu->addActions({goToFolder, connectToServer});
 
     // The Go menu shows each place's picture in Mavericks.
     const QPair<QString, const char *> pictures[] = {
@@ -271,6 +282,7 @@ DesktopMenu::DesktopMenu(WindowOpener openWindow, QObject *parent)
 
 DesktopMenu::~DesktopMenu()
 {
+    delete m_dockMenu;
     qDeleteAll(m_menus);
 }
 

@@ -7,6 +7,7 @@
 #include <QObject>
 
 class QLineEdit;
+class QAction;
 class QListWidget;
 
 class PrefsNotifier : public QObject {
@@ -36,7 +37,8 @@ class ViewOptions : public MacDialog {
 public:
     enum Mode { Icons, List, Columns, CoverFlow };
     ViewOptions(Mode mode, const QString &folderName, int sortColumn, int iconSize, QWidget *parent,
-                const QString &modeKey = QString(), GroupBy groupBy = GroupBy::None);
+                const QString &modeKey = QString(), GroupBy groupBy = GroupBy::None,
+                const QString &columnScope = QString());
 
 signals:
     void sortChanged(int column, Qt::SortOrder order);
@@ -48,7 +50,22 @@ signals:
 
 private:
     // ViewOptions.nib's, as far as the views go.
-    void buildMavericks(Mode mode, int sortColumn, int iconSize, const QString &modeKey, GroupBy groupBy);
+    void buildMavericks(Mode mode, int sortColumn, int iconSize, const QString &modeKey, GroupBy groupBy,
+                        const QString &columnScope);
+};
+
+// View Options for the files on the desktop.
+class DesktopViewOptions : public MacDialog {
+    Q_OBJECT
+public:
+    // "show" opens it, "hide" closes it, and anything else does the other of both.
+    static void toggle(const QString &wanted);
+    // The menu's item for it, which says what it would do.
+    static void setMenuItem(QAction *item);
+
+private:
+    DesktopViewOptions();
+    static void tell(bool open);
 };
 
 class AquaButton;

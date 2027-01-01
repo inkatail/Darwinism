@@ -69,6 +69,16 @@ Item {
     // The theme's [menu] table, or one of the same shape (the dock's).
     property var looks: settings.theme.menu
 
+    // A MenuSearch.qml whose field this menu has at its top, or null. While
+    // something is searched for, what it found is there instead of the items.
+    property var search: null
+    readonly property bool showsResults: search !== null && search.searching
+    readonly property real headHeight: search !== null ? search.looks.bar_height : 0
+    // The items of a menu with a search field may have their own measures.
+    readonly property var rowLooks: search?.looks.items === undefined ? looks : Object.assign({}, looks, search.looks.items)
+    readonly property alias searchBar: searchBarPlace.item
+    signal resultChosen(var result)
+
     // The pointer tip's x along the bottom edge, from the menu's left edge;
     // negative, or no `pointer` in the looks, for none.
     property real pointerX: -1
@@ -138,7 +148,8 @@ Item {
         hoveredIndex = -1
         submenuIndex = -1
         forgetCrossing()
-        Qt.callLater(scrollToStart)
+        // The box may be gone by then.
+        Qt.callLater(() => menu?.scrollToStart?.())
     }
 
     // --- Moving through the menu by key -----------------------------------------
@@ -209,6 +220,26 @@ Item {
                 return
             }
         }
+    }
+
+    // Shows the item that `path`, a list of ids, leads to, marked and with
+    // its submenus open.
+    function showPath(path) {
+        const index = items.findIndex(item => item.id === path[0])
+        hoveredIndex = index
+        submenuIndex = path.length > 1 ? index : -1
+        if (index >= 0) {
+            showRow(index)
+        }
+        if (path.length > 1 && openSubmenu !== null) {
+            openSubmenu.showPath(path.slice(1))
+        }
+    }
+
+    // The marked item's row in the coordinates of `item`, null for none.
+    function markedRowIn(item) {
+        const row = hoveredIndex >= 0 ? rowItems.itemAt(hoveredIndex) : null
+        return row === null ? null : row.mapToItem(item, 0, 0, row.width, row.height)
     }
 
     // Returns whether there was a submenu to open.
@@ -337,7 +368,7 @@ Item {
             return null
         }
         const inRows = rowsClip.mapFromItem(menu, x, y)
-        if (inRows.y >= 0 && inRows.y < rowsClip.height) {
+        if (rowsClip.visible && inRows.y >= 0 && inRows.y < rowsClip.height) {
             for (let index = 0; index < rowItems.count; index++) {
                 const row = rowItems.itemAt(index)
                 if (row === null) {
@@ -376,7 +407,7 @@ Item {
         widestRow = widest
     }
 
-    width: Math.ceil(widestRow)
+    width: Math.max(Math.ceil(widestRow), search?.looks.width ?? 0)
     height: scrolls ? mostHeight : fullHeight
 
     // --- Scrolling ---------------------------------------------------------------
@@ -387,10 +418,11 @@ Item {
     // dock does, rather than at its start.
     property bool startsAtEnd: false
 
-    readonly property real fullHeight: rows.height + 2 * looks.padding
-    readonly property bool scrolls: mostHeight > 0 && fullHeight > mostHeight
+    readonly property real fullHeight: headHeight + 2 * looks.padding
+        + (showsResults ? resultsPlace.height : rows.height)
+    readonly property bool scrolls: !showsResults && mostHeight > 0 && fullHeight > mostHeight
     // The rows' room inside the padding, and how far they are moved up in it.
-    readonly property real viewHeight: height - 2 * looks.padding
+    readonly property real viewHeight: height - headHeight - 2 * looks.padding
     readonly property real scrollRange: scrolls ? rows.height - viewHeight : 0
     property real scrollOffset: 0
     // The strips with an arrow that cover the rows where there is more.
@@ -448,6 +480,13 @@ Item {
         }
     }
 
+    // [panel.menu_search] key: what has it here does not say so, as the key
+    // opens this menu.
+    function opensMenu(keys) {
+        const key = search?.words.key ?? []
+        return key.length > 0 && key.join("+") === keys.join("+")
+    }
+
     // Each key by the theme's symbol for it if any, else by its name.
     function shortcutText(keys) {
         let text = ""
@@ -467,6 +506,33 @@ Item {
         pointerY: menu.pointerY
     }
 
+    Loader {
+        id: searchBarPlace
+        active: menu.search !== null
+        width: parent.width
+        sourceComponent: MenuSearchBar {
+            search: menu.search
+            font: menu.font
+            themeDirectory: menu.settings.theme_directory
+            topLeftRadius: menu.squareTopLeft ? 0 : menu.looks.corner_radius
+            topRightRadius: menu.squareTopRight ? 0 : menu.looks.corner_radius
+        }
+    }
+    Loader {
+        id: resultsPlace
+        active: menu.showsResults
+        y: menu.headHeight
+        width: parent.width
+        sourceComponent: MenuSearchResults {
+            search: menu.search
+            font: menu.font
+            menuLooks: menu.looks
+            themeDirectory: menu.settings.theme_directory
+            still: menu.still
+            onChosen: result => menu.resultChosen(result)
+        }
+    }
+
     // The rows, cut off where they leave the menu's room and where an arrow
     // strip is, so the strip shows the menu's own background. The rows keep
     // their place on screen whether or not a strip is there.
@@ -474,7 +540,8 @@ Item {
     readonly property real bottomStrip: moreBelow ? arrowStripHeight : 0
     Item {
         id: rowsClip
-        y: menu.looks.padding + menu.topStrip
+        visible: !menu.showsResults
+        y: menu.headHeight + menu.looks.padding + menu.topStrip
         width: parent.width
         height: menu.scrolls ? menu.viewHeight - menu.topStrip - menu.bottomStrip : rows.height
         clip: menu.scrolls
@@ -496,7 +563,7 @@ Item {
                     required property var modelData
 
                     readonly property bool isSeparator: modelData.separator
-                    readonly property bool allowed: menu.asHeld(modelData).enabled
+                    readonly property bool allowed: menu.asHeld(modelData).enabled ?? false
                     readonly property bool hasSubmenu: menu.itemHasSubmenu(modelData)
                     readonly property bool selected:
                         !isSeparator && allowed && !menu.blinking
@@ -516,10 +583,10 @@ Item {
                         hasIcon ? (menu.looks.icon_size ?? 16) + (menu.looks.icon_gap ?? 4) : 0
                     readonly property real neededWidth:
                         isUpright ? uprightSize[0] : isSlider ? (menu.looks.slider_min_width ?? 180) :
-                        menu.looks.text_inset + iconRoom + Math.max(label.implicitWidth,
+                        menu.rowLooks.text_inset + iconRoom + Math.max(label.implicitWidth,
                             (modelData.alternates ?? []).length > 0 ? Math.ceil(widestForm.advanceWidth) : 0)
                         + (endWidth > 0 ? menu.looks.shortcut_gap + endWidth : 0)
-                        + menu.looks.shortcut_end_inset
+                        + menu.rowLooks.shortcut_end_inset
                     onNeededWidthChanged: menu.measureRows()
 
                     visible: menu.isThere(modelData)
@@ -527,9 +594,9 @@ Item {
                     width: rows.width
                     height: isSeparator ? menu.looks.separator_height
                                         : isUpright ? uprightSize[1]
-                                        : (isSlider ? (menu.looks.slider_row_height ?? menu.looks.item_height + 4)
-                                                    : (hasIcon ? (menu.looks.icon_item_height ?? menu.looks.item_height)
-                                                               : menu.looks.item_height))
+                                        : (isSlider ? (menu.looks.slider_row_height ?? menu.rowLooks.item_height + 4)
+                                                    : (hasIcon ? (menu.looks.icon_item_height ?? menu.rowLooks.item_height)
+                                                               : menu.rowLooks.item_height))
 
                     readonly property color textColor: ThemeValues.color(
                         selected ? menu.looks.highlight_text_color
@@ -555,9 +622,9 @@ Item {
                         visible: !row.isSeparator
                         color: row.textColor
                         font.family: menu.font.family
-                        font.pixelSize: menu.font.size
+                        font.pixelSize: menu.rowLooks.text_size ?? menu.font.size
                         // The theme's baseline row (counted from 1).
-                        y: menu.looks.text_baseline_row - baselineOffset
+                        y: menu.rowLooks.text_baseline_row - baselineOffset
                     }
 
                     // A tick drawn from check_mark_shape, else the theme's character.
@@ -595,7 +662,7 @@ Item {
 
                     Image {
                         visible: row.hasIcon && !row.isSeparator
-                        x: menu.looks.text_inset
+                        x: menu.rowLooks.text_inset
                         width: menu.looks.icon_size ?? 16
                         height: width
                         anchors.verticalCenter: parent.verticalCenter
@@ -607,7 +674,7 @@ Item {
                     RowText {
                         id: label
                         font.bold: row.modelData.bold ?? false
-                        x: menu.looks.text_inset + row.iconRoom
+                        x: menu.rowLooks.text_inset + row.iconRoom
                         text: menu.asHeld(row.modelData).label
                     }
 
@@ -628,8 +695,9 @@ Item {
 
                     RowText {
                         id: shortcut
-                        text: menu.shortcutText(menu.asHeld(row.modelData).shortcut)
-                        x: parent.width - menu.looks.shortcut_end_inset - implicitWidth
+                        text: menu.opensMenu(menu.asHeld(row.modelData).shortcut) ? ""
+                            : menu.shortcutText(menu.asHeld(row.modelData).shortcut)
+                        x: parent.width - menu.rowLooks.shortcut_end_inset - implicitWidth
                     }
 
                     Row {
@@ -637,7 +705,7 @@ Item {
                         visible: !row.isSeparator
                         spacing: 4
                         readonly property int side: Math.round(menu.font.size)
-                        x: parent.width - menu.looks.shortcut_end_inset - implicitWidth
+                        x: parent.width - menu.rowLooks.shortcut_end_inset - implicitWidth
                         y: Math.round(label.y + label.baselineOffset - side * 0.4 - side / 2)
                         Repeater {
                             model: row.modelData.pictures ?? []
@@ -663,7 +731,7 @@ Item {
                     RowText {
                         id: arrow
                         text: row.hasSubmenu && row.arrowShape === undefined ? menu.looks.submenu_arrow : ""
-                        x: parent.width - menu.looks.shortcut_end_inset - implicitWidth
+                        x: parent.width - menu.rowLooks.shortcut_end_inset - implicitWidth
                     }
                     Shape {
                         visible: row.hasSubmenu && row.arrowShape !== undefined
@@ -677,7 +745,7 @@ Item {
                         // for a 19 pt row and a 10 pt image that is
                         // floor((19 - 10) / 2) = 4 pt from the row top
                         // (docs/re/RE_SPEC_Dock_MenuBar.md).
-                        x: parent.width - (row.arrowShape?.end_inset ?? menu.looks.shortcut_end_inset) - width
+                        x: parent.width - (row.arrowShape?.end_inset ?? menu.rowLooks.shortcut_end_inset) - width
                         y: Math.floor((parent.height - height) / 2)
                         layer.enabled: true
                         layer.samples: 4
@@ -758,7 +826,7 @@ Item {
                         visible: row.isSlider
                         readonly property var pictures: menu.settings.theme.controls?.slider ?? null
                         readonly property string themeDirectory: menu.settings.theme_directory
-                        readonly property real inset: menu.looks.slider_inset ?? menu.looks.text_inset
+                        readonly property real inset: menu.looks.slider_inset ?? menu.rowLooks.text_inset
                         // Set from the item when the row is made, then by dragging. (Changing the
                         // items while dragging would make new rows and lose the drag.)
                         property real value: Math.max(0, Math.min(1, row.modelData.slider ?? 0))
@@ -842,7 +910,7 @@ Item {
         ownerMenu: menu
         direction: -1
         visible: menu.moreAbove
-        y: menu.looks.padding
+        y: menu.headHeight + menu.looks.padding
     }
     MenuScrollArrow {
         ownerMenu: menu

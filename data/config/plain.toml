@@ -410,6 +410,8 @@ web = [
 # A program's menu (secondary click).
 open_label = "Open"
 search_label = "Search"
+# When a search finds nothing.
+no_results_label = "No Results"
 keep_in_dock_label = "Keep in Dock"
 name = "{string:app_grid}"
 hide_label = "Hide from the {string:app_grid}"
@@ -580,6 +582,25 @@ confirm = { title = "Delete everything in the {string:trash} for good?", text = 
 command = ["darwinism-file-action", "empty-trash-securely"]
 confirm = { title = "Overwrite and delete everything in the {string:trash}?", text = "The files cannot be recovered.", button = "Delete", cancel = "Cancel", icon = "user-trash-full" }
 
+# The window that ends programs which hang (action = "force_quit").
+# `restarted` names programs the desktop needs, app ID to command: they come
+# last in the list and are started again after they were ended.
+[force_quit]
+restarted = {}
+
+[force_quit.words]
+title = "Force quit programs"
+prompt = "If a program doesn't respond for a while, select its name and click Force quit."
+prompt_restart = "If a program doesn't respond for a while, select its name and click Start again."
+note = "You can open this window by pressing Super-Alt-Escape."
+force_quit = "Force quit"
+restart = "Start again"
+cancel = "Cancel"
+not_responding = " (not responding)"
+confirm = "Do you want to force %1 to quit?"
+confirm_several = "Do you want to force the %1 selected programs to quit?"
+confirm_detail = "You will lose any unsaved changes."
+
 # Wording of the dock's menus; %1 is a window's title.
 [dock.words]
 options = "Options"
@@ -601,6 +622,7 @@ assign_none = "None"
 not_responding = "Not responding"
 show_in_file_manager = "Show in file manager"
 show_all_windows = "Show all windows"
+show_recents = "Show recent documents"
 hide = "Hide"
 hide_others = "Hide others"
 show = "Show"
@@ -643,6 +665,9 @@ home_folder = "Home"
 [desktop_files]
 # Files of a folder shown as icons on the desktop.
 show = true
+# The user's folders go by their usual names here and in commands: ~/Desktop,
+# ~/Documents, ~/Downloads, ~/Movies or ~/Videos, ~/Music, ~/Pictures, ~/Public
+# and ~/Templates stand for where ~/.config/user-dirs.dirs puts them.
 folder = "~/Desktop"
 # Launchers placed on the desktop once, at a user's first login.
 place_once = ["darwinism-theme-installer"]
@@ -655,6 +680,14 @@ new_folder_command = ["darwinism-file-action", "new-folder"]
 move_in_command = ["darwinism-file-action", "move-into"]
 duplicate_command = ["darwinism-file-action", "duplicate"]
 background_command = ["darwinism-settings", "desktop"]
+# More a desktop may offer: `info_command` and `quick_look_command`, given
+# files, and `options_command`, given "show" or "hide", for a window that
+# changes the keys below.
+# order = "name": how the icons are sorted: "name", "kind", "opened", "added",
+# "modified", "created", "size" or "tags". With the word `sort_by_none` also
+# "none" (they stay where they are put) and "grid" (the same, in the slots).
+# icon_size, grid_spacing (1 to 100), text_size, names_beside, item_info,
+# icon_preview: the theme's, no item info and with previews unless given.
 
 [desktop_files.words]
 new_folder = "New Folder"
@@ -1356,7 +1389,7 @@ restore_defaults_question = "Restore the defaults of %1?"
 restore_defaults_note = "Your choices in this pane are replaced by the desktop's own. This can't be undone."
 restore_defaults_button = "Restore Defaults"
 cancel = "Cancel"
-menu_bar_items = { tray = "Icons of running programs", load = "Computer load", bluetooth = "Bluetooth", network = "Wi-Fi", volume = "Volume", battery = "Battery", clock = "Clock", search = "Search", notifications = "Notifications", session = "Session menu" }
+menu_bar_items = { tray = "Icons of running programs", load = "Computer load", bluetooth = "Bluetooth", network = "Wi-Fi", volume = "Volume", eject = "Eject", battery = "Battery", clock = "Clock", search = "Search", notifications = "Notifications", session = "Session menu" }
 dock_size = "Icon size:"
 dock_size_small = "Small"
 dock_size_large = "Large"
@@ -1645,9 +1678,11 @@ shake_to_find = false
 # The function keys among the shortcuts (F3, F4, F11 on Sea Lion), pressed
 # alone, go to a full-screen window instead, and to the games named here by
 # app ID (an X11 program's WM_CLASS); * matches anything. With all_x11, every
-# X11 program gets them, as games under Wine do.
+# X11 program gets them, as games under Wine do. full_screen = "x11" leaves
+# the shortcuts working over full-screen windows that aren't X11 programs'.
 games = ["steam_app_*", "Minecraft*"]
 all_x11 = false
+full_screen = "all"
 
 [lock]
 # The lock screen checks the password with PAM, using this /etc/pam.d/
@@ -1663,6 +1698,30 @@ button = "OK"
 cancel = "Cancel"
 icon = "dialog-password"
 fingerprint_prompt = "Use fingerprint or enter your password to allow this."
+# The window with a name and a password ([dialog.authentication] layout =
+# "window"). %1 is the program that asks. It is only known for pkexec;
+# otherwise polkit's own message stands here.
+text = "%1 wants to make changes."
+reason = "Type your password to allow this."
+name_label = "Name:"
+password_label = "Password:"
+# The first that fits is used: `command` is how the command given to pkexec
+# begins, `action` how the polkit action's name does.
+requests = [
+    { command = ["pacman", "-R"], text = "%1 is trying to delete an application.", button = "Delete" },
+    { command = ["pacman", "-Rns"], text = "%1 is trying to delete an application.", button = "Delete" },
+    { command = ["pacman"], text = "%1 is trying to install new software.", button = "Install Software" },
+    { command = ["apt-get", "remove"], text = "%1 is trying to delete an application.", button = "Delete" },
+    { command = ["apt-get"], text = "%1 is trying to install new software.", button = "Install Software" },
+    { command = ["dnf", "remove"], text = "%1 is trying to delete an application.", button = "Delete" },
+    { command = ["dnf"], text = "%1 is trying to install new software.", button = "Install Software" },
+    { command = ["timedatectl"], text = "%1 is trying to unlock the Date & Time preferences.", button = "Unlock" },
+    { command = ["hostnamectl"], text = "%1 is trying to unlock the Sharing preferences.", button = "Unlock" },
+    { command = ["systemctl"], text = "%1 is trying to modify your system settings.", button = "Modify Settings" },
+    { command = ["localectl"], text = "%1 is trying to modify your system settings.", button = "Modify Settings" },
+    { command = ["lpadmin"], text = "%1 is trying to modify the printer settings.", button = "Modify Settings" },
+    { command = ["kill"], text = "%1 is trying to quit the selected process.", button = "Quit Process" },
+]
 
 [idle]
 # Idle times before locking, screen blanking and sleep; 0 means never. Idle
@@ -1705,6 +1764,10 @@ note_closed_programs = true
 # 100 lines every 30 seconds each:
 #   journalctl --user -t darwinism-programs
 note_program_ends = true
+# At login, start the programs again that had a window when the session was
+# ended from the menu. A dialog's tick box can offer it: a `confirm` table
+# with option = { label = "…", choice = "session.reopen_programs" }.
+reopen_programs = false
 # When the session ends, put the last 100 lines of its logs (session.log and
 # login.log) in the journal, so they are still there after the next login:
 #   journalctl --user -t darwinism-session

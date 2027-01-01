@@ -42,15 +42,16 @@ install_data(
     'themes.py',
     'toml_text.py',
     'user_choices.py',
+    'user_folders.py',
     'write_interface_settings.py',
     'applications.menu',
     'kded6rc',
     install_dir: session_dir,
 )
 install_data('bin/darwinism-dock-geometry', 'bin/darwinism-switch', 'bin/darwinism-reconfigure', 'bin/darwinism-file-action',
-    'bin/darwinism-check-theme', 'bin/darwinism-extensions-changed', 'bin/darwinism-start-program', 'bin/darwinism-restart-shell',
-    'bin/darwinism-app-nap', 'bin/darwinism-login-program', 'bin/darwinism-search-contents',
-    'bin/darwinism-keep-in-dock', 'bin/darwinism-switch-user', 'bin/darwinism-today-events', 'bin/darwinism-wifi',
+    'bin/darwinism-check-theme', 'bin/darwinism-extensions-changed', 'bin/darwinism-start-program', 'bin/darwinism-end-session', 'bin/darwinism-restart-shell',
+    'bin/darwinism-app-nap', 'bin/darwinism-asking-program', 'bin/darwinism-login-program', 'bin/darwinism-search-contents',
+    'bin/darwinism-keep-in-dock', 'bin/darwinism-desktop-options-shown', 'bin/darwinism-switch-user', 'bin/darwinism-today-events', 'bin/darwinism-disc-drives', 'bin/darwinism-wifi',
     install_dir: session_dir / 'bin', install_mode: 'rwxr-xr-x')
 install_data('notice/shell.qml', install_dir: session_dir / 'notice')
 install_data('portals/darwinism-portals.conf', install_dir: session_dir / 'portals')

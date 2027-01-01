@@ -89,6 +89,13 @@ Window {
     // Whether the further rows have been asked for with the second button.
     property bool showsMore: false
 
+    // As on 10.9: the other window takes this one's place, which goes as soon
+    // as the program is on its way.
+    function openMore() {
+        launcher.run(wishes.more_command)
+        window.close()
+    }
+
     // The rows: for each name the config lists, its label and the fact.
     // Rows whose fact this machine does not tell are left out.
     readonly property var rows: {
@@ -147,7 +154,11 @@ Window {
         return 0
     }
     readonly property real mavericksMemoryHeight: 167 + 58 * mavericksMemoryRows
-    readonly property var mavericksContentHeights: [290, 387, 494, mavericksMemoryHeight, 310, 372]
+    // SPInfoDisksView layoutSubviews and SPInfoHardDiskView loadData: as high
+    // as the disks and the button need, 494 at most.
+    readonly property real mavericksStorageDocument: mavericksLoader.item?.storageDocumentHeight ?? 423
+    readonly property real mavericksStorageHeight: Math.min(494, mavericksStorageDocument + 71)
+    readonly property var mavericksContentHeights: [290, 387, mavericksStorageHeight, mavericksMemoryHeight, 310, 372]
     readonly property real mavericksContentHeight: mavericksContentHeights[activeTab] ?? 290
     property real mavericksStorageZoomHeight: 0
     readonly property real wantedHeight: mavericks
@@ -205,28 +216,33 @@ Window {
             return
         }
         storageScanStarted = true
+        const volumes = []
+        for (const disk of storageInfo.disks ?? []) {
+            for (const partition of disk.partitions) {
+                volumes.push(partition.mount_path)
+            }
+        }
+        for (const volume of volumes) {
+            showCategories(volume, machine.rememberedStorage(volume))
+        }
         storageScanning = true
-        machine.startStorageScan()
+        machine.startStorageScan(volumes)
+    }
+
+    function showCategories(volume, categories) {
+        const info = Object.assign({}, storageInfo)
+        info.disks = info.disks.map(disk => Object.assign({}, disk, {
+            partitions: disk.partitions.map(partition =>
+                partition.mount_path === volume ? Object.assign({}, partition, categories) : partition)
+        }))
+        storageInfo = info
     }
 
     Connections {
         target: machine
 
-        function onStorageScanFinished(categories) {
-            window.storageScanning = false
-            const info = Object.assign({}, window.storageInfo)
-            const partitions = (info.partitions ?? []).slice()
-            if (partitions.length > 0) {
-                const partition = Object.assign({}, partitions[0])
-                partition.music_bytes = Number(categories.music_bytes ?? 0)
-                partition.movies_bytes = Number(categories.movies_bytes ?? 0)
-                partition.photos_bytes = Number(categories.photos_bytes ?? 0)
-                partition.apps_bytes = Number(categories.apps_bytes ?? 0)
-                partition.backups_bytes = Number(categories.backups_bytes ?? 0)
-                partitions[0] = partition
-                info.partitions = partitions
-            }
-            window.storageInfo = info
+        function onStorageScanFinished(volume, categories) {
+            window.showCategories(volume, Object.assign({ scanned: true }, categories))
         }
     }
     width: wantedWidth
@@ -234,7 +250,9 @@ Window {
     minimumWidth: wantedWidth
     maximumWidth: wantedWidth
     minimumHeight: mavericksStorageResizable ? 226 : wantedHeight
-    maximumHeight: mavericksStorageResizable ? 10000 : wantedHeight
+    maximumHeight: mavericksStorageResizable
+        ? mavericksToolbarHeight + Math.max(mavericksStorageHeight, mavericksStorageDocument + 50)
+        : wantedHeight
     visible: true
 
     // A window opened directly on the Storage tab (--tab storage) never
@@ -537,7 +555,7 @@ Window {
                         visible: enabled || window.keepsIdleButtons || window.showsMore
                         onClicked: {
                             if (window.moreStartsProgram) {
-                                launcher.run(wishes.more_command)
+                                window.openMore()
                             } else {
                                 window.showsMore = true
                             }
@@ -580,9 +598,9 @@ Window {
                         width: parent.width
                         height: 68
                         radius: 8
-                        color: ThemeValues.color(looks.card_bg ?? "#14000000")
+                        color: ThemeValues.color(looks.card_bg ?? "#00000014")
                         border.width: 1
-                        border.color: ThemeValues.color(looks.separator_color ?? "#20000000")
+                        border.color: ThemeValues.color(looks.separator_color ?? "#00000020")
 
                         Row {
                             anchors.fill: parent
@@ -640,9 +658,9 @@ Window {
                 width: window.wantedWidth - 80
                 height: 112
                 radius: 8
-                color: ThemeValues.color(looks.card_bg ?? "#14000000")
+                color: ThemeValues.color(looks.card_bg ?? "#00000014")
                 border.width: 1
-                border.color: ThemeValues.color(looks.separator_color ?? "#20000000")
+                border.color: ThemeValues.color(looks.separator_color ?? "#00000020")
 
                 Column {
                     anchors.fill: parent
@@ -713,9 +731,9 @@ Window {
                 width: window.wantedWidth - 80
                 height: 180
                 radius: 8
-                color: ThemeValues.color(looks.card_bg ?? "#14000000")
+                color: ThemeValues.color(looks.card_bg ?? "#00000014")
                 border.width: 1
-                border.color: ThemeValues.color(looks.separator_color ?? "#20000000")
+                border.color: ThemeValues.color(looks.separator_color ?? "#00000020")
 
                 Column {
                     anchors.fill: parent
@@ -952,7 +970,7 @@ Window {
         visible: enabled || window.keepsIdleButtons || window.showsMore
         onClicked: {
             if (window.moreStartsProgram) {
-                launcher.run(wishes.more_command)
+                window.openMore()
             } else {
                 window.showsMore = true
             }
@@ -987,6 +1005,7 @@ Window {
     // --- Mavericks: a machine picture and a text-only toolbar ----------------
     Loader {
         id: mavericksLoader
+
         visible: window.mavericks
         anchors.fill: parent
         Component.onCompleted: {

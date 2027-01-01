@@ -3,6 +3,7 @@
 #include "FileUtil.h"
 
 #include "Dialogs.h"
+#include "Panels.h"
 #include "Sidebar.h"
 
 #include <QDBusConnection>
@@ -73,6 +74,26 @@ bool FileManagerService::forwardToRunning(const QStringList &paths)
     if (!items.isEmpty())
         fm.call(QStringLiteral("ShowItems"), items, QString());
     return true;
+}
+
+bool FileManagerService::askRunning(const QString &method, const QString &argument)
+{
+    QDBusConnection bus = QDBusConnection::sessionBus();
+    if (!bus.isConnected() || !bus.interface()->isServiceRegistered(QString::fromLatin1(kOwnService)))
+        return false;
+    QDBusInterface fm(QString::fromLatin1(kOwnService), QString::fromLatin1(kPath), QString::fromLatin1(kService), bus);
+    return fm.call(method, argument).type() != QDBusMessage::ErrorMessage;
+}
+
+void FileManagerService::ShowDesktopViewOptions(const QString &wanted)
+{
+    // Not within the call: who asked does not wait for the window.
+    QMetaObject::invokeMethod(this, [wanted] { DesktopViewOptions::toggle(wanted); }, Qt::QueuedConnection);
+}
+
+void FileManagerService::QuickLookOnDesktop(const QString &path)
+{
+    QMetaObject::invokeMethod(this, [path] { QuickLook::showForDesktop(path); }, Qt::QueuedConnection);
 }
 
 void FileManagerService::ShowFolders(const QStringList &uris, const QString &)

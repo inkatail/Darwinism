@@ -265,6 +265,22 @@ void Desktops::show(int index)
     compositor.request("vswitch/set-workspace", where, [](const QJsonObject&) {});
 }
 
+void Desktops::showAtOnce(int index)
+{
+    if ((screenId == -1) || (index < 0) || (index >= desktopCount) || (index == currentDesktop))
+    {
+        return;
+    }
+    const QJsonObject where{{"output-id", screenId}, {"index", index}};
+    compositor.request("fullscreen-spaces/show-space", where, [this, index](const QJsonObject& answer) {
+        // Without that plugin it slides.
+        if (answer.contains("error"))
+        {
+            show(index);
+        }
+    });
+}
+
 void Desktops::placeWindow(int id, qreal x, qreal y, qreal windowWidth, qreal windowHeight)
 {
     const QJsonObject place{{"x", x}, {"y", y}, {"width", windowWidth}, {"height", windowHeight}};
@@ -325,12 +341,18 @@ void Desktops::moveSpace(int from, int to)
     });
 }
 
-void Desktops::setFullscreenBar(const QString& output, bool shown, qreal panelHeight,
+void Desktops::openFrom(qreal x, qreal y, qreal width, qreal height)
+{
+    compositor.request("themed-open-close/open-from",
+                       {{"x", x}, {"y", y}, {"width", width}, {"height", height}}, [](const QJsonObject&) {});
+}
+
+void Desktops::setFullscreenBar(const QString& output, bool shown, bool withTitles, qreal panelHeight,
     int durationMs, const QString& curve)
 {
     const QJsonObject wish{
         {"output", output},
-        {"shown", shown},
+        {"shown", shown && withTitles},
         {"panel_height", panelHeight},
         {"duration_ms", durationMs},
         {"curve", curve},

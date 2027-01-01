@@ -14,7 +14,7 @@ Level 2 (see [PARITY.md](PARITY.md)). What differs stays so, since it depends on
 
 ## Backdrop [VERIFIED]
 `-[DBSpringboard newDesktopLayer]` 0x10020e28f, the same picture is given to the space by `DPDesktopPictureManager` 0x10000de8f.
-- The space: `-[DPTiledPictureInfo gradientLayer]` @0x1000151c1, a radial `CAGradientLayer` from grey 0.284 to 0.147. The widget picker: `(0.251, 0.254, 0.284)` to `(0.132, 0.132, 0.147)`. Both start at (0.5, 0.6) and end at (1.2, 1.5) in the screen's unit square (y upwards).
+- The space: `-[DPTiledPictureInfo gradientLayer]` @0x1000151c1, a radial `CAGradientLayer` from grey 0.284 to 0.147. `(0.251, 0.254, 0.284)` to `(0.132, 0.132, 0.147)` is not the picker's, as said here before, but the glow behind a full screen window and Mission Control. Both start at (0.5, 0.6) and end at (1.2, 1.5) in the screen's unit square (y upwards).
 - These are "generic RGB" colours, gamma 1.8. On an sRGB screen they are `#5b5b5b` to `#323232` and `#51525b` to `#2d2d32`; the screenshot's 74 in the middle is the first of them under the grid.
 - Over it `dbgrid.png` (Dock.app/Contents/Resources) repeated: a fine line grid.
 
@@ -24,6 +24,9 @@ Level 2 (see [PARITY.md](PARITY.md)). What differs stays so, since it depends on
 ## Adding, moving, closing [VERIFIED]
 - A widget added from the picker is put at the centre of the screen (0x1000e100f). The last one touched is on top.
 - Close box `closebox.png` / `closebox_pressed.png` (30 x 30) at the widget's top left corner, moved in by its `CloseBoxInsetX/Y`: Calculator 9, 5; Calendar 6, 3; Weather 13, 10; World Clock 14, 14; Stickies 11, 6. Shown on all widgets after the minus button, or on one while Option is held over it.
+- `[VERIFIED]` A removed widget is sucked into its close box (`sub_1000EE5F1`): 500 ms, 5 s with Shift. With t from 0 to 1, f = ½ − ½cos(πt) and g = ½ − ½cos(πf), each point moves min(d, g·R) towards its place in a square of 2 in the close box's middle; d is its way there and R that of the farthest corner. The opacity is 1 − f. The close box does the same with an R of its own. Port: `SuckedIn` in `Dashboard.qml`, `shaders/suck-in.vert`, theme `remove_ms`; equal to the recording frame by frame.
+- The minus button is dimmed while widgets can be removed (recording).
+- The Dock comes out over the Dashboard when the pointer is at its edge of the screen (recording).
 - Sizes: Calculator 172 x 248, Calendar 333 x 163, World Clock 172 x 172, Stickies 225 x 206.
 
 ## The ripple
@@ -40,12 +43,12 @@ Level 2 (see [PARITY.md](PARITY.md)). What differs stays so, since it depends on
 - `[UNKNOWN]` Whether Escape leaves the Dashboard's space: Dock has no handling of its own for it that could be found. Here Escape does leave it, or ends removing widgets.
 
 ## The picker [VERIFIED]
-The plus button does not open a tray: it opens a second Launchpad with widgets (`DBSpringboard`), over the same backdrop, Dashboard blurred by 2. "More Widgets..." is a pill at (100, 10) from the bottom left: Helvetica Neue Bold 14 white, 32 high, radius 16, 2.5 white border, black 50 % fill, text inset 16. It opened `MoreWidgetsURL`, http://www.apple.com/macosx/dashboard/ (0x1000e0568), a page that is gone; here `[desktops] more_widgets`, for Sea Lion the archived page of widgets.
+The plus button does not open a tray: it opens a second Launchpad with widgets (`DBSpringboard`), over the Dashboard's own backdrop, blurred by 2. Plus stays a plus and is dimmed, and minus stays. The icons stand as in [Launchpad](RE_SPEC_Launchpad.md). "More Widgets..." is a pill at (100, 10) from the bottom left: Helvetica Neue Bold 14 white, 32 high, radius 16, 2.5 white border, black 50 % fill, text inset 16. It opened `MoreWidgetsURL`, http://www.apple.com/macosx/dashboard/ (0x1000e0568), a page that is gone; here `[desktops] more_widgets`, for Sea Lion the archived page of widgets.
 
 ## Buttons [VERIFIED from the screenshot]
 Plus at (28, 27) from the bottom left, minus 45 to its right, both 35 across; the exit arrow (`exitarrow.png`) at (28, 28) from the bottom right, 34 across.
 
-Drawn by code: a circle in (2, 2, 32, 32), black 50 %, its line 2.5 wide in white 80 %; the bars reach 10 to each side, 3 wide with round ends. Pressed: fill 80 %, lines grey. The plus turns by 135 degrees while the picker is open.
+Drawn by code: a circle in (2, 2, 32, 32), black 50 %, its line 2.5 wide in white 80 %; the bars reach 10 to each side, 3 wide with round ends. Pressed: fill 80 %, lines grey.
 
 ## The widgets [VERIFIED: their own files]
 - **Calendar**: 167, 333 or 485 wide for one, two or three cards, 163 high. A click on the day goes on to the next number of cards in 250 ms (cosine; Shift slows it down). Day card 148 x 147 at 9, month card 166 at 160, events 147 at 329 (131 of text), all 3 from the top. Lit colour `#ccff00`; days of other months `#333333`; six weeks. The month's name goes back to today.

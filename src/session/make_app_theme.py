@@ -1109,19 +1109,36 @@ def write_kde_settings(theme, output_directory):
     (settings_directory / "kdeglobals").write_text("\n".join(lines))
 
 
+def lists_mouse(devices):
+    """Whether the kernel's list of input devices has a mouse, as the apps'
+    OverlayScrollBar::listsMouse reads it."""
+    mouse = False
+    for line in devices.splitlines():
+        if line.startswith("H:"):
+            mouse = "mouse" in line
+        elif mouse and line.startswith("B: EV=") and int(line[6:], 16) & 1 << 2:
+            return True
+    return False
+
+
 def _scroll_bars_when_scrolling():
-    """Returns True when user chose auto-hiding overlay scrollbars (default)."""
+    """Whether scroll bars lie over the contents and hide: chosen so, or left
+    automatic with no mouse connected."""
     cfg_home = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
     plain_json = Path(cfg_home) / "darwinism" / "plain.json"
     if plain_json.is_file():
         try:
             import json
             data = json.loads(plain_json.read_text())
-            mode = data.get("interface", {}).get("scroll_bars", "when_scrolling")
-            return mode != "always"
+            mode = data.get("interface", {}).get("scroll_bars")
+            if mode in ("always", "when_scrolling"):
+                return mode == "when_scrolling"
         except (OSError, ValueError):
             pass
-    return True
+    try:
+        return not lists_mouse(Path("/proc/bus/input/devices").read_text(errors="replace"))
+    except OSError:
+        return True
 
 
 def write_gtk_settings(theme, output_directory):

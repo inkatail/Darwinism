@@ -31,6 +31,8 @@ icon_size = 48
 # beside the one before. The first icon starts `top` below the panel. The
 # middle of the first column is edge_to_icon_middle from the screen's edge.
 # bottom_room is kept free at the bottom (for a dock).
+# grid_spacing (1 to 100, optional) is what these distances stand for when
+# the user changes how far apart icons are.
 row_pitch = 92
 column_pitch = 100
 top = 12
@@ -38,11 +40,15 @@ edge_to_icon_middle = 58
 bottom_room = 90
 picked = { color = "#ffffff30", radius = 4 }    # any fill: the box around a picked file's icon
 picked_reach = 4                                # how far it reaches past the icon
+arrange_ms = 250                                # optional: how long icons take to their places when they are put in order; 0 (or no key): none
 # The name under the icon: its colour, an optional dark edge under the
 # letters, its line height, how far below the icon it starts, and how wide
 # it can get before it's cut short. picked_background is the plate behind a
 # picked file's name (any fill, `padding` wider than the name at each end).
 name = { color = "#ffffff", shadow_color = "#000000c0", height = 18, padding = 5, gap = 4, most_width = 96, picked_background = { color = "#3a6ea5", radius = 4 } }
+# Also optional in `name`: info_color for the item info below it, and lines = 2
+# for names that may go on in a second line, except where the icons stand as
+# close as one_line_up_to_spacing (1 to 100).
 name_field = { color = "#ffffff", border_color = "#808080", text_color = "#000000", selection_color = "#b8d4f0" }   # optional: where you type a new name
 # Optional: a frame for a picture that's shown as its own icon. It has an
 # edge of one colour and width, and a soft shadow behind it. `share` is how

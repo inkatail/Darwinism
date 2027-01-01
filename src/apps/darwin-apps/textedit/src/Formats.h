@@ -1,5 +1,7 @@
 #pragma once
 
+#include <QByteArray>
+#include <QList>
 #include <QString>
 #include <QStringList>
 
@@ -29,11 +31,22 @@ struct LoadResult {
     QString encoding;
 };
 
-LoadResult load(const QString &path, QTextDocument *doc, const QString &plainFamily, qreal plainSize);
-bool save(const QTextDocument *doc, const QString &path, Kind kind, QString *error);
+LoadResult load(const QString &path, QTextDocument *doc, const QString &plainFamily, qreal plainSize,
+                const QString &encoding = QString());
+bool save(const QTextDocument *doc, const QString &path, Kind kind, QString *error,
+          const QString &encoding = QString());
 
 QByteArray toRtf(const QTextDocument *doc, const QString &attachmentDir = QString());
 bool fromRtf(const QByteArray &rtf, QTextDocument *doc, const QString &attachmentDir = QString());
+
+// The plain text encodings offered in Preferences: the name shown and the codec.
+struct Encoding {
+    QString name;
+    QByteArray codec;
+};
+QList<Encoding> encodings();
+// `encoding` is a codec; empty finds out which one the file has.
+QString decode(const QByteArray &data, const QString &encoding, QString *found);
 
 int convert(const QString &in, const QString &out);
 }

@@ -7,6 +7,7 @@
 #include "Models.h"
 #include "Sidebar.h"
 #include "SmartFolders.h"
+#include "SheetMotion.h"
 #include "Theme.h"
 #include "Views.h"
 #ifdef HAVE_WAYLAND_APPMENU
@@ -19,6 +20,7 @@
 #include <QCheckBox>
 #include <QCompleter>
 #include <QElapsedTimer>
+#include <QEventLoop>
 #include <QDir>
 #include <QFileInfo>
 #include <QFileSystemModel>
@@ -425,16 +427,32 @@ class PanelBody : public QWidget {
 public:
     using QWidget::QWidget;
     bool rounded = true;
+    bool sheet = false;
 
 protected:
     void paintEvent(QPaintEvent *) override
     {
         QPainter p(this);
+        if (sheet) {
+            Frame::paintSheet(p, rect());
+            return;
+        }
         p.setRenderHint(QPainter::Antialiasing, true);
         p.setPen(Qt::NoPen);
         p.setBrush(Theme::dark() ? QColor(52, 52, 54) : QColor(236, 236, 236));
         p.drawRoundedRect(QRectF(rect()), rounded ? 5 : 0, rounded ? 5 : 0);
     }
+};
+
+// Takes the clicks meant for a window that waits for its sheet.
+class SheetShade : public QWidget {
+public:
+    using QWidget::QWidget;
+
+protected:
+    void mousePressEvent(QMouseEvent *) override { QApplication::beep(); }
+    void mouseDoubleClickEvent(QMouseEvent *) override { QApplication::beep(); }
+    void wheelEvent(QWheelEvent *) override {}
 };
 
 static QLabel *formLabel(const QString &text, QWidget *parent, int width = 0)
@@ -521,6 +539,7 @@ QStringList TagField::tags() const
 
 void TagField::setTags(const QStringList &tags)
 {
+    const QSignalBlocker quiet(this);
     m_tags.clear();
     for (const QString &t : tags)
         addTag(t);
@@ -540,6 +559,7 @@ void TagField::addTag(const QString &raw)
         m_tags << tag;
     m_selected = -1;
     layoutTokens();
+    emit changed();
 }
 
 void TagField::applyTheme()
@@ -557,15 +577,27 @@ void TagField::layoutTokens()
 {
     m_rects.clear();
     const QFontMetrics fm(Theme::font(11));
-    int x = 4;
+    // A field of two rows goes on in the second one.
+    constexpr int kRow = 17;
+    const int rows = height() >= 2 * kRow + 3 ? 2 : 1;
+    const int high = rows > 1 ? kRow - 1 : height() - 6;
+    int x = 4, y = rows > 1 ? 2 : 3;
     for (const QString &t : m_tags) {
         const QString shown = QApplication::translate("Finder", t.toUtf8().constData());
         const int w = qMin(fm.horizontalAdvance(shown) + (isColourTag(t) ? 30 : 18), 130);
-        m_rects << QRect(x, 3, w, height() - 6);
+        if (rows > 1 && x > 4 && x + w > width() - 4 && y < kRow) {
+            x = 4;
+            y += kRow;
+        }
+        m_rects << QRect(x, y, w, high);
         x += w + 3;
     }
+    if (rows > 1 && x > width() - 48 && y < kRow) {
+        x = 4;
+        y += kRow;
+    }
     const int left = qMin(x, width() - 48);
-    m_edit->setGeometry(left + 1, 2, width() - left - 4, height() - 4);
+    m_edit->setGeometry(left + 1, rows > 1 ? y - 1 : 2, width() - left - 4, rows > 1 ? kRow + 1 : height() - 4);
     update();
 }
 
@@ -622,6 +654,7 @@ bool TagField::eventFilter(QObject *o, QEvent *e)
                 m_tags.removeLast();
             m_selected = -1;
             layoutTokens();
+            emit changed();
             return true;
         }
         return false;
@@ -717,7 +750,7 @@ FilePanel::FilePanel(Mode mode, QWidget *parent)
     setWindowIcon(FileUtil::themeIcon(QStringLiteral("darwinism-finder"), QStringLiteral("system-file-manager")));
     QSettings s;
     m_view = qBound(0, s.value(QStringLiteral("Panel/View"), int(List)).toInt(), 2);
-    m_expanded = mode == Open || s.value(QStringLiteral("Panel/Expanded"), true).toBool();
+    m_expanded = mode == Open || s.value(QStringLiteral("Panel/Expanded"), !Theme::mavericks()).toBool();
     build();
     connect(&Theme::instance(), &Theme::changed, this, &FilePanel::applyTheme);
     applyTheme();
@@ -773,15 +806,17 @@ void FilePanel::build()
         nameRow->addWidget(m_disclose);
         nameRow->addStretch();
         sv->addLayout(nameRow);
-        auto *tagRow = new QHBoxLayout;
+        m_tagRow = new QWidget(m_saveRows);
+        auto *tagRow = new QHBoxLayout(m_tagRow);
+        tagRow->setContentsMargins(0, 0, 0, 0);
         tagRow->addStretch();
-        tagRow->addWidget(formLabel(tr("Tags:"), m_saveRows, 64));
-        m_tags = new TagField(m_saveRows);
+        tagRow->addWidget(formLabel(tr("Tags:"), m_tagRow, 64));
+        m_tags = new TagField(m_tagRow);
         m_tags->setFixedSize(270, 22);
         tagRow->addWidget(m_tags);
         tagRow->addSpacing(28);
         tagRow->addStretch();
-        sv->addLayout(tagRow);
+        sv->addWidget(m_tagRow);
         m_whereRow = new QWidget(m_saveRows);
         auto *wr = new QHBoxLayout(m_whereRow);
         wr->setContentsMargins(0, 0, 0, 0);
@@ -1559,6 +1594,14 @@ void FilePanel::goToFolder(const QString &start)
     }
 }
 
+void FilePanel::setTagsShown(bool shown)
+{
+    if (m_tagRow)
+        m_tagRow->setVisible(shown);
+    if (!m_expanded)
+        setExpanded(false);
+}
+
 void FilePanel::setExpanded(bool on)
 {
     if (m_mode != Save)
@@ -1579,11 +1622,56 @@ void FilePanel::setExpanded(bool on)
     } else {
         layout()->activate();
         const int h = m_frame->layout()->sizeHint().height();
-        const int w = qMax(520, m_frame->width());
+        const int w = m_sheet ? 520 : qMax(520, m_frame->width());
         setFixedSize(QSize(w, h).grownBy(m));
     }
     if (m_name)
         m_name->setFocus();
+}
+
+int FilePanel::execAsSheet(QWidget *window, int top)
+{
+    m_sheet = true;
+    setParent(window, Qt::Widget);
+    setAttribute(Qt::WA_TranslucentBackground, false);
+    m_header->hide();
+    setSizeGripEnabled(false);
+    static_cast<PanelBody *>(m_frame)->sheet = true;
+    auto *message = new QLabel(windowTitle(), m_frame);
+    message->setFont(Theme::font(13));
+    message->setAlignment(Qt::AlignCenter);
+    message->setContentsMargins(20, 14, 20, 0);
+    static_cast<QVBoxLayout *>(m_frame->layout())->insertWidget(0, message);
+    layout()->setContentsMargins(0, 0, 0, 0);
+    setExpanded(m_expanded);
+
+    // The window waits.
+    QPointer<SheetShade> shade = new SheetShade(window);
+    shade->setGeometry(0, top, window->width(), window->height() - top);
+    shade->show();
+    shade->raise();
+    move((window->width() - width()) / 2, top);
+    ensurePolished();
+    const auto motion = [this, window] { return Aqua::SheetMotion::of(size(), window->width(), true); };
+    Aqua::SheetPicture::run(this, motion(), true);
+    QPointer<FilePanel> self(this);
+    QEventLoop loop;
+    connect(this, &QDialog::finished, &loop, &QEventLoop::quit);
+    connect(this, &QObject::destroyed, &loop, &QEventLoop::quit);
+    show();
+    raise();
+    loop.exec();
+    if (self)
+        Aqua::SheetPicture::run(this, motion(), false);
+    delete shade;
+    return self ? result() : int(Rejected);
+}
+
+void FilePanel::resizeEvent(QResizeEvent *e)
+{
+    QDialog::resizeEvent(e);
+    if (m_sheet)
+        move((parentWidget()->width() - width()) / 2, y());
 }
 
 void FilePanel::showEvent(QShowEvent *e)
@@ -1601,6 +1689,8 @@ void FilePanel::showEvent(QShowEvent *e)
     } else {
         activeView()->setFocus();
     }
+    if (m_sheet)
+        return;
     if (QWindow *w = windowHandle())
         w->installEventFilter(this);
     publishMenus();
@@ -1752,7 +1842,7 @@ void FilePanel::paintEvent(QPaintEvent *)
 
 Qt::Edges FilePanel::edgesAt(const QPoint &p) const
 {
-    if (m_mode == Save && !m_expanded)
+    if (m_sheet || (m_mode == Save && !m_expanded))
         return {};
     const QRect f = m_frame->geometry();
     const int reach = 10, corner = 16;
@@ -1802,7 +1892,7 @@ void FilePanel::changeEvent(QEvent *e)
 {
     QDialog::changeEvent(e);
     if (e->type() == QEvent::ActivationChange) {
-        if (isActiveWindow())
+        if (isActiveWindow() && !m_sheet)
             publishMenus();
         update();
         for (QWidget *w : findChildren<QWidget *>())
@@ -1839,6 +1929,8 @@ void FilePanel::updateMenuChecks()
 
 void FilePanel::buildMenus()
 {
+    if (m_sheet)
+        return;
     const QString mode = QSettings().value(QStringLiteral("Window/MenuBar"), QStringLiteral("auto")).toString();
     if (mode == QLatin1String("hidden"))
         return;

@@ -271,3 +271,109 @@ function place(windows, area, mostScale, gap, screenRect) {
 
     return { scale: chosen.scale, places: places, groups: placedGroups }
 }
+
+// A window's size in a cell with `side` around it and `below` for its name:
+// its own if it fits, else shrunk.
+function sizeInCell(window, cellWidth, cellHeight, side, below) {
+    const most = { width: Math.max(1, cellWidth - 2 * side), height: Math.max(1, cellHeight - 2 * side - below) }
+    const scale = Math.min(1, most.width / Math.max(1, window.width), most.height / Math.max(1, window.height))
+    return { width: Math.max(1, window.width) * scale, height: Math.max(1, window.height) * scale }
+}
+
+// How many columns and rows show the windows largest: a square, then fewer
+// rows as long as that doesn't make them smaller.
+function gridFor(windows, area, below) {
+    const count = windows.length
+    function shown(columns, rows) {
+        const cellWidth = Math.floor(area.width / columns)
+        const cellHeight = Math.floor(area.height / rows)
+        return windows.reduce((sum, window) => {
+            const size = sizeInCell(window, cellWidth, cellHeight, 0, below)
+            return Math.floor(sum + size.width * size.height)
+        }, 0)
+    }
+    let columns = Math.max(1, Math.ceil(Math.sqrt(count)))
+    let rows = Math.max(1, Math.ceil(count / columns))
+    if (count < 2) {
+        return { columns: 1, rows: 1 }
+    }
+    if (rows === 1) {
+        return shown(1, count) > shown(count, 1) ? { columns: 1, rows: count } : { columns: columns, rows: 1 }
+    }
+    let best = shown(columns, rows)
+    while (rows > 1) {
+        const wider = Math.ceil(count / (rows - 1))
+        const now = shown(wider, rows - 1)
+        if (now < best) {
+            break
+        }
+        columns = wider
+        rows -= 1
+        best = now
+    }
+    return { columns: columns, rows: rows }
+}
+
+// One program's windows in cells of the same size, each with its name under
+// it: rows from the top by where the windows are, each row from the left.
+// `stage` is the part of the screen to fill; the cells take the screen's
+// shape in it, less `looks.inset_share` on every side.
+// Returns { places, groups } as place() does, a place with its cell's
+// `cellX`, `cellWidth` and `nameY`.
+function placeInCells(windows, stage, screen, looks) {
+    const places = {}
+    if (!windows || windows.length === 0 || stage.height <= 0) {
+        return { scale: 1, places: places, groups: [] }
+    }
+    const inset = looks.inset_share ?? 0.055
+    const side = looks.cell_padding ?? 8
+    const nameHeight = looks.name_height ?? 23
+    // The name lies `side` above the cell's foot; a window's foot is a little
+    // over the name.
+    const below = nameHeight + 2 * side
+    const windowFoot = nameHeight + (looks.name_gap ?? 12)
+
+    const height = stage.height * (1 - 2 * inset)
+    const width = screen.width * stage.height / screen.height * (1 - 2 * inset)
+    const area = Qt.rect(screen.width / 2 - width / 2, stage.y + stage.height / 2 - height / 2, width, height)
+
+    const grid = gridFor(windows, area, nameHeight + side)
+    const cellWidth = Math.floor(area.width / grid.columns)
+    let cellHeight = Math.floor(area.height / grid.rows)
+    let top = area.y
+    if (grid.rows === 1) {
+        // No taller than its tallest window needs.
+        const tallest = Math.max(...windows.map(window =>
+            sizeInCell(window, cellWidth, cellHeight, 0, nameHeight + side / 2).height))
+        const needed = Math.floor(tallest) + 2 * side + below
+        if (cellHeight > needed) {
+            cellHeight = needed
+            top = Math.floor(area.y + area.height / 2 - needed / 2)
+        }
+    }
+
+    const order = (first, second, place, size) =>
+        (first[place] - second[place]) || (first[size] - second[size]) || (windows.indexOf(first) - windows.indexOf(second))
+    const byHeight = windows.slice().sort((first, second) => order(first, second, "y", "height"))
+    for (let row = 0; row < grid.rows; row++) {
+        const inRow = byHeight.slice(row * grid.columns, (row + 1) * grid.columns)
+            .sort((first, second) => order(first, second, "x", "width"))
+        const left = Math.floor(inRow.length < grid.columns
+            ? area.x + area.width / 2 - inRow.length * cellWidth / 2 : area.x)
+        inRow.forEach((window, column) => {
+            const size = sizeInCell(window, cellWidth, cellHeight, side, below)
+            const cellX = left + column * cellWidth
+            const foot = Math.floor(top) + (row + 1) * cellHeight
+            places[window.id] = {
+                x: cellX + Math.floor(cellWidth / 2 - size.width / 2),
+                y: foot - windowFoot - size.height,
+                width: size.width,
+                height: size.height,
+                cellX: cellX,
+                cellWidth: cellWidth,
+                nameY: foot - side - nameHeight
+            }
+        })
+    }
+    return { scale: 1, places: places, groups: [] }
+}

@@ -1,8 +1,12 @@
 #include "AquaWidgets.h"
+#include "AquaPopUp.h"
 #include "AquaPaint.h"
 #include "AquaTheme.h"
 #include "AquaWindow.h"
+#include "SheetMotion.h"
 
+#include <QRadioButton>
+#include <QCheckBox>
 #include <QAction>
 #include <QApplication>
 #include <cmath>
@@ -91,7 +95,7 @@ QSize ToolItem::sizeHint() const
     int w = m_control ? m_control->sizeHint().width() : 36;
     w = qMax(w, labelW);
     if (!m_control)
-        return QSize(qMax(w, 50), labelled ? 52 : 38);
+        return QSize(qMax(w, 50), m_checkable ? 56 : labelled ? 52 : 38);
     if (!labelled && property("aquaTight").toBool())
         return QSize(w, m_control->sizeHint().height());
     return QSize(w, labelled ? 44 : 29);
@@ -104,7 +108,8 @@ void ToolItem::paintEvent(QPaintEvent *)
     const bool enabled = isEnabled();
     const bool active = Theme::isActive(this);
     const bool labelled = !m_label.isEmpty() || !m_segLabels.isEmpty();
-    const int labelTop = height() - 15;
+    // The panes of a Preferences window have more room under their names.
+    const int labelTop = height() - (m_checkable ? 18 : 15);
     if (m_control) {
         const QSize cs = m_control->sizeHint();
         const int cw = sizePolicy().horizontalPolicy() == QSizePolicy::Expanding ? width() : cs.width();
@@ -112,17 +117,18 @@ void ToolItem::paintEvent(QPaintEvent *)
         m_control->setGeometry((width() - cw) / 2, qMax(0, (area - cs.height() + 1) / 2), cw, cs.height());
     }
     if (m_checked) {
-        p.setRenderHint(QPainter::Antialiasing, true);
-        const QRectF r = QRectF(rect()).adjusted(0.5, -1, -0.5, 2);
-        QLinearGradient lg(r.topLeft(), r.bottomLeft());
-        lg.setColorAt(0, QColor(0, 0, 0, c.dark ? 50 : 18));
-        lg.setColorAt(1, QColor(0, 0, 0, c.dark ? 90 : 46));
-        p.setPen(Qt::NoPen);
-        p.setBrush(lg);
-        p.drawRect(r);
-        p.fillRect(QRectF(r.left(), r.top(), 1, r.height()), QColor(0, 0, 0, c.dark ? 120 : 60));
-        p.fillRect(QRectF(r.right() - 1, r.top(), 1, r.height()), QColor(0, 0, 0, c.dark ? 120 : 60));
-        p.setRenderHint(QPainter::Antialiasing, false);
+        // Darkest a little below the middle, and gone at both ends.
+        const auto band = [&](const QRectF &r, int alpha) {
+            QLinearGradient lg(r.topLeft(), r.bottomLeft());
+            lg.setColorAt(0, QColor(0, 0, 0, 0));
+            lg.setColorAt(0.57, QColor(0, 0, 0, c.dark ? alpha * 2 : alpha));
+            lg.setColorAt(1, QColor(0, 0, 0, 4));
+            p.fillRect(r, lg);
+        };
+        const QRectF r(rect());
+        band(r, 39);
+        band(QRectF(r.left(), r.top(), 1, r.height()), 70);
+        band(QRectF(r.right() - 1, r.top(), 1, r.height()), 70);
     }
     if (!m_control && !m_icon.isNull()) {
         const qreal dpr = devicePixelRatioF();
@@ -131,7 +137,8 @@ void ToolItem::paintEvent(QPaintEvent *)
             pm = darkened(pm, 110);
         if (!enabled)
             p.setOpacity(0.5);
-        p.drawPixmap(QRect((width() - 32) / 2, 5, 32, 32), pm);
+        const QSizeF size = pm.deviceIndependentSize();
+        p.drawPixmap(QRectF(QPointF((width() - size.width()) / 2, (m_checkable ? 6 : 5) + (32 - size.height()) / 2), size), pm, pm.rect());
         p.setOpacity(1);
     }
     p.setFont(Theme::font(11));
@@ -1091,60 +1098,43 @@ void Sheet::place()
     setGeometry(frame.left() + (frame.width() - s.width()) / 2, top, s.width(), s.height());
 }
 
+void Sheet::travel(bool out)
+{
+    QWidget *win = parentWidget();
+    const auto *w = qobject_cast<Window *>(win);
+    const bool bends = w && w->titleBar()->sheetsBend();
+    const SheetMotion motion = SheetMotion::of(size(), w ? w->frameRect().width() : win->width(), bends);
+    SheetPicture::run(this, motion, out);
+}
+
 int Sheet::exec()
 {
     adjustSize();
     place();
-    const QRect end = geometry();
     m_shade->show();
     m_shade->raise();
-    // Move off the title bar and keep hidden until the first >0px frame so
-    // an empty QRegion mask can never flash the full sheet over the title bar.
-    setGeometry(end.x(), end.y() - end.height(), end.width(), end.height());
-    auto *anim = new QVariantAnimation(this);
-    anim->setDuration(180);
-    anim->setStartValue(0.0);
-    anim->setEndValue(1.0);
-    anim->setEasingCurve(QEasingCurve::Linear);
-    connect(anim, &QVariantAnimation::valueChanged, this, [this, end](const QVariant &v) {
-        const qreal t = v.toReal();
-        const int hidden = qRound((1.0 - t) * end.height());
-        const int visH = end.height() - hidden;
-        if (visH <= 0) {
-            hide();
-            return;
-        }
-        move(end.x(), end.y() - hidden);
-        if (hidden > 0)
-            setMask(QRegion(0, hidden, end.width(), visH));
-        else
-            clearMask();
-        if (!isVisible()) {
-            show();
-            raise();
-        }
-    });
-    connect(anim, &QVariantAnimation::finished, this, [this, end]() {
-        setGeometry(end);
-        clearMask();
-        if (!isVisible()) {
-            show();
-            raise();
-        }
-    });
-    anim->start(QAbstractAnimation::DeleteWhenStopped);
+    QPointer<Sheet> self(this);
+    QPointer<QWidget> window(parentWidget());
+    travel(true);
+    if (!self)
+        return -1;
+    place();
+    show();
+    raise();
     for (QPushButton *b : findChildren<QPushButton *>())
         if (b->isDefault())
             b->setFocus();
     QEventLoop loop;
-    QPointer<Sheet> self(this);
-    QPointer<QWidget> shade(m_shade);
-    while (self && !m_done && parentWidget()->isVisible())
+    while (self && !m_done && window->isVisible())
         loop.processEvents(QEventLoop::WaitForMoreEvents);
     if (!self)
         return -1;
     if (!m_done)
         m_result = -1;
+    else
+        travel(false);
+    if (!self)
+        return -1;
     hide();
     m_shade->hide();
     m_shade->deleteLater();
@@ -1349,5 +1339,79 @@ QIcon appIcon(const QStringList &names, const QIcon &fallback)
         if (QIcon::hasThemeIcon(n))
             return QIcon::fromTheme(n);
     return fallback;
+}
+
+FramedPane::FramedPane(int height, QWidget *parent)
+    : QWidget(parent), m_height(height)
+{
+}
+
+void FramedPane::place(QWidget *widget, const QRect &frame)
+{
+    QRect r(m_origin.x() + frame.x(), m_origin.y() + m_height - frame.y() - frame.height(), frame.width(), frame.height());
+    if (qobject_cast<QPushButton *>(widget)) {
+        const bool small = frame.height() < 32;
+        r = small ? QRect(r.x() + 5, r.y() + 2, r.width() - 10, 20) : QRect(r.x() + 6, r.y() + 4, r.width() - 12, 22);
+    } else if (qobject_cast<PopUp *>(widget)) {
+        const bool small = frame.height() < 26;
+        r = small ? QRect(r.x() + 3, r.y() + 1, r.width() - 6, 19) : QRect(r.x() + 1, r.y() + 2, r.width() - 4, 22);
+    } else if (qobject_cast<QCheckBox *>(widget) || qobject_cast<QRadioButton *>(widget)) {
+        r.adjust(3, 0, 0, 0);
+    } else if (qobject_cast<QLabel *>(widget)) {
+        r.adjust(2, 0, -2, 0);
+    }
+    widget->setParent(this);
+    widget->setGeometry(r);
+}
+
+QLabel *FramedPane::label(const QString &text, const QRect &frame, int size, bool bold, Qt::Alignment align)
+{
+    auto *label = new QLabel(text);
+    label->setFont(Theme::font(size, bold));
+    label->setAlignment(align | Qt::AlignTop);
+    label->setWordWrap(frame.height() > 2 * size);
+    place(label, frame);
+    return label;
+}
+
+HelpButton::HelpButton(QWidget *parent)
+    : QWidget(parent)
+{
+    setFixedSize(25, 25);
+}
+
+void HelpButton::paintEvent(QPaintEvent *)
+{
+    const Colors &c = Theme::c();
+    QPainter p(this);
+    p.setRenderHint(QPainter::Antialiasing, true);
+    const QRectF circle(2.5, 1.5, 20, 20);
+    QLinearGradient fill(circle.topLeft(), circle.bottomLeft());
+    fill.setColorAt(0, c.dark ? QColor(110, 110, 110) : m_pressed ? QColor(205, 205, 205) : QColor(Qt::white));
+    fill.setColorAt(1, c.dark ? QColor(80, 80, 80) : m_pressed ? QColor(180, 180, 180) : QColor(232, 232, 232));
+    p.setPen(Qt::NoPen);
+    p.setBrush(QColor(0, 0, 0, 30));
+    p.drawEllipse(circle.translated(0, 1));
+    p.setPen(QPen(c.dark ? QColor(30, 30, 30) : QColor(150, 150, 150), 1));
+    p.setBrush(fill);
+    p.drawEllipse(circle);
+    p.setPen(c.ctrlText);
+    p.setFont(Theme::font(14, true));
+    p.drawText(circle.translated(0, 0.5), Qt::AlignCenter, QStringLiteral("?"));
+}
+
+void HelpButton::mousePressEvent(QMouseEvent *e)
+{
+    m_pressed = e->button() == Qt::LeftButton;
+    update();
+}
+
+void HelpButton::mouseReleaseEvent(QMouseEvent *e)
+{
+    const bool fire = m_pressed && rect().contains(e->pos());
+    m_pressed = false;
+    update();
+    if (fire)
+        emit clicked();
 }
 }

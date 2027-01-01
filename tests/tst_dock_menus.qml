@@ -77,6 +77,29 @@ TestCase {
         compare(idle[1].path, "/b.txt")
     }
 
+    // docs/re/RE_SPEC_Dock_MenuBar.md, "Dock: menus": the
+    // Finder's menu is there without a window.
+    function test_alwaysRunningWithoutWindows() {
+        const given = [{ id: 1, label: "New Finder Window", enabled: true }]
+        const items = menus.forPlace(place({ entry: {}, listedAs: "x", kept: true }),
+                                     program({ alwaysRunning: true, programMenu: given }), state)
+        compare(names(items), ["New Finder Window", "-", "Show All Windows", "Hide"])
+        compare(items[0].id, menus.programBaseId)
+    }
+    function test_windowIcon() {
+        const tile = program({ running: true, windows: [{ title: "One", activated: true, minimized: false }] })
+        menus.windowIcon = "file:///window.png"
+        const items = menus.forPlace(place({ entry: {}, listedAs: "x", kept: true }), tile, state)
+        menus.windowIcon = ""
+        compare(items[0].icon, "file:///window.png")
+        compare(items[items.length - 1].icon, undefined)
+    }
+    // What a choice means is told by where its range of ids begins.
+    function test_displaysAreNotAmongTheRanges() {
+        verify(menus.assignDisplayBaseId > menus.showRecentsId)
+        verify(menus.assignDisplayBaseId < menus.windowBaseId)
+    }
+
     function test_hungProgram() {
         const tile = program({ running: true, windows: [{ title: "One", activated: true, minimized: false }] })
         const items = menus.forPlace(place({ entry: {}, listedAs: "x", kept: true }), tile,
@@ -156,7 +179,8 @@ TestCase {
 
     function test_closedProgram() {
         compare(names(menus.forPlace(place({ entry: {}, listedAs: "x", kept: true }), program({}), state)),
-                [["Options", ["Remove from Dock", "Open at Login", "Show in Finder"]], "-", "Open"])
+                [["Options", ["Remove from Dock", "Open at Login", "Show in Finder"]], "-",
+                 "Show Recents", "Open"])
     }
 
     function test_fileManager() {

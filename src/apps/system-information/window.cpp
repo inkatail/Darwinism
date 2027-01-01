@@ -267,26 +267,21 @@ class PathComponentButton : public QToolButton
   public:
     explicit PathComponentButton(QWidget* parent) : QToolButton(parent) {}
 
+    // A path component is its words and nothing around them; the room between
+    // two components belongs to the arrow.
+    QSize sizeHint() const override
+    {
+        return {fontMetrics().horizontalAdvance(text()), fontMetrics().height()};
+    }
+
+    QSize minimumSizeHint() const override { return {0, fontMetrics().height()}; }
+
   protected:
     void paintEvent(QPaintEvent*) override
     {
-        QStyleOptionToolButton option;
-        initStyleOption(&option);
-        const QString title = option.text;
-        QRect text_rect = style()->subControlRect(QStyle::CC_ToolButton, &option, QStyle::SC_ToolButton, this);
-        option.text.clear();
         QPainter painter(this);
-        style()->drawComplexControl(QStyle::CC_ToolButton, &option, &painter, this);
-        text_rect.adjust(6, 0, -6, 0);
-        if (text_rect.width() <= 0)
-        {
-            return;
-        }
-        painter.setFont(option.font);
-        const QPalette::ColorGroup group = option.state & QStyle::State_Enabled ? QPalette::Active : QPalette::Disabled;
-        painter.setPen(option.palette.color(group, QPalette::ButtonText));
-        painter.setClipRect(text_rect);
-        painter.drawText(text_rect, Qt::AlignLeft | Qt::AlignVCenter | Qt::TextSingleLine, title);
+        painter.setPen(palette().color(isEnabled() ? QPalette::Active : QPalette::Disabled, QPalette::ButtonText));
+        painter.drawText(rect(), Qt::AlignLeft | Qt::AlignVCenter | Qt::TextSingleLine, text());
     }
 };
 
@@ -301,11 +296,29 @@ QToolButton* path_button(const QString& text, QWidget* parent)
     return button;
 }
 
+// The small solid arrow between two components, five points by six.
+class PathArrow : public QLabel
+{
+  public:
+    using QLabel::QLabel;
+
+    QSize sizeHint() const override { return {5, 6}; }
+
+  protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        const qreal middle = std::floor(height() / 2.0) + 0.5;
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing, true);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(QColor(0x8f, 0x93, 0x99));
+        painter.drawPolygon(QPolygonF({{0.0, middle - 3.0}, {5.0, middle}, {0.0, middle + 3.0}}));
+    }
+};
+
 QLabel* path_separator(QWidget* parent)
 {
-    auto* separator = new QLabel(QStringLiteral("\u203a"), parent);
-    separator->setEnabled(false);
-    return separator;
+    return new PathArrow(parent);
 }
 
 // The panel a program's own menu answers About with. The implementation is
@@ -903,7 +916,7 @@ class MacTree : public QTreeWidget
 
 SystemInformationWindow::SystemInformationWindow(const Session& session) : session(session), report(session)
 {
-    setWindowTitle(report.computerName().isEmpty() ? session.name() : report.computerName());
+    setWindowTitle(report.computerName());
     setWindowIcon(QIcon::fromTheme(session.iconName(), QIcon::fromTheme(QStringLiteral("com.apple.SystemProfiler"),
             QIcon::fromTheme(QStringLiteral("preferences-system")))));
     // Mavericks' own window is 751 by 498, and no smaller than 400 by 322.
@@ -944,7 +957,7 @@ SystemInformationWindow::SystemInformationWindow(const Session& session) : sessi
     sidebar->setIndentation(0);
     sidebar->setStyle(new MacListStyle(sidebar->style()));
     sidebar->setFont(small);
-    auto* section_rows = new MacRowDelegate(20, 16, true, false);
+    auto* section_rows = new MacRowDelegate(20, 16, true, false, false);
     section_rows->setParent(sidebar);
     // A Mac sets the sections of this list sixteen points apart, as it sets
     // every table's rows.
@@ -1004,6 +1017,9 @@ SystemInformationWindow::SystemInformationWindow(const Session& session) : sessi
     // SPWindow.nib's selectable NSTextView allows both mouse and keyboard.
     details->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
     details->setFrameShape(QFrame::NoFrame);
+    // The room beside the lines is part of the white page, not of the window.
+    details->setBackgroundRole(QPalette::Base);
+    details->setAutoFillBackground(true);
     // The nib's text container tracks the view's width; long values wrap
     // instead of disappearing behind a horizontal scroll bar.
     details->setLineWrapMode(QTextEdit::WidgetWidth);
@@ -1040,14 +1056,17 @@ SystemInformationWindow::SystemInformationWindow(const Session& session) : sessi
     path_bar->setObjectName(QStringLiteral("pathBar"));
     // SPWindow.nib gives the path control twenty points.
     path_bar->setFixedHeight(qMax(14, qRound(body * 20.0 / 13.0)));
-    // A Mac sets the way along the path bar in its small face too.
-    path_bar->setFont(small);
+    // NSPathControl's twelve points: one more than the lists above it.
+    QFont path_face = small;
+    path_face.setPixelSize(qMax(9, qRound(body * 12.0 / 13.0)));
+    path_bar->setFont(path_face);
     auto* path_layout = new QHBoxLayout(path_bar);
     path_layout->setContentsMargins(6, 0, 6, 0);
     path_layout->setSpacing(4);
     auto* computer = new QLabel(path_bar);
     computer->setObjectName(QStringLiteral("pathComputer"));
-    computer->setPixmap(QIcon::fromTheme(QStringLiteral("computer")).pixmap(16, 16));
+    computer->setPixmap(QIcon::fromTheme(report.isPortable() ? QStringLiteral("computer") : QStringLiteral("video-display"),
+        QIcon::fromTheme(QStringLiteral("computer"))).pixmap(16, 16));
     path_layout->addWidget(computer);
     // The way itself, rebuilt as the person moves: a bar of its own keeps the
     // computer's picture where it is. No minimum-size constraint lets
@@ -1059,7 +1078,7 @@ SystemInformationWindow::SystemInformationWindow(const Session& session) : sessi
     steps->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Preferred);
     auto* steps_layout = new QHBoxLayout(steps);
     steps_layout->setContentsMargins(0, 0, 0, 0);
-    steps_layout->setSpacing(2);
+    steps_layout->setSpacing(6);
     steps_layout->setSizeConstraint(QLayout::SetNoConstraint);
     path_layout->addWidget(steps, 1);
     this->path_bar = path_bar;
@@ -2570,7 +2589,7 @@ void SystemInformationWindow::refreshReport()
             item->setExpanded(section_expansion.value(item->text(0)));
         }
     }
-    setWindowTitle(report.computerName().isEmpty() ? session.name() : report.computerName());
+    setWindowTitle(report.computerName());
 
     // buildSidebar has a valid default selection. Move it back to the same
     // section/part by name, since reporter indexes can change after refresh.
@@ -2654,7 +2673,7 @@ void SystemInformationWindow::selectPart(const QString& name)
 void SystemInformationWindow::printReport()
 {
     QPrinter printer(QPrinter::HighResolution);
-    printer.setDocName(report.computerName().isEmpty() ? session.name() : report.computerName());
+    printer.setDocName(report.computerName());
     QPrintDialog dialog(&printer, this);
     dialog.setWindowTitle(session.word("menu_print", "Print…"));
 

@@ -55,8 +55,13 @@ class DBusMenuExporter : public QObject {
 
 public:
     DBusMenuExporter(const QList<QMenu *> &menus, QObject *parent = nullptr);
+    // For a Dock icon: the menu itself is what is given, not one of a menu bar's.
+    explicit DBusMenuExporter(QMenu *root, QObject *parent = nullptr);
     bool publish(const QString &objectPath);
     bool publish(const QString &objectPath, QDBusConnection bus);
+
+    // Publishes it and tells the Dock that this menu is the program's own.
+    void publishForDock(const QString &objectPath, const QString &desktopEntry);
 
     uint version() const { return 3; }
     QString textDirection() const { return QStringLiteral("ltr"); }
@@ -89,6 +94,7 @@ private:
     void scheduleUpdate();
 
     QList<QPointer<QMenu>> m_menus;
+    QPointer<QMenu> m_root;
     QHash<QAction *, int> m_ids;
     QHash<int, QPointer<QAction>> m_actions;
     int m_nextId = 1;

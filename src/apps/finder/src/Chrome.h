@@ -18,6 +18,8 @@ namespace Frame {
 bool ownShadow();
 QMargins shadowMargins();
 QImage makeShadow(int alpha);
+// A sheet's ground, with its edges and the shadow of the bar it hangs from.
+void paintSheet(QPainter &p, const QRect &sheet);
 void drawNinePatch(QPainter &p, const QRect &target, const QImage &src, const QMargins &b);
 }
 class QMenu;
@@ -99,6 +101,7 @@ public:
     void setSystemTitleBar(bool system);
     void setSquareCorners(bool square);
     int gradientHeight() const;
+    int titleHeight() const { return m_titleHeight; }
     void setToolbarVisible(bool visible);
     bool toolbarVisible() const { return !m_barHidden; }
 
@@ -301,6 +304,9 @@ signals:
 
 public:
     void setCriteriaShown(bool shown);
+    // A search typed into the tool bar has criteria of its own that do not
+    // show: its round button is a dimmed minus.
+    void setCriteriaHidden(bool hidden);
 
 protected:
     void paintEvent(QPaintEvent *e) override;
@@ -308,6 +314,7 @@ protected:
     void mouseReleaseEvent(QMouseEvent *e) override;
 
 private:
+    bool m_hiddenCriteria = false;
     QRect saveRect() const;
     QRect criteriaRect() const;
     bool m_criteria = false;

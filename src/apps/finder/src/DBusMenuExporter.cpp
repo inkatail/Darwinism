@@ -7,6 +7,7 @@
 #include <QActionGroup>
 #include <QBuffer>
 #include <QDBusConnection>
+#include <QDBusMessage>
 #include <QDBusMetaType>
 #include <QEvent>
 #include <QKeySequence>
@@ -124,6 +125,13 @@ DBusMenuExporter::DBusMenuExporter(const QList<QMenu *> &menus, QObject *parent)
     });
 }
 
+DBusMenuExporter::DBusMenuExporter(QMenu *root, QObject *parent)
+    : DBusMenuExporter(QList<QMenu *>{}, parent)
+{
+    m_root = root;
+    watch(root);
+}
+
 bool DBusMenuExporter::publish(const QString &objectPath)
 {
     return publish(objectPath, QDBusConnection::sessionBus());
@@ -134,6 +142,17 @@ bool DBusMenuExporter::publish(const QString &objectPath, QDBusConnection bus)
     return bus.registerObject(
         objectPath, this,
         QDBusConnection::ExportAllSlots | QDBusConnection::ExportAllSignals | QDBusConnection::ExportAllProperties);
+}
+
+void DBusMenuExporter::publishForDock(const QString &objectPath, const QString &desktopEntry)
+{
+    if (!publish(objectPath))
+        return;
+    QDBusMessage update = QDBusMessage::createSignal(objectPath, QStringLiteral("com.canonical.Unity.LauncherEntry"),
+                                                     QStringLiteral("Update"));
+    update << QStringLiteral("application://%1.desktop").arg(desktopEntry)
+           << QVariantMap{{QStringLiteral("quicklist"), objectPath}};
+    QDBusConnection::sessionBus().send(update);
 }
 
 void DBusMenuExporter::watch(QMenu *menu)
@@ -186,6 +205,8 @@ int DBusMenuExporter::idFor(QAction *a)
 QList<QAction *> DBusMenuExporter::childrenOf(int id) const
 {
     QList<QAction *> out;
+    if (id == 0 && m_root)
+        return m_root->actions();
     if (id == 0) {
         for (const QPointer<QMenu> &m : m_menus)
             if (m)
@@ -284,6 +305,8 @@ QVariantMap DBusMenuExporter::properties(QAction *a) const
         p.insert(QStringLiteral("children-display"), QStringLiteral("submenu"));
     if (!a->shortcut().isEmpty())
         p.insert(QStringLiteral("shortcut"), QVariant::fromValue(dbusShortcut(a->shortcut())));
+    // "Super" above is pressed as Control (src/shell/MenuShortcuts.js).
+    p.insert(QStringLiteral("x-darwinism-control-is-command"), true);
     if (!a->icon().isNull() && a->isIconVisibleInMenu()) {
         QByteArray png;
         QBuffer file(&png);

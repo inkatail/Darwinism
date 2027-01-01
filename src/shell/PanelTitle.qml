@@ -26,11 +26,15 @@ Item {
     property real pictureHeight: 0
     // Use only the picture's shape, painted in the text colour.
     property bool pictureTinted: false
-    // Gap between text and picture; the text comes first.
+    // Gap between text and picture; the text comes first unless `pictureFirst`.
     property real textGap: 0
+    property bool pictureFirst: false
+    readonly property real textLeft: pictureFirst && showsText && showsPicture ? pictureWidth + textGap : 0
 
     // The menu's items, in the form MenuBox.qml describes.
     property var menuItems: []
+    // Entries that are not in the menu, but whose shortcuts light the title.
+    property var hiddenItems: []
     // True when a top-level DBusMenu item advertises children-display: "submenu"
     // before its children are populated via AboutToShow.
     property bool hasLazyMenu: false
@@ -39,6 +43,8 @@ Item {
     // closes and is switched to by hovering like a menu (docs/extensions.md).
     property Component popover: null
     readonly property bool opensMenu: menuItems.length > 0 || hasLazyMenu || popover !== null
+    // One of the program's own menus, which the search in its Help menu covers.
+    property bool ofProgram: false
     signal opening()
     signal chosen(int id)
     // Value from 0 to 1.
@@ -57,18 +63,25 @@ Item {
     property int pressModifiers: Qt.NoModifier
     // Pressed without a menu to open.
     signal activated()
+    // Let go over it.
+    signal released()
     // Up is positive.
     signal scrolled(real notches)
 
     readonly property bool open: panel.openTitle === title
     readonly property bool hovered: titleMouse.containsMouse
+    // The button is down on it, and would still count if let go here.
+    readonly property bool pressed: titleMouse.pressed && titleMouse.containsMouse && !titleMouse.moving
     // Set by a title that opened something other than a menu.
     property bool held: false
     // Its menu, open or still fading out, or something else it opened.
     readonly property bool lit: (panel.shownTitle === title && panel.menuShowing) || held
+        || (panel.flashedTitle ?? null) === title
 
     // Each box reaches half a spacing beyond the title, so neighbours touch.
     property real boxOverhang: itemRow.spacing / 2
+    // How far the highlight alone reaches beyond it: left, right.
+    property var litOverhang: [boxOverhang, boxOverhang]
 
     // Something drawn in place of a picture, as a component.
     property Component drawing: null
@@ -111,8 +124,8 @@ Item {
         visible: title.lit && title.panel.looks.title_highlight !== undefined
         fill: title.panel.looks.title_highlight ?? ({})
         themeDirectory: title.panel.themeDirectory
-        x: -title.boxOverhang
-        width: title.width + 2 * title.boxOverhang
+        x: -title.litOverhang[0]
+        width: title.width + title.litOverhang[0] + title.litOverhang[1]
         y: -title.itemRow.y
         height: title.panel.height
     }
@@ -120,6 +133,7 @@ Item {
     Text {
         id: labelEmboss
         visible: title.showsText && title.panel.looks.title_emboss_color !== undefined
+        x: title.textLeft
         anchors.verticalCenter: parent.verticalCenter
         anchors.verticalCenterOffset: 1 + label.anchors.verticalCenterOffset
         text: title.drawnText
@@ -135,6 +149,7 @@ Item {
     Text {
         id: label
         visible: title.showsText
+        x: title.textLeft
         anchors.verticalCenter: parent.verticalCenter
         anchors.verticalCenterOffset: title.panel.looks.title_offset ?? 0
         text: title.drawnText
@@ -162,7 +177,7 @@ Item {
     Image {
         id: image
         visible: title.showsPicture
-        anchors.right: parent.right
+        x: title.pictureFirst ? 0 : title.width - width
         anchors.verticalCenter: parent.verticalCenter
         source: {
             if (title.pictureSource !== "") {
@@ -268,6 +283,9 @@ Item {
                 title.draggedOff = false
             } else {
                 title.panel.releaseAt?.(mapToItem(null, mouse.x, mouse.y))
+                if (containsMouse) {
+                    title.released()
+                }
             }
         }
         onCanceled: {

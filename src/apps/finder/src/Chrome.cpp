@@ -260,7 +260,9 @@ void SegButton::paintEvent(QPaintEvent *)
     }
     for (int i = 1; i < n; ++i) {
         const bool nearOn = (m_exclusive && (i == m_checked || i - 1 == m_checked)) || i == m_pressed || i - 1 == m_pressed;
-        p.fillRect(QRectF(i * m_segWidth, 1, 1, H - 2), nearOn ? c.btnPressedBorder : c.btnDivider);
+        // A line between two raised buttons stops short of the frame.
+        const int inset = Theme::mavericks() && !nearOn ? 3 : 1;
+        p.fillRect(QRectF(i * m_segWidth, inset, 1, H - 2 * inset), nearOn ? c.btnPressedBorder : c.btnDivider);
     }
 
     if (!active)
@@ -611,7 +613,7 @@ void TitleToolbar::setDisplay(Display display)
 
 int TitleToolbar::gradientHeight() const
 {
-    return m_titleHeight + (m_barHidden ? 0 : m_display == IconAndText ? 48 : 33);
+    return m_titleHeight + (m_barHidden ? 0 : m_display == IconAndText ? 48 : Theme::mavericks() ? 32 : 33);
 }
 
 void TitleToolbar::setCustomizing(bool on)
@@ -722,7 +724,7 @@ QPixmap TitleToolbar::itemPicture(const QString &id)
 {
     QWidget *w = widgetFor(id);
     const qreal dpr = devicePixelRatioF();
-    const QSize size = !w ? QSize(id == QLatin1String("flxs") ? 48 : 32, 24) : w == search ? QSize(112, 29) : w->size();
+    const QSize size = !w ? QSize(32, 29) : w == search ? QSize(146, 29) : w->size();
     QPixmap out(size * dpr);
     out.setDevicePixelRatio(dpr);
     out.fill(Qt::transparent);
@@ -730,22 +732,31 @@ QPixmap TitleToolbar::itemPicture(const QString &id)
         const QRect was = w->geometry();
         if (w == search)
             w->resize(size);
+        // As if it could be used now; Back and Forward keep their state.
+        auto *button = qobject_cast<SegButton *>(w);
+        const bool grey = button && id != QLatin1String("BACK") && !button->segmentEnabled(0);
+        if (grey)
+            button->setSegmentEnabled(0, true);
         w->render(&out, QPoint(), QRegion(), QWidget::DrawChildren);
+        if (grey)
+            button->setSegmentEnabled(0, false);
         w->setGeometry(was);
         return out;
     }
     QPainter p(&out);
     if (id == QLatin1String("sepa")) {
-        for (int y = 3; y < 21; y += 3)
+        for (int y = 5; y < 23; y += 3)
             p.fillRect(QRect(15, y, 1, 1), QColor(90, 90, 90));
         return out;
     }
-    p.setPen(QColor(150, 150, 150));
-    p.drawRect(QRectF(0.5, 0.5, size.width() - 1, 22));
+    p.setPen(QColor(110, 110, 110));
+    p.drawRect(QRectF(0.5, 0.5, size.width() - 1, size.height() - 1));
     if (id == QLatin1String("flxs")) {
-        p.drawLine(QPointF(8, 11.5), QPointF(40, 11.5));
-        p.drawPolyline(QPolygonF({QPointF(12, 7.5), QPointF(8, 11.5), QPointF(12, 15.5)}));
-        p.drawPolyline(QPolygonF({QPointF(36, 7.5), QPointF(40, 11.5), QPointF(36, 15.5)}));
+        p.setPen(QColor(60, 60, 60));
+        p.drawLine(QPointF(2, 14.5), QPointF(29, 14.5));
+        p.setBrush(QColor(60, 60, 60));
+        p.drawPolygon(QPolygonF({QPointF(2, 14.5), QPointF(6, 12.5), QPointF(6, 16.5)}));
+        p.drawPolygon(QPolygonF({QPointF(30, 14.5), QPointF(26, 12.5), QPointF(26, 16.5)}));
     }
     return out;
 }
@@ -1795,8 +1806,11 @@ void ScopeBar::paintEvent(QPaintEvent *)
     p.setFont(Theme::font(11));
     p.setPen(c.dark ? QColor(230, 230, 230) : QColor(30, 30, 30));
     p.drawText(saveRect(), Qt::AlignCenter, tr("Save"));
-    if (Theme::mavericks())
-        paintRound(p, criteriaRect(), !m_criteria);
+    if (Theme::mavericks()) {
+        const bool hidden = m_hiddenCriteria && !m_criteria;
+        p.setOpacity(hidden ? 0.5 : 1);
+        paintRound(p, criteriaRect(), !m_criteria && !hidden);
+    }
 }
 
 QRect ScopeBar::saveRect() const
@@ -1813,6 +1827,12 @@ QRect ScopeBar::criteriaRect() const
 void ScopeBar::setCriteriaShown(bool shown)
 {
     m_criteria = shown;
+    update();
+}
+
+void ScopeBar::setCriteriaHidden(bool hidden)
+{
+    m_hiddenCriteria = hidden;
     update();
 }
 
@@ -1991,6 +2011,8 @@ void ScopeBar::mouseReleaseEvent(QMouseEvent *e)
 void ScopeBar::mousePressEvent(QMouseEvent *e)
 {
     if (criteriaRect().contains(e->pos())) {
+        if (m_hiddenCriteria && !m_criteria)
+            return;
         setCriteriaShown(!m_criteria);
         emit criteriaToggled(m_criteria);
         return;
@@ -2070,6 +2092,17 @@ void blurAlpha(QImage &img, int radius)
     for (int y = 0; y < h; ++y)
         for (int x = 0; x < w; ++x)
             img.setPixel(x, y, qRgba(0, 0, 0, a[y * w + x]));
+}
+
+void paintSheet(QPainter &p, const QRect &sheet)
+{
+    p.fillRect(sheet, Theme::dark() ? QColor(50, 50, 52) : QColor(237, 237, 237));
+    p.setPen(QColor(0, 0, 0, 110));
+    p.drawPolyline(QPolygon({sheet.topLeft(), sheet.bottomLeft(), sheet.bottomRight(), sheet.topRight()}));
+    QLinearGradient shade(0, sheet.top(), 0, sheet.top() + 6);
+    shade.setColorAt(0, QColor(0, 0, 0, 80));
+    shade.setColorAt(1, Qt::transparent);
+    p.fillRect(QRect(sheet.left() + 1, sheet.top(), sheet.width() - 2, 6), shade);
 }
 
 QImage makeShadow(int alpha)

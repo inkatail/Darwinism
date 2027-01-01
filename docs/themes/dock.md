@@ -109,6 +109,7 @@ background = "#1e1e1e99"  # optional: a bubble with fully round ends; only the t
 text_color = "#ffffff"
 height = 20
 corner_radius = 5         # optional; height / 2 (round ends) if left out
+text_baseline = 14        # optional: the text's baseline from the bubble's top; centred if left out
 padding = 11              # space beside the text
 pointer_width = 12        # a triangle under the bubble's middle, towards the tile at a side; 0 for none
 pointer_height = 6
@@ -160,13 +161,14 @@ Folder boxes and menus with a pointer picture take `-lt` and `-rt` pieces for th
 
 ## The menus on the dock's tiles
 
-A secondary press on a tile or a separator opens a menu above it. It looks like any other menu unless the theme says otherwise. Put whatever should differ from `[menu]` into `[dock.menu]`, key for key. It also has three keys of its own. A menu too tall for the room above the dock, such as a big folder's list, opens at its end and scrolls.
+A secondary press on a tile or a separator opens a menu above it. It looks like any other menu unless the theme says otherwise. Put whatever should differ from `[menu]` into `[dock.menu]`, key for key. It also has some keys of its own. A menu too tall for the room above the dock, such as a big folder's list, opens at its end and scrolls.
 
 ```toml
 [dock.menu]                    # any key of [menu], and:
 background = "#202020f0"
 text_color = "#ffffff"
 pointer = { width = 24, height = 12 }   # optional: a triangle from the menu's bottom edge pointing at the tile, drawn in the menu's background and rim
+window_icon = "images/dock-menu-window.png"   # optional: a picture before the title of each of a program's windows, icon_size large
 tile_gap = 4                   # between the menu (or its pointer's tip) and the tile's icon
 top_margin = 5                 # optional: how far below the panel a menu that scrolls ends
 ```

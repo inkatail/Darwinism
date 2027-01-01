@@ -40,6 +40,10 @@ highlight_hairline  = true
 # of `background_joined`: see the [about] toolbar keys in docs/themes/programs.md.
 background_joined          = { gradient = ["#e8e8e8", "#d1d1d1"] }
 background_joined_inactive = { gradient = ["#f6f6f6", "#e8e8e8"] }
+# Optional: the same for single programs, by app id. One slope over the title
+# bar and a tool bar of known height ends the title bar at a colour of its own.
+# background_joined_for          = { darwinism-about = { gradient = ["#eaeaea", "#cecece"] } }
+# background_joined_inactive_for = { darwinism-about = { gradient = ["#fafafa", "#ececec"] } }
 separator_joined           = ["#00000000"]     # no line between bar and tool bar
 separator_joined_inactive  = ["#00000000"]
 title_color          = "#000000"

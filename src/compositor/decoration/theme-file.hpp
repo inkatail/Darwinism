@@ -153,6 +153,10 @@ struct window_theme_t
     /** For a window whose tool bar joins the title bar; default to the plain ones. */
     fill_t titlebar_background_joined;
     fill_t titlebar_background_joined_inactive;
+    // The same for programs, by app id, whose tool bar's height the theme
+    // knows: one slope over both bars ends the upper one at another colour.
+    std::map<std::string, fill_t> titlebar_background_joined_for;
+    std::map<std::string, fill_t> titlebar_background_joined_inactive_for;
     std::vector<rgba_t> titlebar_separator_joined;
     std::vector<rgba_t> titlebar_separator_joined_inactive;
     /** Empty if the theme has no tool bar, or one that starts in the windows' own colour. */

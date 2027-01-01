@@ -1,0 +1,80 @@
+#!/usr/bin/env python3
+"""Which program asks for an administrator's password by running pkexec.
+
+    darwinism-asking-program
+
+Prints JSON: {"programs": [names, the nearest first], "command": [what it
+wants to run]}, or {} when no pkexec is waiting. polkit tells an agent the
+action, but not who is behind it; the newest pkexec and the processes above it
+do. Names are those of the programs' files, or of the script for an
+interpreter.
+"""
+import json
+import os
+import re
+from pathlib import Path
+
+PROCESSES = Path(os.environ.get("DARWINISM_PROC", "/proc"))
+INTERPRETER = re.compile(r"^(python|perl|ruby|node|bash|sh|dash|zsh|env)[\d.]*$")
+OPTIONS_WITH_VALUE = ("--user", "-u")
+
+
+def arguments_of(pid):
+    try:
+        return [part.decode(errors="replace") for part in (PROCESSES / pid / "cmdline").read_bytes().split(b"\0")[:-1]]
+    except OSError:
+        return []
+
+
+def parent_and_start(pid):
+    """The parent's ID and when the process started, or None when it is gone."""
+    try:
+        # The name in parentheses may hold spaces and parentheses itself.
+        fields = (PROCESSES / pid / "stat").read_text(errors="replace").rpartition(")")[2].split()
+        return fields[1], int(fields[19])
+    except (OSError, IndexError, ValueError):
+        return None
+
+
+def name_of(arguments):
+    names = [os.path.basename(argument) for argument in arguments]
+    if names and INTERPRETER.match(names[0]):
+        script = next((name for argument, name in zip(arguments[1:], names[1:]) if not argument.startswith("-")), "")
+        return script or names[0]
+    return names[0] if names else ""
+
+
+def command_of(arguments):
+    rest = arguments[1:]
+    while rest and rest[0].startswith("-"):
+        rest = rest[2 if rest[0] in OPTIONS_WITH_VALUE else 1:]
+    return rest
+
+
+def main():
+    waiting = []
+    for entry in PROCESSES.iterdir():
+        if entry.name.isdigit():
+            arguments = arguments_of(entry.name)
+            if arguments and os.path.basename(arguments[0]) == "pkexec":
+                found = parent_and_start(entry.name)
+                if found is not None:
+                    waiting.append((found[1], found[0], arguments))
+    if not waiting:
+        print("{}")
+        return
+    _start, parent, arguments = max(waiting)
+    programs = []
+    while parent not in ("0", "1"):
+        name = name_of(arguments_of(parent))
+        if name:
+            programs.append(name)
+        found = parent_and_start(parent)
+        if found is None:
+            break
+        parent = found[0]
+    print(json.dumps({"programs": programs, "command": command_of(arguments)}))
+
+
+if __name__ == "__main__":
+    main()

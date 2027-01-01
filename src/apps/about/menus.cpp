@@ -240,7 +240,7 @@ void AboutMenus::zoomTarget()
     // AppKit zooms the resizable Storage window vertically; it does not make
     // the window full-screen. Wayfire ignores fixed width constraints for
     // showMaximized(), so ask it for a vertical-only configure instead.
-    if (!storageTabIsKey())
+    if (!storageTabIsKey() || (!storage_zoomed && window->height() >= window->maximumHeight()))
     {
         return;
     }
@@ -279,8 +279,8 @@ void AboutMenus::zoomTarget()
         return;
     }
     const int frame_height = qMax(0, window->frameGeometry().height() - window->height());
-    const int available_height = qMax(window->minimumHeight(),
-        screen->availableGeometry().height() - frame_height);
+    const int available_height = qBound(window->minimumHeight(),
+        screen->availableGeometry().height() - frame_height, window->maximumHeight());
     storage_restore_height = window->height();
     storage_zoom_height = available_height;
     storage_zoomed = true;
@@ -405,8 +405,11 @@ void AboutMenus::zoomStorageWithCompositor()
             geometry[QStringLiteral("x")] = workarea.value(QStringLiteral("x")).toDouble()
                 + (workarea.value(QStringLiteral("width")).toDouble() - geometry.value(QStringLiteral("width")).toDouble()) / 2.0;
             geometry[QStringLiteral("y")] = workarea.value(QStringLiteral("y"));
-            geometry[QStringLiteral("height")] = workarea.value(QStringLiteral("height"));
-            base[QStringLiteral("height")] = workarea.value(QStringLiteral("height")).toDouble() - decoration;
+            // No higher than the disks need.
+            const double height = qMin(workarea.value(QStringLiteral("height")).toDouble(),
+                window->maximumHeight() + decoration);
+            geometry[QStringLiteral("height")] = height;
+            base[QStringLiteral("height")] = height - decoration;
             frame[QStringLiteral("geometry")] = geometry;
             frame[QStringLiteral("base-geometry")] = base;
             storage_zoom_frame = frame;

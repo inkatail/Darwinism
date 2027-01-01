@@ -5,6 +5,7 @@ add_library(darwinism-aqua STATIC
     src/OverlayScrollBar.cpp
     src/AquaWindow.cpp
     src/AquaWidgets.cpp
+    src/SheetMotion.cpp
     src/AquaApp.cpp
     src/AquaPopUp.cpp
     src/AquaArt.cpp
@@ -50,4 +51,8 @@ if(BUILD_TESTING)
     target_link_libraries(aqua-overlay-scroll-bar-tests PRIVATE darwinism-aqua Qt6::Widgets)
     add_test(NAME aqua-overlay-scroll-bar COMMAND aqua-overlay-scroll-bar-tests)
     set_tests_properties(aqua-overlay-scroll-bar PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    add_executable(aqua-sheet-motion-tests tests/SheetMotionTests.cpp)
+    target_link_libraries(aqua-sheet-motion-tests PRIVATE darwinism-aqua Qt6::Widgets)
+    add_test(NAME aqua-sheet-motion COMMAND aqua-sheet-motion-tests)
+    set_tests_properties(aqua-sheet-motion PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endif()

@@ -16,7 +16,10 @@
 #include <QJsonObject>
 #include <QMenu>
 #include <QMenuBar>
+#include <QStackedWidget>
 #include <QtTest>
+
+#include <memory>
 
 class TestTermMenus : public QObject
 {
@@ -97,6 +100,46 @@ private slots:
         qputenv("DESKTOP_SHELL_SETTINGS", path.toUtf8());
     }
 
+    // -[TTView menuForEvent:] shows what fits the text under the pointer.
+    void contextMenuFitsTheText()
+    {
+        TermWindow window;
+        const auto titles = [&](const QString &text) {
+            const std::unique_ptr<QMenu> menu(window.textMenu(TermView::targetFor(text, QDir::tempPath())));
+            return items(menu.get());
+        };
+        const QStringList always{QStringLiteral("Copy"), QStringLiteral("Paste"), QStringLiteral("Show Inspector")};
+        QCOMPARE(titles(QStringLiteral("  ")), always);
+        const QString web = QStringLiteral("Search with Google");
+        QCOMPARE(titles(QStringLiteral("printf")),
+                 QStringList({QStringLiteral("Open man Page"), QStringLiteral("Search man Page Index"),
+                              QStringLiteral("Look Up “printf”"), web}) + always);
+        QCOMPARE(titles(QStringLiteral("https://example.org/a.")).first(), QStringLiteral("Open URL"));
+        QCOMPARE(titles(QDir::tempPath()).mid(0, 3),
+                 QStringList({QStringLiteral("New Window at Folder"), QStringLiteral("New Tab at Folder"), QStringLiteral("Search man Page Index")}));
+        QCOMPARE(titles(QStringLiteral("abcdefghijklmnopqrstuvwxyz")).at(2), QStringLiteral("Look Up “abcdefghijklmnopqrstuvwx…”"));
+    }
+
+    void tabMenusHaveTheNibsItems()
+    {
+        TermWindow window;
+        const std::unique_ptr<QMenu> tab(window.tabMenu(window.current()));
+        QCOMPARE(items(tab.get()).mid(1), QStringList({QStringLiteral("New Tab with Same Command"), QStringLiteral("Inspect Tab"),
+                                          QStringLiteral("Close Tab"), QStringLiteral("Close Other Tabs"), QStringLiteral("Move Tab to New Window")}));
+        QVERIFY(!find(tab.get(), QStringLiteral("Close Other Tabs"))->isEnabled());
+        const std::unique_ptr<QMenu> edge(window.edgeMenu());
+        QCOMPARE(items(edge.get()), QStringList({QStringLiteral("New Tab"), QStringLiteral("Show Inspector")}));
+    }
+
+    void titleListsTheFoldersAbove()
+    {
+        TermWindow window;
+        window.titleBar()->setProxyPath(QStringLiteral("/usr/share"));
+        const std::unique_ptr<QMenu> menu(window.titleBar()->pathMenu());
+        QCOMPARE(items(menu.get()).mid(0, 2), QStringList({QStringLiteral("share"), QStringLiteral("usr")}));
+        QCOMPARE(menu->actions().size(), 4);
+    }
+
     void themeProfiles()
     {
         // The theme's profile tables override the built-in approximations
@@ -118,6 +161,26 @@ private slots:
         QCOMPARE(Profiles::instance().get(QStringLiteral("Basic")).background, QColor(Qt::white));
     }
 
+    void profileDefaults()
+    {
+        // What -[TTBuiltinProfile init] sets (RE_SPEC_Terminal.md §2).
+        const Profile plain;
+        QCOMPARE(plain.columns, 80);
+        QCOMPARE(plain.rows, 24);
+        QCOMPARE(plain.scrollback, 0);
+        QCOMPARE(plain.onExit, Profile::DontClose);
+        QCOMPARE(plain.cursorShape, Profile::Block);
+        QVERIFY(!plain.blinkCursor && plain.boldFonts && !plain.brightBold && plain.ansiColors);
+        QVERIFY(plain.audibleBell && !plain.visualBell && plain.scrollOnInput && plain.setLocale);
+        QVERIFY(plain.pasteNewlinesAsReturns && !plain.deleteSendsControlH);
+        QVERIFY(plain.titleProcess && plain.titleSize && !plain.titleShell && !plain.titleTty && !plain.titleSettings);
+        QCOMPARE(plain.termType, QStringLiteral("xterm-256color"));
+        const Profile basic = Profiles::builtIns().first();
+        QCOMPARE(basic.ansi[1], QColor(153, 0, 0));
+        QCOMPARE(basic.ansi[10], QColor(0, 217, 0));
+        QCOMPARE(basic.ansi[12], QColor(0, 0, 255));
+    }
+
     void menuStructure()
     {
         TermWindow w;
@@ -135,7 +198,8 @@ private slots:
                               QStringLiteral("Paste Escaped Selection"), QStringLiteral("Select All"), QStringLiteral("Clear All"),
                               QStringLiteral("Clear Scrollback"), QStringLiteral("Find"), QStringLiteral("Special Characters…")}));
         QCOMPARE(items(menu(bar, QStringLiteral("View"))),
-                 QStringList({QStringLiteral("Show Tab Bar"), QStringLiteral("Bigger"), QStringLiteral("Smaller"),
+                 QStringList({QStringLiteral("Show Tab Bar"), QStringLiteral("Split Pane"),
+                              QStringLiteral("Close Split Pane"), QStringLiteral("Bigger"), QStringLiteral("Smaller"),
                               QStringLiteral("Scroll to Top"), QStringLiteral("Scroll to Bottom"), QStringLiteral("Page Up"),
                               QStringLiteral("Page Down"), QStringLiteral("Line Up"), QStringLiteral("Line Down"),
                               QStringLiteral("Enter Full Screen")}));
@@ -182,6 +246,8 @@ private slots:
             {"Edit", "Clear All", "Ctrl+Shift+K"},
             {"Edit", "Clear Scrollback", "Ctrl+Alt+K"},
             {"View", "Show Tab Bar", "Ctrl+Shift+Alt+T"},
+            {"View", "Split Pane", "Ctrl+Shift+D"},
+            {"View", "Close Split Pane", "Ctrl+Shift+Alt+D"},
             {"View", "Bigger", "Ctrl++"},
             {"View", "Smaller", "Ctrl+-"},
             {"View", "Scroll to Top", "Ctrl+Home"},
@@ -195,7 +261,7 @@ private slots:
             {"Window", "Cycle Through Windows", "Ctrl+`"},
             {"Window", "Select Next Tab", "Ctrl+Shift+]"},
             {"Window", "Select Previous Tab", "Ctrl+Shift+["},
-            {"Help", "Open man Page for Selection", "Ctrl+Meta+Shift+/"},
+            {"Help", "Open man Page for Selection", "Ctrl+Meta+?"},
             {"Help", "Search man Page Index for Selection", "Ctrl+Meta+Alt+/"},
         };
         for (const auto &c : cases) {
@@ -242,23 +308,92 @@ private slots:
 
     void panels()
     {
-        // Both panels construct and show. Their geometry is NOT the nibs'
-        // yet: TTAppPreferences.nib is a fixed 637×456 NSPanel and
-        // TTInspector.nib a 262×435 utility panel, while the port's layouts
-        // are roomier (the preferences layout alone needs ~781×640), so the
-        // original sizes are only requested as initial sizes and the windows
-        // stay resizable until the compact layouts are ported
-        // (RE_SPEC_Terminal.md §3).
+        // TTAppPreferences.nib is a fixed panel, 637 wide; the Inspector's
+        // layout is still roomier than its nib (RE_SPEC_Terminal.md §3).
         PrefsWindow::showPrefs();
-        bool prefsShown = false;
+        PrefsWindow *prefs = nullptr;
         for (QWidget *w : QApplication::topLevelWidgets())
-            if (auto *aw = qobject_cast<Aqua::Window *>(w))
-                if (aw->windowTitle() == QLatin1String("Settings") && aw->isVisible())
-                    prefsShown = true;
-        QVERIFY(prefsShown);
+            if (auto *one = qobject_cast<PrefsWindow *>(w))
+                prefs = one;
+        QVERIFY(prefs && prefs->isVisible());
+        QCOMPARE(prefs->minimumSize(), prefs->maximumSize());
+        QCOMPARE(prefs->findChild<QStackedWidget *>()->width(), 637);
         Inspector *inspector = Inspector::instance();
         inspector->show();
         QVERIFY(inspector->isVisible());
+    }
+
+    // What Advanced and Text set, as a program in the window gets it.
+    void typesAsSet()
+    {
+        QCOMPARE(TermView::escapeEightBit("a\xc5\x9b"), QByteArray("a\x16\xc5\x16\x9b"));
+        const QString command = QStringLiteral("stty raw -echo; printf '\\033=ready'; head -c 7 | od -An -tx1; sleep 5");
+        Profile profile;
+        QVERIFY(profile.blinkText && !profile.escapeNonAscii && !profile.keypadMode);
+        profile.escapeNonAscii = profile.keypadMode = true;
+        TermView view{profile};
+        view.resize(600, 400);
+        view.show();
+        QVERIFY(view.start(QDir::tempPath(), command));
+        QTRY_VERIFY(view.allText().contains(QStringLiteral("ready")) && !view.allText().contains(QStringLiteral("033")));
+        QTest::keyClick(&view, Qt::Key_1, Qt::KeypadModifier);
+        QKeyEvent letter(QEvent::KeyPress, 0, Qt::NoModifier, QStringLiteral("ś"));
+        QCoreApplication::sendEvent(&view, &letter);
+        QTRY_VERIFY(view.allText().contains(QStringLiteral("1b 4f 71 16 c5 16 9b")));
+    }
+
+    // Blinking text comes and goes; without the setting it stays.
+    void textBlinks()
+    {
+        for (const bool on : {true, false}) {
+            Profile profile;
+            profile.blinkText = on;
+            TermView view{profile};
+            view.resize(400, 200);
+            view.show();
+            QVERIFY(view.start(QDir::tempPath(), QStringLiteral("printf '\\033[?25l\\033[5mXXXXXXXX'; sleep 5")));
+            QTRY_VERIFY(view.allText().contains(QStringLiteral("XXXXXXXX\n")) || view.allText().trimmed().endsWith(QStringLiteral("XXXXXXXX")));
+            QTest::qWait(50);
+            const QImage first = view.grab().toImage();
+            if (on)
+                QTRY_VERIFY_WITH_TIMEOUT(view.grab().toImage() != first, 1500);
+            else {
+                QTest::qWait(700);
+                QCOMPARE(view.grab().toImage(), first);
+            }
+        }
+    }
+
+    // Each pane has a selection of its own, and the menu's Copy, Split and
+    // Close are about the one clicked last. Typing stays with the lowest.
+    void panesSelectOnTheirOwn()
+    {
+        TermView view{Profile()};
+        view.resize(600, 400);
+        view.show();
+        QVERIFY(view.start(QDir::tempPath(), QStringLiteral("printf 'alpha beta\\ngamma'; sleep 5")));
+        QTRY_VERIFY(view.allText().contains(QStringLiteral("gamma")));
+        view.splitPane();
+        auto *pane = view.findChild<TermPane *>();
+        QVERIFY(pane);
+        QVERIFY(!view.chosenPane());
+
+        QTest::mouseDClick(pane, Qt::LeftButton, {}, QPoint(12, 8));
+        QCOMPARE(view.chosenPane(), pane);
+        QCOMPARE(view.selectedText(), QStringLiteral("alpha"));
+        QTest::mouseRelease(pane, Qt::LeftButton, {}, QPoint(12, 8));
+
+        const QPoint inLiveText(12, view.height() - 30);
+        QTest::mouseClick(&view, Qt::LeftButton, {}, inLiveText);
+        QVERIFY(!view.chosenPane());
+        QVERIFY(!view.hasSelection());
+
+        // Back in the upper one its selection is still there, until a click.
+        view.choosePane(pane);
+        QCOMPARE(view.selectedText(), QStringLiteral("alpha"));
+        view.closePane(pane);
+        QVERIFY(!view.chosenPane());
+        QVERIFY(!view.isSplit());
     }
 
     void escaping()

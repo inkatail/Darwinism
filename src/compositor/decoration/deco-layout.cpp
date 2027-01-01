@@ -121,7 +121,7 @@ wf::geometry_t decoration_layout_t::create_buttons(int width, int)
         // has no Miniaturizable bit: its minimize button shows disabled, as
         // on 10.9.5. The close button stays enabled and lights red when the
         // window is active; only minimize and zoom are greyed out.
-        const bool disabled = (fixed_size && (type == BUTTON_TOGGLE_MAXIMIZE)) ||
+        const bool disabled = ((fixed_size || !zoom_enabled) && (type == BUTTON_TOGGLE_MAXIMIZE)) ||
             (!close_enabled && (type == BUTTON_CLOSE)) ||
             (fullscreen_mode && (type == BUTTON_MINIMIZE)) ||
             ((type == BUTTON_MINIMIZE) && (!(theme.button_flags & BUTTON_MINIMIZE) || utility));
@@ -595,6 +595,11 @@ void decoration_layout_t::set_window_active(bool is_active)
 void decoration_layout_t::set_close_enabled(bool is_enabled)
 {
     close_enabled = is_enabled;
+}
+
+void decoration_layout_t::set_zoom_enabled(bool is_enabled)
+{
+    zoom_enabled = is_enabled;
 }
 
 void decoration_layout_t::set_fixed_size(bool is_fixed)

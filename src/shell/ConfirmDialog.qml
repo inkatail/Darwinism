@@ -19,7 +19,9 @@ PanelWindow {
     required property var settings
 
     readonly property var theme: settings.theme
-    readonly property var looks: theme.dialog ?? ({})
+    // The dialog's looks, with what [dialog.layouts] has for this one's icon.
+    readonly property var looks: Object.assign({}, theme.dialog ?? ({}),
+                                               theme.dialog?.layouts?.[request?.icon ?? ""] ?? ({}))
     readonly property var frame: theme.window
     readonly property string themeDirectory: settings.theme_directory
 
@@ -32,12 +34,24 @@ PanelWindow {
     // and may name functions to call instead of a command to run:
     //   agreed(typed)   on yes, with what was typed ("" without a field)
     //   cancelled()     on no
+    //   option: { label, choice }   a tick box under the text. Its state is
+    //     the user's choice ("table.key"), kept on yes; when ticked, the
+    //     signal optionAgreed is sent in place of running the command.
     property var request: null
     property int secondsLeft: 0
+    // The shell's UserChoices, for a request's `option`.
+    property var choices: null
+    property bool ticked: false
+
+    function optionChosen(option) {
+        const [table, key] = (option?.choice ?? "").split(".")
+        return key !== undefined && (choices?.value(table, key) ?? false)
+    }
 
     function ask(newRequest) {
         request = newRequest
         secondsLeft = newRequest.seconds ?? 0
+        ticked = optionChosen(newRequest.option)
     }
 
     // Runs a config entry's command ({ command, confirm }), asking first if it
@@ -59,14 +73,24 @@ PanelWindow {
         }
         const answered = request
         const typed = field.text
+        const option = answered.option
+        if (option !== undefined && choices !== null && ticked !== optionChosen(option)) {
+            const [table, key] = option.choice.split(".")
+            choices.set(table, key, ticked)
+        }
         field.text = ""
         request = null
         if (answered.agreed !== undefined) {
             answered.agreed(typed)
+        } else if (option !== undefined && ticked) {
+            optionAgreed(option, answered.command)
         } else {
             Quickshell.execDetached(answered.command)
         }
     }
+
+    // A ticked option's command waits for what the option asks for.
+    signal optionAgreed(var option, var command)
 
     function cancel() {
         const answered = request
@@ -135,6 +159,11 @@ PanelWindow {
         Keys.onReturnPressed: overlay.agree()
         Keys.onEnterPressed: overlay.agree()
         Keys.onEscapePressed: overlay.cancel()
+        Keys.onSpacePressed: {
+            if (optionRow.visible) {
+                overlay.ticked = !overlay.ticked
+            }
+        }
 
         RectangularShadow {
             visible: overlay.frame.shadow !== undefined
@@ -314,6 +343,53 @@ PanelWindow {
                         Keys.onEscapePressed: overlay.cancel()
                     }
                 }
+                Item {
+                    id: optionRow
+                    visible: overlay.request?.option !== undefined
+                    readonly property real gapAbove: overlay.looks.option_gap_above ?? 7
+                    x: (overlay.looks.text_left ?? 90) + 1
+                    y: explanation.y + explanation.height + gapAbove
+                    width: optionLabel.x + optionLabel.width
+                    height: visible ? 18 : 0
+
+                    // It has the keyboard: the space bar ticks it.
+                    Repeater {
+                        model: fieldBox.fieldLooks.focus_rings ?? []
+                        Rectangle {
+                            required property int index
+                            required property string modelData
+                            anchors.centerIn: optionBox
+                            width: 16 + 2 * index
+                            height: width
+                            color: "transparent"
+                            border.width: 1
+                            border.color: ThemeValues.color(modelData)
+                            radius: 4 + index
+                        }
+                    }
+                    ThemedCheckBox {
+                        id: optionBox
+                        settings: overlay.settings
+                        ink: overlay.looks.text_color ?? "#000000"
+                        anchors.verticalCenter: parent.verticalCenter
+                        checked: overlay.ticked
+                        onClicked: overlay.ticked = !overlay.ticked
+                    }
+                    Text {
+                        id: optionLabel
+                        x: optionBox.width + 2
+                        y: 14 - baselineOffset
+                        text: overlay.request?.option?.label ?? ""
+                        color: title.color
+                        font.family: overlay.theme.fonts.interface.family
+                        font.pixelSize: overlay.theme.fonts.interface.size
+                        font.hintingPreference: Font.PreferNoHinting
+                        renderType: Text.NativeRendering
+                        TapHandler {
+                            onTapped: overlay.ticked = !overlay.ticked
+                        }
+                    }
+                }
                 Connections {
                     target: overlay
                     function onRequestChanged() {
@@ -325,21 +401,24 @@ PanelWindow {
 
                 Row {
                     id: buttons
-                    y: Math.max(fieldBox.y + fieldBox.height,
+                    y: optionRow.visible ? optionRow.y + optionRow.height + (overlay.looks.option_gap_below ?? 14)
+                       : Math.max(fieldBox.y + fieldBox.height,
                                 picture.y + picture.height - (overlay.looks.button_gap_above ?? 8))
                        + (overlay.looks.button_gap_above ?? 8)
                     x: content.width - overlay.buttonInset[0] - width
                     // Buttons whose pictures bring their own room touch; plain ones get a gap.
                     spacing: overlay.looks.button_spacing ?? 0
 
+                    // As wide as the widest, unless the theme gives each its width.
                     readonly property real buttonWidth: Math.max(cancelButton.wantedWidth, agreeButton.wantedWidth)
+                    readonly property var widths: overlay.looks.button_widths ?? [buttonWidth, buttonWidth]
 
                     PushButton {
                         id: cancelButton
                         looks: overlay.looks
                         fonts: overlay.theme.fonts
                         themeDirectory: overlay.themeDirectory
-                        width: buttons.buttonWidth
+                        width: buttons.widths[0]
                         text: overlay.request?.cancel ?? ""
                         // A message with only "OK" has no cancel.
                         visible: text !== ""
@@ -350,7 +429,7 @@ PanelWindow {
                         looks: overlay.looks
                         fonts: overlay.theme.fonts
                         themeDirectory: overlay.themeDirectory
-                        width: buttons.buttonWidth
+                        width: buttons.widths[1]
                         isDefault: true
                         text: overlay.request?.button ?? ""
                         onClicked: overlay.agree()

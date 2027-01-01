@@ -1,5 +1,7 @@
+#include "OverlayScrollBar.h"
 #include "Theme.h"
 
+#include <tuple>
 #include <QApplication>
 #include <QDir>
 #include <QElapsedTimer>
@@ -40,7 +42,7 @@ static FinderColors lightColors()
     c.toolbarLower = g(191);
     c.toolbarBottom = g(176);
     c.toolbarHighlight = g(241);
-    c.toolbarLine = g(100);
+    c.toolbarLine = g(105);
     c.toolbarTopInactive = g(250);
     c.toolbarBottomInactive = g(223);
     c.toolbarLineInactive = g(158);
@@ -505,7 +507,6 @@ static FinderColors mojaveLightColors()
     return c;
 }
 
-static QString finderShellSettingsPath();
 static QJsonObject finderShellSettings();
 static QJsonObject finderUserChoices();
 
@@ -721,7 +722,7 @@ void Theme::watchDesign()
     if (QFileInfo::exists(desk))
         watcher->addPath(desk);
     // The session rewrites its settings when the desktop's look changes.
-    const QString shell = finderShellSettingsPath();
+    const QString shell = shellSettingsPath();
     if (QFileInfo::exists(shell))
         watcher->addPath(shell);
     // General writes Sidebar icon size here; unlike Appearance it needs no
@@ -742,6 +743,7 @@ void Theme::watchDesign()
     connect(watcher, &QFileSystemWatcher::directoryChanged, this, recheck);
     connect(watcher, &QFileSystemWatcher::fileChanged, this, recheck);
     connect(settle, &QTimer::timeout, this, [this] {
+        emit choicesChanged();
         const bool wasLion = g_lion;
         const int d = wantedDesign();
         const bool lionChanged = wasLion != g_lion;
@@ -840,23 +842,9 @@ static QString snowLeopardScrollBars(bool dark)
     return s;
 }
 
-static bool finderTransientScrollBars()
-{
-    QFile plain(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation)
-                + QStringLiteral("/darwinism/plain.json"));
-    if (plain.open(QIODevice::ReadOnly)) {
-        const QString mode = QJsonDocument::fromJson(plain.readAll()).object()
-                                 .value(QStringLiteral("interface")).toObject()
-                                 .value(QStringLiteral("scroll_bars")).toString();
-        if (mode == QLatin1String("always"))
-            return false;
-    }
-    return true;
-}
-
 bool Theme::transientScrollBars()
 {
-    return finderTransientScrollBars();
+    return OverlayScrollBar::wanted();
 }
 
 QString Theme::styleSheet()
@@ -864,6 +852,29 @@ QString Theme::styleSheet()
     const FinderColors &k = c();
     if (k.snowLeopard)
         return snowLeopardScrollBars(k.dark);
+    if (mavericks()) {
+        // 15 points: the track's greys across it, and the knob in points 4 to
+        // 11, from a 10.9.5 capture.
+        static const int greys[] = {228, 242, 244, 245, 248, 249, 250, 252, 252, 253, 253, 252, 250, 248, 239};
+        QStringList stops;
+        for (int i = 0; i < 15; ++i)
+            for (const double at : {i / 15.0, (i + 0.999) / 15.0})
+                stops << QStringLiteral("stop:%1 rgb(%2,%2,%2)").arg(at, 0, 'f', 4).arg(greys[i]);
+        QString sheet;
+        for (const auto &[way, across, along, margin] :
+             {std::tuple{"vertical", "x1:0,y1:0,x2:1,y2:0", "width", "3px 3px 3px 4px"},
+              std::tuple{"horizontal", "x1:0,y1:0,x2:0,y2:1", "height", "4px 3px 3px 3px"}}) {
+            sheet += QStringLiteral("QScrollBar:%1{background:qlineargradient(%2,%3);%4:15px;margin:0;border:none;}"
+                                    "QScrollBar::handle:%1{background:qlineargradient(%2,stop:0 rgb(191,191,191),stop:1 rgb(195,195,195));"
+                                    "min-width:%6px;min-height:%7px;border-radius:4px;margin:%5;}")
+                         .arg(QLatin1String(way), QLatin1String(across), stops.join(QLatin1Char(',')), QLatin1String(along),
+                              QLatin1String(margin))
+                         .arg(way[0] == 'h' ? 28 : 0)
+                         .arg(way[0] == 'v' ? 28 : 0);
+        }
+        return sheet + QStringLiteral("QScrollBar::add-line,QScrollBar::sub-line{width:0;height:0;border:none;background:none;}"
+                                      "QScrollBar::add-page,QScrollBar::sub-page{background:none;}");
+    }
     return QStringLiteral(
                "QScrollBar:vertical{background:%1;width:15px;margin:0;border:none;border-left:1px solid %2;}"
                "QScrollBar:horizontal{background:%1;height:15px;margin:0;border:none;border-top:1px solid %2;}"
@@ -883,8 +894,6 @@ void Theme::setMode(Mode m, bool persist)
     reevaluate();
 }
 
-static QString finderShellSettingsPath();
-
 bool Theme::refreshFont()
 {
     const QString oldFamily = m_family;
@@ -898,7 +907,7 @@ bool Theme::refreshFont()
             sysFont = root.value(QStringLiteral("fonts")).toObject().value(QStringLiteral("family")).toString().trimmed();
         }
         if (sysFont.isEmpty()) {
-            const QString cfgPath = finderShellSettingsPath();
+            const QString cfgPath = shellSettingsPath();
             QFile cfg(cfgPath);
             if (!cfgPath.isEmpty() && cfg.open(QIODevice::ReadOnly)) {
                 const QJsonObject root = QJsonDocument::fromJson(cfg.readAll()).object();
@@ -1278,7 +1287,7 @@ bool Theme::eventFilter(QObject *o, QEvent *e)
     return QObject::eventFilter(o, e);
 }
 
-static QString finderShellSettingsPath()
+QString Theme::shellSettingsPath()
 {
     QString cfgPath = qEnvironmentVariable("DESKTOP_SHELL_SETTINGS");
     if (cfgPath.isEmpty()) {
@@ -1296,7 +1305,7 @@ static QJsonObject finderShellSettings()
     static qint64 cachedMtime = -1;
     static qint64 cachedSize = -1;
     static QElapsedTimer lastStat;
-    const QString cfgPath = finderShellSettingsPath();
+    const QString cfgPath = Theme::shellSettingsPath();
     if (cfgPath.isEmpty())
         return {};
     // Shorter than the 150 ms watchDesign() waits, so that it sees what changed.

@@ -49,6 +49,8 @@ Line height for the interface is `floor(ascent + 0.5) + floor(descent + 0.5)`: 1
 - The other six, and the formula for a custom color, are in the spec.
 - Selected rows of an ordinary list are flat. In a window that is not key, rows and selected text are `#d4d4d4`.
 - **Two settings, often mixed up.** *Highlight color* changes selected text and rows. *Appearance* (Blue or Graphite) changes controls, source lists' selection, menus' selection, focus rings, row stripes and window buttons.
+- CoreUI's colour 207 is `#d6d6d6`, 208 is black at 2 %.
+- Behind desktops, full screen spaces and the login window lies `kCUIWidgetUnderDesktopView`: a glow from `#51525b` to `#2d2d32`.
 - `System.clr` has old NeXT greys. Do not take colors from it. [System Information](RE_SPEC_SystemInformation_About.md)
 
 ## Menus
@@ -74,7 +76,7 @@ Item height depends on who draws: menus of the menu bar have rows of 19 (measure
 | Menu opens | at once |
 | Menu closes | 0.16 s fade, always |
 | Item chosen | dark 50 ms, lit 50 ms, then the fade |
-| Menu title flashes for a shortcut | 0.1 s |
+| Menu title flashes for a shortcut | 0.1 s, one timer that runs once. [Menu bar](RE_SPEC_Dock_MenuBar.md) |
 | Submenu opens after | 133 ms (8 ticks of 1/60 s) of rest; stays open up to 1 s (60 ticks) while the pointer moves towards it |
 | AppKit window changes size (`setFrame:display:animate:`) | `min(0.35, 181 ln(d / 100 + 1) / 750)` s, d the largest change of x, y, width or height; curve `sin²(t π / 2)`. See "Animation of windows" |
 | Sheet | the same formula with d = the sheet's height. See below |
@@ -87,7 +89,15 @@ Item height depends on who draws: menus of the menu bar have rows of 19 (measure
 
 - `animationResizeTime:` 0x37b561. The 750 is `_windowAnimationVelocity` (0x37b692): with the default `NSWindowResizeTime` above 0 it is 150 / that value instead. AppKit registers no value for it.
 - Curve `sin²(t π / 2)`: `_NSHooke1Transform` 0x37bcc0. The timer runs every 0.017 s (`_doAnimation` 0x37a94a).
-- Sheet: `_startSheet` 0x37b0d5. Times 1.5 where the window has the metal sheet effect; longer still when the sheet is wider than its window or shifted. Examples: 100 pt high 167 ms, 200 pt 265 ms, 327 pt and more 350 ms.
+- Sheet: `_startSheet` 0x37b0d5. Times 1.5 where the window has the metal sheet effect; where the sheet is wider than its window, plus the time for half the difference. Examples: 100 pt high 167 ms, 200 pt 265 ms, 327 pt and more 350 ms.
+- Which sheets bend: `_hasMetalSheetEffect` 0x1b2b40 is true for a textured window (style 0x100, Terminal) and for one with a unified tool bar that is shown (0x1000: Mail, Preview, Calendar; not while the tool bar is customized). TextEdit's and most panels' windows have neither: there a sheet slides flat, unless it is wider than its window.
+- How one bends (`_MetalSheetProgress` 0x104b94 in CoreGraphics; a recording of Get Info agrees). W and H are the sheet's size, p the eased progress, f the share of the time that is the fall (2/3 with the metal effect):
+  - fallen u = (clamp(p, 0.03, f) - 0.03) / (f - 0.03); the length out of the slit is H u; depth D = 75 (1 - u²).
+  - Along the sheet, s from the slit: the first D π/2 are a quarter of a circle of radius D, y = D (1 - cos(s/D)), towards the eye z = D sin(s/D). After it, t = s - D π/2, it hangs: y = D + t, z = D cos(t/H π/2).
+  - The eye is 500 away: y and the distance from the middle are multiplied by 500 / (500 - z).
+  - A sheet wider than its window comes out of a slit of the window's width; each side lacks m (1 - sin(s/H π/2)) (1 - w), m half the difference, w growing from 0 to 1 after the fall.
+  - The rolled part is lit by white of alpha 0.75 (1 - cos(2π share))/2, times 1 - u/2; the hanging part darkened by black, 0.35 in the same wave over H, times 1 - u.
+  - Port: `SheetMotion.cpp` (programs) and `shaders/sheet.vert` (Force Quit). Not ported: the thin dark slit under the title bar (`createSlitWindow`) and the sheet's own shadow while it moves.
 - Control slows sheets down only if the default `NSSheetFactor` is set.
 - A sheet slides back up the same way when it closes (`_closeSheet:andMoveParent:` 0x37e22e).
 
@@ -118,6 +128,18 @@ Item height depends on who draws: menus of the menu bar have rows of 19 (measure
 
 [VERIFIED, AppKit assembly] Points. Sizes are regular / small / mini.
 
+- The track of a scroller that is always shown, its 15 columns from the left, as greys: 228, 242, 244, 245, 248, 249, 250, 252, 252, 253, 253, 252, 250, 248, 239 (measured at 1x). Windows have no grip for resizing.
+
+### Small controls and keyboard focus
+`[VERIFIED]` in recordings of 10.9.5 at 1x, beside the nibs they come from.
+- Small check box 12, regular 14; small radio button 13 drawn in 14, regular 16 in 17; a radio button's title starts 3 (small) or 5 after it.
+- Out of use, a control is drawn half see-through, without the rim under it.
+- With "Text boxes and lists only", which is the default, buttons, check boxes, radio buttons and pop-up buttons never get the focus ring.
+- A Preferences tool bar is 78 high, 56 of it under the title; an item's title stands 18 above the lower edge; the chosen item's well is darkest in the middle and at its sides.
+
+### Small progress wheel
+`[VERIFIED]` CoreUI `DrawIndeterminateProgressIndicator` 0x49c4e, `GetAnimationAngle` 0x44a44: one drawing (`SArtFile.bin` 176, 32 x 32, twelve spokes), turned by 30 degrees a step, 24 steps a second, so two turns a second; the recording of the login window shows the same speed. Drawn at 16 in small places. In a look: `images/spinner.png`.
+
 ### Scroll bars
 
 | | Always shown (legacy) | Overlay |
@@ -147,6 +169,8 @@ How an overlay one is drawn, by code and without pictures; across is from the ed
 - It gets no clicks while hidden, so the pointer alone never brings it up. It grows only once shown, and stays wide until it is gone.
 - Addresses: knob's box 0xab3c9, clicks 0x223df3, leaving 0x2438c8 (AppKit); knob 0x20cb8, track 0x21cb4 (CoreUI).
 - Port: `darwin-apps/aqua/src/OverlayScrollBar.cpp`, for the darwin-apps, Finder and Messages. Missing: growing before the pointer arrives when it heads for the bar (within 10 points, 0x22960e).
+
+How a legacy one looks, measured in 1x captures of 10.9.5, from the contents to the edge: track of 15 in the greys 228, 242, 244, 245, 248, 249, 250, 252, 252, 253, 253, 252, 250, 248, 239; knob from 4 to 11, grey 191 to 195. Port: Finder's `styleSheet()` in `Theme.cpp`.
 
 Legacy ones light up 0.05 s after the pointer enters and fade over 0.125 s. Addresses: legacy width 0x85184 and 0x2ddc5c; overlay width 0x937aea and 0x937bb1, track 0x937b00 and 0x937bca.
 
@@ -183,3 +207,12 @@ Legacy ones light up 0.05 s after the pointer enters and fade over 0.125 s. Addr
 
 - How CoreGraphics draws the focus ring from its radius and alpha (above).
 - The drawn edges of each bezel inside its cell. Measure the CoreUI picture, or look in the program specs with `dev/re-tool find`.
+
+### Windows opening
+`[VERIFIED]` `-[NSWindow _effectiveAnimationBehaviorIfModal:]` 0x269f23: a window that asks for nothing else gets
+- the document animation (it pops) only when its controller has an `NSDocument`;
+- the utility animation (it fades) as a utility panel (style bit 0x10);
+- the alert's when it is modal;
+- none otherwise. So System Preferences, Terminal, Finder and its View Options are there in one frame, which the recordings of 10.9.5 show too.
+
+Port: theme `[animation.window_open] programs`, `fading_programs`; dialogs pop in every program. **Differs:** utility panels of other programs do not fade.

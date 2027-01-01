@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QFile>
 #include <QList>
 #include <QObject>
 #include <QProcess>
@@ -28,6 +29,11 @@ struct Volume {
     bool isHardDisk() const { return !isRemovableMedia() && !isExternalDisk(); }
 };
 
+// The part of a tool's answer that says what went wrong, and whether it was only
+// that the person closed the window asking for a password.
+QString plainReason(const QString &answer);
+bool passwordDismissed(const QString &answer);
+
 class Volumes : public QObject {
     Q_OBJECT
 public:
@@ -46,6 +52,7 @@ signals:
 
 private:
     Volumes();
+    void watch();
     void poll();
     void parse(const QByteArray &json);
     void pollPhones();
@@ -56,5 +63,6 @@ private:
     QList<Volume> m_list;
     QString m_signature;
     QProcess *m_proc = nullptr;
-    QTimer m_timer;
+    QTimer m_timer, m_settle;
+    QFile m_mounts;
 };

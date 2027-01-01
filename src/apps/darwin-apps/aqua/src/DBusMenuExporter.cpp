@@ -281,6 +281,8 @@ QVariantMap DBusMenuExporter::properties(QAction *a) const
         p.insert(QStringLiteral("children-display"), QStringLiteral("submenu"));
     if (!a->shortcut().isEmpty())
         p.insert(QStringLiteral("shortcut"), QVariant::fromValue(dbusShortcut(a->shortcut())));
+    // "Super" above is pressed as Control (src/shell/MenuShortcuts.js).
+    p.insert(QStringLiteral("x-darwinism-control-is-command"), true);
     return p;
 }
 
@@ -337,7 +339,7 @@ void DBusMenuExporter::Event(int id, const QString &eventId, const QDBusVariant 
     if (eventId == QLatin1String("clicked")) {
         QPointer<QAction> target(a);
         QTimer::singleShot(0, this, [target] {
-            if (target && target->isEnabled())
+            if (target && target->isEnabled() && !(takesInstead && takesInstead(target)))
                 target->trigger();
         });
     } else if (eventId == QLatin1String("opened") && a->menu()) {

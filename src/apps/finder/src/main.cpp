@@ -1,7 +1,9 @@
 #include "Convert.h"
 #include "FinderWindow.h"
 #include "Chrome.h"
+#include "Dialogs.h"
 #include "FileUtil.h"
+#include "Panels.h"
 #include "Theme.h"
 #include "Volumes.h"
 #include "DesktopMenu.h"
@@ -61,7 +63,12 @@ int main(int argc, char *argv[])
     QCommandLineOption convert(QStringLiteral("convert"),
                                QStringLiteral("Convert the files given to <format> (an extension: png, jpg, pdf, mp3, docx …) next to them, then exit."),
                                QStringLiteral("format"));
-    cli.addOptions({light, dark, noShadow, systemTitle, service, shot, pick, tagWhenSaved, convert});
+    QCommandLineOption desktopOptions(QStringLiteral("desktop-view-options"),
+                                      QStringLiteral("Show or hide View Options for the desktop: show, hide or toggle."),
+                                      QStringLiteral("what"));
+    QCommandLineOption quickLook(QStringLiteral("quick-look"), QStringLiteral("Look quickly at a <file> on the desktop."),
+                                 QStringLiteral("file"));
+    cli.addOptions({light, dark, noShadow, systemTitle, service, shot, pick, tagWhenSaved, convert, desktopOptions, quickLook});
     cli.process(app);
 
     if (cli.isSet(convert)) {
@@ -144,12 +151,16 @@ int main(int argc, char *argv[])
         if (!loc.isEmpty())
             locations << QDir::cleanPath(QDir::current().absoluteFilePath(loc));
     }
-    const bool background = cli.isSet(service);
+    const bool background = cli.isSet(service) || cli.isSet(desktopOptions) || cli.isSet(quickLook);
     if (locations.isEmpty() && !background) {
         locations << FileUtil::newWindowLocation();
     }
 
 #ifdef HAVE_DBUS
+    if (cli.isSet(desktopOptions) && FileManagerService::askRunning(QStringLiteral("ShowDesktopViewOptions"), cli.value(desktopOptions)))
+        return 0;
+    if (cli.isSet(quickLook) && FileManagerService::askRunning(QStringLiteral("QuickLookOnDesktop"), cli.value(quickLook)))
+        return 0;
     if (!cli.isSet(shot) && !background && FileManagerService::forwardToRunning(locations))
         return 0;
 #endif
@@ -218,6 +229,9 @@ int main(int argc, char *argv[])
             auto *desktopMenu = new DesktopMenu(newWindow, &app);
             auto *exporter = new DBusMenuExporter(desktopMenu->menus(), desktopMenu);
             exporter->publish(QStringLiteral("/org/darwinism/Finder/DesktopMenu"));
+            if (Theme::mavericks())
+                (new DBusMenuExporter(desktopMenu->dockMenu(), desktopMenu))
+                    ->publishForDock(QStringLiteral("/org/darwinism/Finder/DockMenu"), QGuiApplication::desktopFileName());
             auto *portal = new FileChooserPortal(&app);
             portal->registerOnBus();
         }
@@ -236,6 +250,11 @@ int main(int argc, char *argv[])
     }
     if (background)
         app.setQuitOnLastWindowClosed(false);
+
+    if (cli.isSet(desktopOptions))
+        DesktopViewOptions::toggle(cli.value(desktopOptions));
+    if (cli.isSet(quickLook))
+        QuickLook::showForDesktop(cli.value(quickLook));
 
     for (const QString &loc : locations) {
         FinderWindow *w = open({loc}, false);

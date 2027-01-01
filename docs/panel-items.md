@@ -16,6 +16,7 @@ right = ["tray", "bluetooth", "volume", "network", "battery", "clock"]
 | `user` | who is logged in, once more than one person uses the computer; in bold with `bold = true` under `[status.user]`. The menu shows another person's session or the login window | systemd-logind, the login manager |
 | `input` | the keyboard layout, once there is more than one. The menu changes it | Wayfire |
 | `battery` | the charge, optionally with the percentage as text. The menu says how long it will last and what's powering the machine | UPower |
+| `eject` | nothing by itself. The menu opens, closes and empties the disc drives, or says there are none | `eject` from util-linux |
 | `notifications` | opens and closes the list of past notifications | nothing |
 | `search` | opens and closes the search for applications and files | nothing |
 

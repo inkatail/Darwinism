@@ -15,6 +15,14 @@ class QScrollBar;
 class OverlayScrollBar : public QObject {
     Q_OBJECT
 public:
+    // Whether bars are to be drawn so: the config's `interface.scroll_bars`.
+    // Unless that says "always" or "when_scrolling", they are as long as no
+    // mouse is connected, like 10.9's "Automatically based on mouse or trackpad".
+    static bool wanted();
+    // Whether the kernel's list of input devices has a mouse. A touchpad's
+    // movements are absolute, so only what reports relative ones counts.
+    static bool listsMouse(const QByteArray &devices);
+
     static constexpr int Extent = 16;
     static constexpr int ShortestKnob = 26;
 

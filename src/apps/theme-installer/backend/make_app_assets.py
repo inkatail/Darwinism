@@ -16,7 +16,7 @@ from io import BytesIO
 from pathlib import Path
 from typing import Callable
 
-from PIL import IcnsImagePlugin, Image, ImageChops
+from PIL import IcnsImagePlugin, Image, ImageChops, ImageSequence
 
 ICNS_PNG_TYPES: dict[bytes, int] = {
     b"icp4": 16,
@@ -162,12 +162,18 @@ FINDER_PREFERENCES_ICNS: dict[str, str] = {
 FINDER_PREFERENCES_TAGS = "PrefToolbarTagsIcon_32"
 
 # Controls the window needs beyond images/controls: the slider with tick marks
-# below it, whose thumb points down, and small check boxes.
+# below it, whose thumb points down, and small controls.
 FINDER_PREFERENCES_ARTFILE_ARTWORK: dict[str, str] = {
     "slider-thumb": "sliders-active-clear-regular-south-thumb",
     "slider-thumb-pressed": "sliders-clear-pressed-regular-south-thumb",
     "slider-thumb-disabled": "sliders-clear-disabled-regular-south-thumb",
     "slider-tick": "sliders-horizontal-regular-ticks",
+    # View Options' sliders.
+    "slider-small-thumb": "sliders-active-clear-small-south-thumb",
+    "slider-small-thumb-pressed": "sliders-clear-pressed-small-south-thumb",
+    "slider-small-thumb-disabled": "sliders-clear-disabled-small-south-thumb",
+    "slider-small-tick": "sliders-horizontal-small-ticks",
+    "slider-small-track": "sliders-active-horizontal-small-track",
     # An unchecked box is clear, whatever the appearance.
     "checkbox-small-off": "checkbox-active-clear-off-small",
     "checkbox-small-off-pressed": "checkbox-clear-off-pressed-small",
@@ -177,6 +183,29 @@ FINDER_PREFERENCES_ARTFILE_ARTWORK: dict[str, str] = {
     "checkbox-small-on-disabled": "checkbox-clear-disabled-onchecked-small",
     "checkbox-small-mixed": "checkbox-active-blue-mixed-small",
     "checkbox-small-mixed-pressed": "checkbox-blue-mixed-pressed-small",
+    "radio-small-off": "radiobutton-active-clear-off-small",
+    "radio-small-off-pressed": "radiobutton-clear-off-pressed-small",
+    "radio-small-off-disabled": "radiobutton-clear-disabled-off-small",
+    "radio-small-on": "radiobutton-active-blue-on-small",
+    "radio-small-on-pressed": "radiobutton-blue-on-pressed-small",
+    "radio-small-on-disabled": "radiobutton-clear-disabled-on-small",
+    # A pop-up button is two pictures: its left end, and the rest with the arrows.
+    "popup-small": "popup-clear-rightsidebutton-small",
+    "popup-small-pressed": "popup-clear-pressed-rightsidebutton-small",
+    "popup-small-disabled": "popup-clear-disabled-rightsidebutton-small",
+    "popup-small-end": "popup-labelend-rightsidebutton-small",
+    "popup-small-end-pressed": "popup-labelend-pressed-rightsidebutton-small",
+    "popup-small-end-disabled": "popup-disabled-labelend-rightsidebutton-small",
+}
+
+TERMINAL_RESOURCES = "Applications/Utilities/Terminal.app/Contents/Resources"
+TERMINAL_PICTURES = {
+    "split-open": f"{TERMINAL_RESOURCES}/splitopen.tiff",
+    "split-close": f"{TERMINAL_RESOURCES}/splitclose.tiff",
+    "startup": f"{TERMINAL_RESOURCES}/Startup.tiff",
+    "settings": f"{TERMINAL_RESOURCES}/WindowSettings.tiff",
+    "window-groups": f"{TERMINAL_RESOURCES}/WindowGroups.tiff",
+    "encodings": f"{TERMINAL_RESOURCES}/Encodings.tiff",
 }
 
 # The Go menu's 16 pt pictures, in the order they were seen in the reference
@@ -191,6 +220,21 @@ FINDER_MENU_ICNS: dict[str, str] = {
     "airdrop": f"{CORETYPES_RESOURCES}/AirDrop.icns",
     "applications": f"{CORETYPES_RESOURCES}/ToolbarAppsFolderIcon.icns",
     "utilities": f"{CORETYPES_RESOURCES}/ToolbarUtilitiesFolderIcon.icns",
+}
+
+# Get Info's 16 pt pictures: who may use an item, and the lock.
+FINDER_INFO_ICNS: dict[str, str] = {
+    "user": f"{CORETYPES_RESOURCES}/UserIcon.icns",
+    "group": f"{CORETYPES_RESOURCES}/GroupIcon.icns",
+    "everyone": f"{CORETYPES_RESOURCES}/Everyone.icns",
+    "lock-closed": f"{CORETYPES_RESOURCES}/LockedIcon.icns",
+    "lock-open": f"{CORETYPES_RESOURCES}/UnlockedIcon.icns",
+}
+
+# The ends of View Options' grid slider, each file drawn at its own size.
+FINDER_GRID_PICTURES: dict[str, str] = {
+    "grid-small": f"{FINDER_RESOURCES}/Grid16.pdf",
+    "grid-large": f"{FINDER_RESOURCES}/Grid25.pdf",
 }
 
 FOLDER_ICNS: dict[str, str] = {
@@ -312,7 +356,10 @@ def _extract_folder_icons(
     prefix: str,
     extract_icns_fn: Callable[[Path, int], Image.Image | None],
 ) -> int:
-    """Extracts Finder folder icons (1x 128px + @2x 256px) from CoreTypes.bundle."""
+    """Extracts Finder folder icons (1x 128px + @2x 256px) from CoreTypes.bundle.
+
+    The 16 and 32 pt drawings differ from the large one, so they come along.
+    """
     count = 0
     core_dir = root / CORETYPES_RESOURCES
     if not core_dir.is_dir():
@@ -336,6 +383,8 @@ def _extract_folder_icons(
             img1.save(dest / f"{p}-folder-{name}.png", "PNG")
             img2.save(dest / f"{p}-folder-{name}@2x.png", "PNG")
             count += 2
+            for points in (16, 32):
+                count += _save_icon_pair(icns, points, dest / f"{p}-folder-{name}-{points}")
     return count
 
 
@@ -627,21 +676,60 @@ def _icns_32pt_pair(icns: Path, extract_icns_fn: Callable[[Path, int], Image.Ima
         return double.resize((32, 32), Image.LANCZOS), double
 
 
-def _extract_finder_menu(root: Path, app_assets: Path) -> int:
-    """Writes the Go menu's pictures, each at 16 pt and twice that."""
-    dest = app_assets / "finder" / "menu"
+def _extract_terminal_pictures(root: Path, app_assets: Path) -> int:
+    """Writes the buttons of a pane and the pictures of Preferences' tool bar; each file holds two sizes."""
+    dest = app_assets / "terminal"
     count = 0
-    for name, path in FINDER_MENU_ICNS.items():
+    for name, path in TERMINAL_PICTURES.items():
         try:
-            with (root / path).open("rb") as stream:
-                icns = IcnsImagePlugin.IcnsFile(stream)
-                pair = [icns.getimage((16, 16, scale)).convert("RGBA") for scale in (1, 2)]
-        except (KeyError, OSError, SyntaxError, ValueError):
+            with Image.open(root / path) as picture:
+                frames = sorted((frame.convert("RGBA") for frame in ImageSequence.Iterator(picture)), key=lambda frame: frame.size)
+        except (OSError, SyntaxError, ValueError):
             continue
+        single, double = frames[0], frames[-1]
+        twice = (single.width * 2, single.height * 2)
+        # The flag's large drawing is four times the small one.
+        if double.size != twice:
+            double = double.resize(twice, Image.LANCZOS)
         dest.mkdir(parents=True, exist_ok=True)
-        for image, suffix in zip(pair, ("", "@2x"), strict=True):
+        for image, suffix in ((single, ""), (double, "@2x")):
             image.save(dest / f"{name}{suffix}.png", "PNG")
             count += 1
+    return count
+
+
+def _save_icon_pair(icns_path: Path, points: int, target: Path) -> int:
+    """Writes one size of an icon, also at twice that, if it has both drawings."""
+    try:
+        with icns_path.open("rb") as stream:
+            icns = IcnsImagePlugin.IcnsFile(stream)
+            pair = [icns.getimage((points, points, scale)).convert("RGBA") for scale in (1, 2)]
+    except (KeyError, OSError, SyntaxError, ValueError):
+        return 0
+    target.parent.mkdir(parents=True, exist_ok=True)
+    for image, suffix in zip(pair, ("", "@2x"), strict=True):
+        image.save(target.with_name(f"{target.name}{suffix}.png"), "PNG")
+    return 2
+
+
+def _extract_small_icons(root: Path, dest: Path, icons: dict[str, str]) -> int:
+    """Writes 16 pt pictures, each also at twice that."""
+    return sum(_save_icon_pair(root / path, 16, dest / name) for name, path in icons.items())
+
+
+def _extract_finder_grid_pictures(root: Path, app_assets: Path) -> int:
+    """Draws the two grids at the ends of View Options' spacing slider."""
+    dest = app_assets / "finder" / "preferences"
+    count = 0
+    for name, path in FINDER_GRID_PICTURES.items():
+        if not (root / path).is_file() or shutil.which("pdftocairo") is None:
+            continue
+        dest.mkdir(parents=True, exist_ok=True)
+        for dpi, suffix in ((72, ""), (144, "@2x")):
+            drawn = subprocess.run(
+                ["pdftocairo", "-png", "-singlefile", "-transp", "-r", str(dpi), str(root / path), str(dest / f"{name}{suffix}")],
+                check=False, capture_output=True)
+            count += drawn.returncode == 0
     return count
 
 
@@ -816,7 +904,10 @@ def populate_app_assets(
         total += _extract_finder_tabs(root, app_assets, convert_pdf_fn)
         total += _extract_finder_toolbar(root, artwork_dir, app_assets, convert_pdf_fn)
         total += _extract_finder_preferences(root, artwork_dir, app_assets, extract_icns_fn)
-        total += _extract_finder_menu(root, app_assets)
+        total += _extract_small_icons(root, app_assets / "finder" / "menu", FINDER_MENU_ICNS)
+        total += _extract_small_icons(root, app_assets / "finder" / "info", FINDER_INFO_ICNS)
+        total += _extract_finder_grid_pictures(root, app_assets)
+        total += _extract_terminal_pictures(root, app_assets)
     total += _mirror_generated_app_art(images_dir, app_assets)
     if design_prefix == "sl":
         total += _extract_classic_linen(root, images_dir, app_assets)

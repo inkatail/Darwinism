@@ -18,9 +18,17 @@ public:
     void setLightsEnabled(bool close, bool minimize, bool zoom);
     void setWhiteBody(bool on);
     void setUnifiedToolbar(bool on) { m_unified = on; update(); }
-    static int titleHeight() { return 22; }
+    // A small picture before the title, as the window of a file has it.
+    void setTitleIcon(const QIcon &icon) { m_titleIcon = icon; update(); }
+    // A panel: a low title bar with a small title and only its close button.
+    void setUtility();
+    // The shadow drawn around the window, inside its surface.
+    QMargins shadow() const;
+    int titleHeight() const { return m_utility ? 16 : 22; }
 
 protected:
+    // What the green button does.
+    virtual void zoom() { isMaximized() ? showNormal() : showMaximized(); }
     void paintEvent(QPaintEvent *e) override;
     void mousePressEvent(QMouseEvent *e) override;
     void mouseMoveEvent(QMouseEvent *e) override;
@@ -33,8 +41,10 @@ protected:
 
 private:
     QWidget *m_body;
+    QIcon m_titleIcon;
     bool m_white = false;
     bool m_unified = false;
+    bool m_utility = false;
     bool m_enabled[3] = {true, false, false};
     int m_pressed = -1;
     bool m_hoverLights = false;

@@ -25,6 +25,7 @@ DesktopEntry desktopEntry(const QString &path);
 QString displayName(const QFileInfo &fi);
 // Finder's name for the folder new windows show: a path, or a token such as
 // "recents:"; "computer:" is the same folder as "/" with another name.
+QString defaultNewWindowPath();
 QString newWindowLocation();
 int searchScopePreference();
 QString kind(const QFileInfo &fi);
@@ -59,11 +60,14 @@ bool openTerminal(const QString &dir, const QStringList &command = {});
 bool openTerminalTab(const QString &dir);
 QStringList installedTerminals();
 bool setDesktopPicture(const QString &path);
+// A value of the desktop's config as the user has it now, and changing it.
+QVariant userChoice(const QString &table, const QString &key);
+bool setUserChoice(const QString &table, const QString &key, const QVariant &value);
 bool isImage(const QString &path);
 void setDefaultApp(const QString &desktopPath, const QString &forFile);
 
 struct Prefs {
-    bool showExtensions = true;
+    bool showExtensions = false; // also those a file hides
     bool relativeDates = true;
     bool foldersFirst = false;
     bool iconPreview = true;
@@ -81,6 +85,12 @@ void loadPrefs();
 // The comment Get Info shows and changes.
 QString comment(const QString &path);
 void setComment(const QString &path, const QString &text);
+// "Hide extension" of a file's Get Info window, kept with the file.
+bool hidesExtension(const QFileInfo &fi);
+void setHidesExtension(const QString &path, bool on);
+// The whole new name for one typed where displayName() was shown: the
+// extension it doesn't show stays. Typed along, it is shown from then on.
+QString typedName(const QFileInfo &fi, const QString &typed);
 void open(const QString &path);
 // The picture the Go menu shows for a place: all-my-files, documents, desktop,
 // downloads, home, library, computer, airdrop, network, applications, utilities.
@@ -102,6 +112,8 @@ struct TagDef {
 const QVector<TagDef> &tagDefs();
 void setTagDefs(const QVector<TagDef> &defs);
 QColor tagPaletteColor(int colour);
+// The ring around a tag's dot.
+QColor tagEdgeColor(const QColor &fill);
 QString tagPaletteName(int colour);
 QColor tagColor(const QString &name);
 // The up to seven tags offered in Finder's menus.
@@ -128,6 +140,8 @@ class Thumbnails : public QObject {
 public:
     static Thumbnails &instance();
     QImage get(const QString &path);
+    // Up to 1024 pixels instead of 256; the small one until it is read.
+    QImage large(const QString &path);
     void clear();
 
 signals:
@@ -136,6 +150,8 @@ signals:
 private:
     Thumbnails() = default;
     QHash<QString, QImage> m_cache;
+    QHash<QString, QImage> m_large;
+    QSet<QString> m_largePending;
     QSet<QString> m_pending;
     QSet<QString> m_failed;
 };

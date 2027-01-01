@@ -60,6 +60,9 @@ static bool contains(const std::vector<std::string>& words, const std::string& w
 
 // The plugin whose sliding row's place can be worked out here.
 const std::string KEY_SWITCH_PLUGIN = "vswitch";
+// Set on the output by fullscreen-spaces while it leaves such a desktop,
+// whose window has gone ahead.
+const std::string LEAVING_FULL_SCREEN = "fullscreen-spaces-leaving";
 const std::string SHIFT_NAME = "still-surfaces-shift";
 
 /** A snapshot of a surface, drawn at the surface's place shifted sideways. */
@@ -72,7 +75,7 @@ class picture_node_t : public wf::scene::node_t
 
         void render(const wf::scene::render_instruction_t& data) override
         {
-            data.pass->add_texture(self->texture, data.target, self->get_bounding_box(), data.damage);
+            data.pass->add_texture(self->texture, data.target, self->get_bounding_box(), data.damage, self->opacity);
         }
     };
 
@@ -80,6 +83,7 @@ class picture_node_t : public wf::scene::node_t
     std::shared_ptr<wf::texture_t> texture;
     wf::geometry_t place;
     int shift = 0;
+    float opacity = 1;
 
   public:
     /** False if the surface has nothing to show. */
@@ -110,6 +114,12 @@ class picture_node_t : public wf::scene::node_t
     }
 
     wf::geometry_t get_bounding_box() override { return {place.x + shift, place.y, place.width, place.height}; }
+
+    void set_opacity(double wanted)
+    {
+        opacity = float(wanted);
+        wf::scene::damage_node(this->shared_from_this(), get_bounding_box());
+    }
 
     void set_shift(int new_shift)
     {
@@ -150,6 +160,19 @@ class plugin_t : public wf::plugin_interface_t
     wf::output_t* sliding_output = nullptr;
     wf::point_t desktop_before = {0, 0};
     double row_travel = 0;
+    // A full-screen window's desktop has none of these surfaces of its own:
+    // they do not arrive with it, and what hung over the window dissolves
+    // where it is, as the window does.
+    bool from_full_screen = false;
+    bool to_full_screen = false;
+
+    static bool is_full_screen(wf::output_t* output, wf::point_t desktop)
+    {
+        const auto views = output->wset()->get_views(wf::WSET_MAPPED_ONLY);
+        return std::any_of(views.begin(), views.end(), [&](const wayfire_toplevel_view& view) {
+            return view->pending_fullscreen() && (output->wset()->get_view_main_workspace(view) == desktop);
+        });
+    }
 
     wf::wl_idle_call hold_soon;
 
@@ -229,6 +252,7 @@ class plugin_t : public wf::plugin_interface_t
     {
         sliding_output = output;
         desktop_before = output->wset()->get_current_workspace();
+        from_full_screen = output->has_data(LEAVING_FULL_SCREEN);
 
         const auto wanted = words_of(sliding);
         for (auto& view : wf::get_core().get_all_views())
@@ -270,6 +294,7 @@ class plugin_t : public wf::plugin_interface_t
             wf::scene::add_front(holder_for(sliding_output), entry.picture);
         }
 
+        to_full_screen = is_full_screen(sliding_output, desktop_after);
         row_progress.animate(0, 1);
         // After each frame, as vswitch moves its row; before the frame it
         // would run one frame ahead of the row.
@@ -281,9 +306,17 @@ class plugin_t : public wf::plugin_interface_t
         const double travelled = row_travel * row_progress;
         for (auto& entry : slid)
         {
-            entry.picture->set_shift(int(std::round(-travelled)));
+            if (from_full_screen)
+            {
+                entry.picture->set_opacity(1 - row_progress);
+            }
+            else
+            {
+                entry.picture->set_shift(int(std::round(-travelled)));
+            }
             entry.view->damage();
             entry.shift->translation_x = float(std::round(row_travel - travelled));
+            entry.shift->alpha = to_full_screen ? 0.0f : 1.0f;
             entry.view->damage();
             // Visibility is only recomputed on a geometry update; a surface
             // thought off screen would not repaint until it landed.

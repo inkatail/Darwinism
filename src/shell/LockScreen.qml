@@ -60,7 +60,12 @@ Item {
         return wishes.fingerprint_prompt ?? "Use Fingerprint or Enter Password"
     }
 
+    // Cancelled (the theme's [lock.cancel]): the screen is dark, but for what
+    // comes, until a key or the pointer asks for the password again.
+    property bool dark: false
+
     function lock() {
+        dark = false
         locked = true
     }
 
@@ -333,15 +338,25 @@ Item {
                 themeDirectory: lockScreen.themeDirectory
             }
 
+            Rectangle {
+                anchors.fill: parent
+                visible: lockScreen.dark
+                color: "black"
+            }
+
             Text {
                 readonly property var clockLooks: lockScreen.looks.clock ?? ({})
-                visible: lockScreen.looks.clock !== undefined
+                visible: lockScreen.looks.clock !== undefined && !lockScreen.dark
                 anchors.right: parent.right
                 anchors.rightMargin: clockLooks.right ?? 24
                 y: (clockLooks.baseline ?? 18) - baselineOffset
                 color: ThemeValues.color(clockLooks.color ?? "#ffffff")
                 font.family: lockScreen.theme.fonts.interface.family
-                font.pixelSize: lockScreen.theme.fonts.interface.size
+                font.pixelSize: clockLooks.size ?? lockScreen.theme.fonts.interface.size
+                style: clockLooks.shadow_color !== undefined ? Text.Raised : Text.Normal
+                styleColor: ThemeValues.color(clockLooks.shadow_color ?? "#00000000")
+                renderType: Text.NativeRendering
+                font.hintingPreference: Font.PreferNoHinting
                 text: Qt.formatDateTime(clock.date, lockScreen.settings.config.panel?.clock_format ?? "hh:mm")
                 SystemClock {
                     id: clock
@@ -355,6 +370,9 @@ Item {
                 sourceComponent: Item {
                     LockNotifications {
                         banners: lockScreen.banners
+                        // They step back while the password is asked for.
+                        opacity: lockScreen.dark ? 1 : lockScreen.looks.banner_opacity ?? 1
+                        layer.enabled: opacity < 1
                     }
                 }
             }
@@ -368,7 +386,10 @@ Item {
                 readonly property real restX: Math.round((surface.width - width) / 2)
                 property real shakeOffset: 0
                 x: restX + shakeOffset
-                y: Math.round(surface.height * (boxLooks.center_y ?? 0.5) - height / 2)
+                y: boxLooks.middle_above !== undefined
+                    ? Math.round((surface.height - height) / 2) - boxLooks.middle_above
+                    : Math.round(surface.height * (boxLooks.center_y ?? 0.5) - height / 2)
+                visible: !lockScreen.dark
 
                 RectangularShadow {
                     visible: box.boxLooks.shadow !== undefined
@@ -417,6 +438,13 @@ Item {
                     maskThresholdMin: 0.5
                     maskSpreadAtMin: 1.0
                 }
+                Image {
+                    readonly property string overlay: lockScreen.looks.picture?.overlay ?? ""
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    // Larger than the picture, whose edge it covers.
+                    y: (lockScreen.looks.picture?.top ?? 30) - (height - box.pictureSize) / 2
+                    source: overlay === "" ? "" : "file://" + lockScreen.themeDirectory + "/" + overlay
+                }
 
                 Text {
                     visible: lockScreen.looks.text_shadow_color !== undefined
@@ -435,6 +463,8 @@ Item {
                     font.family: lockScreen.theme.fonts.lock_name.family
                     font.pixelSize: lockScreen.theme.fonts.lock_name.size
                     font.bold: lockScreen.theme.fonts.lock_name.bold ?? false
+                    font.hintingPreference: Font.PreferNoHinting
+                    renderType: Text.NativeRendering
                 }
 
                 Item {
@@ -527,6 +557,7 @@ Item {
                                 : (lockScreen.wishes.password_placeholder ?? "Password")
                             color: ThemeValues.color(field.fieldLooks.placeholder_color ?? "#808080")
                             font: password.font
+                            renderType: Text.NativeRendering
                         }
                     }
 
@@ -546,7 +577,7 @@ Item {
                         enabled: !pam.active
                         color: ThemeValues.color(lockScreen.looks.text_color ?? "#000000")
                         font.family: lockScreen.theme.fonts.interface.family
-                        font.pixelSize: lockScreen.theme.fonts.interface.size
+                        font.pixelSize: field.fieldLooks.text_size ?? lockScreen.theme.fonts.interface.size
                         onTextChanged: {
                             if (text !== "" && !lockScreen.fpPasswordMode) {
                                 lockScreen.fpPasswordMode = true
@@ -556,6 +587,8 @@ Item {
                             lockScreen.tryPassword(text)
                             text = ""
                         }
+                        renderType: Text.NativeRendering
+                        font.hintingPreference: Font.PreferNoHinting
                         Keys.onEscapePressed: {
                             if (text === "" && lockScreen.fpActive) {
                                 lockScreen.fpPasswordMode = false
@@ -636,6 +669,78 @@ Item {
                         }
                         password.forceActiveFocus()
                     }
+                }
+            }
+
+            // Leaves the lock screen waiting in the dark.
+            Item {
+                id: cancelButton
+                readonly property var buttonLooks: lockScreen.looks.cancel ?? ({})
+                readonly property bool held: cancelPress.pressed && cancelPress.containsMouse
+                visible: lockScreen.looks.cancel !== undefined && !lockScreen.dark
+                anchors.horizontalCenter: parent.horizontalCenter
+                y: surface.height - (buttonLooks.bottom ?? 35) - height
+                width: cancelTitle.width
+                height: buttonLooks.height ?? 56
+                Image {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    source: cancelButton.buttonLooks.picture === undefined ? "" : "file://" + lockScreen.themeDirectory + "/"
+                        + (cancelButton.held ? cancelButton.buttonLooks.pressed_picture ?? cancelButton.buttonLooks.picture
+                                             : cancelButton.buttonLooks.picture)
+                }
+                Text {
+                    id: cancelTitle
+                    y: (cancelButton.buttonLooks.title_baseline ?? 52) - baselineOffset
+                    text: lockScreen.wishes.cancel ?? "Cancel"
+                    color: ThemeValues.color((cancelButton.held ? cancelButton.buttonLooks.pressed_text_color : undefined)
+                        ?? cancelButton.buttonLooks.text_color ?? "#ffffff")
+                    font.family: lockScreen.theme.fonts.interface.family
+                    font.pixelSize: cancelButton.buttonLooks.text_size ?? lockScreen.theme.fonts.interface.size
+                    font.hintingPreference: Font.PreferNoHinting
+                    renderType: Text.NativeRendering
+                    style: Text.Raised
+                    styleColor: ThemeValues.color(cancelButton.buttonLooks.shadow_color ?? "#00000000")
+                }
+                MouseArea {
+                    id: cancelPress
+                    anchors.fill: parent
+                    onClicked: {
+                        password.text = ""
+                        lockScreen.problem = ""
+                        lockScreen.dark = true
+                    }
+                }
+            }
+            MouseArea {
+                id: wakeArea
+                property point restsAt
+                anchors.fill: parent
+                enabled: lockScreen.dark
+                visible: enabled
+                hoverEnabled: true
+                cursorShape: Qt.BlankCursor
+                function wake() {
+                    lockScreen.dark = false
+                    password.forceActiveFocus()
+                }
+                onEnabledChanged: {
+                    if (enabled) {
+                        restsAt = Qt.point(-1, -1)
+                        forceActiveFocus()
+                    }
+                }
+                // The hand leaving the button it just pressed does not count.
+                onPositionChanged: mouse => {
+                    if (restsAt.x < 0) {
+                        restsAt = Qt.point(mouse.x, mouse.y)
+                    } else if (Math.hypot(mouse.x - restsAt.x, mouse.y - restsAt.y) > 8) {
+                        wake()
+                    }
+                }
+                onPressed: wake()
+                Keys.onPressed: event => {
+                    event.accepted = true
+                    wake()
                 }
             }
 

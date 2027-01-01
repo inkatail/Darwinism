@@ -8,7 +8,7 @@ subdir('native')
 qsb = find_program('qsb', 'qsb-qt6', dirs: [qt_quick.get_variable('libexecdir', default_value: ''),
     qt_quick.get_variable('bindir', default_value: '')], required: false)
 if qsb.found()
-    foreach shader : ['ripple.frag', 'panel-glass.vert', 'panel-glass.frag', 'panel-logo.frag', 'panel-ink.frag']
+    foreach shader : ['ripple.frag', 'suck-in.vert', 'suck-in.frag', 'sheet.vert', 'sheet.frag', 'panel-glass.vert', 'panel-glass.frag', 'panel-logo.frag', 'panel-ink.frag']
         custom_target(
             shader.replace('.', '-') + '-shader',
             input: 'shaders' / shader,

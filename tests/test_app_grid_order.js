@@ -31,6 +31,8 @@ same(context.moved([games, "a"], "a", "go"), ["a", games])
 same(context.gathered(["a", "b", "c"], "a", "c", "Two"), ["b", { folder: "folder-1", name: "Two", apps: ["c", "a"] }])
 same(context.gathered(["a", games], "a", "folder-1", ""), [{ ...games, apps: ["chess", "go", "a"] }])
 same(context.gathered([games, "a", "b"], "a", "b", "New")[1], { folder: "folder-2", name: "New", apps: ["b", "a"] })
+same(context.folderOf([games, "a"], "go"), "folder-1")
+same(context.folderOf([games, "a"], "a"), "")
 // A folder does not go into another.
 same(context.gathered([games, "a"], "folder-1", "a", ""), [games, "a"])
 

@@ -38,17 +38,25 @@ class Machine : public QObject
     // Spotlight on a dispatch queue; startProfiler: shows the spinner until
     // DiskScanCompleted). Runs once; storageScanFinished carries the five
     // category byte counts (music_bytes, movies_bytes, photos_bytes,
-    // apps_bytes, backups_bytes) when the walk completes. The root path is
-    // injectable for tests; the window always scans "/".
-    Q_INVOKABLE void startStorageScan(const QString& root_path = QStringLiteral("/"));
+    // apps_bytes, backups_bytes) of each volume, one after the other as
+    // _scanLock makes them.
+    Q_INVOKABLE void startStorageScan(const QStringList& volumes);
+
+    // What the last finished scan of the volume found, or an empty map. As
+    // with Spotlight's index, a window can show sizes before its own scan ends.
+    Q_INVOKABLE QVariantMap rememberedStorage(const QString& volume) const;
 
   signals:
-    void storageScanFinished(const QVariantMap& categories);
+    void storageScanFinished(const QString& volume, const QVariantMap& categories);
 
   private:
     QFutureWatcher<StorageCategories> m_storageWatcher;
     std::shared_ptr<std::atomic<bool>> m_scanCancel;
     bool m_scanStarted = false;
+    QStringList m_volumesToScan;
+
+    void scanNextVolume();
+    static QVariantList disks();
 
     QString processor() const;
     QString memory() const;

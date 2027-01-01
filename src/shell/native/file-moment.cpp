@@ -12,5 +12,9 @@ QDateTime moment_for(const QFileInfo& file, const QString& order)
         // metadata change time (set by a move or download) is closest.
         return file.metadataChangeTime();
     }
+    if (order == QLatin1String("opened"))
+    {
+        return file.lastRead();
+    }
     return file.lastModified();
 }

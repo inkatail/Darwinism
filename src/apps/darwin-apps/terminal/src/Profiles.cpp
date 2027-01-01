@@ -4,9 +4,10 @@
 
 #include <QSettings>
 
+// TTBuiltinProfile's, tenths and twentieths of full (RE_SPEC_Terminal.md).
 static const QColor kMacAnsi[16] = {
-    {0, 0, 0},       {194, 54, 33},  {37, 188, 36},  {173, 173, 39}, {73, 46, 225},  {211, 56, 211}, {51, 187, 200}, {203, 204, 205},
-    {129, 131, 131}, {252, 57, 31},  {49, 231, 34},  {234, 236, 35}, {88, 51, 255},  {249, 53, 248}, {20, 240, 240}, {233, 235, 235},
+    {0, 0, 0},       {153, 0, 0}, {0, 166, 0}, {153, 153, 0}, {0, 0, 178}, {178, 0, 178}, {0, 166, 178}, {191, 191, 191},
+    {102, 102, 102}, {230, 0, 0}, {0, 217, 0}, {230, 230, 0}, {0, 0, 255}, {230, 0, 230}, {0, 230, 230}, {230, 230, 230},
 };
 
 QFont Profile::font() const
@@ -14,7 +15,9 @@ QFont Profile::font() const
     QFont f(fontFamily);
     f.setStyleHint(QFont::Monospace);
     f.setFixedPitch(true);
-    f.setPixelSize(qMax(6, qRound(fontPointSize * 1.2)));
+    // A point is a pixel, as in the profiles the sizes come from.
+    f.setPixelSize(qMax(4, qRound(fontPointSize)));
+    f.setHintingPreference(QFont::PreferNoHinting);
     f.setStyleStrategy(antialias ? QFont::PreferAntialias : QFont::NoAntialias);
     f.setKerning(false);
     return f;
@@ -120,6 +123,9 @@ void Profiles::load()
         p.boldFonts = s.value(QStringLiteral("BoldFonts"), p.boldFonts).toBool();
         p.brightBold = s.value(QStringLiteral("BrightBold"), p.brightBold).toBool();
         p.blinkCursor = s.value(QStringLiteral("BlinkCursor"), p.blinkCursor).toBool();
+        p.blinkText = s.value(QStringLiteral("BlinkText"), p.blinkText).toBool();
+        p.escapeNonAscii = s.value(QStringLiteral("EscapeNonAscii"), p.escapeNonAscii).toBool();
+        p.keypadMode = s.value(QStringLiteral("KeypadMode"), p.keypadMode).toBool();
         p.cursorShape = Profile::CursorShape(s.value(QStringLiteral("CursorShape"), int(p.cursorShape)).toInt());
         p.columns = s.value(QStringLiteral("Columns"), p.columns).toInt();
         p.rows = s.value(QStringLiteral("Rows"), p.rows).toInt();
@@ -134,6 +140,13 @@ void Profiles::load()
         p.titleShell = s.value(QStringLiteral("TitleShell"), p.titleShell).toBool();
         p.titleSize = s.value(QStringLiteral("TitleSize"), p.titleSize).toBool();
         p.titleTty = s.value(QStringLiteral("TitleTty"), p.titleTty).toBool();
+        p.ansiColors = s.value(QStringLiteral("DisplayAnsi"), p.ansiColors).toBool();
+        p.titleSettings = s.value(QStringLiteral("TitleSettings"), p.titleSettings).toBool();
+        p.deleteSendsControlH = s.value(QStringLiteral("DeleteSendsControlH"), p.deleteSendsControlH).toBool();
+        p.pasteNewlinesAsReturns = s.value(QStringLiteral("PasteNewlinesAsReturns"), p.pasteNewlinesAsReturns).toBool();
+        p.scrollOnInput = s.value(QStringLiteral("ScrollOnInput"), p.scrollOnInput).toBool();
+        p.setLocale = s.value(QStringLiteral("SetLocale"), p.setLocale).toBool();
+        p.encoding = s.value(QStringLiteral("Encoding"), p.encoding).toString();
         p.customTitle = s.value(QStringLiteral("CustomTitle"), p.customTitle).toString();
         s.endGroup();
         if (idx >= 0)
@@ -262,6 +275,9 @@ void Profiles::set(const Profile &p)
     s.setValue(QStringLiteral("BoldFonts"), p.boldFonts);
     s.setValue(QStringLiteral("BrightBold"), p.brightBold);
     s.setValue(QStringLiteral("BlinkCursor"), p.blinkCursor);
+    s.setValue(QStringLiteral("BlinkText"), p.blinkText);
+    s.setValue(QStringLiteral("EscapeNonAscii"), p.escapeNonAscii);
+    s.setValue(QStringLiteral("KeypadMode"), p.keypadMode);
     s.setValue(QStringLiteral("CursorShape"), int(p.cursorShape));
     s.setValue(QStringLiteral("Columns"), p.columns);
     s.setValue(QStringLiteral("Rows"), p.rows);
@@ -277,6 +293,13 @@ void Profiles::set(const Profile &p)
     s.setValue(QStringLiteral("TitleSize"), p.titleSize);
     s.setValue(QStringLiteral("TitleTty"), p.titleTty);
     s.setValue(QStringLiteral("CustomTitle"), p.customTitle);
+    s.setValue(QStringLiteral("DisplayAnsi"), p.ansiColors);
+    s.setValue(QStringLiteral("TitleSettings"), p.titleSettings);
+    s.setValue(QStringLiteral("DeleteSendsControlH"), p.deleteSendsControlH);
+    s.setValue(QStringLiteral("PasteNewlinesAsReturns"), p.pasteNewlinesAsReturns);
+    s.setValue(QStringLiteral("ScrollOnInput"), p.scrollOnInput);
+    s.setValue(QStringLiteral("SetLocale"), p.setLocale);
+    s.setValue(QStringLiteral("Encoding"), p.encoding);
     emit changed(p.name);
 }
 

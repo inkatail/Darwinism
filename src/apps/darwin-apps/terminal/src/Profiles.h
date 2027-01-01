@@ -17,17 +17,28 @@ struct Profile {
     qreal fontPointSize = 10;
     bool antialias = true;
     bool boldFonts = true;
-    bool brightBold = true;
-    bool blinkCursor = false;
+    bool brightBold = false;
+    bool blinkCursor = false, blinkText = true;
     CursorShape cursorShape = Block;
     int columns = 80, rows = 24;
-    int scrollback = 10000;
-    ExitAction onExit = CloseIfClean;
+    // Rows kept; 0 is as many as the memory holds.
+    int scrollback = 0;
+    ExitAction onExit = DontClose;
     QString command;
-    bool audibleBell = true, visualBell = true;
+    bool audibleBell = true, visualBell = false;
+    // Off in Terminal; on here, as the keys of Linux shells expect it.
     bool optionAsMeta = true;
+    bool ansiColors = true;
+    // Control-V before each byte of a character beyond ASCII.
+    bool escapeNonAscii = false;
+    // The number pad sends its own codes while a program asks for them.
+    bool keypadMode = false;
+    bool deleteSendsControlH = false, pasteNewlinesAsReturns = true;
+    bool scrollOnInput = true, setLocale = true;
+    // The codec the program in the window speaks.
+    QString encoding = QStringLiteral("UTF-8");
     QString termType = QStringLiteral("xterm-256color");
-    bool titleProcess = true, titleShell = false, titleSize = true, titleTty = false;
+    bool titleProcess = true, titleShell = false, titleSize = true, titleTty = false, titleSettings = false;
     QString customTitle = QStringLiteral("Terminal");
     bool builtIn = false;
 

@@ -2,12 +2,37 @@
 <wayfire>
 	<plugin name="themed-open-close">
 		<_short>Themed Open and Close</_short>
-		<_long>Adds the effect "pop" for opening and closing windows to the animate plugin: the window grows to its size from a little smaller as it fades in. Choose it with animate's open_animation and close_animation options.</_long>
+		<_long>Adds two effects for opening and closing windows to the animate plugin. With "pop" the window grows to its size from a little smaller as it fades in. With "return" a closing window goes back into the icon it was opened from. Choose it with animate's open_animation and close_animation options.</_long>
 		<category>Effects</category>
 		<option name="pop_duration" type="animation">
 			<_short>Pop duration</_short>
 			<_long>How long the pop effect takes, and its curve.</_long>
 			<default>200ms circle</default>
+		</option>
+		<option name="return_duration" type="animation">
+			<_short>Return duration</_short>
+			<_long>How long a fading window takes to go when it closes with the effect "return", and its curve.</_long>
+			<default>150ms linear</default>
+		</option>
+		<option name="popping" type="string">
+			<_short>Popping programs</_short>
+			<_long>App IDs of the programs whose windows pop, separated by spaces; windows of others are there at once, except dialogs. Empty: all pop.</_long>
+			<default></default>
+		</option>
+		<option name="fading" type="string">
+			<_short>Fading programs</_short>
+			<_long>App IDs of the programs whose windows only fade, separated by spaces.</_long>
+			<default></default>
+		</option>
+		<option name="from_icon_ms" type="int">
+			<_short>Out of an icon</_short>
+			<_long>How many milliseconds a window takes to grow out of the icon it was opened from. 0: it opens like any other.</_long>
+			<default>0</default>
+		</option>
+		<option name="from_far_icon_ms" type="int">
+			<_short>Out of a far icon</_short>
+			<_long>How many milliseconds are added at most when the icon is far away.</_long>
+			<default>0</default>
 		</option>
 	</plugin>
 </wayfire>

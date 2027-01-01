@@ -14,6 +14,10 @@ description = "The desktop of OS X 10.9, with its Notification Center beside the
 order = 10
 first_choices = "plain"
 
+# The Log Out dialog's tick box, on until it is unticked once.
+[session]
+reopen_programs = true
+
 [strings]
 about_computer = "About This Mac"
 settings = "System Preferences"
@@ -38,8 +42,8 @@ joined_tool_bar_apps = [
 # darwinism-about-classic stays out: the original About panel has no toolbar.
 # 10.9.5's About This Mac cannot go full screen, so it gets no fullscreen
 # button even on its resizable Storage page (RE_SPEC U7.3). Neither can its
-# System Preferences (RE_SPEC_SystemPreferences 3.2).
-no_fullscreen_button_apps = ["darwinism-about", "darwinism-settings"]
+# System Preferences (RE_SPEC_SystemPreferences 3.2) or System Information.
+no_fullscreen_button_apps = ["darwinism-about", "darwinism-settings", "darwinism-system-information"]
 # The classic About This Mac panel is an NSPanel with NSUtilityWindowMask on
 # 10.9.5 (AboutThisMac.nib styleMask 147 = Titled|Closable|Utility|
 # NonactivatingPanel): it gets the compact utility title bar with smaller
@@ -54,9 +58,11 @@ button_order = ["close", "minimize", "maximize"]
 
 [panel]
 left = ["logo", "app_name", "menus"]
-right = ["tray", "bluetooth", "network", "volume", "battery", "input", "clock", "user", "search", "notifications"]
+right = ["tray", "bluetooth", "network", "eject", "volume", "battery", "input", "clock", "user", "search", "notifications"]
 translucent_menu_bar = true
 quit_label = "Quit %1"
+# The Help menu finds the entries of the program's other menus.
+menu_search = { titles = ["Help"], label = "Search", entries = "Menu Items", nothing_found = "No Results Found", key = ["Super", "?"] }
 # The Apple menu follows HIToolbox's StandardMenus.nib (menuID -21629) as
 # OS X 10.9.5 instantiates it: About This Mac, Software Update… and the
 # App Store item (the template's "Mac OS X Software…", retitled through
@@ -79,17 +85,20 @@ logo_menu = [
     { label = "Force Quit…", action = "force_quit", shortcut = ["Alt", "Super", "⎋"] },
     { separator = true },
     { label = "Sleep", command = ["systemctl", "suspend"] },
-    { label = "Restart…", command = ["systemctl", "reboot"], confirm = { title = "Are you sure you want to restart your computer now?", text = "If you do nothing, the computer will restart automatically in %1 seconds.", button = "Restart", cancel = "Cancel", icon = "system-reboot", seconds = 60 }, with_option = { label = "Restart", command = ["systemctl", "reboot"] } },
-    { label = "Shut Down…", command = ["systemctl", "poweroff"], confirm = { title = "Are you sure you want to shut down your computer now?", text = "If you do nothing, the computer will shut down automatically in %1 seconds.", button = "Shut Down", cancel = "Cancel", icon = "system-shutdown", seconds = 60 }, with_option = { label = "Shut Down", command = ["systemctl", "poweroff"] } },
+    { label = "Restart…", command = ["systemctl", "reboot"], confirm = { title = "Are you sure you want to restart your computer now?", text = "If you do nothing, the computer will restart automatically in %1 seconds.", button = "Restart", cancel = "Cancel", icon = "system-reboot", seconds = 60, option = { label = "Reopen windows when logging back in", choice = "session.reopen_programs" } }, with_option = { label = "Restart", command = ["systemctl", "reboot"] } },
+    { label = "Shut Down…", command = ["systemctl", "poweroff"], confirm = { title = "Are you sure you want to shut down your computer now?", text = "If you do nothing, the computer will shut down automatically in %1 seconds.", button = "Shut Down", cancel = "Cancel", icon = "system-shutdown", seconds = 60, option = { label = "Reopen windows when logging back in", choice = "session.reopen_programs" } }, with_option = { label = "Shut Down", command = ["systemctl", "poweroff"] } },
     { separator = true },
-    { label = "Log Out {user}…", command = ["sh", "-c", "kill \"$DESKTOP_SESSION_PID\""], shortcut = ["Shift", "Super", "Q"], confirm = { title = "Are you sure you want to quit all applications and log out now?", text = "If you do nothing, you will be logged out automatically in %1 seconds.", button = "Log Out", cancel = "Cancel", icon = "system-log-out", seconds = 60 }, with_option = { label = "Log Out {user}", command = ["sh", "-c", "kill \"$DESKTOP_SESSION_PID\""] } },
+    { label = "Log Out {user}…", named = "log_out", command = ["sh", "-c", "kill \"$DESKTOP_SESSION_PID\""], shortcut = ["Shift", "Super", "Q"], confirm = { title = "Are you sure you want to quit all applications and log out now?", text = "If you do nothing, you will be logged out automatically in %1 seconds.", button = "Log Out", cancel = "Cancel", icon = "system-log-out", seconds = 60, option = { label = "Reopen windows when logging back in", choice = "session.reopen_programs" } }, with_option = { label = "Log Out {user}", command = ["sh", "-c", "kill \"$DESKTOP_SESSION_PID\""] } },
 ]
 clock_format = "ddd h:mm AP"
 clock_menu_date_format = "long"
 clock_words = { analog_label = "View as Analog", digital_label = "View as Digital", time_format = "h:mm:ss AP", settings_label = "Open Date & Time Preferences…", settings_command = ["darwinism-settings", "datetime"] }
 
-# The first menu opens from the desktop's name, plain's "Desktop" unless it
-# is changed in System Preferences, Desktop.
+# The first menu opens from the desktop's name, which System Preferences,
+# Desktop, changes. In OS X the desktop is Finder's.
+[desktop_menus]
+name = "Finder"
+
 [[desktop_menus.menus]]
 entries = [
     { label = "{string:settings}…", command = ["darwinism-settings", "desktop"] },
@@ -136,7 +145,10 @@ switch_window = "<super> KEY_GRAVE"
 minimize_window = "<super> KEY_M"
 fullscreen_window = "<ctrl> <super> KEY_F"
 force_quit = "<alt> <super> KEY_ESC"
+log_out = "<shift> <super> KEY_Q"
+log_out_without_asking = "<alt> <shift> <super> KEY_Q"
 lock = "<ctrl> <super> KEY_L"
+help_menu = "<shift> <super> KEY_SLASH"
 tile_top_left = "<ctrl> <alt> KEY_U"
 tile_top_right = "<ctrl> <alt> KEY_I"
 tile_bottom_left = "<ctrl> <alt> KEY_J"
@@ -145,6 +157,10 @@ tile_bottom_right = "<ctrl> <alt> KEY_K"
 # fields on Linux, which the Mac does with Option.
 previous_desktop = "<ctrl> <alt> KEY_LEFT"
 next_desktop = "<ctrl> <alt> KEY_RIGHT"
+
+[game_keys]
+# Mission Control and Launchpad open over a full-screen program, as on the original.
+full_screen = "x11"
 
 [desktops]
 count = 1
@@ -257,6 +273,19 @@ title = "Secure Empty {string:trash} permanently erases the items in the {string
 text = "If you choose Secure Empty {string:trash}, you can’t recover the items unless you’ve backed them up."
 button = "Secure Empty {string:trash}"
 
+# loginwindow's window; the words are its own.
+[force_quit]
+restarted = { darwinism-finder = ["darwinism-finder", "--dbus"] }
+
+[force_quit.words]
+title = "Force Quit Applications"
+prompt = "If an application doesn’t respond for a while, select its name and click Force Quit."
+prompt_restart = "If an application doesn’t respond for a while, select its name and click Relaunch."
+note = "You can open this window by pressing Command-Option-Escape."
+force_quit = "Force Quit"
+restart = "Relaunch"
+confirm_several = "Do you want to force the %1 selected applications to quit?"
+
 [dock.words]
 force_quit = "Force Quit"
 relaunch = "Relaunch"
@@ -269,6 +298,7 @@ assign_other_display = "Desktop %1 on Display %2"
 not_responding = "Application Not Responding"
 show_in_file_manager = "Show in Finder"
 show_all_windows = "Show All Windows"
+show_recents = "Show Recents"
 hide_others = "Hide Others"
 hiding_on = "Turn Hiding On"
 hiding_off = "Turn Hiding Off"
@@ -298,14 +328,36 @@ view_fan = "Fan"
 programs_folder = "Applications"
 open_app_grid = "Open {string:app_grid}"
 
+[desktop_files]
+order = "none"
+info_command = ["darwinism-file-action", "info"]
+quick_look_command = ["darwinism-finder", "--quick-look"]
+options_command = ["darwinism-finder", "--desktop-view-options"]
+
 [desktop_files.words]
 new_folder_name = "untitled folder"
+info = "Get Info"
+quick_look = "Quick Look “%1”"
 change_background = "Change Desktop Background…"
 clean_up = "Clean Up"
-sort_by_name = "Sort By Name"
-sort_by_kind = "Sort By Kind"
-sort_by_modified = "Sort By Date Modified"
-sort_by_added = "Sort By Date Added"
+clean_up_by = "Clean Up By"
+sort_by = "Sort By"
+sort_by_none = "None"
+sort_by_grid = "Snap to Grid"
+sort_by_name = "Name"
+sort_by_kind = "Kind"
+sort_by_opened = "Date Last Opened"
+sort_by_added = "Date Added"
+sort_by_modified = "Date Modified"
+sort_by_created = "Date Created"
+sort_by_size = "Size"
+sort_by_tags = "Tags"
+show_options = "Show View Options"
+hide_options = "Hide View Options"
+# OS X 10.9 renames with the Return key only.
+rename = ""
+no_items = "No"
+no_bytes = "Zero bytes"
 
 [settings]
 name = "{string:settings}"
@@ -322,7 +374,12 @@ extensions_group_on = "Turned On"
 extensions_group_off = "Turned Off"
 extensions_switch = "Turn On %1"
 extensions_open_folder = "Open Extensions Folder…"
-desktops_title = "Overview"
+# The panes' names on the original (NSPrefPaneIconLabel); the Dock's pane also
+# holds the menu bar's settings, the App Store's the software update.
+desktops_title = "Mission\nControl"
+desktop_title = "Desktop &\nScreen Saver"
+dock_title = "Dock"
+update_title = "App Store"
 desktops_swipe_three = "Swipe left or right with three fingers"
 desktops_swipe_four = "Swipe left or right with four fingers"
 desktops_drag_to_edge = "A window held at the screen’s edge moves to the next desktop"
@@ -331,12 +388,12 @@ windows_snap_note = "Dragging a window to an edge, a corner or the top resizes i
 windows_drag_key_super = "Super (Command)"
 windows_drag_key_alt = "Alt (Option)"
 keyboard_title = "Keyboard"
-keyboard_category_desktops = "Overview"
+keyboard_category_desktops = "Mission Control"
 keyboard_category_launching = "App Grid & Search"
 keyboard_category_programs = "App Shortcuts"
 keyboard_tab_input_sources = "Input Sources"
 keyboard_tab_shortcuts = "Shortcuts"
-shortcut_window_overview = "Overview"
+shortcut_window_overview = "Mission Control"
 shortcut_show_desktop = "Show Desktop"
 shortcut_previous_desktop = "Move left a space"
 shortcut_next_desktop = "Move right a space"
@@ -556,8 +613,8 @@ settings_label = "Users & Groups Preferences…"
 settings_command = ["darwinism-settings", "users"]
 
 [status.input]
-show_name_label = "Show Name of Source in Menu Bar"
-hide_name_label = "Hide Name of Source in Menu Bar"
+show_name_label = "Show Input Source Name"
+hide_name_label = "Hide Input Source Name"
 settings_label = "Open Keyboard Preferences…"
 settings_command = ["darwinism-settings", "keyboard"]
 
@@ -578,6 +635,12 @@ device_settings = [
     { icon = "tablet", label = "Open Trackpad Preferences…", command = ["darwinism-settings", "trackpad"] },
     { icon = "audio", label = "Open Sound Preferences…", command = ["darwinism-settings", "sound"] },
 ]
+
+[status.eject]
+none_label = "No Drives"
+open_label = "Open %1"
+close_label = "Close %1"
+eject_label = "Eject %1"
 
 [status.battery]
 show_percentage = false
@@ -644,6 +707,8 @@ unknown = "Unknown"
 software = "Software"
 computer = "Computer"
 startup_disk = "Startup Disk"
+# The startup volume's name until its owner changes it in the Finder.
+startup_volume = "Macintosh HD"
 mac = "Mac"
 update = "Software Update…"
 # SPInfoSystemView.nib archives the Overview button as 'System Report…'

@@ -7,7 +7,6 @@
 #include "Models.h"
 
 #include <QApplication>
-#include <QCheckBox>
 #include <QComboBox>
 #include <QDateTime>
 #include <QDir>
@@ -86,16 +85,15 @@ bool SmartQuery::save(const QString &path) const
     return f.status() == QSettings::NoError;
 }
 
-QString SmartQuery::saveNew() const
+QString SmartQuery::saveAs(const QString &path)
 {
-    const QString dir = folder();
-    QDir().mkpath(dir);
-    QString base = name.trimmed();
-    base.replace(QLatin1Char('/'), QLatin1Char('-'));
-    if (base.isEmpty())
-        base = QApplication::translate("Finder", "Untitled Smart Folder");
-    const QString path = QDir(dir).filePath(FileUtil::uniqueName(dir, base + QLatin1String(kSuffix), false));
-    return save(path) ? path : QString();
+    const QFileInfo info(path);
+    name = info.fileName();
+    if (name.endsWith(QLatin1String(kSuffix), Qt::CaseInsensitive))
+        name.chop(int(qstrlen(kSuffix)));
+    const QString dir = info.absolutePath();
+    const QString file = QDir(dir).filePath(FileUtil::uniqueName(dir, name + QLatin1String(kSuffix), false));
+    return save(file) ? file : QString();
 }
 
 static bool kindMatches(const QString &kind, const QString &path, const QFileInfo &fi)
@@ -158,27 +156,26 @@ std::function<bool(const QString &, const QFileInfo &)> SmartQuery::matcher() co
     return [q](const QString &path, const QFileInfo &fi) { return q.matches(path, fi); };
 }
 
-SmartFolderDialog::SmartFolderDialog(const SmartQuery &start, const QString &here, QWidget *parent)
+SmartFolderDialog::SmartFolderDialog(const QString &file, QWidget *parent)
     : MacDialog(parent)
-    , m_here(here)
+    , m_file(file)
 {
+    const SmartQuery start = SmartQuery::load(file);
     setAttribute(Qt::WA_DeleteOnClose);
     setWindowModality(Qt::NonModal);
     setLightsEnabled(true, true, false);
-    setWindowTitle(tr("New Smart Folder"));
+    setWindowTitle(tr("Edit Smart Folder"));
     auto *v = new QVBoxLayout(body());
     v->setContentsMargins(20, 14, 20, 16);
     auto *f = new QFormLayout;
     f->setLabelAlignment(Qt::AlignRight);
 
-    m_name = new QLineEdit(start.name.isEmpty() ? tr("Untitled Smart Folder") : start.name, this);
+    m_name = new QLineEdit(start.name, this);
     f->addRow(tr("Save As:"), m_name);
 
     m_where = new QComboBox(this);
     m_where->addItem(tr("This Mac"), QString());
-    if (!here.isEmpty() && here != QDir::homePath())
-        m_where->addItem(QStringLiteral("“%1”").arg(FileUtil::displayName(QFileInfo(here))), here);
-    if (!start.root.isEmpty() && m_where->findData(start.root) < 0)
+    if (!start.root.isEmpty())
         m_where->addItem(QStringLiteral("“%1”").arg(FileUtil::displayName(QFileInfo(start.root))), start.root);
     m_where->setCurrentIndex(qMax(0, m_where->findData(start.root)));
     f->addRow(tr("Search:"), m_where);
@@ -214,9 +211,6 @@ SmartFolderDialog::SmartFolderDialog(const SmartQuery &start, const QString &her
     m_count = new QLabel(this);
     m_count->setEnabled(false);
     v->addWidget(m_count);
-    m_sidebar = new QCheckBox(tr("Add To Sidebar"), this);
-    m_sidebar->setChecked(true);
-    v->addWidget(m_sidebar);
 
     auto *buttons = new QHBoxLayout;
     auto *cancel = new AquaButton(tr("Cancel"), this);
@@ -302,11 +296,10 @@ void SmartFolderDialog::save()
     }
     if (q.name.isEmpty())
         q.name = tr("Untitled Smart Folder");
-    const QString path = m_file.isEmpty() ? q.saveNew() : (q.save(m_file) ? m_file : QString());
-    if (path.isEmpty()) {
-        Alerts::warning(this, tr("The Smart Folder couldn’t be saved in “%1”.").arg(SmartQuery::folder()));
+    if (!q.save(m_file)) {
+        Alerts::warning(this, tr("The Smart Folder couldn’t be saved in “%1”.").arg(QFileInfo(m_file).absolutePath()));
         return;
     }
-    emit saved(path, m_sidebar->isChecked());
+    emit saved();
     accept();
 }

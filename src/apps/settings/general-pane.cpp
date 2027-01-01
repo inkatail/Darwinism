@@ -205,10 +205,22 @@ GeneralPane::GeneralPane(Choices& choices, QWidget* parent) : QWidget(parent), c
         [this, sidebar](int index) { chooseSidebarSize(sidebar->itemData(index).toInt()); });
 
     addLabel(word("general_scroll_bars", "Show scroll bars:"), 138);
-    addRadios("general_scroll_bars",
+    QButtonGroup* scroll_bars = addRadios("general_scroll_bars",
         {word("general_scroll_bars_automatic", "Automatically based on mouse or trackpad"),
             word("general_scroll_bars_scrolling", "When scrolling"), word("general_scroll_bars_always", "Always")},
         controls_left, 138);
+    const QStringList scroll_bar_modes{
+        QStringLiteral("automatic"), QStringLiteral("when_scrolling"), QStringLiteral("always")};
+    const QString scroll_bar_mode = choices.value(QStringLiteral("interface"), QStringLiteral("scroll_bars")).toString();
+    scroll_bars->button(int(qMax(0, scroll_bar_modes.indexOf(scroll_bar_mode))))->setChecked(true);
+    connect(scroll_bars, &QButtonGroup::idClicked, this, [this, scroll_bar_modes](int id) {
+        const QString problem =
+            this->choices.set(QStringLiteral("interface"), QStringLiteral("scroll_bars"), scroll_bar_modes.value(id));
+        if (!problem.isEmpty())
+        {
+            tellNotSaved(this, this->choices, problem);
+        }
+    });
 
     addLabel(word("general_scroll_click", "Click in the scroll bar to:"), 201);
     addRadios("general_scroll_click",

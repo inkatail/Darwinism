@@ -19,6 +19,8 @@ Item {
     readonly property real toolbarHeight: looks.toolbar_height ?? 20
     readonly property var memoryInfo: host ? host.memoryInfo : ({})
     readonly property var storageInfo: host ? host.storageInfo : ({})
+    // Displays' and Storage's buttons have the regular size (the nibs' 13).
+    readonly property var largeButtonFont: ({ family: host ? host.typeFor("interface").family : "", size: 13 })
     readonly property bool storageScanning: host ? (host.storageScanning ?? false) : false
 
     width: host ? host.wantedWidth : 586
@@ -176,7 +178,8 @@ Item {
     // else "Encrypted Volume" for an encrypted volume, else "Untitled"
     // (the original's key is the typo'd DISC_UNTITLED).
     function partitionTitle(partition) {
-        const name = partition.name ? String(partition.name) : ""
+        // The startup volume is called as the Finder calls it.
+        const name = String(partition.name || (partition.boot ? word("startup_volume", host.factFor("startup_disk")) : ""))
         if (name.length > 0) {
             return name
         }
@@ -190,7 +193,7 @@ Item {
     // 126 when the stack is shorter than 126 and the disk title's longest
     // line is wider than the title field minus 8. The cell itself is 30
     // points taller than the box, and the box's top sits at y=27.
-    function storageBoxHeight(disk, metrics) {
+    function storageBoxHeight(disk) {
         const partitions = disk.partitions ?? []
         let stack = 0
         for (const partition of partitions) {
@@ -201,9 +204,24 @@ Item {
         }
         let measured = 0
         for (const line of String(diskTitle(disk)).split("\n")) {
-            measured = Math.max(measured, metrics.advanceWidth(line))
+            measured = Math.max(measured, storageTitleMetrics.advanceWidth(line))
         }
         return (126 > stack && measured > 121 - 8) ? 126 : stack
+    }
+
+    FontMetrics {
+        id: storageTitleMetrics
+        font.family: root.host ? root.host.typeFor("about_label").family : ""
+        font.pixelSize: 11
+    }
+
+    // As high as all disks together (SPInfoDisksView layoutSubviews).
+    readonly property real storageDocumentHeight: {
+        let height = 3
+        for (const disk of storageInfo.disks ?? []) {
+            height += 30 + storageBoxHeight(disk)
+        }
+        return height
     }
 
     // The capacity bar's segments in drawRect:'s order (color indices
@@ -471,9 +489,11 @@ Item {
                 fill: ({ image: root.looks.picture ?? "images/about.png", fit: "contain" })
             }
 
+            // A text field holds its text 2 in from its frame: so this and the
+            // other texts of these pages.
             Text {
-                x: 305
-                y: 25
+                x: 307
+                y: 24
                 width: 263
                 height: 29
                 elide: Text.ElideRight
@@ -485,7 +505,7 @@ Item {
             }
 
             Text {
-                x: 305
+                x: 307
                 y: 56
                 width: 263
                 height: 17
@@ -510,10 +530,10 @@ Item {
                 Row {
                     required property var modelData
                     // SPInfoSystemView.nib gives every row one 263-pixel field
-                    // at x=306. The value follows its own label, not a fixed column.
-                    x: 306
+                    // at x=306, its text 2 in. The value follows its own label, not a fixed column.
+                    x: 308
                     y: modelData.top
-                    width: 263
+                    width: 259
                     height: 14
                     visible: modelData.value !== ""
                     spacing: 8
@@ -529,7 +549,7 @@ Item {
                         font.bold: true
                     }
                     Text {
-                        width: Math.max(0, 263 - labelText.implicitWidth - 8)
+                        width: Math.max(0, 259 - labelText.implicitWidth - 8)
                         elide: Text.ElideRight
                         text: modelData.value
                         color: root.textColor()
@@ -579,6 +599,8 @@ Item {
             ListView {
                 id: displayList
 
+                // Inside the scroll view's border (recording).
+                y: 1
                 width: 592
                 height: 341
                 clip: true
@@ -616,7 +638,7 @@ Item {
                     }
 
                     Text {
-                        x: root.displayContainerX(displayDelegate.width) + 27
+                        x: root.displayContainerX(displayDelegate.width) + 29
                         y: 234
                         width: 272
                         height: 19
@@ -628,7 +650,7 @@ Item {
                         font.bold: true
                     }
                     Text {
-                        x: root.displayContainerX(displayDelegate.width) + 27
+                        x: root.displayContainerX(displayDelegate.width) + 29
                         y: 261
                         width: 272
                         height: 14
@@ -638,7 +660,7 @@ Item {
                         font.pixelSize: 11
                     }
                     Text {
-                        x: root.displayContainerX(displayDelegate.width) + 27
+                        x: root.displayContainerX(displayDelegate.width) + 29
                         y: 281
                         width: 272
                         height: 14
@@ -683,7 +705,7 @@ Item {
                 width: 183
                 looks: root.largeButtonLooks
                 fonts: root.host.fonts
-                labelFont: root.host.typeFor("about_button")
+                labelFont: root.largeButtonFont
                 themeDirectory: root.host.themeDirectory
                 text: root.word("displays_preferences", "Displays Preferences…")
                 enabled: root.hasCommand("displays_command")
@@ -701,44 +723,40 @@ Item {
             ListView {
                 id: storageList
 
-                // The nib's clip view {{1,1},{585,433}} inside the scroll
-                // view {{-1,60},{587,435}} sits at page x=0..585, and the
-                // doc view SPInfoDisksView starts at its origin — so the
-                // list itself starts at page x=0 (a ListView positions its
-                // delegates, so the offset belongs here, not on the
-                // delegate). The old x=-1 put the cells at page −1..567.
-                x: 0
+                // The scroll view's edges lie outside the page, but for the
+                // line below it.
                 width: 585
-                height: Math.max(0, parent.height - 59)
+                height: Math.max(0, parent.height - 61)
                 clip: true
-                model: [root.storageInfo]
+                model: root.storageInfo.disks ?? []
+                boundsBehavior: Flickable.StopAtBounds
+                // SPInfoDisksView layoutSubviews 0x100013d5c: the first disk
+                // is 5 higher than the page, and 3 are left at the end.
+                header: Item { height: -5 }
+                footer: Item { height: 8 }
 
                 delegate: Item {
                     id: storageDelegate
                     required property var modelData
+                    required property int index
 
                     // The disk cell's design width is 568 (SPInfoDiskCell.nib),
                     // so with the list at page x=0 the cell spans page
                     // x 0..568, inside the 569-wide doc view.
                     width: 568
                     // SPInfoDiskCell layoutSubviews: cell height = 30 + box.
-                    height: 30 + root.storageBoxHeight(modelData, storageTitleMetrics)
+                    height: 30 + root.storageBoxHeight(modelData)
 
                     // SPInfoDiskCell drawRect: @0x10000add8 fills the cell
                     // with calibrated white 0.95 (#f2f2f2) before super
                     // draws the subviews.
                     Rectangle {
                         anchors.fill: parent
-                        color: ThemeValues.color(root.looks.storage_disk_cell_background ?? "#f2f2f2")
-                    }
-
-                    FontMetrics {
-                        id: storageTitleMetrics
-                        font.family: root.host.typeFor("about_label").family
-                        font.pixelSize: 11
+                        color: ThemeValues.color(root.looks.storage_disk_cell_background ?? "#f4f4f4")
                     }
 
                     InfoSeparator {
+                        visible: storageDelegate.index > 0
                         y: 11
                         width: parent.width
                         height: 6
@@ -753,6 +771,8 @@ Item {
                         width: 121
                         height: 52
                         horizontalAlignment: Text.AlignHCenter
+                        lineHeightMode: Text.FixedHeight
+                        lineHeight: 14
                         wrapMode: Text.WordWrap
                         text: root.diskTitle(storageDelegate.modelData)
                         color: root.textColor()
@@ -779,7 +799,7 @@ Item {
                         x: 124
                         y: 27
                         width: 447
-                        height: root.storageBoxHeight(storageDelegate.modelData, storageTitleMetrics)
+                        height: root.storageBoxHeight(storageDelegate.modelData)
 
                         Repeater {
                             model: storageDelegate.modelData.partitions ?? []
@@ -799,30 +819,34 @@ Item {
 
                                 property var legendSizes: root.storageLegendSizes(modelData)
 
-                                // The outer NSBox with NSGrooveBorder: a
-                                // dark line inside a light one.
-                                Rectangle {
+                                // The outer NSBox {{10,2},{407,107}}. A
+                                // group box (NSBoxType 0) is drawn 3 in
+                                // from its frame.
+                                Shell.Fill {
+                                    visible: root.looks.group_box !== undefined
                                     x: 10
                                     y: 3
                                     width: 407
                                     height: 107
-                                    color: "transparent"
+                                    themeDirectory: root.host.themeDirectory
+                                    fill: root.looks.group_box ?? ({})
+                                }
+                                Rectangle {
+                                    visible: root.looks.group_box === undefined
+                                    x: 13
+                                    y: 5
+                                    width: 401
+                                    height: 101
+                                    radius: 4
+                                    color: ThemeValues.color(root.looks.storage_box_fill ?? "#00000009")
                                     border.width: 1
-                                    border.color: ThemeValues.color(root.looks.storage_groove_color ?? "#9a9a9a")
-
-                                    Rectangle {
-                                        anchors.fill: parent
-                                        anchors.margins: 1
-                                        color: "transparent"
-                                        border.width: 1
-                                        border.color: ThemeValues.color(root.looks.storage_groove_highlight ?? "#ffffff")
-                                    }
+                                    border.color: ThemeValues.color(root.looks.storage_box_line_color ?? "#0000001e")
                                 }
 
                                 // _titleField, 12pt regular: the volume name.
                                 Text {
-                                    x: 28
-                                    y: 15
+                                    x: 30
+                                    y: 16
                                     width: 171
                                     height: 16
                                     elide: Text.ElideRight
@@ -841,9 +865,10 @@ Item {
                                 // file-size formatter.
                                 Text {
                                     x: 197
-                                    y: 15
-                                    width: 203
+                                    y: 16
+                                    width: 201
                                     height: 16
+                                    horizontalAlignment: Text.AlignRight
                                     elide: Text.ElideRight
                                     text: !partitionCell.modelData.capacity_bytes
                                         ? ""
@@ -863,19 +888,25 @@ Item {
                                 // DiskScanCompleted (verified). It spins while
                                 // the background category scan runs.
                                 Image {
+                                    id: scanSpinner
                                     x: 25
                                     y: 41
                                     width: 16
                                     height: 16
-                                    visible: root.storageScanning
-                                    source: root.picture("storage_spinner_picture", "images/about-spinner.png")
+                                    visible: spinning
+                                    readonly property bool spinning: root.storageScanning && partitionCell.modelData.scanned !== true
+                                    source: root.picture("storage_spinner_picture", "images/spinner.png")
 
-                                    NumberAnimation on rotation {
-                                        running: root.storageScanning
-                                        from: 0
-                                        to: 360
-                                        duration: 1000
-                                        loops: Animation.Infinite
+                                    sourceSize: Qt.size(32, 32)
+                                    smooth: true
+                                    mipmap: true
+
+                                    // CoreUI: twelve steps, 24 of them a second.
+                                    Timer {
+                                        running: scanSpinner.spinning
+                                        interval: 1000 / 24
+                                        repeat: true
+                                        onTriggered: scanSpinner.rotation = (scanSpinner.rotation + 30) % 360
                                     }
                                 }
 
@@ -1066,22 +1097,32 @@ Item {
                                             // width 0.5 (+[NSBezierPath
                                             // setDefaultLineWidth:]) -- a
                                             // half-transparent black hairline
-                                            // border, not an opaque gray.
-                                            // QML borders are integer-width
-                                            // and inside the rect, so the
-                                            // port uses a 1pt black-0.5 edge.
+                                            // border, not an opaque gray. On
+                                            // whole pixels that is an edge
+                                            // half covered by the color, with
+                                            // half of the line over it.
                                             Rectangle {
+                                                id: swatch
+                                                readonly property color full: ThemeValues.color(modelData.color)
                                                 x: modelData.swatch
                                                 y: 7
                                                 width: 10
                                                 height: 10
-                                                color: ThemeValues.color(modelData.color)
-                                                border.width: 1
-                                                border.color: ThemeValues.color(root.looks.storage_swatch_border_color ?? "#80000000")
+                                                color: Qt.rgba(full.r, full.g, full.b, 0.5)
+                                                Rectangle {
+                                                    anchors.fill: parent
+                                                    color: ThemeValues.color(root.looks.storage_swatch_border_color ?? "#00000080")
+                                                    opacity: 0.5
+                                                }
+                                                Rectangle {
+                                                    anchors.fill: parent
+                                                    anchors.margins: 1
+                                                    color: swatch.full
+                                                }
                                             }
 
                                             Text {
-                                                x: modelData.name
+                                                x: modelData.name + 2
                                                 y: 7
                                                 width: modelData.nameWidth
                                                 height: 13
@@ -1094,7 +1135,7 @@ Item {
                                             }
 
                                             Text {
-                                                x: modelData.size
+                                                x: modelData.size + 2
                                                 y: 22
                                                 width: 50
                                                 height: 12
@@ -1113,13 +1154,28 @@ Item {
                 }
             }
 
+            Rectangle {
+                y: storageList.height
+                width: parent.width
+                height: 1
+                color: ThemeValues.color(root.looks.storage_line_color ?? "#bebebe")
+            }
+            // The scroll view's border: its left and top sides lie outside the
+            // page (SPInfoHardDiskView.nib, {{-1,60},{587,435}}).
+            Rectangle {
+                x: parent.width - 1
+                width: 1
+                height: storageList.height
+                color: ThemeValues.color(root.looks.storage_line_color ?? "#bebebe")
+            }
+
             Shell.PushButton {
                 x: 450
                 y: Math.max(0, parent.height - 44)
                 width: 122
                 looks: root.largeButtonLooks
                 fonts: root.host.fonts
-                labelFont: root.host.typeFor("about_button")
+                labelFont: root.largeButtonFont
                 themeDirectory: root.host.themeDirectory
                 text: root.word("disk_utility", "Disk Utility…")
                 // 10.9.5 never disables this button: the only setEnabled:
@@ -1162,15 +1218,19 @@ Item {
                         GradientStop { position: 1; color: ThemeValues.color(root.looks.memory_badge_bottom ?? "#1a6180") }
                     }
                 }
+                // A line of 0.5 (the default width Storage's labels leave
+                // behind), centered 3 in: a quarter of it on each of the
+                // pixels at its two sides.
                 Rectangle {
-                    x: 3
-                    y: 3
-                    width: parent.width - 6
-                    height: parent.height - 6
-                    radius: 3
+                    x: 2
+                    y: 2
+                    width: parent.width - 4
+                    height: parent.height - 4
+                    radius: 4
                     color: "transparent"
-                    border.width: 1
-                    border.color: ThemeValues.color(root.looks.memory_badge_border ?? "#e6ffffff")
+                    opacity: 0.25
+                    border.width: 2
+                    border.color: ThemeValues.color(root.looks.memory_badge_border ?? "#ffffffe6")
                 }
 
                 Text {
@@ -1204,7 +1264,7 @@ Item {
             }
 
             Text {
-                x: 179
+                x: 181
                 y: 22
                 width: 375
                 height: 28
@@ -1215,7 +1275,7 @@ Item {
                 font.pixelSize: 11
             }
             Text {
-                x: 179
+                x: 181
                 y: 59
                 width: 375
                 height: 14
@@ -1226,7 +1286,17 @@ Item {
                 font.pixelSize: 11
             }
 
+            Shell.Fill {
+                visible: root.looks.group_box !== undefined
+                x: 37
+                y: 93
+                width: 512
+                height: 58 * memoryPage.rows + 30
+                themeDirectory: root.host.themeDirectory
+                fill: root.looks.group_box ?? ({})
+            }
             Rectangle {
+                visible: root.looks.group_box === undefined
                 x: 37
                 y: 93
                 width: 512
@@ -1269,9 +1339,9 @@ Item {
                             radius: 5
                             color: ThemeValues.color(moduleTile.modelData.empty
                                 ? (root.looks.memory_slot_empty_fill ?? "#ffffff")
-                                : (root.looks.memory_slot_fill ?? "#808080"))
+                                : (root.looks.memory_slot_fill ?? "#919191"))
                             border.width: moduleTile.modelData.empty ? 2 : 0
-                            border.color: ThemeValues.color(root.looks.memory_slot_empty_border ?? "#808080")
+                            border.color: ThemeValues.color(root.looks.memory_slot_empty_border ?? "#919191")
                             // QML has no dashed Rectangle border; canvas below
                             // draws the original [5, 2] dash pattern instead.
                             visible: !moduleTile.modelData.empty
@@ -1300,7 +1370,7 @@ Item {
                                 context.closePath()
                                 context.fillStyle = ThemeValues.color(root.looks.memory_slot_empty_fill ?? "#ffffff")
                                 context.fill()
-                                context.strokeStyle = ThemeValues.color(root.looks.memory_slot_empty_border ?? "#808080")
+                                context.strokeStyle = ThemeValues.color(root.looks.memory_slot_empty_border ?? "#919191")
                                 context.lineWidth = 2
                                 context.setLineDash([5, 2])
                                 context.stroke()
@@ -1347,7 +1417,7 @@ Item {
             height: 310
 
             Text {
-                x: 60
+                x: 62
                 y: 67
                 width: 92
                 height: 14
@@ -1362,7 +1432,8 @@ Item {
                 y: 26
                 width: 128
                 height: 96
-                fillMode: Image.PreserveAspectFit
+                // As large as it is: its cell only scales down (recording).
+                fillMode: Image.Pad
                 source: root.picture("resources_picture", "images/about-resources.png")
             }
             InfoSeparator {
@@ -1372,7 +1443,7 @@ Item {
                 height: 4
             }
             Text {
-                x: 60
+                x: 62
                 y: 221
                 width: 126
                 height: 14
@@ -1434,11 +1505,13 @@ Item {
                 source: root.picture("service_picture", "images/about-service.png")
             }
             Text {
-                x: 161
+                x: 163
                 y: 27
-                width: 398
+                width: 394
                 height: 112
                 wrapMode: Text.WordWrap
+                lineHeightMode: Text.FixedHeight
+                lineHeight: 14
                 // SPInfoAppleCareView.nib's main text field, verbatim.
                 text: root.word("service_text",
                     "Every Mac comes with a one-year limited warranty and up to 90 days of complimentary telephone technical support.\n\nIf you have purchased an AppleCare Protection Plan, your coverage is extended to three years from your computer's original purchase date.\n\nEven if your coverage has expired, you may still be able to pay for any repairs you need through an Apple-authorized technician.")
@@ -1484,11 +1557,13 @@ Item {
                 source: root.picture("applecare_picture", "images/about-applecare.png")
             }
             Text {
-                x: 161
+                x: 163
                 y: 254
-                width: 398
+                width: 394
                 height: 42
                 wrapMode: Text.WordWrap
+                lineHeightMode: Text.FixedHeight
+                lineHeight: 14
                 // SPInfoAppleCareView.nib's box text field, verbatim.
                 text: root.word("service_plan_text",
                     "At any time within your initial one-year warranty period, you can extend your service coverage up to three years from your computer's original purchase date with the AppleCare Protection Plan.")
@@ -1648,6 +1723,10 @@ Item {
         property bool selected: false
         signal chosen()
 
+        // Where the label begins: in the middle, or where the theme says.
+        readonly property real labelLeft: root.looks.tab_label_left ?? (width - label.width) / 2
+        readonly property bool whitened: area.pressed && root.looks.tab_label_pressed_color !== undefined
+
         // From the middle to where the theme's line for the letters is.
         readonly property real labelShift: root.looks.tab_label_baseline !== undefined
             ? root.looks.tab_label_baseline - (height - label.height) / 2 - label.baselineOffset : 0
@@ -1679,7 +1758,8 @@ Item {
         // colours. Themes without those keys (plain, or imported before
         // they existed) keep the older art below.
         ToolbarWellItem {
-            anchors.fill: parent
+            width: parent.width
+            height: root.looks.tab_well_height ?? parent.height
             visible: tab.selected && root.looks.tab_well_edge_mid !== undefined
             edgeEnd: ThemeValues.color(root.looks.tab_well_edge_end ?? "#00000000")
             edgeMid: ThemeValues.color(root.host.active
@@ -1748,11 +1828,12 @@ Item {
         // background -- only the text shadow. The port approximates the
         // blurred shadow with a hard 1pt-down copy of the label.
         Text {
-            anchors.centerIn: parent
+            x: tab.labelLeft
+            anchors.verticalCenter: parent.verticalCenter
             anchors.verticalCenterOffset: tab.labelShift + 1
             text: tab.text
             color: ThemeValues.color(root.looks.tab_label_shadow_color ?? "#00000066")
-            font.family: root.host.typeFor("about_button").family
+            font.family: label.font.family
             font.pixelSize: root.host.typeFor("about_button").size
             visible: area.pressed
         }
@@ -1762,23 +1843,27 @@ Item {
         // (RE_SPEC U7.3). Themes without tab_label_emboss_color
         // (plain) draw no emboss.
         Text {
-            anchors.centerIn: parent
+            x: tab.labelLeft
+            anchors.verticalCenter: parent.verticalCenter
             anchors.verticalCenterOffset: tab.labelShift + 1
             text: tab.text
             color: ThemeValues.color(root.looks.tab_label_emboss_color ?? "#00000000")
-            font.family: root.host.typeFor("about_button").family
+            font.family: label.font.family
             font.pixelSize: root.host.typeFor("about_button").size
-            visible: root.looks.tab_label_emboss_color !== undefined
+            visible: root.looks.tab_label_emboss_color !== undefined && !tab.whitened
         }
 
         Text {
             id: label
-            anchors.centerIn: parent
+            x: tab.labelLeft
+            anchors.verticalCenter: parent.verticalCenter
             anchors.verticalCenterOffset: tab.labelShift
             text: tab.text
-            color: root.looks.tab_label_color !== undefined
-                ? ThemeValues.color(root.looks.tab_label_color) : root.textColor()
-            font.family: root.host.typeFor("about_button").family
+            color: tab.whitened ? ThemeValues.color(root.looks.tab_label_pressed_color)
+                : root.looks.tab_label_color !== undefined ? ThemeValues.color(root.looks.tab_label_color) : root.textColor()
+            // The system's own face: its letters are narrower than Lucida
+            // Grande's.
+            font.family: root.host.typeFor("interface").family
             font.pixelSize: root.host.typeFor("about_button").size
         }
 

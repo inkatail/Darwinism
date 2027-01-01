@@ -16,6 +16,8 @@ public:
     explicit DesktopMenu(WindowOpener openWindow, QObject *parent = nullptr);
     ~DesktopMenu() override;
     QList<QMenu *> menus() const { return m_menus; }
+    // What the Dock lists for the Finder's icon, whether it has windows or not.
+    QMenu *dockMenu() const { return m_dockMenu; }
 
     static void syncHardDiskIcon();
     // Puts the disks, discs and servers chosen in Preferences on the desktop.
@@ -28,6 +30,7 @@ private:
 
     WindowOpener m_open;
     QList<QMenu *> m_menus;
+    QMenu *m_dockMenu = nullptr;
     QMenu *m_recent = nullptr;
     QMenu *m_windows = nullptr;
     QMenu *m_newDocument = nullptr;

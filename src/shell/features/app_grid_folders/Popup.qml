@@ -8,6 +8,7 @@ Item {
     id: popup
 
     required property var grid
+    readonly property alias programsPage: page
 
     readonly property real lift: 0
     readonly property real gap: 0
@@ -31,7 +32,8 @@ Item {
         const open = grid.openFolder
         if (open !== null) {
             folder = open
-            from = Qt.point(grid.openFolderPlace.x, grid.openFolderPlace.y + grid.scaledIconSize / 2)
+            const place = grid.placeOfOpenFolder()
+            from = Qt.point(place.x, place.y + grid.scaledIconSize / 2)
         }
     }
 

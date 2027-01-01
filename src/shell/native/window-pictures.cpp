@@ -224,7 +224,7 @@ void WindowPictures::changed()
     emit revisionChanged();
 }
 
-void WindowPictures::takeOverview(int largestSide, const QString& appId)
+void WindowPictures::takeOverview(int largestSide, const QString& appId, bool withMinimized)
 {
     overviewNumber += 1;
     const int this_overview = overviewNumber;
@@ -264,7 +264,7 @@ void WindowPictures::takeOverview(int largestSide, const QString& appId)
     });
 
     compositor.request(
-        "window-rules/list-views", {}, [this, largestSide, appId, this_overview](const QJsonObject& answer) {
+        "window-rules/list-views", {}, [this, largestSide, appId, withMinimized, this_overview](const QJsonObject& answer) {
         if (this_overview != overviewNumber)
         {
             return;
@@ -277,7 +277,7 @@ void WindowPictures::takeOverview(int largestSide, const QString& appId)
             const QJsonObject window = value.toObject();
             // Panels and menus are "views" too.
             if ((window.value("role").toString() != "toplevel") || !window.value("mapped").toBool() ||
-                window.value("minimized").toBool())
+                (window.value("minimized").toBool() && !withMinimized))
             {
                 continue;
             }
@@ -327,6 +327,7 @@ void WindowPictures::takeOverview(int largestSide, const QString& appId)
                         {"lastUsed", window.value("last-focus-timestamp").toDouble()},
                         {"desktop", desktop},
                         {"fullscreen", window.value("fullscreen").toBool()},
+                        {"minimized", window.value("minimized").toBool()},
                         {"picture", QStringLiteral("image://window-picture/%1?%2").arg(path).arg(this_overview)},
                     });
                 }

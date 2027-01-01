@@ -33,6 +33,12 @@ PanelWindow {
         }
     }
     property Component popover: null
+    // A MenuSearch.qml for the menu to have at its top, or null. What is
+    // marked in its results is pointed out in its own menu, which opens as
+    // well, where `placeOfTitle` (a function of a title) says.
+    property var search: null
+    property var placeOfTitle: title => 0
+    signal resultChosen(var result)
 
     property real menuX: 0
     property real menuY: 0
@@ -107,7 +113,7 @@ PanelWindow {
             shownItems = items
             modifiers = 0
             shown.opacity = 1
-            keys.forceActiveFocus()
+            takeKeys()
         } else if (fades) {
             if (justChosen && blinkMs > 0) {
                 blinkingMenu = box.innermost()
@@ -118,6 +124,22 @@ PanelWindow {
             blinkFinished()
         }
         justChosen = false
+    }
+
+    // The search field has the keyboard while there is one; what it does not
+    // use comes back here.
+    onSearchChanged: takeKeys()
+    function takeKeys() {
+        if (!open) {
+            return
+        }
+        const field = box.searchBar?.field ?? null
+        if (field !== null) {
+            field.forceActiveFocus()
+            field.selectAll()
+        } else {
+            keys.forceActiveFocus()
+        }
     }
 
     // --- A press that drags into the menu ------------------------------------------
@@ -226,10 +248,35 @@ PanelWindow {
     Item {
         id: keys
         focus: true
-        Keys.onReleased: event => {
+        Keys.onReleased: event => released(event)
+        Keys.onPressed: event => pressed(event)
+
+        // A key pressed in the search field. What it types or moves in the
+        // text there is left to it.
+        function pressedInSearch(event) {
+            const search = overlay.search
+            const searching = search.searching
+            if (searching && event.key === Qt.Key_Down) {
+                event.accepted = search.moveMark(1)
+            } else if (searching && event.key === Qt.Key_Up) {
+                event.accepted = search.moveMark(-1)
+            } else if (searching && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter)) {
+                if (search.markedResult !== null) {
+                    overlay.resultChosen(search.markedResult)
+                }
+                event.accepted = true
+            } else if (event.key === Qt.Key_Escape || overlay.modifierOf(event.key) !== 0
+                       || (search.text === "" && [Qt.Key_Down, Qt.Key_Up, Qt.Key_Left, Qt.Key_Right, Qt.Key_Home,
+                                                  Qt.Key_End, Qt.Key_PageUp, Qt.Key_PageDown, Qt.Key_Return,
+                                                  Qt.Key_Enter].includes(event.key))) {
+                pressed(event)
+            }
+        }
+
+        function released(event) {
             overlay.modifiers &= ~overlay.modifierOf(event.key)
         }
-        Keys.onPressed: event => {
+        function pressed(event) {
             if (overlay.modifierOf(event.key) !== 0) {
                 overlay.modifiers |= overlay.modifierOf(event.key)
                 event.accepted = true
@@ -298,6 +345,9 @@ PanelWindow {
             pointerSide: overlay.pointerSide
             pointerY: overlay.pointerScreenY >= 0 ? overlay.pointerScreenY - y : -1
             items: overlay.shownItems
+            search: overlay.search
+            onResultChosen: result => overlay.resultChosen(result)
+            onSearchBarChanged: overlay.takeKeys()
             x: Math.max(0, Math.min(overlay.menuX, overlay.width - width))
             y: overlay.menuY
             still: !overlay.open
@@ -316,6 +366,50 @@ PanelWindow {
             onSubmenuWanted: id => overlay.submenuWanted(id)
             onSlid: (id, value) => overlay.slid(id, value)
             onSlideEnded: id => overlay.slideEnded(id)
+        }
+
+        Connections {
+            target: box.searchBar
+            function onKeyPressed(event) { keys.pressedInSearch(event) }
+            function onKeyReleased(event) { keys.released(event) }
+        }
+
+        // The menu with the marked result, and the arrow beside it.
+        MenuBox {
+            id: pointedBox
+            readonly property var result: overlay.search?.markedResult ?? null
+            visible: result !== null
+            settings: overlay.settings
+            looks: overlay.looks
+            still: true
+            squareTopLeft: overlay.squareTop
+            squareTopRight: overlay.squareTop
+            mostHeight: overlay.mostMenuHeight
+            items: result?.title.menuItems ?? []
+            x: result === null ? 0 : Math.max(0, Math.min(overlay.placeOfTitle(result.title), overlay.width - width))
+            y: overlay.squareTop ? overlay.menuY : overlay.menuY + box.height - height
+            onResultChanged: Qt.callLater(pointOut)
+            function pointOut() {
+                if (result === null) {
+                    return
+                }
+                showPath(result.path)
+                const row = innermost().markedRowIn(shown)
+                if (row !== null && searchPointer.item !== null) {
+                    searchPointer.x = row.x + row.width - searchPointer.item.looks.overlap
+                    searchPointer.y = Math.ceil(row.y + (row.height - searchPointer.item.height) / 2)
+                    searchPointer.item.popUp()
+                }
+            }
+        }
+        Loader {
+            id: searchPointer
+            visible: pointedBox.visible
+            active: overlay.search?.looks.pointer !== undefined
+            sourceComponent: MenuSearchPointer {
+                looks: overlay.search.looks.pointer
+                themeDirectory: overlay.settings.theme_directory
+            }
         }
 
         Item {

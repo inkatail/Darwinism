@@ -6,8 +6,18 @@
 		<category>Desktop</category>
 		<option name="zoom" type="animation">
 			<_short>Zoom</_short>
-			<_long>How long the window takes to grow to full screen and back, and along which curve. The desktops slide alike.</_long>
+			<_long>How long the window takes to grow to full screen and back, and along which curve.</_long>
 			<default>760ms cubic-bezier 0.3 0.525 0.25 1.0</default>
+		</option>
+		<option name="slide" type="animation">
+			<_short>Slide</_short>
+			<_long>How the desktops slide meanwhile.</_long>
+			<default>760ms cubic-bezier 0.3 0.525 0.25 1.0</default>
+		</option>
+		<option name="backdrop" type="string">
+			<_short>Backdrop</_short>
+			<_long>What is behind a full-screen window in place of the wallpaper: a glow, as twelve numbers. Its inner and its outer colour (each red, green, blue, opacity), its middle and its reach (each across and down, in parts of the screen). Empty for the wallpaper.</_long>
+			<default></default>
 		</option>
 	</plugin>
 </wayfire>

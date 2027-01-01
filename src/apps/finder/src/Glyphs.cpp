@@ -1,4 +1,5 @@
 #include "Glyphs.h"
+#include "FileUtil.h"
 
 #include <QPixmap>
 #include <QImage>
@@ -701,6 +702,54 @@ static QImage toolbarMask(const QString &name)
     return result;
 }
 
+// An idle toolbar picture is not flat: it goes from dark blue-grey to a lighter
+// grey, is darker for the first rows from its top and along its sides. The
+// numbers are read off a 2x capture of 10.9 (RE_SPEC_Finder.md, "Toolbar").
+static QImage shaded(const QImage &mask)
+{
+    static QHash<qint64, QImage> cache;
+    const auto known = cache.constFind(mask.cacheKey());
+    if (known != cache.constEnd())
+        return *known;
+    QImage image = mask.convertToFormat(QImage::Format_ARGB32);
+    const int w = image.width();
+    const int h = image.height();
+    const QImage shape = image;
+    const auto covered = [&](int x, int y) {
+        return x >= 0 && y >= 0 && x < w && y < h && qAlpha(shape.pixel(x, y)) > 127;
+    };
+    int first = h, last = -1;
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x)
+            if (covered(x, y)) {
+                first = qMin(first, y);
+                last = qMax(last, y);
+            }
+    for (int x = 0; x < w; ++x) {
+        int depth = 0;
+        for (int y = 0; y < h; ++y) {
+            depth = covered(x, y) ? depth + 1 : 0;
+            const qreal down = last > first ? qBound(0.0, qreal(y - first) / (last - first), 1.0) : 0;
+            qreal grey = 104 + 34 * down;
+            if (depth <= 1)
+                grey *= 0.31;
+            else if (depth == 2)
+                grey *= 0.54;
+            else if (depth == 3)
+                grey *= 0.83;
+            if (!covered(x - 2, y) || !covered(x + 2, y))
+                grey *= 0.68;
+            const int v = qRound(grey);
+            // What is half clear in a picture comes out more solid than that.
+            const qreal clear = 1 - qAlpha(shape.pixel(x, y)) / 255.0;
+            image.setPixel(x, y, qRgba(v, v, v, qRound(255 * (1 - std::pow(clear, 1.5)))));
+        }
+    }
+    image.setDevicePixelRatio(2);
+    cache.insert(mask.cacheKey(), image);
+    return image;
+}
+
 bool paintToolbar(QPainter &p, Id id, const QRectF &box, const QColor &color, const QColor &emboss)
 {
     if (!Theme::mavericks() || Theme::dark())
@@ -748,7 +797,7 @@ bool paintToolbar(QPainter &p, Id id, const QRectF &box, const QColor &color, co
     // an inferred fit, not a recovered AppKit constant; other states remain open.
     if (emboss.alpha() > 0)
         p.drawImage(target.translated(0, 0.5), tinted(emboss));
-    p.drawImage(target, tinted(color));
+    p.drawImage(target, color == Theme::c().glyph ? shaded(mask) : tinted(color));
     p.restore();
     return true;
 }
@@ -1272,6 +1321,22 @@ void trafficLight(QPainter &p, const QRectF &r, Light which, bool active, bool s
     p.restore();
 }
 
+void utilityClose(QPainter &p, const QRectF &r, bool active, bool hover, bool pressed)
+{
+    const QString state = pressed ? QStringLiteral("pressed") : hover ? QStringLiteral("hover") : active ? QStringLiteral("normal") : QStringLiteral("inactive");
+    const QString base = Theme::themeDirectory() + QStringLiteral("/images/close-utility-") + state;
+    QIcon icon;
+    if (!Theme::plain() && QFileInfo::exists(base + QStringLiteral(".png"))) {
+        icon.addFile(base + QStringLiteral(".png"));
+        icon.addFile(base + QStringLiteral("@2x.png"));
+        const QPixmap art = icon.pixmap(r.size().toSize(), p.device()->devicePixelRatioF());
+        const QSizeF size = art.deviceIndependentSize();
+        p.drawPixmap(QPointF(qRound(r.center().x() - size.width() / 2), qRound(r.center().y() - size.height() / 2)), art);
+        return;
+    }
+    trafficLight(p, QRectF(r.center() - QPointF(5, 5), QSizeF(10, 10)), CloseLight, active, hover, pressed);
+}
+
 void tagDot(QPainter &p, const QPointF &centre, qreal radius, const QColor &fill, bool outline)
 {
     p.save();
@@ -1280,7 +1345,7 @@ void tagDot(QPainter &p, const QPointF &centre, qreal radius, const QColor &fill
     if (fill.alpha() == 0) // A tag without a colour is an empty ring.
         p.setPen(QPen(Theme::dark() ? QColor(150, 150, 150) : QColor(0xae, 0xae, 0xae), 1.0));
     else
-        p.setPen(outline ? QPen(fill.darker(135), 1.0) : Qt::NoPen);
+        p.setPen(outline ? QPen(FileUtil::tagEdgeColor(fill), 1.0) : Qt::NoPen);
     p.drawEllipse(centre, radius, radius);
     p.restore();
 }

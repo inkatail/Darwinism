@@ -48,8 +48,8 @@ TestCase {
         compare(parts[2].gradient.orientation, Gradient.Horizontal)
         compare(parts[2].gradient.stops[0].color, horizontal.solid)
         compare(parts[2].gradient.stops[1].color, horizontal.clear)
-        compare(horizontal.solid, Qt.rgba(0.6, 0.6, 0.6, 0.5))
-        compare(horizontal.clear, Qt.rgba(0.6, 0.6, 0.6, 0.0))
+        compare(horizontal.solid, Qt.rgba(0.667, 0.667, 0.667, 0.5))
+        compare(horizontal.clear, Qt.rgba(0.667, 0.667, 0.667, 0.0))
     }
 
     function test_verticalMatchesDrawRect() {

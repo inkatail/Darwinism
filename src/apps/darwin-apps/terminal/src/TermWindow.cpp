@@ -13,7 +13,10 @@
 #include <QCheckBox>
 #include <QClipboard>
 #include <QCloseEvent>
+#include <QContextMenuEvent>
+#include <QDesktopServices>
 #include <QDir>
+#include <QFileIconProvider>
 #include <QFileDialog>
 #include <QFormLayout>
 #include <QHBoxLayout>
@@ -38,7 +41,11 @@
 #include <QTabWidget>
 #include <QTextDocument>
 #include <QTimer>
+#include <QUrl>
+#include <QUrlQuery>
 #include <QVBoxLayout>
+
+#include <memory>
 
 using namespace Aqua;
 
@@ -141,6 +148,8 @@ void TabStrip::paintEvent(QPaintEvent *)
 
 void TabStrip::mousePressEvent(QMouseEvent *e)
 {
+    if (e->button() != Qt::LeftButton)
+        return;
     const QPointF pos = e->position();
     if (plusRect().contains(pos)) {
         emit newTabRequested();
@@ -193,6 +202,15 @@ void TabStrip::mouseDoubleClickEvent(QMouseEvent *e)
     emit newTabRequested();
 }
 
+void TabStrip::contextMenuEvent(QContextMenuEvent *e)
+{
+    int at = -1;
+    for (int i = 0; i < m_titles.size(); ++i)
+        if (tabRect(i).contains(e->pos()))
+            at = i;
+    emit menuWanted(at, e->globalPos());
+}
+
 void TabStrip::leaveEvent(QEvent *)
 {
     m_hover = -1;
@@ -205,6 +223,7 @@ TermWindow::TermWindow(const QString &profile, const QString &dir, const QString
     setAttribute(Qt::WA_DeleteOnClose);
     s_windows << this;
     titleBar()->setToolbarVisible(false);
+    titleBar()->setTextured(true);
     auto *body = new QWidget;
     auto *v = new QVBoxLayout(body);
     v->setContentsMargins(0, 0, 0, 0);
@@ -221,6 +240,11 @@ TermWindow::TermWindow(const QString &profile, const QString &dir, const QString
             closeTab(tv);
     });
     connect(m_tabs, &TabStrip::newTabRequested, this, [this] { addTab(); });
+    connect(m_tabs, &TabStrip::menuWanted, this, [this](int index, const QPoint &at) {
+        auto *tab = qobject_cast<TermView *>(m_stack->widget(index));
+        const std::unique_ptr<QMenu> menu(tab ? tabMenu(tab) : edgeMenu());
+        menu->exec(at);
+    });
     connect(m_stack, &QStackedWidget::currentChanged, this, [this] {
         updateTitle();
         updateTabs();
@@ -294,7 +318,9 @@ TermView *TermWindow::addTab(const QString &profileName, const QString &dir, con
     });
     connect(tv, &TermView::bell, this, &TermWindow::updateTabs);
     connect(tv, &TermView::gridChanged, this, &TermWindow::updateTitle);
+    connect(tv, &TermView::panesChanged, this, &TermWindow::updateMenus);
     connect(tv, &TermView::selectionChanged, this, &TermWindow::updateMenus);
+    connectMenus(tv);
     connect(tv, &TermView::finished, this, [this, tv](int, bool clean) {
         const Profile::ExitAction a = tv->profile().onExit;
         if (a == Profile::CloseAlways || (a == Profile::CloseIfClean && clean))
@@ -363,10 +389,19 @@ void TermWindow::fitToGrid()
     resize(size() + (want - m_stack->size()));
 }
 
+static QIcon folderIcon(const QString &folder)
+{
+    const QIcon icon = QFileIconProvider().icon(QFileInfo(folder));
+    return folder == QDir::homePath() ? QIcon::fromTheme(QStringLiteral("user-home"), icon) : icon;
+}
+
 void TermWindow::updateTitle()
 {
-    if (TermView *t = current())
+    if (TermView *t = current()) {
         setTitle(t->title());
+        setProxyIcon(t->isFinished() ? QIcon() : folderIcon(t->workingDirectory()));
+        setProxyPath(t->isFinished() ? QString() : t->workingDirectory());
+    }
     Inspector::instance()->follow(TermWindow::active());
 }
 
@@ -394,6 +429,10 @@ bool TermWindow::confirmTerminate(const QList<TermView *> &list, const QString &
             QStringList p = t->processes();
             if (!p.isEmpty())
                 p.removeFirst();
+            // These do not hold a window open on their own.
+            if (Prefs::promptOnClose() != 0)
+                for (const QString &name : Prefs::processesWithoutPrompt())
+                    p.removeAll(name);
             procs << p;
         }
     }
@@ -442,6 +481,9 @@ void TermWindow::moveTabToNewWindow()
         w->updateTabs();
     });
     connect(t, &TermView::gridChanged, w, &TermWindow::updateTitle);
+    connect(t, &TermView::panesChanged, w, &TermWindow::updateMenus);
+    connect(t, &TermView::selectionChanged, w, &TermWindow::updateMenus);
+    w->connectMenus(t);
     connect(t, &TermView::finished, w, [w, t](int, bool clean) {
         const Profile::ExitAction a = t->profile().onExit;
         if (a == Profile::CloseAlways || (a == Profile::CloseIfClean && clean))
@@ -472,6 +514,7 @@ void TermWindow::mergeAllWindows()
                 updateTabs();
             });
             connect(t, &TermView::gridChanged, this, &TermWindow::updateTitle);
+            connect(t, &TermView::panesChanged, this, &TermWindow::updateMenus);
             connect(t, &TermView::finished, this, [this, t](int, bool clean) {
                 const Profile::ExitAction a = t->profile().onExit;
                 if (a == Profile::CloseAlways || (a == Profile::CloseIfClean && clean))
@@ -548,15 +591,136 @@ void TermWindow::cycleThroughWindows()
 
 // openManPageForSelection: / searchManPagesForSelection: run man in a new
 // window; on Linux man(1) and man -k serve the same purpose.
-void TermWindow::openManPage(bool index)
+void TermWindow::openManPage(const QString &word, bool index)
 {
-    const QString word = selectedWord(current());
     if (word.isEmpty())
         return;
     const QString cmd = (index ? QStringLiteral("man -k ") : QStringLiteral("man "))
                         + TermView::escapePath(word, true);
     auto *w = new TermWindow(QString(), QString(), cmd);
     w->show();
+}
+
+void TermWindow::connectMenus(TermView *tab)
+{
+    connect(tab, &TermView::textMenuWanted, this, [this](const QPoint &at, const TermView::Target &target) {
+        const std::unique_ptr<QMenu> menu(textMenu(target));
+        menu->exec(at);
+    });
+    connect(tab, &TermView::edgeMenuWanted, this, [this](const QPoint &at) {
+        const std::unique_ptr<QMenu> menu(edgeMenu());
+        menu->exec(at);
+    });
+}
+
+// -[TTView menuForEvent:] (docs/re/RE_SPEC_Terminal.md, "Context menus").
+QMenu *TermWindow::textMenu(const TermView::Target &target)
+{
+    auto *menu = new QMenu(this);
+    const QString word = target.text.section(QLatin1Char('\n'), 0, 0);
+    if (!target.text.isEmpty()) {
+        const bool address = target.url.isValid();
+        if (address)
+            menu->addAction(tr("Open URL"), this, [url = target.url] { QDesktopServices::openUrl(url); });
+        if (!target.folder.isEmpty()) {
+            menu->addAction(tr("New Window at Folder"), this, [folder = target.folder] { (new TermWindow(QString(), folder))->show(); });
+            menu->addAction(tr("New Tab at Folder"), this, [this, folder = target.folder] { addTab(QString(), folder); });
+        } else if (!address) {
+            menu->addAction(tr("Open man Page"), this, [word] { openManPage(word, false); });
+        }
+        if (!address)
+            menu->addAction(tr("Search man Page Index"), this, [word] { openManPage(word, true); });
+        menu->addSeparator();
+        constexpr int longest = 24;
+        QAction *lookUp = menu->addAction((target.text.size() <= longest ? tr("Look Up “%1”") : tr("Look Up “%1…”"))
+                                              .arg(target.text.left(longest).replace(QLatin1Char('&'), QLatin1String("&&"))));
+        // There is no Dictionary to ask.
+        lookUp->setEnabled(false);
+        menu->addAction(tr("Search with %1").arg(QStringLiteral("Google")), this, [text = target.text] {
+            QUrl url(QStringLiteral("https://www.google.com/search"));
+            QUrlQuery query;
+            query.addQueryItem(QStringLiteral("q"), QString::fromLatin1(QUrl::toPercentEncoding(text)));
+            url.setQuery(query);
+            QDesktopServices::openUrl(url);
+        });
+        menu->addSeparator();
+    }
+    QAction *copy = menu->addAction(tr("Copy"), this, [this] {
+        if (current())
+            current()->copy();
+    });
+    copy->setEnabled(current() && current()->hasSelection());
+    QAction *paste = menu->addAction(tr("Paste"), this, [this] {
+        if (current())
+            current()->paste();
+    });
+    paste->setEnabled(!QApplication::clipboard()->text().isEmpty());
+    menu->addSeparator();
+    addInspectorItem(menu);
+    return menu;
+}
+
+QMenu *TermWindow::tabMenu(TermView *tab)
+{
+    auto *menu = new QMenu(this);
+    const QPointer<TermView> kept(tab);
+    menu->addAction(tr("New Tab with Settings – %1").arg(tab->profileName()), this, [this, name = tab->profileName()] { addTab(name); });
+    QAction *same = menu->addAction(tr("New Tab with Same Command"), this, [this, kept] {
+        if (kept)
+            addTab(kept->profileName(), kept->workingDirectory(), kept->command());
+    });
+    same->setEnabled(!tab->command().isEmpty());
+    menu->addAction(tr("Inspect Tab"), this, [this, kept] {
+        if (kept)
+            m_stack->setCurrentWidget(kept);
+        showInspector();
+    });
+    menu->addAction(tr("Close Tab"), this, [this, kept] { closeTab(kept); });
+    QAction *others = menu->addAction(tr("Close Other Tabs"), this, [this, kept] {
+        QList<TermView *> rest = views();
+        rest.removeAll(kept);
+        if (!kept || rest.isEmpty() || !confirmTerminate(rest, tr("tab")))
+            return;
+        for (TermView *one : std::as_const(rest))
+            closeTab(one, false);
+    });
+    others->setEnabled(m_stack->count() > 1);
+    QAction *move = menu->addAction(tr("Move Tab to New Window"), this, [this, kept] {
+        if (!kept)
+            return;
+        m_stack->setCurrentWidget(kept);
+        moveTabToNewWindow();
+    });
+    move->setEnabled(m_stack->count() > 1);
+    return menu;
+}
+
+QMenu *TermWindow::edgeMenu()
+{
+    auto *menu = new QMenu(this);
+    menu->addMenu(m_newTabMenu);
+    addInspectorItem(menu);
+    return menu;
+}
+
+// toggleProfileInspector:
+void TermWindow::addInspectorItem(QMenu *menu)
+{
+    const bool shown = Inspector::instance()->isVisible();
+    menu->addAction(shown ? tr("Hide Inspector") : tr("Show Inspector"), this, [this, shown] {
+        if (shown)
+            Inspector::instance()->hide();
+        else
+            showInspector();
+    });
+}
+
+void TermWindow::showInspector()
+{
+    Inspector *inspector = Inspector::instance();
+    inspector->follow(this);
+    inspector->show();
+    inspector->raise();
 }
 
 void TermWindow::newCommand()
@@ -620,6 +784,7 @@ void TermWindow::buildMenus()
     QMenu *shell = bar->addMenu(tr("Shell"));
     QMenu *newWin = shell->addMenu(tr("New Window"));
     QMenu *newTab = shell->addMenu(tr("New Tab"));
+    m_newTabMenu = newTab;
     auto fillProfiles = [this, seq](QMenu *m, bool tab) {
         const QString def = Profiles::instance().defaultName();
         const QString key = def + QLatin1Char('\n') + Profiles::instance().names().join(QLatin1Char('\n'));
@@ -635,7 +800,8 @@ void TermWindow::buildMenus()
             if (tab)
                 addTab(def);
             else
-                (new TermWindow(def))->show();
+                (new TermWindow(Prefs::newWindowsSameSettings() && current() ? current()->profileName() : def,
+                                Prefs::newWindowsSameDirectory() && current() ? current()->workingDirectory() : QString()))->show();
         });
         first->setShortcut(seq(tab ? "Ctrl+Shift+T" : "Ctrl+Shift+N"));
         // A submenu item's shortcut does not fire while the menu is closed;
@@ -674,14 +840,10 @@ void TermWindow::buildMenus()
     shell->addSeparator();
     act(shell, QStringLiteral("inspector"), tr("Show Inspector"), seq("Ctrl+Shift+I"), [this] {
         // toggleInspectorPanel:
-        Inspector *i = Inspector::instance();
-        i->follow(this);
-        if (i->isVisible())
-            i->hide();
-        else {
-            i->show();
-            i->raise();
-        }
+        if (Inspector::instance()->isVisible())
+            Inspector::instance()->hide();
+        else
+            showInspector();
     });
     act(shell, QString(), tr("Edit Title"), seq("Ctrl+Shift+Alt+I"), [this] { editTitle(); });
     shell->addSeparator();
@@ -768,6 +930,15 @@ void TermWindow::buildMenus()
     act(view, QStringLiteral("tabBar"), tr("Show Tab Bar"), seq("Ctrl+Shift+Alt+T"), [this] {
         m_tabBarForced = !m_tabs->isVisible();
         showTabBar(!m_tabs->isVisible());
+    });
+    view->addSeparator();
+    act(view, QStringLiteral("splitPane"), tr("Split Pane"), seq("Ctrl+Shift+D"), [this] {
+        if (current())
+            current()->splitPane(current()->chosenPane());
+    });
+    act(view, QStringLiteral("closePane"), tr("Close Split Pane"), seq("Ctrl+Shift+Alt+D"), [this] {
+        if (current())
+            current()->closePane(current()->chosenPane());
     });
     view->addSeparator();
     act(view, QString(), tr("Bigger"), seq("Ctrl++"), [this] {
@@ -873,15 +1044,15 @@ void TermWindow::buildMenus()
     // searchManPagesForSelection:, ⌃⌘? and ⌃⌥⌘/). The original runs man in a
     // new window; on Linux man(1) and man -k serve the same purpose.
     auto *manPage = new QAction(tr("Open man Page for Selection"), this);
-    manPage->setShortcut(seq("Ctrl+Meta+Shift+/"));
+    manPage->setShortcut(seq("Ctrl+Meta+?"));
     manPage->setShortcutContext(Qt::WindowShortcut);
-    connect(manPage, &QAction::triggered, this, [this] { openManPage(false); });
+    connect(manPage, &QAction::triggered, this, [this] { openManPage(selectedWord(current()), false); });
     addAction(manPage);
     m_act.insert(QStringLiteral("manPage"), manPage);
     auto *manIndex = new QAction(tr("Search man Page Index for Selection"), this);
     manIndex->setShortcut(seq("Ctrl+Meta+Alt+/"));
     manIndex->setShortcutContext(Qt::WindowShortcut);
-    connect(manIndex, &QAction::triggered, this, [this] { openManPage(true); });
+    connect(manIndex, &QAction::triggered, this, [this] { openManPage(selectedWord(current()), true); });
     addAction(manIndex);
     m_act.insert(QStringLiteral("manIndex"), manIndex);
     help->addSeparator();
@@ -907,6 +1078,10 @@ void TermWindow::updateMenus()
         a->setEnabled(t != nullptr);
     if (QAction *a = m_act.value(QStringLiteral("tabBar")))
         a->setText(m_tabs->isVisible() ? tr("Hide Tab Bar") : tr("Show Tab Bar"));
+    if (QAction *a = m_act.value(QStringLiteral("splitPane")))
+        a->setEnabled(t && t->canBeSplit(t->chosenPane()));
+    if (QAction *a = m_act.value(QStringLiteral("closePane")))
+        a->setEnabled(t && t->isSplit());
     if (QAction *a = m_act.value(QStringLiteral("moveTab")))
         a->setEnabled(m_stack->count() > 1);
     if (QAction *a = m_act.value(QStringLiteral("fullScreen")))

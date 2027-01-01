@@ -405,6 +405,7 @@ void PreviewWindow::updateTitle()
         t = m_doc->displayName();
     setTitle(t);
     setProxyIcon(QFileIconProvider().icon(QFileInfo(m_doc->path(m_view->currentPage()))));
+    setProxyPath(m_doc->path(m_view->currentPage()));
     setDocumentEdited(m_doc->isModified());
 }
 

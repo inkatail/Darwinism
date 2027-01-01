@@ -15,11 +15,17 @@
 //                         screen, while it is connected. Replaces what was
 //                         assigned before; open windows move at once, new
 //                         ones as they open.
+//   program-rules/open-at {"pid": pid, "left": x, "bottom": y, "shadow": [left,
+//                         top, right, bottom]}: where the next window of a
+//                         process opens, from the lower left corner of its
+//                         screen; moved to where all of it shows. The shadow
+//                         is what the program draws around it, and may hang over.
 //
 // The first `windowless_desktops` of the row (the Dashboard) take no windows:
 // one that opens there goes to the desktop shown before, and the view with it.
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <map>
 #include <memory>
@@ -42,6 +48,7 @@ extern "C"
 #include <wayfire/plugins/ipc/ipc-helpers.hpp>
 #include <wayfire/plugins/ipc/ipc-method-repository.hpp>
 #include <wayfire/signal-definitions.hpp>
+#include <wayfire/workarea.hpp>
 #include <wayfire/toplevel-view.hpp>
 #include <wayfire/util.hpp>
 #include <wayfire/view.hpp>
@@ -51,6 +58,7 @@ namespace program_rules
 {
 const std::string HUNG_METHOD   = "program-rules/hung";
 const std::string ASSIGN_METHOD = "program-rules/assign";
+const std::string OPEN_AT_METHOD = "program-rules/open-at";
 
 using steady_clock_t = std::chrono::steady_clock;
 // A program busy for a moment is not a hung one.
@@ -121,6 +129,65 @@ class plugin_t : public wf::plugin_interface_t
     }
 
 #endif
+
+    struct corner_t
+    {
+        int left;
+        int bottom;
+        // Left, top, right, bottom.
+        std::array<int, 4> shadow;
+    };
+    // By process; each is for one window.
+    std::map<pid_t, corner_t> corners;
+
+    wf::ipc::method_callback on_open_at = [=] (const wf::json_t& data)
+    {
+        const auto pid = wf::ipc::json_get_uint64(data, "pid");
+        corner_t corner{(int)wf::ipc::json_get_int64(data, "left"), (int)wf::ipc::json_get_int64(data, "bottom"), {}};
+        if (data.has_member("shadow") && data["shadow"].is_array() && (data["shadow"].size() == corner.shadow.size()))
+        {
+            for (size_t side = 0; side < corner.shadow.size(); ++side)
+            {
+                corner.shadow[side] = data["shadow"][side].as_int();
+            }
+        }
+
+        corners[pid] = corner;
+        return wf::ipc::json_ok();
+    };
+
+    void put_at_corner(wayfire_toplevel_view window)
+    {
+        pid_t pid = 0;
+        if (auto client = window->get_client())
+        {
+            wl_client_get_credentials(client, &pid, nullptr, nullptr);
+        }
+
+        const auto corner = corners.find(pid);
+        if (corner == corners.end())
+        {
+            return;
+        }
+
+        if (auto output = window->get_output())
+        {
+            auto frame = window->get_pending_geometry();
+            const auto [left, top, right, bottom] = corner->second.shadow;
+            frame.width  -= left + right;
+            frame.height -= top + bottom;
+            const auto area  = output->workarea->get_workarea();
+            const auto fit   = [] (double wanted, double least, double most)
+            {
+                return std::max(least, std::min(wanted, most));
+            };
+            const double wanted = output->get_relative_geometry().height - corner->second.bottom - frame.height;
+            window->move(fit(corner->second.left, area.x, area.x + area.width - frame.width) - left,
+                fit(wanted, area.y, area.y + area.height - frame.height) - top);
+        }
+
+        corners.erase(corner);
+    }
 
     std::map<std::string, wish_t> assigned;
     // Windows this plugin made to show on every desktop.
@@ -324,7 +391,7 @@ class plugin_t : public wf::plugin_interface_t
         }
 
 #endif
-        if (!window || ((assigned.count(window->get_app_id()) == 0) && (windowless_desktops == 0)))
+        if (!window || (corners.empty() && (assigned.count(window->get_app_id()) == 0) && (windowless_desktops == 0)))
         {
             return;
         }
@@ -337,6 +404,7 @@ class plugin_t : public wf::plugin_interface_t
             auto still_open = wf::toplevel_cast(wayfire_view(opened.lock().get()));
             if (still_open && still_open->is_mapped())
             {
+                put_at_corner(still_open);
                 place(still_open, true);
                 leave_windowless(still_open);
             }
@@ -393,6 +461,7 @@ class plugin_t : public wf::plugin_interface_t
 
         repo->register_method(HUNG_METHOD, on_hung);
         repo->register_method(ASSIGN_METHOD, on_assign);
+        repo->register_method(OPEN_AT_METHOD, on_open_at);
         wf::get_core().connect(&on_mapped);
         wf::get_core().connect(&on_unmapped);
     }
@@ -406,6 +475,7 @@ class plugin_t : public wf::plugin_interface_t
         on_unmapped.disconnect();
         repo->unregister_method(HUNG_METHOD);
         repo->unregister_method(ASSIGN_METHOD);
+        repo->unregister_method(OPEN_AT_METHOD);
         arrivals.clear();
 #if WF_HAS_XWAYLAND
         x11_pings.clear();

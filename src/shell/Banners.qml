@@ -384,6 +384,47 @@ Scope {
         }
     }
 
+    // The further actions of an alert, under its button and ending with it.
+    MenuOverlay {
+        id: actionMenu
+        screen: root.screen
+        settings: root.settings
+        property Item banner: null
+        property real fromRight: 0
+        property real fromTop: 0
+        function show(asker, right, top) {
+            banner = asker
+            fromRight = right
+            fromTop = top
+            items = asker.moreActions.map((action, index) => (
+                { id: index + 1, label: action.text, separator: false, enabled: true,
+                  checkable: false, checked: false, shortcut: [], children: [] }))
+            open = true
+        }
+        menuX: width - fromRight - menuWidth
+        menuY: fromTop + (root.alertLooks?.menu_gap ?? 2)
+        onDismissed: open = false
+        onChosen: id => {
+            const asker = banner
+            open = false
+            if (asker?.present ?? false) {
+                const action = asker.moreActions[id - 1]
+                // First: its program may take the notification away at once.
+                asker.close()
+                action.invoke()
+            }
+        }
+    }
+    Connections {
+        target: root
+        // The alert may go meanwhile, closed by its program.
+        function onShowingChanged() {
+            if (actionMenu.open && !root.showing.includes(actionMenu.banner?.modelData)) {
+                actionMenu.open = false
+            }
+        }
+    }
+
     PanelWindow {
         screen: root.screen
         id: stackWindow
@@ -445,6 +486,12 @@ Scope {
                     // Buttons come from the sender's own actions.
                     readonly property var otherAction: alert
                         ? ((notification.actions ?? []).find(action => action.identifier !== "default") ?? null) : null
+                    // The ones after it are in that button's menu. A program can ask
+                    // for the button to be nothing but the menu's title.
+                    readonly property var moreActions: alert
+                        ? (notification.actions ?? []).filter(action => action.identifier !== "default").slice(1) : []
+                    readonly property bool onlyMenu: moreActions.length > 0
+                        && (notification.hints?.["x-darwinism-action-menu"] ?? false)
                     readonly property bool hasDefault: alert
                         && (notification.actions ?? []).some(action => action.identifier === "default")
 
@@ -698,10 +745,28 @@ Scope {
                             labelFont: root.theme.fonts.banner_text
                             themeDirectory: root.themeDirectory
                             text: banner.otherAction?.text ?? root.wishes.show_label ?? "Show"
+                            menuDelayMs: banner.moreActions.length === 0 ? -1
+                                : banner.onlyMenu ? 0 : (root.alertLooks?.menu_delay_ms ?? 250)
+                            keepsArrowRoom: banner.onlyMenu
+                            arrow: banner.onlyMenu && (bannerHover.hovered || showsMenu)
+                                ? (root.alertLooks?.menu_arrow ?? "") : ""
+                            showsMenu: actionMenu.banner === banner && actionMenu.open
+                            onHeld: {
+                                const corner = mapToItem(stack, width, height)
+                                actionMenu.show(banner, stackWindow.margins.right + stackWindow.margin[1] + stack.width - corner.x,
+                                                stackWindow.margins.top + stackWindow.margin[0] + corner.y)
+                            }
+                            onDraggedInMenu: (x, y) => actionMenu.markAt(placeInMenu(x, y).x, placeInMenu(x, y).y)
+                            onReleasedInMenu: (x, y) => actionMenu.chooseAt(placeInMenu(x, y).x, placeInMenu(x, y).y)
+                            function placeInMenu(x, y) {
+                                return Qt.point(actionMenu.width - actionMenu.fromRight - width + x,
+                                                actionMenu.fromTop - height + y)
+                            }
                             onClicked: {
                                 if (banner.otherAction !== null) {
-                                    banner.otherAction.invoke()
+                                    const action = banner.otherAction
                                     banner.close()
+                                    action.invoke()
                                 } else {
                                     banner.leave(true)
                                 }

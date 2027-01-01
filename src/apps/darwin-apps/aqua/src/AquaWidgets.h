@@ -242,6 +242,7 @@ protected:
 
 private:
     void place();
+    void travel(bool out);
     QVBoxLayout *m_layout;
     QWidget *m_shade;
     int m_result = 0;
@@ -254,4 +255,39 @@ int alert(QWidget *window, const QString &message, const QString &info, const QS
 void showAbout(const QString &name, const QString &version, const QIcon &icon, const QString &copyright);
 
 QIcon appIcon(const QStringList &names, const QIcon &fallback = QIcon());
+
+// A pane whose controls stand at the frames of the original's design: points
+// counted from the lower left corner, each frame with the room the original
+// control keeps around its picture.
+class FramedPane : public QWidget {
+    Q_OBJECT
+public:
+    explicit FramedPane(int height, QWidget *parent = nullptr);
+    // Moves where the frames are counted from.
+    void setOrigin(const QPoint &origin) { m_origin = origin; }
+    void place(QWidget *widget, const QRect &frame);
+    QLabel *label(const QString &text, const QRect &frame, int size = 11, bool bold = false, Qt::Alignment align = Qt::AlignLeft);
+
+private:
+    int m_height;
+    QPoint m_origin;
+};
+
+// The round button with a question mark.
+class HelpButton : public QWidget {
+    Q_OBJECT
+public:
+    explicit HelpButton(QWidget *parent = nullptr);
+
+signals:
+    void clicked();
+
+protected:
+    void paintEvent(QPaintEvent *e) override;
+    void mousePressEvent(QMouseEvent *e) override;
+    void mouseReleaseEvent(QMouseEvent *e) override;
+
+private:
+    bool m_pressed = false;
+};
 }

@@ -2,6 +2,8 @@
 
 #include "Alert.h"
 
+#include <functional>
+
 #include <QDialog>
 #include <QImage>
 #include <QPixmap>
@@ -18,6 +20,8 @@ class QuickLook : public QWidget {
     Q_OBJECT
 public:
     explicit QuickLook(QWidget *parent);
+    // For a file on the desktop, which has no window to be shown in.
+    static void showForDesktop(const QString &path);
     void showPath(const QString &path, const QRect &sourceIconRect = QRect(), const QPixmap &sourceIcon = QPixmap());
     void closeAnimated(const QRect &targetIconRect = QRect());
     void syncToParent();
@@ -91,13 +95,40 @@ private:
     QTimer *m_maskTimer = nullptr;
 };
 
+class QLineEdit;
+class QScrollArea;
+
+// "NAME Info", laid out as the InfoWindow nibs are: one slice below the other,
+// each with a heading that opens and closes it.
 class InfoDialog : public MacDialog {
     Q_OBJECT
 public:
+    static constexpr int ContentWidth = 265;
     InfoDialog(const QString &path, QWidget *parent);
 
+protected:
+    void zoom() override { fit(); }
+
 private:
+    class Slice;
+    Slice *addSlice(const QString &title, const QString &key, bool openByDefault, int height);
+    void addHeader(bool withTags);
+    void addGeneral();
+    void addMoreInfo();
+    void addName();
+    void addComments();
+    void addOpenWith();
+    void addPreview();
+    void addPermissions();
+    void countFolder();
+    // Puts the slices below each other and gives the window their height, as
+    // far as the screen has room for it.
+    void fit();
     void rename();
     QString m_path;
-    QLineEdit *m_name;
+    QScrollArea *m_scroll;
+    QWidget *m_content;
+    QList<Slice *> m_slices;
+    QLineEdit *m_name = nullptr;
+    std::function<void(qint64 bytes, qint64 onDisk, int items)> m_counted;
 };

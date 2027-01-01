@@ -20,6 +20,8 @@ QtObject {
     property bool minimizeIntoAppIcon: false
     // An IconSource, for the documents among a program's entries.
     property var icons: null
+    // The picture before each window's title, the theme's; "" for none.
+    property string windowIcon: ""
     // Whether the dock hides itself, and the minimise effect in use: "genie",
     // "scale", or "none" where the theme has none to choose between.
     property bool hidingWanted: false
@@ -65,8 +67,10 @@ QtObject {
     readonly property int assignHereId: 28
     readonly property int assignOtherId: 29
     readonly property int assignNoneId: 30
-    // And one for each display.
-    readonly property int assignDisplayBaseId: 900
+    readonly property int showRecentsId: 31
+    // And one for each display. Below the ranges, which are told apart by
+    // where they begin.
+    readonly property int assignDisplayBaseId: 50
     // Ranges of ids, kept in ascending order: the dock tests them from the
     // highest down. A program's windows, a folder's orders and views, a
     // program's own entries (its desktop entry's actions), a listed folder's
@@ -216,9 +220,12 @@ QtObject {
     }
 
     function forProgram(place, tile, state) {
+        // One that always runs has its whole menu without a window, too.
+        const running = tile.running || tile.alwaysRunning
         // Its windows: the one in front ticked, minimised ones with a diamond.
         const windows = tile.windows.map((window, number) => {
             const item = ticked(windowBaseId + number, tile.titleOf(window), window.activated)
+            item.icon = windowIcon
             if (window.minimized) {
                 item.checked = false
                 item.mark = "◆"
@@ -230,10 +237,10 @@ QtObject {
         // entry, after its windows as on the original. The original offers
         // them only while the program runs; [dock] actions_when_closed
         // offers them always, to start a program straight into one.
-        const offered = tile.running || (config.actions_when_closed ?? true)
+        const offered = running || (config.actions_when_closed ?? true)
         // A menu the program gives for its icon comes instead of them; for a
         // closed one, what [dock.closed_menus] has for it.
-        const given = tile.running ? (tile.programMenu ?? []) : (state.closedMenu ?? [])
+        const given = running ? (tile.programMenu ?? []) : (state.closedMenu ?? [])
         const actions = given.length > 0 ? given.map((item, number) => {
             if (item.separator) {
                 return separator()
@@ -251,7 +258,7 @@ QtObject {
         const options = []
         if (!tile.alwaysRunning) {
             if (place.listedAs !== undefined) {
-                options.push(tile.running ? ticked(keepId, words.keep ?? "Keep in Dock", place.kept) : removeItem())
+                options.push(running ? ticked(keepId, words.keep ?? "Keep in Dock", place.kept) : removeItem())
             }
             if (state.opensAtLogin !== undefined) {
                 options.push(ticked(loginId, words.open_at_login ?? "Open at Login", state.opensAtLogin))
@@ -299,9 +306,9 @@ QtObject {
         }
 
         const commands = []
-        if (tile.running && state.hung) {
+        if (running && state.hung) {
             commands.push(entry(forceQuitId, words.force_quit ?? "Force Quit"))
-        } else if (tile.running) {
+        } else if (running) {
             commands.push(entry(showAllId, words.show_all_windows ?? "Show All Windows"))
             if (tile.hiddenAway) {
                 commands.push(entry(showId, words.show ?? "Show"))
@@ -320,9 +327,10 @@ QtObject {
                 commands.push(entry(relaunchId, words.relaunch ?? "Relaunch"))
             }
         } else {
+            commands.push(entry(showRecentsId, words.show_recents ?? "Show Recents"))
             commands.push(entry(openId, words.open ?? "Open"))
         }
-        const notice = tile.running && state.hung
+        const notice = running && state.hung
             ? [entry(-1, words.not_responding ?? "Not responding", false)] : []
         // At the head, as on the original: what it had open lately.
         const recents = (state.recents ?? []).map((document, number) => {

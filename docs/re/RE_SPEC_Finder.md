@@ -13,7 +13,9 @@ Level 1 (see [PARITY.md](PARITY.md)). Menus and their actions, tool bar artwork 
 
 - Next, in the order of §7: the tool bar's remaining states, the views, panels and dialogs.
 - [UNKNOWN] tool bar: inactive, Graphite, pressed; see §10.
-- No reference for a plain List view, context menus, View Options or Graphite (§6).
+- Get Info, the desktop's menus, New Folder, View Options and names of two lines were compared with the recordings of 2027-01-01 (section "Windows and desktop from the recordings"). No reference for an ungrouped List view or Graphite (§6).
+- View Options, the sheet that saves a search and Customize Toolbar follow the recording of 2027-01-01 14-43-39 (section "Panels and sheets from the recording").
+- All My Files agrees with 10.9.5 captures in its four views (§12). The bars beside columns and lists are 10.9's only with `interface.scroll_bars = "always"`; the default here is overlay bars, where a Mac without a trackpad shows the others.
 - Entries Mavericks never had (Run, Extract, Convert, New Terminal …) are optional (§8).
 
 §12, read from the program itself, wins over the sections before it.
@@ -22,7 +24,7 @@ Level 1 (see [PARITY.md](PARITY.md)). Menus and their actions, tool bar artwork 
 
 Read-only installer:
 
-- `/home/inkatail/Pobrane/Install OS X Mavericks.app`
+- `/mnt/ziom2/re-workspace/Install OS X Mavericks.app`
 - `Contents/SharedSupport/InstallESD.dmg`
 
 Extracted analysis copy (outside git):
@@ -414,7 +416,9 @@ must continue to use the procedural fallback cleanly.
 
 - Theme revision 43 brings ten pairs of masks and the Tags PDF, 22 files in `app-assets/finder/toolbar/`. `Glyph::paintToolbar()`, called only by `SegButton`, uses a mask when both densities are there and the look is light Mavericks; otherwise the old drawing stays. Quick Look, Path, New Item and Search have no mask yet.
 - Corrections in x to agree with both references **[INFERRED]**: +1 pt for Icons and List, −1 pt for Cover Flow and Action, +0.5 pt for the drop-down arrow.
-- Shape and place agree. The colors do not: one flat tint with a 0.5 pt emboss instead of the original's gradient. Mean difference (0–255) inside the masks: 2–3 for the selected view, 16–18 for disabled glyphs, 33–66 for enabled ones.
+- Shape and place agree. Enabled glyphs are shaded (`shaded()` in `Glyphs.cpp`), over a 0.5 pt emboss. Read off captures **[INFERRED]**, not AppKit's formula: grey 104 at a glyph's top to 138 at its foot; the first three device rows under an upper edge at 31, 54 and 83 percent of that; one point at the left and right edges at 68 percent. Coverage of partly clear masks (Tags, Share) is raised to 1 − (1 − a)^1.5. Mean difference (0–255) of each glyph's area in the 1x All My Files capture: 5 to 8, Tags 11.
+- The line between two raised buttons ends 2 pt before the frame at both ends **[VERIFIED, 2x Home capture]**.
+- Title and tool bar are 55 pt high with the dark line at their foot **[VERIFIED, 1x and 2x captures]**.
 - The shift of 56 pt between Home and Cover Flow is not built.
 
 ## 12. The executable itself (IDA, December 2026)
@@ -505,6 +509,42 @@ dates on, folder sizes off, icon preview on (0x10002DCD8). Sidebar 192 wide
 (0x100078FD7). The status bar is off until it is switched on (0x10009E1E1), as is
 the tab bar (0x10009A937). Tool bar: Back, flexible, view, arrange, Action, Share,
 Tags, flexible, search (0x10007117D).
+
+### All My Files
+
+- **[VERIFIED]** New windows show it: `-[TBrowserWindowController defaultWindowTarget]`
+  (0x100067DEA) falls back to `PfAF`.
+- **[VERIFIED, captures]** It has view settings of its own: icons 64, arranged by
+  kind, sorted by Date Last Opened with the newest first; the columns are Name, Kind
+  and Date Last Opened. All four views can be chosen, the column view too.
+- The port keeps these per place (`FinderWindow::viewDefaults`, `columnKey`); the
+  header's menu and View Options change only the place's own columns.
+
+### Selection, headings and the preview, from captures
+
+**[VERIFIED]** in 1x captures of 10.9.5, unless marked.
+
+- List: a selected file is a rounded bar, 12 from both sides among groups, that joins
+  a selected neighbour's (`-[TListRowView selectionFrame]`). The header shows the
+  current group's title instead of "Name"; that the next one pushes it out while
+  scrolling is [INFERRED].
+- Columns: 205 wide. The bar starts 1 from the left and ends 15 before the right edge.
+  The first file is 3 below the heading's line (18 high rows); that this is so under
+  every heading is [INFERRED].
+- Icons, 64 among groups: cells 140 × 121, the picture 19 below the top.
+- Preview (`ColumnPreview.nib`): it takes the width the columns leave. The facts are
+  the lower 147, names right-aligned up to two fifths of the width.
+- Cover Flow: half the height at first. The cover's square is 16 below the top; the
+  name's line is 16 under it; a dim light comes from the middle of the lower edge. The
+  divider is dragged by a grip of three lines; there is no scroller. The reflection, 0.37
+  at the cover's foot and falling evenly, runs on behind the name.
+- With bars that are always shown, every column has a strip of 15 at its right, without a knob
+  when nothing scrolls, and at its foot a grip that drags the width: two lines at 5 and 9,
+  7 high, 4 above the foot. Port: `ColumnScrollBar`, `ColumnGrip` in `Views.cpp`.
+- A name shows its extension unless the file's own "Hide extension" is set (`InfoWindowNameView.nib`)
+  and "Show all filename extensions" is off. Port: the attribute
+  `user.darwinism.hide-extension`, set in Get Info and when a name is typed without it.
+- Tags in the sidebar: tags without a colour that nobody chose are only under All Tags….
 
 ### Grouped views
 
@@ -659,3 +699,55 @@ Sharing (0x1001FF837).
 - **Back to My Mac** stays greyed: the service no longer exists.
 - **Add to Dock** starts `darwinism-keep-in-dock`, which tells the shell.
 - **Encode** asks for the format in a panel and uses ffmpeg.
+
+## Windows and desktop from the recordings (January 2027)
+
+Recordings: `2027-01-01 02-16-32.mp4` and `02-03-06.mp4`, see [REFERENCES.md](REFERENCES.md).
+
+- **Get Info:** sections, frames and texts are those of Finder's InfoWindow nibs **[VERIFIED]**; port `src/apps/finder/src/InfoWindow.cpp`. Names of a column end where the longest ends, starting at 14; values end at 253. The places Finder itself keeps (Home, Desktop …) have no name, tags or comments to change. It opens from Finder, from the desktop's menu and with Command-I.
+- **Small controls** of Get Info, View Options and Preferences come from `PaneControls.h`, which lays out by the nib's frames.
+- **Desktop menu** **[VERIFIED, recording]:** New Folder; Get Info; Change Desktop Background…; Clean Up, Clean Up By ▸; Sort By ▸ (None, Snap to Grid, then the orders); Show View Options. With "None" icons stay where they are put.
+- **New Folder** appears where the menu was asked for, with its name open for typing.
+- **Names** take two lines, the last with its middle left out; one line when the grid is at 25 or closer. Item info is `#b6d7ff`.
+- **Desktop View Options** and **Quick Look** are Finder's own windows: `darwinism-finder --desktop-view-options`, `--quick-look`.
+- **Saving a search** (`NavSaveSearch.nib`): name, place, and "Add To Sidebar".
+
+## Speed (January 2027)
+
+Of the port; measured on folders of 10,000 and trees of 200,000 files, optimised build.
+
+- Each file is asked once for what it is sorted by (`SortKey` in `Models.h`), and again only when the file system's model reports a change. Sorting 10,000 files by name fell from 8.4 s to 0.09 s, by kind from 6.7 s to 0.1 s; the order is the same as before.
+- Walks through folders use `FolderReader`, which takes folder and link from the directory itself and asks the disk about a file only for its size, dates or tags. Names of 200,000 files take 0.15 s, so there is **no index of names**.
+- `Volumes` listens to `/dev` and `/proc/self/mountinfo` and asks `lsblk` and `gio` only then, and every 30 s, instead of every 2.5 s. The first window no longer waits half a second for `gio`.
+- Words inside files: `darwinism-search-contents` asks Baloo only while Baloo runs; its index stays on the disk after it is switched off and would hide newer files. Otherwise text files are read, 4 s at most. PDF and office documents are then not searched: Baloo is needed for those.
+
+## A window opens [VERIFIED]
+- **Out of its icon** (`-[TBrowserWindowController showOnOpen:]` 0x1000a21c5, `sub_1000D4202`): a window opened from an item (a browser's or the desktop's) grows from the item's picture to its frame, without transparency. Time: 150 ms, and 120 ms × clamp((d − 1700) / 4000, 0, 1), d the sum of the four corners' ways in points. Each side of the rectangle follows ½ − ½cos(πt) (`sub_1000D4C6B`; the window server warps the window, 0x1000d4d54).
+- **Back into it** (`close` 0x1000d5ca7) the same way, unless the window was closed without its close action.
+- Get Info does it too (`showInfoWindowForInfoNodes:spawnOriginDelegate:zoomFrom:` 0x10015dd9b), also for an item's clipping.
+- **Without an item** (⌘N, the Dock, a Go menu place) it is there at once: `makeKeyAndOrderFront:` only, and AppKit animates no such window ([APPKIT_FACTS](APPKIT_FACTS.md#windows-opening)).
+- Defaults: `DisableAllAnimations` (off), `AnimateWindowZoom`, `AnimateInfoPanes`, `AnimateSnapToGrid` (on), `FXEnableSlowAnimation` (with Shift ten times as slow). Table at 0x1000093a4.
+- Port: the effects `pop` and `return` in `src/compositor/open-close/`, theme `[animation.window_open] from_icon_ms`. Finder (`WindowOrigin.cpp`) and the desktop (`DesktopIcons.qml`) name the icon's place with `themed-open-close/open-from` just before. **Differs:** the window goes back to where the icon was, not to where it is now; slow motion with Shift is missing.
+
+## Get Info's sections [VERIFIED]
+- `-[TInfoWindowViewController setExpanded:]` 0x10012744a, `setFrameHeight:` 0x10017508c: only the section's height moves, in 0.15 s, and the window with it; the contents are there from the start and go at the end (`animationDidStop:finished:` 0x1001768ff). The curve is the animator's own [INFERRED: ease-in-ease-out].
+- Port: `InfoDialog::Slice` in `InfoWindow.cpp`.
+
+## Return and Enter [VERIFIED]
+- On the desktop both (characters 13 and 3) start renaming (`-[TDesktopViewController keyDown:]` 0x10033bb55), as in a browser. Opening is ⌘O and ⌘↓. Arrow keys pick the next icon.
+
+## Where a search looks [VERIFIED]
+- `sub_1001D56A8` reads the scope from Preferences, Advanced: This Mac unless changed (`FileUtil::searchScopePreference()`).
+
+## Clean Up [VERIFIED]
+- `cmdCleanUp:` 0x1002e7971: each icon goes to the nearest free cell (0x1000cc544) in 0.25 s, ease-in-ease-out. Snap to Grid moves them the same way. No order is ticked at first.
+
+## Panels and sheets from the recording
+
+Recording `2027-01-01 14-43-39`, 1x, and the nibs named.
+
+- **View Options' place [VERIFIED, nib and recording]:** `ViewOptionsWindow.nib` has its lower left corner at 736, 310 with no struts (`NSWTFlags` bits 19 to 24 are 0), so AppKit keeps the numbers on a screen of any size and only moves the window to where it shows (`_NXPositionWindowOnScreen` 0x3fcfc). On 1280x800 that is x 736, its top at the menu bar. Port: `opensAt` in `WindowOrigin.cpp`, the compositor's `program-rules/open-at`. Changing the folder opens the port's panel anew, so one that was moved goes back there.
+- **Save Search [VERIFIED nib and strings; the sheet's message INFERRED]:** a sheet of the window with "Specify a name and location for your Smart Folder", and "Add To Sidebar" from `NavSaveSearch.nib`. Port: `FilePanel::execAsSheet`.
+- **The tool bar's menu [VERIFIED, `+[NSToolbarView defaultMenu]` 0x7671ea and recording]:** Icon and Text, Icon Only, Text Only, Hide Toolbar; line; Customize Toolbar…, no shortcuts. Remove Item over an item only **[INFERRED]**.
+- **Customize Toolbar [VERIFIED, recording; fonts and order `NSToolbarConfigPanel.nib`]:** 632 wide; it slides flat (the bending is off while the tool bar is customized). Two rows, nothing grey: Back, Path, Arrange, View, Action, Eject, Burn, Space, Flexible Space; New Folder, Delete, Connect, Get Info, Search, Quick Look, Share, Edit Tags. Customize and Separator are allowed items but not offered. Headings and "Show" are bold 13, names 11. Names stand under the default set too.
+- Not compared with the port yet: the menus of the side bar's places, disks and tags, All Tags in columns, Open With and its Choose Application panel, all of which the recording shows.

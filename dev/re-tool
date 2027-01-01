@@ -1215,6 +1215,12 @@ def code_words(code, app):
     return sorted(settings), sorted(deciders)
 
 
+def names_part(stem, plain):
+    """Whether a spec's name has `plain` in it from the start of a word on."""
+    words = re.findall(r"[A-Z]?[^A-Z_]+|[A-Z]+", stem)
+    return any("".join(words[at:]).lower().startswith(plain) for at in range(len(words)))
+
+
 def inventory(app):
     """What a port has to cover, as Markdown to start the spec's lists from."""
     program = bundle_program(app)[1]
@@ -1275,7 +1281,7 @@ def inventory(app):
     base = app.split(".")[0].lower()
     plain = re.sub(r"[^a-z0-9]", "", base)
     pages = [path.name for path in sorted((REPOSITORY / "docs/re").glob("RE_SPEC_*.md"))
-             if plain in path.stem.lower().replace("_", "")]
+             if names_part(path.stem, plain)]
     pictures = [path.name for path in sorted(SCREENSHOTS.glob("*"))
                 if plain in re.sub(r"[^a-z0-9]", "", path.stem.lower())] if SCREENSHOTS.is_dir() else []
     ports = [str(path.relative_to(REPOSITORY)) for folder in ("src/apps", "src/apps/darwin-apps", "src/shell")

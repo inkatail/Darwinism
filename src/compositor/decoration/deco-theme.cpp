@@ -52,6 +52,8 @@ std::shared_ptr<const themed::window_theme_t> shared_theme(const std::string& di
         {
             return found->second.theme;
         }
+
+        themed::forget_pictures();
     }
 
     std::shared_ptr<const themed::window_theme_t> theme;
@@ -115,6 +117,7 @@ const themed::button_theme_t& button_theme(const themed::window_theme_t& theme,
 void forget_shared_themes()
 {
     loaded_themes().clear();
+    themed::forget_pictures();
 }
 
 decoration_theme_t::decoration_theme_t(const std::string& style) :
@@ -453,6 +456,20 @@ void decoration_theme_t::set_tool_bar_joined(bool joined)
     tool_bar_joined = joined;
 }
 
+void decoration_theme_t::set_program(const std::string& app_id)
+{
+    program = app_id;
+}
+
+const themed::fill_t& decoration_theme_t::joined_background(bool active) const
+{
+    const auto& own = active ? theme->titlebar_background_joined_for :
+        theme->titlebar_background_joined_inactive_for;
+    const auto found = own.find(program);
+    return found != own.end() ? found->second :
+        (active ? theme->titlebar_background_joined : theme->titlebar_background_joined_inactive);
+}
+
 void decoration_theme_t::set_fullscreen_button_suppressed(bool suppressed)
 {
     fullscreen_button_suppressed = suppressed;
@@ -498,7 +515,7 @@ cairo_surface_t*decoration_theme_t::render_titlebar(int width, int height, doubl
     themed::rounded_rectangle_path(cr, 0, 0, width, height, top_corners);
     cairo_clip(cr);
     const themed::fill_t& background = tool_bar_joined ?
-        (active ? theme->titlebar_background_joined : theme->titlebar_background_joined_inactive) :
+        joined_background(active) :
         utility_window ?
         (active ? theme->titlebar_background_utility : theme->titlebar_background_utility_inactive) :
         (active ? theme->titlebar_background : theme->titlebar_background_inactive);
@@ -630,7 +647,8 @@ cairo_surface_t*decoration_theme_t::render_text(std::string text, int width, int
 
       case themed::title_align_t::CENTER:
         // Centre on the window, but stay inside the space given.
-        x = preferred_center - text_width / 2.0;
+        // Half a pixel goes to the left, as in 10.9.5.
+        x = std::ceil(preferred_center - text_width / 2.0 - 0.5);
         x = std::clamp(x, 0.0, std::max(0.0, (double)(width - text_width)));
         break;
     }

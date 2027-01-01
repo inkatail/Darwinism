@@ -14,6 +14,7 @@
 #include <QThread>
 
 #include <functional>
+#include <unordered_map>
 
 class QFileSystemModel;
 
@@ -44,8 +45,9 @@ inline bool sortsDescending(int column)
 }
 QDateTime columnDate(const QFileInfo &file, int column);
 // The setting that shows a column in list view, and whether it does.
-QString columnKey(int column);
-bool columnShown(int column);
+// Some places have columns of their own: `scope` is their settings' key.
+QString columnKey(int column, const QString &scope = QString());
+bool columnShown(int column, const QString &scope = QString());
 // What Finder's menus and View Options offer, in their order.
 QString columnTitle(int column);
 
@@ -75,7 +77,17 @@ private:
 };
 
 QVariant fileCellData(const QFileInfo &fi, int column, int role, const QStringList &tags);
-bool fileLessThan(const QFileInfo &a, const QFileInfo &b, int column, const QCollator &collator);
+
+// What a file is sorted by, found out once rather than at every comparison.
+struct SortKey {
+    SortKey(const QFileInfo &file, int column);
+    bool folder;
+    qint64 number = 0; // size or date, or the place of its tag
+    QString text;      // kind, version or comment
+    QString name;
+    // Less than 0, 0 or more than 0, as a sort says it.
+    int compare(const SortKey &other, const QCollator &collator) const;
+};
 
 class FinderModel : public QSortFilterProxyModel {
     Q_OBJECT
@@ -90,6 +102,8 @@ public:
     void setShowHidden(bool show);
     void setOpenPath(const QString &path);
     void refilter() { invalidateFilter(); }
+    // Sorts again, by what the files are now.
+    void resort();
     bool showHidden() const { return m_showHidden; }
     void refreshTags();
     // Column view's groups: files are in their order, and the first of each
@@ -113,6 +127,14 @@ private:
     const FileGroup &group(const QFileInfo &file) const;
     mutable QHash<QString, QStringList> m_tags;
     mutable QHash<QString, FileGroup> m_groups;
+    // By the item of the file system's model, which keeps its place in memory.
+    struct Key {
+        SortKey file;
+        FileGroup group;
+    };
+    const Key &key(const QModelIndex &source) const;
+    mutable std::unordered_map<const void *, Key> m_keys;
+    mutable int m_keysColumn = -1;
     GroupBy m_groupBy = GroupBy::None;
     QTimer m_resort;
 };

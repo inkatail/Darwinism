@@ -72,6 +72,13 @@ button_top = 8
 button_right = 8
 button_gap = 6
 button_text_baseline_row = 15
+text_color = "#383838"         # optional: of the buttons
+menu_delay_ms = 250            # optional: a button with more actions opens their menu after being held this long,
+menu_gap = 2                   #   this far below it
+menu_arrow = "images/arrow.png"   # optional: on a button that is only a menu, under the pointer;
+arrow_right = 7                #   its place, and the room it takes from the label
+arrow_top = 9
+arrow_room = 19
 button = { color = "#ffffff", radius = 4 }          # any fill
 button_pressed = { color = "#d0d0d0", radius = 4 }
 ```
@@ -89,7 +96,7 @@ How long a banner stays is behaviour, so it's in the desktop config (`[notificat
 
 ## The list of past notifications
 
-Once a banner has gone, its notification lands in a list. That's a panel at the screen's far side, sorted program by program. Its fonts are `[fonts].notification_list` (titles, in bold, and texts), `notification_list_heading` (the heading and the programs' names) and `notification_list_time`. `[animation.notification_list]` sets how it comes in (`kind`, `duration_ms`, `curve`):
+Once a banner has gone, its notification lands in a list. That's a panel at the screen's far side, sorted program by program. Its fonts are `[fonts].notification_list` (titles, in bold, and texts), `notification_list_heading` (the heading and the programs' names) and `notification_list_time`; with `layout = "sections"` the line of an empty list can have its own, `notification_list_empty`. `[animation.notification_list]` sets how it comes in (`kind`, `duration_ms`, `curve`):
 
 - `"slide"`: the list slides in over the desktop.
 - `"push"`: the list lies still at the screen's edge, and the desktop (its picture, icons and windows) slides aside to uncover it, while the panel and dock stay where they are. The compositor keeps the list under the desktop, so that the slide alone uncovers it. The list's `edge_shadow` moves along with the desktop's edge. A click on the desktop while it's aside brings it back, and reaches no window. This needs the compositor's `desktop-aside` plugin, which the session loads.
@@ -113,6 +120,7 @@ time_right = 12
 entry_bottom_padding = 8
 divider_color = "#00000018"              # optional: a line between entries
 empty_text_top = 200                     # where the single line of an empty list sits
+empty_text_centered = false              # with layout = "sections": in the middle of the list instead
 close_image = "images/close.png"         # optional pictures: the close button,
 close_pressed_image = "images/close-pressed.png"
 close_right = 6                          #   its distance from the entry's end,
@@ -215,11 +223,13 @@ text_shadow_color = "#00000080"        # optional: drop shadow behind the user n
 backdrop_veil = { color = "#00000090" }   # any fill, laid over the background
 backdrop_blur = 0.0                        # optional: 0..1 soft blur of the desktop background
 name_baseline = 124            # how far below the box's top the name's baseline sits
+banner_opacity = 1.0           # optional: of the notifications while the password is asked for
 
 [lock.box]
 width = 280
 height = 200
 center_y = 0.45                # where the box's middle is, as a share of the screen's height
+middle_above = 81              # optional, instead: this many points above the screen's middle
 fill = { color = "#f4f4f4", radius = 8 }
 shadow = { color = "#00000080", offset = [0, 6], blur = 12 }   # optional
 
@@ -227,6 +237,7 @@ shadow = { color = "#00000080", offset = [0, 6], blur = 12 }   # optional
 size = 64
 top = 28                       # below the box's top
 round = true
+overlay = "images/rim.png"     # optional: a picture over it
 
 [lock.field]
 top = 148
@@ -235,17 +246,31 @@ height = 26
 fill = { color = "#ffffff", radius = 4, border = { width = 1, color = "#909090" } }
 focus_rings = ["#3478f6"]      # optional: lines around the field, from its edge outwards
 text_inset = 8
+text_size = 12                 # optional
 placeholder_color = "#909090"
 
 [lock.clock]                   # optional: the time at the top right
 right = 24
 baseline = 18
+size = 14                      # optional
 color = "#ffffff8c"
+shadow_color = "#00000066"     # optional
+
+[lock.cancel]                  # optional: a button at the bottom that turns the screen off; its label is the config's `[lock] cancel`
+picture = "images/cancel.png"
+pressed_picture = "images/cancel-pressed.png"
+bottom = 37                    # its foot, from the bottom of the screen
+height = 60
+title_baseline = 56            # from its top
+text_size = 13
+text_color = "#ffffff8c"
+pressed_text_color = "#f0f0f0"
+shadow_color = "#00000066"
 ```
 
 ## Application grid
 
-A grid of all installed applications that covers the screen. The names use `[fonts].app_grid_label` and the search field's text uses `[fonts].interface`. `[animation.app_grid]` sets how the grid comes and goes: `kind` "fade", "zoom" (it fades too, while the icons settle into place from a little larger, and grow again as they go) or "none", `duration_ms`, and optionally `close_duration_ms` if closing should take a different time than opening.
+A grid of all installed applications that covers the screen. The names use `[fonts].app_grid_label` and the search field's text uses `[fonts].interface`, in `text_size` if set. `[animation.app_grid]` sets how the grid comes and goes: `kind` "fade", "zoom" (it fades too, while the icons settle into place from a little larger, and grow again as they go) or "none", `duration_ms`, and optionally `close_duration_ms` if closing should take a different time than opening. `away_scale` is the size it comes from and goes to, `curve` and `close_curve` how. `[app_grid] pressed_shade` is how much darker an icon gets while it is held down (0 to 1); without it, it pales.
 
 The pages sit side by side in a strip that follows a swipe on a touchpad or a drag. `[animation.app_grid_page]` sets how the strip settles on a page after a swipe, or after you turn the page with a key, the wheel or a dot (`kind` "slide" or "none", `duration_ms`, `curve`).
 
@@ -265,6 +290,50 @@ label_baseline = 84            # how far below an icon's top its name's baseline
 label_color = "#ffffff"
 label_shadow_color = "#000000a0"   # optional: a dark edge under the names
 icon_shadow = { color = "#00000075", blur = 10, offset = 4 }   # optional: under icons and folders
+# or a picture: `share` times as wide as the icon, `drop_share` of the icon lower
+# icon_shadow = { image = "images/icon-shadow.png", share = 2.6, drop_share = 0.19 }
+
+# Optional: the page fills the screen and the icons' size follows from it. It
+# takes the place of column_pitch, row_pitch, first_row_top, icon_size and
+# label_baseline. How it is worked out: docs/re/RE_SPEC_Launchpad.md.
+[app_grid.filling]
+top_space = 30                 # for the search field
+top_share = 0.15               # of the height to spare, above the first row ...
+least_top_margin = 35          # ... but at least this
+bottom_share = 0.25            # and below the last
+row_allowance = 40             # what a row needs besides a column's width, to tell how much is to spare
+name_height = 26
+name_baseline = 14             # below the icon
+name_foot_share = 0.125        # of the cell, below the name ...
+most_name_foot = 20            # ... but at most this
+icon_room = 24                 # kept free beside the icon
+icon_step = 8                  # the icon's size is a multiple of it
+icon_sizes = [20, 128]         # smallest and largest
+
+[app_grid.nothing_found]       # optional: the words when a search finds nothing
+color = "#ffffff"
+shadow = { color = "#000000", blur = 5, drop = 2 }
+
+[app_grid.selection]           # optional: the box around the icon chosen with the arrow keys or the search
+background = { color = "#00000075", radius = 9, border = { width = 2, color = "#ffffff" } }   # any fill
+side_reach = [15, 7]           # beyond the icon at the sides; the second beside a name wider than the icon
+above = 15                     # the icon
+below = 31                     # the icon, so around the name too
+
+[app_grid.dragged]             # optional, as is each value: a program held under the pointer, its place left empty; without this the dock draws its icon
+scale = 1.1
+opacity = 0.9
+shadow_opacity = 0.7
+
+[app_grid.drop_highlight]      # optional: under an icon that another is held over, in place of the folder's plate
+image = "images/drop-highlight.png"
+overhang = 0.74                # how far it reaches beyond the icon, in parts of the icon
+scale = 1.1
+blink_after_ms = 650           # then it blinks this often, down to this opacity and back, in this time each way
+blinks = 2
+blink_opacity = 0.4
+blink_ms = 110
+opens_after_ms = 1000          # held for so long, the folder opens and the program can be put at a place in it; 0: it does not
 
 [app_grid.search]              # the field at the top; typing narrows the icons
 top = 40
@@ -274,7 +343,9 @@ background = { color = "#00000050", radius = 6 }   # any fill
 icon = "images/search.png"     # optional
 icon_inset = [8, 5]            # the icon's distance from the left and the top
 text_left = 12
+text_size = 16                 # optional
 text_color = "#ffffff"
+clear_button = { image = "images/search-clear.png", right = 6, opacity = 0.6 }   # optional: empties the field
 
 [app_grid.folder_icon]         # optional: any fill, behind the small icons of a folder; round unless it has a radius
 color = "#ffffff40"
@@ -286,6 +357,12 @@ duration_ms = 260
 curve = "ease-in-out"
 title_size = 20
 others_opacity = 0.45          # of the other icons while it is open
+others_grey = 0                # how far their colour goes (1: all of it),
+others_darker = 0              # and how much darker they get
+covers_rows = false            # true: it lies over the rows below instead of parting them, and the folder's name is hidden,
+overlap = 20                   #   beginning this far above the foot of the folder's place
+title_height = 30
+title_bold = true
 # Pictures in place of the colours: the band (stretched), its upper and lower edge, the part of the upper edge that
 # points at the folder, and how many points of the edges lie outside the band.
 pictures = { band = "…", upper_edge = "…", arrow = "…", lower_edge = "…", notch = 22, foot = 22 }
@@ -330,7 +407,7 @@ title_background = "#000000b0"
 
 ### The shell's overview
 
-With `drawn_by = "shell"`, the desktop steps back onto a stage on a backdrop, and the windows are laid out in view. Each program's windows are grouped together, with its icon and name under them. The labels use `[fonts].window_overview_label`. `[animation.window_overview]` sets how long opening takes (`duration_ms`, `curve`).
+With `drawn_by = "shell"`, the desktop steps back onto a stage on a backdrop, and the windows are laid out in view. Each program's windows are grouped together, with its icon and name under them. The labels use `[fonts].window_overview_label`, the desktops' names `window_overview_desktop` and the names of one program's windows `window_overview_name`, if the theme has them. `[animation.window_overview]` sets how long opening takes (`duration_ms`, `curve`).
 
 ```toml
 [window_overview]
@@ -338,6 +415,10 @@ drawn_by = "shell"
 backdrop = { color = "#2c333a" }      # any fill
 stage_scale = 0.8                     # the desktop's picture, shrunk to this share of the screen (1.0 keeps it in place)
 stage_top_share = 0.1                 # optional: where the stage's top is, as a share of the screen's height; without it the stage is centred
+stage_inset_share = 0.055             # optional: instead of the two above, the stage fills what the strip and the dock leave free, less this share at each side,
+stage_strip_room = 28                 # ... this much below the height of the strip's pictures,
+stage_dock_overlap = 8                # ... and as far into the dock;
+windows_stage_insets = [22, 85]       # ... and the windows lie this far inside the stage's top and bottom, instead of the shares below
 stage_shadow = { color = "#00000080", blur = 14 }   # optional (drawn when stage_scale < 1)
 stage_blur = 14                       # optional: cached Gaussian blur radius over the stage wallpaper
 stage_veil = "#0000002e"              # optional: colour veil over the stage wallpaper
@@ -357,8 +438,42 @@ label_color = "#ffffff"
 label_shadow_color = "#000000b0"      # optional
 selection = { color = "#00000000", radius = 4, border = { width = 3, color = "#3a6ea5" } }   # any fill: the mark of the window under the pointer
 selection_reach = 4                   # how far the mark reaches beyond the window
+selection_opacity = 0.8               # optional
+window_shadows = true                 # optional: the windows' pictures have a shadow
 close_button = true                   # optional: show a close button on the hovered window (default true)
 hover_label = { background = { color = "#dcdce0d6", radius = 5, border = { color = "#00000026", width = 1 } }, text_color = "#1d1d1f", padding = 10, height = 24 }   # optional: window title box on hover when group icons are off
+
+[window_overview.wide_screen]         # optional: what differs on screens at least `from` points wide
+from = 1281
+group_icon_size = 64
+group_icon_rise = 7
+group_name_size = 18
+
+# Optional: how the windows and recent documents of one program look (Show All
+# Windows and Show Recents in its dock menu). The desktop keeps its size then.
+[window_overview.programs_only]
+veil = "#00000084"                    # over the desktop's picture
+inset_share = 0.055                   # of the screen, kept free around the windows
+dock_overlap = 8                      # how far the windows' area reaches under the dock
+cell_padding = 8
+least_named_width = 110               # narrower cells show no name
+name_plate = { color = "#21212173", radius = 11 }   # any fill, behind a window's name
+name_height = 23
+name_padding = 8
+name_gap = 12                         # between the window and its name
+name_shadow_color = "#000000"
+documents_share = 0.15                # the row of minimised windows and documents: its height as a share of the screen's ...
+documents_height = [128, 200]         # ... within these
+documents_foot = 25                   # below the row
+document_foot = 20                    # between a picture and its name
+document_selection = { color = "#ffffff30", radius = 6 }   # optional, any fill: under the pointer
+document_selection_reach = 6
+line_colors = ["#00000033", "#ffffff33"]   # the line above the row
+stacked_count = 3                     # of more than fit, the ones standing turned at each end; the last is invisible
+stacked_step = 20                     # between two of those
+stacked_angle = 0.79                  # how far they are turned, in radians
+stacked_eye_distance = 420            # perspective: a smaller number exaggerates it
+scroll_ms = 250
 
 [window_overview.strip]               # optional: small pictures of the desktops along the top
 collapse_on_idle = true               # optional: collapse to text bar until hovered (Yosemite+)
@@ -381,6 +496,13 @@ close_delay_ms = 800
 # comes out of the far top corner when the pointer gets near. Set how much of
 # it comes into view, how pale it is, how fast it comes, and a picture on it.
 add_tile = { image = "images/add.png", image_size = [24, 23], shown_share = 0.5, opacity = 0.6, slide_ms = 150 }
+picture_shadow = { color = "#0000008c", blur = 32, drop = 10 }   # optional
+name_shadow = { color = "#000000", blur = 3, drop = 2 }          # optional
+program_icon_size = 48                # optional: a full-screen program's icon on its picture; its middle
+program_icon_rise = 16                # is this far above the picture's foot
+dashboard_as_seen = true              # optional: the Dashboard's picture is how it last looked
+spaces_zoom = true                    # optional: a desktop chosen in the strip grows out of its picture, and a
+                                      # full-screen window or the Dashboard shrinks into it on opening
 ```
 
 Without the strip, there's no way to add or remove a desktop in the overview. The number of desktops then comes from the config (`[desktops] count`).
@@ -500,6 +622,8 @@ grid = "images/dashboard/dbgrid.png"         # optional: repeated over it
 exit_arrow = "images/dashboard/exitarrow.png"
 covers_screen = true                         # neither the panel nor the dock are on it
 flip_ms = 700                                # how long a widget takes to turn over
+picker_blur = 2                              # optional: blurs the background behind the widgets to choose from
+remove_ms = 500                              # optional: a removed widget is sucked into its close box in this time; without it, it goes at once
 
 [dashboard.ripple]                           # optional: water around a widget that was just added; without it none
 duration_ms = 3000

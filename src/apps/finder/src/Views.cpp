@@ -22,6 +22,7 @@
 #include <QPainterPath>
 #include <QPointer>
 #include <QScrollBar>
+#include <QSplitter>
 #include <QTextLayout>
 #include <QDateTime>
 #include <QDir>
@@ -221,6 +222,40 @@ bool DropHandler::eventFilter(QObject *o, QEvent *e)
     return true;
 }
 
+static bool isHeading(const QModelIndex &index)
+{
+    return index.data(Roles::IsGroup).toBool();
+}
+
+static const int kHeadingHeight = 23; // -[TListViewController outlineView:heightOfRowByItem:]
+
+// What a group's first file in a column has above it: the heading, and in
+// Mavericks a little room.
+static int columnHeadingHeight()
+{
+    return kHeadingHeight + (Theme::mavericks() ? 3 : 0);
+}
+
+// The rounded highlight of a selected file (-[TListRowView selectionFrame],
+// -[TListRowSelectionView drawRect:]). It joins that of a selected neighbour.
+static void paintSelection(QPainter *p, const QRect &r, const QColor &color, bool above, bool below)
+{
+    const qreal radius = r.height() / 2.0;
+    QPainterPath shape;
+    shape.setFillRule(Qt::WindingFill);
+    shape.addRoundedRect(r, radius, radius);
+    if (above)
+        shape.addRect(QRectF(r.x(), r.y(), r.width(), radius));
+    if (below)
+        shape.addRect(QRectF(r.x(), r.y() + radius, r.width(), r.height() - radius));
+    p->save();
+    p->setRenderHint(QPainter::Antialiasing, true);
+    p->setPen(Qt::NoPen);
+    p->setBrush(color);
+    p->drawPath(shape);
+    p->restore();
+}
+
 FinderHeader::FinderHeader(QWidget *parent)
     : QHeaderView(Qt::Horizontal, parent)
 {
@@ -271,6 +306,21 @@ void FinderHeader::paintSection(QPainter *p, const QRect &rect, int logical) con
     const FinderColors &c = Theme::c();
     if (visualIndex(logical) < count() - 1)
         p->fillRect(QRect(rect.right(), rect.top(), 1, 22), c.headerSep);
+    const GroupTitles group = logical == Col::Name && groupTitles ? groupTitles() : GroupTitles();
+    if (!group.current.isEmpty()) {
+        const int width = rect.width() - 10;
+        p->setFont(Theme::font(11, true));
+        p->setPen(c.headerText);
+        p->setClipRect(QRect(rect.left(), rect.top(), rect.width() - 1, 22));
+        ViewKit::elidedName(*p, QRect(rect.left() + 6, rect.top() - group.pushed, width, 22), group.current,
+                            Qt::AlignLeft | Qt::AlignVCenter);
+        if (group.pushed > 0) {
+            const int top = rect.top() + kHeadingHeight - group.pushed;
+            p->fillRect(QRect(rect.left(), top - 1, rect.width(), 1), c.headerLine);
+            ViewKit::elidedName(*p, QRect(rect.left() + 6, top, width, 22), group.next, Qt::AlignLeft | Qt::AlignVCenter);
+        }
+        return;
+    }
     const bool sorted = sortIndicatorSection() == logical;
     const QString text = model() ? model()->headerData(logical, Qt::Horizontal).toString() : QString();
     if (sorted && c.snowLeopard && !c.dark) {
@@ -287,11 +337,11 @@ void FinderHeader::paintSection(QPainter *p, const QRect &rect, int logical) con
                             text, Qt::AlignRight | Qt::AlignVCenter);
     } else {
         const int left = rect.left() + (logical == Col::Name ? 6 : 11);
-        ViewKit::elidedName(*p, QRect(left, rect.top(), rect.right() - left - (sorted ? 16 : 4), 22), text,
+        ViewKit::elidedName(*p, QRect(left, rect.top(), rect.right() - left - (sorted ? 10 : 4), 22), text,
                             Qt::AlignLeft | Qt::AlignVCenter);
     }
     if (sorted) {
-        const qreal x = rect.right() - 12.5;
+        const qreal x = rect.right() - 11.5;
         QPolygonF tri;
         if (sortIndicatorOrder() == Qt::DescendingOrder)
             tri << QPointF(x, 8.5) << QPointF(x + 7, 8.5) << QPointF(x + 3.5, 13.5);
@@ -304,12 +354,6 @@ void FinderHeader::paintSection(QPainter *p, const QRect &rect, int logical) con
     }
 }
 
-static bool isHeading(const QModelIndex &index)
-{
-    return index.data(Roles::IsGroup).toBool();
-}
-
-static const int kHeadingHeight = 23; // -[TListViewController outlineView:heightOfRowByItem:]
 
 // The name of a group of files, across the view.
 static void paintHeading(QPainter *p, const QRect &r, const QString &title)
@@ -321,7 +365,7 @@ static void paintHeading(QPainter *p, const QRect &r, const QString &title)
     shade.setColorAt(1, c.headerBgBottom.isValid() ? c.headerBgBottom : c.headerBg);
     p->fillRect(r, shade);
     p->fillRect(QRect(r.left(), r.bottom(), r.width(), 1), c.headerLine);
-    p->setFont(Theme::font(12, true));
+    p->setFont(Theme::font(11, true));
     const QRect text(r.left() + 6, r.top(), r.width() - 12, r.height() - 1);
     if (!c.dark) {
         p->setPen(Qt::white);
@@ -348,6 +392,10 @@ static void paintTags(QPainter *p, int x, int cy, const QStringList &tags, const
 void ListDelegate::paint(QPainter *p, const QStyleOptionViewItem &opt, const QModelIndex &index) const
 {
     const FinderColors &c = Theme::c();
+    if (columnMode && isHeading(index)) {
+        paintHeading(p, QRect(opt.rect.x(), opt.rect.y(), opt.rect.width(), kHeadingHeight), index.data().toString());
+        return;
+    }
     const bool sel = opt.state & QStyle::State_Selected;
     const bool focus = ViewKit::viewHasFocus(opt.widget);
     const QColor text = sel ? (focus ? c.listSelText : c.listSelTextInactive) : c.listText;
@@ -356,16 +404,28 @@ void ListDelegate::paint(QPainter *p, const QStyleOptionViewItem &opt, const QMo
         const QString heading = index.data(Roles::Heading).toString();
         if (!heading.isEmpty()) {
             paintHeading(p, QRect(r.x(), r.y(), r.width(), kHeadingHeight), heading);
-            r.setTop(r.top() + kHeadingHeight);
+            r.setTop(r.top() + columnHeadingHeight());
         }
     }
     p->save();
     p->setFont(Theme::font(Theme::listTextPx()));
 
     if (columnMode) {
-        const int text0 = FileUtil::prefs().columnIcons ? 29 : 9;
+        const int text0 = FileUtil::prefs().columnIcons ? (Theme::mavericks() ? 28 : 29) : 9;
         const QString path = ViewKit::pathOf(index);
-        if (sel)
+        if (sel && grouped && Theme::mavericks()) {
+            // -[TColumnGroupRowView drawSelectionInRect:]
+            const auto *view = qobject_cast<const QAbstractItemView *>(opt.widget);
+            auto joins = [&](int row) {
+                const QModelIndex other = index.sibling(row, 0);
+                return view && other.isValid() && view->selectionModel() && view->selectionModel()->isSelected(other);
+            };
+            const bool heads = !index.data(Roles::Heading).toString().isEmpty();
+            const QModelIndex next = index.sibling(index.row() + 1, 0);
+            paintSelection(p, r.adjusted(1, 0, view ? view->viewport()->width() - r.right() - 16 : 0, 0),
+                           focus ? c.listSel : c.listSelInactive, !heads && joins(index.row() - 1),
+                           next.data(Roles::Heading).toString().isEmpty() && joins(index.row() + 1));
+        } else if (sel)
             p->fillRect(r, focus ? c.listSel : c.listSelInactive);
         else if (!path.isEmpty() && DropHandler::dropTarget(opt.widget) == path)
             p->fillRect(r, QColor(c.listSel.red(), c.listSel.green(), c.listSel.blue(), 90));
@@ -434,11 +494,12 @@ void ListDelegate::paint(QPainter *p, const QStyleOptionViewItem &opt, const QMo
 
 QSize ListDelegate::sizeHint(const QStyleOptionViewItem &, const QModelIndex &index) const
 {
-    if (!columnMode && isHeading(index))
-        return QSize(0, kHeadingHeight);
+    // In a list the first heading is the header's.
+    if (isHeading(index))
+        return QSize(0, columnMode ? columnHeadingHeight() : index.row() == 0 ? 0 : kHeadingHeight);
     const int w = QFontMetrics(Theme::font(Theme::listTextPx())).horizontalAdvance(index.data().toString()) + 40;
     const bool headed = columnMode && !index.data(Roles::Heading).toString().isEmpty();
-    return QSize(w, Theme::rowHeight() + (headed ? kHeadingHeight : 0));
+    return QSize(w, Theme::rowHeight() + (headed ? columnHeadingHeight() : 0));
 }
 
 static QLineEdit *makeEditor(QWidget *parent, Qt::Alignment align)
@@ -527,6 +588,16 @@ FinderListView::FinderListView(QWidget *parent)
     setAttribute(Qt::WA_MacShowFocusRect, false);
     viewport()->setAutoFillBackground(false);
     connect(header(), &QHeaderView::sortIndicatorChanged, this, &FinderListView::sortRequested);
+    static_cast<FinderHeader *>(header())->groupTitles = [this] { return titles(); };
+    connect(verticalScrollBar(), &QScrollBar::valueChanged, header()->viewport(), [this] {
+        if (m_grouped)
+            header()->viewport()->update();
+    });
+    // Only a section dragged by hand: the last one also follows the view.
+    connect(header(), &QHeaderView::sectionResized, this, [this] {
+        if (QGuiApplication::mouseButtons() != Qt::NoButton && header()->underMouse())
+            m_fitName = false;
+    });
     applyTheme();
 }
 
@@ -557,18 +628,79 @@ void FinderListView::applyColumnLayout()
             h->moveSection(cur, v);
     }
     for (int l = 0; l < Col::Count; ++l)
-        if (l != Col::Kind || columnShown(Col::Tags) || columnShown(Col::Version) || columnShown(Col::Comments))
+        if (l != Col::Kind || !m_scope.isEmpty() || columnShown(Col::Tags) || columnShown(Col::Version)
+            || columnShown(Col::Comments))
             h->resizeSection(l, widths[l]);
     for (int l = 1; l < Col::Count; ++l)
-        h->setSectionHidden(l, !columnShown(l));
+        h->setSectionHidden(l, !columnShown(l, m_scope));
+    // All My Files' dates are last, and narrower (a 10.9.5 capture).
+    if (!m_scope.isEmpty()) {
+        h->moveSection(h->visualIndex(Col::Kind), 1);
+        h->resizeSection(Col::LastOpened, 126);
+    }
+    m_fitName = !m_scope.isEmpty();
+    fitNameColumn();
+}
+
+void FinderListView::fitNameColumn()
+{
+    if (!m_fitName)
+        return;
+    int others = 0;
+    for (int l = 1; l < header()->count(); ++l)
+        if (!header()->isSectionHidden(l))
+            others += l == Col::LastOpened ? 126 : header()->sectionSize(l);
+    header()->resizeSection(Col::Name, qMax(306, viewport()->width() - others));
+}
+
+void FinderListView::resizeEvent(QResizeEvent *e)
+{
+    QTreeView::resizeEvent(e);
+    fitNameColumn();
+}
+
+FinderHeader::GroupTitles FinderListView::titles() const
+{
+    FinderHeader::GroupTitles out;
+    if (!m_grouped || !Theme::mavericks() || !model() || model()->rowCount() == 0)
+        return out;
+    QModelIndex top = indexAt(QPoint(1, 0));
+    if (!top.isValid())
+        top = model()->index(model()->rowCount() - 1, 0);
+    int row = top.row();
+    if (row > 0 && isHeading(top.siblingAtColumn(0))) {
+        out.next = top.siblingAtColumn(0).data().toString();
+        out.pushed = -visualRect(top.siblingAtColumn(0)).y();
+        --row;
+    }
+    while (row > 0 && !isHeading(model()->index(row, 0)))
+        --row;
+    out.current = model()->index(row, 0).data().toString();
+    return out;
+}
+
+bool FinderListView::rowSelected(const QModelIndex &index) const
+{
+    return index.isValid() && !isHeading(index) && selectionModel() && selectionModel()->isSelected(index);
 }
 
 void FinderListView::setGrouped(bool grouped)
 {
     // Headings are taller than files.
     setUniformRowHeights(!grouped);
-    setRootIsDecorated(!grouped);
+    // Mavericks keeps the room of the triangles.
+    setRootIsDecorated(!grouped || Theme::mavericks());
     m_grouped = grouped;
+    header()->viewport()->update();
+}
+
+// A file's place in its group.
+static int stripe(const QModelIndex &index)
+{
+    int row = index.row();
+    while (row >= 0 && !isHeading(index.sibling(row, 0)))
+        --row;
+    return index.row() - row - 1;
 }
 
 void FinderListView::paintEvent(QPaintEvent *e)
@@ -576,13 +708,14 @@ void FinderListView::paintEvent(QPaintEvent *e)
     {
         QPainter p(viewport());
         const FinderColors &c = Theme::c();
-        // Under the last file of a grouped list, stripes start anew.
+        // Under the last file of a grouped list, its stripes go on.
         const int below = m_grouped && model() && model()->rowCount() > 0
                               ? visualRect(model()->index(model()->rowCount() - 1, 0)).bottom() + 1 : 0;
         const int off = m_grouped ? -below : verticalOffset();
         const int first = m_grouped ? 0 : off / Theme::rowHeight();
+        const int odd = m_grouped && model() && model()->rowCount() > 0 ? stripe(model()->index(model()->rowCount() - 1, 0)) + 1 : 0;
         for (int y = first * Theme::rowHeight() - off, k = first; y < viewport()->height(); y += Theme::rowHeight(), ++k)
-            p.fillRect(0, y, viewport()->width(), Theme::rowHeight(), k % 2 == 0 ? c.listAlt : c.listBase);
+            p.fillRect(0, y, viewport()->width(), Theme::rowHeight(), (k + odd) % 2 == 0 ? c.listAlt : c.listBase);
     }
     QTreeView::paintEvent(e);
 }
@@ -598,9 +731,17 @@ void FinderListView::drawRow(QPainter *p, const QStyleOptionViewItem &option, co
     }
     const bool sel = selectionModel() && selectionModel()->isSelected(index);
     const bool focus = ViewKit::viewHasFocus(this);
-    const int k = m_grouped ? index.row() : (y + verticalOffset()) / Theme::rowHeight();
-    p->fillRect(QRect(0, y, viewport()->width(), h), sel ? (focus ? c.listSel : c.listSelInactive)
-                                                          : (k % 2 == 0 ? c.listAlt : c.listBase));
+    const int k = m_grouped ? stripe(index) : (y + verticalOffset()) / Theme::rowHeight();
+    const QColor highlight = focus ? c.listSel : c.listSelInactive;
+    const bool rounded = sel && Theme::mavericks();
+    p->fillRect(QRect(0, y, viewport()->width(), h),
+                sel && !rounded ? highlight : k % 2 == 0 ? c.listAlt : c.listBase);
+    if (rounded) {
+        const int inset = m_grouped ? 12 : 3;
+        const int right = header()->length() - header()->offset();
+        paintSelection(p, QRect(inset - header()->offset(), y, right - 2 * inset + header()->offset(), h), highlight,
+                       rowSelected(indexAbove(index)), rowSelected(indexBelow(index)));
+    }
     const QString path = ViewKit::pathOf(index);
     if (!sel && !path.isEmpty() && DropHandler::dropTarget(this) == path)
         p->fillRect(QRect(0, y, viewport()->width(), h), QColor(c.listSel.red(), c.listSel.green(), c.listSel.blue(), 90));
@@ -706,16 +847,18 @@ static void paintThumbnail(QPainter *p, const QImage &img, const QRect &box)
     p->restore();
 }
 
-QSize IconDelegate::cell(int px)
+QSize IconDelegate::cell(int px, bool grouped)
 {
     if (FileUtil::prefs().labelRight) {
         const int gap = 24 * FileUtil::prefs().gridSpacing / 50;
         const int line = QFontMetrics(Theme::font(Theme::listTextPx())).height();
         return QSize(px + 130 + gap, qMax(px + 12, line * (FileUtil::prefs().itemInfo ? 3 : 2) + 6) + gap / 2);
     }
-    const int apart = 44 * FileUtil::prefs().gridSpacing / 50;
+    // Among groups a 64 point icon has 140 by 121 (a 10.9.5 capture).
+    const bool wide = grouped && Theme::mavericks();
+    const int apart = (wide ? 76 : 44) * FileUtil::prefs().gridSpacing / 50;
     const int info = FileUtil::prefs().itemInfo ? QFontMetrics(Theme::font(Theme::listTextPx())).height() : 0;
-    return QSize(qMax(px + apart, 56 + apart), px + 34 + apart * 16 / 44 + info);
+    return QSize(qMax(px + apart, 56 + apart), px + (wide ? 57 : 34 + apart * 16 / 44) + info);
 }
 
 // What "Show item info" writes under a name: how many items a folder holds, or
@@ -757,8 +900,9 @@ void IconDelegate::paint(QPainter *p, const QStyleOptionViewItem &opt, const QMo
     const QRect r = opt.rect;
     const int s = iconSize;
     const bool beside = FileUtil::prefs().labelRight;
+    const bool wide = grouped && !beside && Theme::mavericks();
     const QRect iconRect = beside ? QRect(r.x() + 6, r.y() + (r.height() - s) / 2, s, s)
-                                  : QRect(r.x() + (r.width() - s) / 2, r.y() + 6, s, s);
+                                  : QRect(r.x() + (r.width() - s) / 2, r.y() + (wide ? 19 : 6), s, s);
     const QString path = ViewKit::pathOf(index);
 
     p->save();
@@ -767,7 +911,7 @@ void IconDelegate::paint(QPainter *p, const QStyleOptionViewItem &opt, const QMo
     if (sel || dropping) {
         p->setPen(Qt::NoPen);
         p->setBrush(dropping ? QColor(c.listSel.red(), c.listSel.green(), c.listSel.blue(), 80) : c.iconSelBg);
-        p->drawRoundedRect(QRectF(iconRect.adjusted(-4, -4, 4, 4)), 5, 5);
+        p->drawRoundedRect(QRectF(iconRect.adjusted(-4, -4, 4, wide ? -1 : 4)), 5, 5);
     }
     if (index.data(Roles::Hidden).toBool())
         p->setOpacity(0.5);
@@ -791,7 +935,7 @@ void IconDelegate::paint(QPainter *p, const QStyleOptionViewItem &opt, const QMo
     const int textLeft = iconRect.right() + 13;
     const QStringList lines = wrapLabel(index.data().toString(), font, beside ? r.right() - textLeft - 8 : r.width() - 14);
     const int rows = int(lines.size()) + (FileUtil::prefs().itemInfo ? 1 : 0);
-    int y = beside ? r.y() + (r.height() - rows * lineH) / 2 : iconRect.bottom() + 7;
+    int y = beside ? r.y() + (r.height() - rows * lineH) / 2 : iconRect.bottom() + (wide ? 2 : 7);
     const QStringList tags = index.data(Roles::Tags).toStringList();
     for (int i = 0; i < lines.size(); ++i) {
         const int tw = fm.horizontalAdvance(lines[i]);
@@ -827,7 +971,7 @@ QSize IconDelegate::sizeHint(const QStyleOptionViewItem &opt, const QModelIndex 
         const auto *view = qobject_cast<const QAbstractItemView *>(opt.widget);
         return QSize(view ? view->viewport()->width() - 1 : 200, kHeadingHeight);
     }
-    return cell(iconSize);
+    return cell(iconSize, grouped);
 }
 
 QWidget *IconDelegate::createEditor(QWidget *parent, const QStyleOptionViewItem &, const QModelIndex &index) const
@@ -855,6 +999,10 @@ void IconDelegate::setEditorData(QWidget *editor, const QModelIndex &index) cons
 void IconDelegate::updateEditorGeometry(QWidget *editor, const QStyleOptionViewItem &opt, const QModelIndex &) const
 {
     const QRect r = opt.rect;
+    if (grouped && !FileUtil::prefs().labelRight && Theme::mavericks()) {
+        editor->setGeometry(r.x() + 2, r.y() + 19 + iconSize, r.width() - 4, Theme::rowHeight() + 2);
+        return;
+    }
     if (FileUtil::prefs().labelRight) {
         const int x = r.x() + iconSize + 14;
         editor->setGeometry(x, r.y() + (r.height() - Theme::rowHeight() - 2) / 2, r.right() - x, Theme::rowHeight() + 2);
@@ -935,6 +1083,7 @@ void FinderIconView::setGrouped(bool grouped)
     if (grouped == m_grouped)
         return;
     m_grouped = grouped;
+    m_delegate->grouped = grouped;
     setUniformItemSizes(!grouped);
     setIconPixels(iconPixels());
 }
@@ -954,7 +1103,7 @@ void FinderIconView::focusOutEvent(QFocusEvent *e)
 PreviewPane::PreviewPane(QWidget *parent)
     : QWidget(parent)
 {
-    setMinimumWidth(240);
+    setMinimumWidth(Theme::mavericks() ? 208 : 240);
     setMouseTracking(true);
     connect(&Thumbnails::instance(), &Thumbnails::ready, this, [this](const QString &p) {
         if (p == m_path)
@@ -1023,6 +1172,91 @@ void PreviewPane::hideEvent(QHideEvent *e)
     QWidget::hideEvent(e);
 }
 
+QRect PreviewPane::paintPicture(QPainter &p, const QFileInfo &fi, const QRect &box, bool framed)
+{
+#ifdef HAVE_MULTIMEDIA
+    const bool media = MediaPreview::isMedia(m_path);
+    const QImage frame = m_media && m_media->source() == m_path && m_media->started() ? m_media->frame() : QImage();
+#else
+    const bool media = false;
+    const QImage frame;
+#endif
+    m_box = media ? box : QRect();
+    const QImage thumb = !wantsThumbnail(m_path) ? QImage()
+                         : framed ? Thumbnails::instance().large(m_path) : Thumbnails::instance().get(m_path);
+    QRect used = box;
+    p.save();
+    p.setRenderHint(QPainter::SmoothPixmapTransform, true);
+    if (!frame.isNull() || (framed && !thumb.isNull())) {
+        const QImage &shown = frame.isNull() ? thumb : frame;
+        const QSize fs = shown.size().scaled(box.size(), Qt::KeepAspectRatio);
+        used = QRect(box.x() + (box.width() - fs.width()) / 2, box.y() + (framed ? 0 : (box.height() - fs.height()) / 2),
+                     fs.width(), fs.height());
+        if (!frame.isNull())
+            p.fillRect(used, Qt::black);
+        p.drawImage(used, shown);
+        if (framed) {
+            p.setPen(QColor(204, 204, 204));
+            p.setBrush(Qt::NoBrush);
+            p.drawRect(used.adjusted(0, 0, -1, -1));
+        }
+    } else if (!thumb.isNull()) {
+        paintThumbnail(&p, thumb, box);
+    } else {
+        const int side = qMin(qMin(box.width(), box.height()), framed ? 256 : box.width());
+        used = QRect(box.x() + (box.width() - side) / 2, box.y() + (box.height() - side) / 2, side, side);
+        p.drawPixmap(used, iconPixmap(FileUtil::icon(fi), side, this));
+    }
+#ifdef HAVE_MULTIMEDIA
+    if (media) {
+        const bool playing = m_media && m_media->source() == m_path && m_media->playing();
+        if (!playing || m_hover || !MediaPreview::isVideo(m_path))
+            MediaControls::paintPlayButton(p, QRectF(used).center(), qMin(26.0, used.width() / 5.0),
+                                           m_media && m_media->source() == m_path ? m_media : nullptr);
+    }
+#endif
+    p.restore();
+    return used;
+}
+
+// ColumnPreview.nib, and -[TColumnPreviewViewController adjustTextFieldWidths].
+void PreviewPane::paintMavericks(QPainter &p, const QFileInfo &fi)
+{
+    const FinderColors &c = Theme::c();
+    const int facts = height() - 147;
+    paintPicture(p, fi, QRect(10, 10, width() - 20, qMax(16, facts - 18)), true);
+
+    QLinearGradient line(10, 0, width() - 10, 0);
+    const QColor middle = c.dark ? c.headerLine : QColor(218, 218, 218);
+    line.setColorAt(0, c.listBase);
+    line.setColorAt(0.5, middle);
+    line.setColorAt(1, c.listBase);
+    p.fillRect(QRect(10, facts, width() - 20, 1), line);
+
+    QList<QPair<QString, QString>> rows = {
+        {QApplication::translate("Finder", "Name"), FileUtil::displayName(fi)},
+        {QApplication::translate("Finder", "Kind"), FileUtil::kind(fi)}};
+    if (!fi.isDir())
+        rows.append({QApplication::translate("Finder", "Size"), FileUtil::sizeString(fi.size())});
+    rows.append({QApplication::translate("Finder", "Created"),
+                 FileUtil::dateString(fi.birthTime().isValid() ? fi.birthTime() : fi.metadataChangeTime())});
+    rows.append({QApplication::translate("Finder", "Modified"), FileUtil::dateString(fi.lastModified())});
+    rows.append({QApplication::translate("Finder", "Last opened"), FileUtil::dateString(fi.lastRead())});
+    const QString version = fileCellData(fi, Col::Version, Qt::DisplayRole, {}).toString();
+    if (!version.isEmpty() && version != QLatin1String("--"))
+        rows.append({QApplication::translate("Finder", "Version"), version});
+    p.setFont(Theme::font(11));
+    const int split = width() * 2 / 5;
+    int y = facts + 7;
+    for (const auto &row : rows) {
+        p.setPen(c.listSecondary);
+        p.drawText(QRect(4, y, split - 6, 14), Qt::AlignRight | Qt::AlignVCenter, row.first);
+        p.setPen(c.listText);
+        ViewKit::elidedName(p, QRect(split + 6, y, width() - split - 12, 14), row.second, Qt::AlignLeft | Qt::AlignVCenter);
+        y += 16;
+    }
+}
+
 void PreviewPane::paintEvent(QPaintEvent *)
 {
     QPainter p(this);
@@ -1031,6 +1265,10 @@ void PreviewPane::paintEvent(QPaintEvent *)
     if (m_path.isEmpty() || !FileUtil::prefs().previewColumn)
         return;
     const QFileInfo fi(m_path);
+    if (Theme::mavericks()) {
+        paintMavericks(p, fi);
+        return;
+    }
 #ifdef HAVE_MULTIMEDIA
     const bool media = MediaPreview::isMedia(m_path);
 #else
@@ -1038,32 +1276,7 @@ void PreviewPane::paintEvent(QPaintEvent *)
 #endif
     const int s = media ? qMin(220, width() - 40) : qMin(128, width() - 40);
     const QRect box((width() - s) / 2, 24, s, s);
-    m_box = media ? box : QRect();
-    const QImage thumb = wantsThumbnail(m_path) ? Thumbnails::instance().get(m_path) : QImage();
-#ifdef HAVE_MULTIMEDIA
-    const QImage frame = m_media && m_media->source() == m_path && m_media->started() ? m_media->frame() : QImage();
-#else
-    const QImage frame;
-#endif
-    if (!frame.isNull()) {
-        p.setRenderHint(QPainter::SmoothPixmapTransform, true);
-        const QSize fs = frame.size().scaled(box.size(), Qt::KeepAspectRatio);
-        const QRect fr(box.center().x() - fs.width() / 2, box.center().y() - fs.height() / 2, fs.width(), fs.height());
-        p.fillRect(fr, Qt::black);
-        p.drawImage(fr, frame);
-    } else if (!thumb.isNull()) {
-        paintThumbnail(&p, thumb, box);
-    } else {
-        p.drawPixmap(box, iconPixmap(FileUtil::icon(fi), s, this));
-    }
-#ifdef HAVE_MULTIMEDIA
-    if (media) {
-        const bool playing = m_media && m_media->source() == m_path && m_media->playing();
-        if (!playing || m_hover || !MediaPreview::isVideo(m_path))
-            MediaControls::paintPlayButton(p, QRectF(box).center(), qMin(26.0, s / 5.0),
-                                           m_media && m_media->source() == m_path ? m_media : nullptr);
-    }
-#endif
+    paintPicture(p, fi, box, false);
 
     int y = box.bottom() + 14;
     p.setFont(Theme::font(12, true));
@@ -1093,16 +1306,49 @@ void PreviewPane::paintEvent(QPaintEvent *)
 }
 
 namespace {
+// The bar of a column: where nothing scrolls it stays as a strip without a knob.
+class ColumnScrollBar : public QScrollBar {
+public:
+    using QScrollBar::QScrollBar;
+
+    void paintStrip(QPainter &p, const QRect &r) const
+    {
+        QStyleOptionSlider option;
+        initStyleOption(&option);
+        option.rect = r;
+        option.subControls = QStyle::SC_ScrollBarGroove;
+        style()->drawComplexControl(QStyle::CC_ScrollBar, &option, &p, this);
+    }
+
+protected:
+    void paintEvent(QPaintEvent *e) override
+    {
+        if (maximum() > minimum()) {
+            QScrollBar::paintEvent(e);
+            return;
+        }
+        QPainter p(this);
+        paintStrip(p, rect());
+    }
+};
+
 class ColumnList : public QListView {
 public:
-    using QListView::QListView;
-    QSize sizeHint() const override { return QSize(230, 300); }
+    explicit ColumnList(QWidget *parent)
+        : QListView(parent)
+    {
+        setVerticalScrollBar(new ColumnScrollBar(this));
+    }
+    QSize sizeHint() const override { return QSize(Theme::mavericks() ? 205 : 230, 300); }
 
 protected:
     void paintEvent(QPaintEvent *e) override
     {
         QPainter(viewport()).fillRect(e->rect(), Theme::c().listBase);
         QListView::paintEvent(e);
+        // The strip of a scroll bar that stays has a line of its own.
+        if (Theme::mavericks() && verticalScrollBarPolicy() == Qt::ScrollBarAlwaysOn)
+            return;
         QPainter p(viewport());
         p.fillRect(QRect(viewport()->width() - 1, 0, 1, viewport()->height()), Theme::c().columnLine);
     }
@@ -1129,6 +1375,50 @@ protected:
 };
 }
 
+namespace {
+// The foot of a column's scroll bar strip in Mavericks: two lines to drag the
+// column's width by.
+class ColumnGrip : public QWidget {
+public:
+    ColumnGrip(ColumnScrollBar *bar, std::function<int()> width, std::function<void(int)> setWidth)
+        : m_bar(bar)
+        , m_width(std::move(width))
+        , m_setWidth(std::move(setWidth))
+    {
+        setCursor(Qt::SplitHCursor);
+        setFixedHeight(15);
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter p(this);
+        // The strip goes on behind it.
+        m_bar->paintStrip(p, rect());
+        const int top = height() - 11;
+        for (const int x : {5, 9}) {
+            p.fillRect(x, top, 1, 1, QColor(130, 130, 130));
+            p.fillRect(x, top + 1, 1, 1, QColor(150, 150, 150));
+            p.fillRect(x, top + 2, 1, 5, QColor(166, 166, 166));
+            p.fillRect(x, top + 7, 1, 1, Qt::white);
+        }
+    }
+    void mousePressEvent(QMouseEvent *e) override
+    {
+        m_from = e->globalPosition().x();
+        m_before = m_width();
+    }
+    void mouseMoveEvent(QMouseEvent *e) override { m_setWidth(m_before + qRound(e->globalPosition().x() - m_from)); }
+
+private:
+    ColumnScrollBar *m_bar;
+    std::function<int()> m_width;
+    std::function<void(int)> m_setWidth;
+    qreal m_from = 0;
+    int m_before = 0;
+};
+}
+
 FinderColumnView::FinderColumnView(QWidget *parent)
     : QColumnView(parent)
     , m_preview(new PreviewPane)
@@ -1144,9 +1434,40 @@ FinderColumnView::FinderColumnView(QWidget *parent)
     setPreviewWidget(m_preview);
     // QColumnView only fits the preview when it is first shown.
     m_preview->parentWidget()->installEventFilter(m_preview);
+    previewColumn()->installEventFilter(this);
+    static_cast<QAbstractScrollArea *>(previewColumn())->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
     connect(this, &QColumnView::updatePreviewWidget, this,
             [this](const QModelIndex &i) { m_preview->setPath(ViewKit::pathOf(i)); });
     applyTheme();
+}
+
+QWidget *FinderColumnView::previewColumn() const
+{
+    return m_preview->parentWidget()->parentWidget();
+}
+
+// In Mavericks the preview takes the room the columns leave.
+void FinderColumnView::fitPreview()
+{
+    QWidget *column = previewColumn();
+    if (!Theme::mavericks() || column->isHidden() || column->x() < 0)
+        return;
+    const int width = qMax(m_preview->minimumWidth(), viewport()->width() - column->x());
+    if (width != column->width())
+        column->resize(width, column->height());
+}
+
+bool FinderColumnView::eventFilter(QObject *o, QEvent *e)
+{
+    if (o == previewColumn() && (e->type() == QEvent::Show || e->type() == QEvent::Move || e->type() == QEvent::Resize))
+        fitPreview();
+    return QColumnView::eventFilter(o, e);
+}
+
+void FinderColumnView::resizeEvent(QResizeEvent *e)
+{
+    QColumnView::resizeEvent(e);
+    fitPreview();
 }
 
 void FinderColumnView::paintEvent(QPaintEvent *e)
@@ -1163,9 +1484,42 @@ void FinderColumnView::applyTheme()
     pal.setColor(QPalette::Text, Theme::c().listText);
     setPalette(pal);
     ViewKit::styleScrollBars(this);
-    for (QAbstractItemView *v : findChildren<QAbstractItemView *>())
+    for (QAbstractItemView *v : findChildren<QAbstractItemView *>()) {
         ViewKit::styleScrollBars(v);
+        if (qobject_cast<QListView *>(v))
+            dressColumn(v);
+    }
     viewport()->update();
+}
+
+void FinderColumnView::dressColumn(QAbstractItemView *column)
+{
+    const bool strip = Theme::mavericks() && !Theme::transientScrollBars();
+    column->setVerticalScrollBarPolicy(strip ? Qt::ScrollBarAlwaysOn : Qt::ScrollBarAsNeeded);
+    const QWidgetList grips = column->scrollBarWidgets(Qt::AlignBottom);
+    if (strip && grips.isEmpty())
+        column->addScrollBarWidget(new ColumnGrip(static_cast<ColumnScrollBar *>(column->verticalScrollBar()), [column] { return column->width(); },
+                                                  [this, column](int width) { setColumnWidth(column, width); }),
+                                   Qt::AlignBottom);
+    for (QWidget *grip : grips)
+        grip->setVisible(strip);
+}
+
+void FinderColumnView::setColumnWidth(QAbstractItemView *column, int width)
+{
+    // Columns lie from the left, one for each folder on the way.
+    int place = 0;
+    for (const QAbstractItemView *v : findChildren<QAbstractItemView *>())
+        if (v != column && v->parentWidget() == viewport() && v->isVisible() && v->x() < column->x())
+            ++place;
+    QList<int> widths = columnWidths();
+    if (place >= widths.size())
+        return;
+    widths[place] = qMax(column->minimumWidth(), width);
+    setColumnWidths(widths);
+    // The base class lays the columns out when it is resized.
+    QResizeEvent again(size(), size());
+    resizeEvent(&again);
 }
 
 QAbstractItemView *FinderColumnView::createColumn(const QModelIndex &index)
@@ -1178,7 +1532,7 @@ QAbstractItemView *FinderColumnView::createColumn(const QModelIndex &index)
     view->setUniformItemSizes(!m_grouped);
     view->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
     initializeColumn(view);
-    view->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+    dressColumn(view);
     view->setRootIndex(index);
     if (model()->canFetchMore(index))
         model()->fetchMore(index);
@@ -1190,6 +1544,7 @@ QAbstractItemView *FinderColumnView::createColumn(const QModelIndex &index)
 void FinderColumnView::setGrouped(bool grouped)
 {
     m_grouped = grouped;
+    static_cast<ListDelegate *>(itemDelegate())->grouped = grouped;
     for (QListView *v : findChildren<QListView *>()) {
         v->setUniformItemSizes(!grouped);
         v->doItemsLayout();
@@ -1241,7 +1596,8 @@ CoverFlow::CoverFlow(QAbstractItemView *list, QWidget *parent)
     , m_list(list)
 {
     setFocusPolicy(Qt::ClickFocus);
-    setMinimumHeight(150);
+    setMinimumHeight(Theme::mavericks() ? 180 : 150);
+    setMouseTracking(true);
     setAttribute(Qt::WA_OpaquePaintEvent);
     m_tick.setInterval(16);
     m_tick.setTimerType(Qt::PreciseTimer);
@@ -1378,7 +1734,8 @@ QImage CoverFlow::card(const QModelIndex &index, int size)
     {
         QPainter tp(&top);
         tp.setRenderHint(QPainter::SmoothPixmapTransform, true);
-        const QImage thumb = wantsThumbnail(path) ? Thumbnails::instance().get(path) : QImage();
+        const QImage thumb = !wantsThumbnail(path) ? QImage()
+                             : size > 256 ? Thumbnails::instance().large(path) : Thumbnails::instance().get(path);
         if (!thumb.isNull()) {
             QSize s = thumb.size().scaled(QSize(size, size), Qt::KeepAspectRatio);
             tp.drawImage(QRect((size - s.width()) / 2, size - s.height(), s.width(), s.height()), thumb);
@@ -1412,20 +1769,34 @@ QImage CoverFlow::card(const QModelIndex &index, int size)
     p.save();
     p.translate(0, 2 * size - padBottom);
     p.scale(1, -1);
-    p.setOpacity(0.46);
+    // 10.9.5: 37 % at the floor, falling evenly to nothing a little beyond the
+    // cover's height (measured in a capture).
+    const bool mavericks = Theme::mavericks();
+    p.setOpacity(mavericks ? 0.37 : 0.46);
     p.drawImage(QPointF(0, 0), top);
     p.restore();
     p.setCompositionMode(QPainter::CompositionMode_DestinationIn);
     QLinearGradient fade(0, size, 0, size + reflect);
-    fade.setColorAt(0, QColor(0, 0, 0, 200));
-    fade.setColorAt(0.65, QColor(0, 0, 0, 48));
-    fade.setColorAt(1, QColor(0, 0, 0, 0));
+    if (mavericks) {
+        fade.setColorAt(0, QColor(0, 0, 0, 255));
+        fade.setColorAt(1, QColor(0, 0, 0, qRound(255 * (1 - kReflection / 1.1))));
+    } else {
+        fade.setColorAt(0, QColor(0, 0, 0, 200));
+        fade.setColorAt(0.65, QColor(0, 0, 0, 48));
+        fade.setColorAt(1, QColor(0, 0, 0, 0));
+    }
     p.fillRect(QRect(0, size, size, reflect), fade);
     p.end();
     if (m_cards.size() > 160)
         m_cards.clear();
     m_cards.insert(key, img);
     return img;
+}
+
+// Mavericks' flow has no scroller, but the divider's grip: three lines.
+QRectF CoverFlow::gripRect() const
+{
+    return Theme::mavericks() ? QRectF((width() - 15) / 2, height() - 11, 15, 5) : QRectF();
 }
 
 QRectF CoverFlow::trackRect() const
@@ -1454,24 +1825,45 @@ void CoverFlow::paintEvent(QPaintEvent *)
         bg.setColorAt(0.55, QColor(8, 8, 9));
         bg.setColorAt(1, QColor(2, 2, 3));
         bp.fillRect(rect(), bg);
-        QRadialGradient glow(QPointF(width() / 2.0, height() * 0.56), qMax(width(), height()) * 0.45);
-        glow.setColorAt(0, QColor(42, 44, 48, 110));
-        glow.setColorAt(1, QColor(0, 0, 0, 0));
-        bp.fillRect(rect(), glow);
-        bp.fillRect(QRect(0, height() - 1, width(), 1), QColor(0, 0, 0));
+        if (Theme::mavericks()) {
+            // A dim light from the middle of the lower edge (10.9.5 captures).
+            QRadialGradient light(QPointF(width() / 2.0, height()), width() * 0.775);
+            for (int i = 0; i <= 16; ++i) {
+                const qreal t = i / 16.0, k = (1 + std::cos(M_PI * t)) / 2;
+                light.setColorAt(t, QColor(qRound(66 * k), qRound(69 * k), qRound(86 * k)));
+            }
+            bp.fillRect(rect(), light);
+        } else {
+            QRadialGradient glow(QPointF(width() / 2.0, height() * 0.56), qMax(width(), height()) * 0.45);
+            glow.setColorAt(0, QColor(42, 44, 48, 110));
+            glow.setColorAt(1, QColor(0, 0, 0, 0));
+            bp.fillRect(rect(), glow);
+            bp.fillRect(QRect(0, height() - 1, width(), 1), QColor(0, 0, 0));
+        }
     }
     p.drawPixmap(0, 0, m_bgCache);
+    if (const QRectF grip = gripRect(); !grip.isEmpty())
+        for (int i = 0; i < 3; ++i) {
+            p.fillRect(QRectF(grip.x(), grip.y() + 2 * i, grip.width(), 1), QColor(183, 183, 184));
+            if (i < 2)
+                p.fillRect(QRectF(grip.x(), grip.y() + 2 * i + 1, grip.width(), 1), QColor(96, 100, 120));
+        }
     m_slots.clear();
     const int n = rowCount();
     if (n == 0)
         return;
 
-    const bool scroller = n > 1;
+    const bool mavericks = Theme::mavericks();
+    // The front cover's square: 16 below the top; the room under it shrinks as
+    // the flow grows (fits 10.9.5 captures 276 and 443 high).
+    const qreal under = qBound(46.0, 70.0 - (height() - 276) * 24.0 / 167.0, 70.0);
+    const bool scroller = n > 1 && !mavericks;
     const qreal textRoom = 26 + (scroller ? 26 : 0);
-    const int size = int(qBound(56.0, (height() - textRoom - 18.0) * 0.78, 340.0));
-    const int texSize = qMin(size, 220);
+    const int size = mavericks ? int(qMax(56.0, height() - 16.0 - under))
+                               : int(qBound(56.0, (height() - textRoom - 18.0) * 0.78, 340.0));
+    const int texSize = qMin(size, mavericks ? 400 : 220);
     const qreal texReflect = texSize * kReflection;
-    const qreal floorY = qMin(height() - textRoom - 6.0, qMax(size + 12.0, height() * 0.72));
+    const qreal floorY = mavericks ? height() - under : qMin(height() - textRoom - 6.0, qMax(size + 12.0, height() * 0.72));
     const qreal half = size / 2.0, reflect = size * kReflection;
     const qreal midY = floorY - half;
     const qreal cx = width() / 2.0;
@@ -1517,8 +1909,8 @@ void CoverFlow::paintEvent(QPaintEvent *)
     }
 
     const QModelIndex cur = itemAt(qBound(0, qRound(m_pos), n - 1));
-    const int ty = int(height() - textRoom + 4);
-    p.setFont(Theme::font(12, true));
+    const int ty = mavericks ? int(floorY) + 8 : int(height() - textRoom + 4);
+    p.setFont(Theme::font(12, !mavericks));
     p.setPen(QColor(236, 236, 236));
     ViewKit::elidedName(p, QRect(20, ty, width() - 40, 18), cur.data().toString(), Qt::AlignCenter);
 
@@ -1564,7 +1956,12 @@ void CoverFlow::dragKnob(qreal x)
 void CoverFlow::mousePressEvent(QMouseEvent *e)
 {
     const QPointF pos = mousePos(e);
-    if (rowCount() > 1 && trackRect().adjusted(0, -4, 0, 4).contains(pos)) {
+    if (gripRect().adjusted(-4, -3, 4, 4).contains(pos)) {
+        m_resizing = true;
+        m_resizeGrab = height() - pos.y();
+        return;
+    }
+    if (!Theme::mavericks() && rowCount() > 1 && trackRect().adjusted(0, -4, 0, 4).contains(pos)) {
         const QRectF knob = knobRect();
         m_dragging = true;
         m_dragGrab = knob.contains(QPointF(pos.x(), knob.center().y())) ? pos.x() - knob.left() : knob.width() / 2;
@@ -1585,10 +1982,18 @@ void CoverFlow::mouseMoveEvent(QMouseEvent *e)
 {
     if (m_dragging)
         dragKnob(mousePos(e).x());
+    if (Theme::mavericks())
+        setCursor(m_resizing || gripRect().adjusted(-4, -3, 4, 4).contains(mousePos(e)) ? Qt::SplitVCursor : Qt::ArrowCursor);
+    if (auto *split = m_resizing ? qobject_cast<QSplitter *>(parentWidget()) : nullptr) {
+        const int whole = split->height();
+        const int flow = qBound(minimumHeight(), int(mousePos(e).y() + m_resizeGrab), qMax(minimumHeight(), whole - 128));
+        split->setSizes({flow, whole - flow});
+    }
 }
 
 void CoverFlow::mouseReleaseEvent(QMouseEvent *)
 {
+    m_resizing = false;
     if (!m_dragging)
         return;
     m_dragging = false;

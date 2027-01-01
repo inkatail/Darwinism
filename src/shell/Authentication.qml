@@ -5,14 +5,19 @@
 // straight back to polkit; nothing here keeps it.
 
 import QtQuick
+import Quickshell
 import Quickshell.Io
 import Quickshell.Services.Polkit
+import "ApplicationEntry.js" as ApplicationEntry
+import "ApplicationName.js" as ApplicationName
+import "AuthenticationRequests.js" as AuthenticationRequests
 
 Item {
     id: authentication
 
     required property var settings
     required property var dialog
+    required property var choices
 
     readonly property var words: settings.config.authentication ?? ({})
 
@@ -21,10 +26,48 @@ Item {
     }
     readonly property var flow: agent.isActive ? agent.flow : null
     property bool asking: false
+    // A password typed for someone else, until polkit asks them.
+    property var answerFor: null
     property bool hasEnrolledFinger: false
     property bool pamFprintdEnabled: false
     property bool probeDone: false
     property bool openAfterProbe: false
+
+    // Who asks by way of pkexec, and for what (darwinism-asking-program).
+    property var asker: ({})
+    Process {
+        id: askerProcess
+        command: ["darwinism-asking-program"]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                try {
+                    authentication.asker = JSON.parse(text)
+                } catch (error) {
+                    authentication.asker = ({})
+                }
+            }
+        }
+        onExited: probeProcess.running = true
+    }
+
+    // The program that asks: its name and icon, both "" when it is not known.
+    function askingProgram(actionId) {
+        if (actionId.startsWith("org.freedesktop.policykit.exec")) {
+            for (const program of asker.programs ?? []) {
+                const entry = ApplicationEntry.of(DesktopEntries, program)
+                if (entry !== null) {
+                    return { name: ApplicationName.of(entry, choices, program) ?? "", icon: entry.icon ?? "" }
+                }
+            }
+        }
+        return { name: "", icon: "" }
+    }
+
+    // Who may allow it, by login or full name.
+    function identityNamed(typed) {
+        const wanted = typed.trim().toLowerCase()
+        return flow.identities.find(one => [one.string, one.displayName].some(name => (name ?? "").toLowerCase() === wanted)) ?? null
+    }
 
     readonly property bool fingerprintReady: hasEnrolledFinger && pamFprintdEnabled
 
@@ -69,13 +112,21 @@ Item {
         }
         probeDone = false
         openAfterProbe = true
+        asker = ({})
         probeProcess.running = false
-        probeProcess.running = true
+        askerProcess.running = false
+        askerProcess.running = true
     }
 
     readonly property bool wantsAnswer: flow !== null && flow.isResponseRequired
     onWantsAnswerChanged: {
         if (flow === null) {
+            return
+        }
+        if (wantsAnswer && answerFor !== null) {
+            const typed = answerFor
+            answerFor = null
+            flow.submit(typed)
             return
         }
         if (asking) {
@@ -155,7 +206,15 @@ Item {
         }
         asking = true
         const fpMode = fingerprintReady && !request.supplementaryIsError
+        const program = askingProgram(request.actionId ?? "")
+        const wording = AuthenticationRequests.wording(words,
+            AuthenticationRequests.entryFor(words.requests, request.actionId ?? "", asker.command),
+            program.name, (request.message ?? "").trim())
         dialog.open({
+            message: fpMode ? [wording.text, words.fingerprint_prompt ?? ""].join(" ") : wording.text,
+            agreeButton: wording.button,
+            askerIcon: program.icon,
+            name: request.selectedIdentity?.displayName || request.selectedIdentity?.string || "",
             title: displayTitle(request),
             text: displaySubtitle(request),
             badgeIcon: request.iconName || (words.icon ?? "dialog-password"),
@@ -168,10 +227,25 @@ Item {
             infoText: fpMode ? "" : (words.password_prompt ?? "Enter your password to allow this."),
             fingerprintAvailable: fpMode,
             waitingForResponse: !request.isResponseRequired,
-            agreed: typed => {
-                if (authentication.flow !== null) {
-                    authentication.flow.submit(typed)
+            // `name`: only from a dialog that has a field for it.
+            agreed: (typed, name) => {
+                if (authentication.flow === null) {
+                    return true
                 }
+                if (name !== undefined) {
+                    const identity = authentication.identityNamed(name)
+                    if (identity === null) {
+                        return false
+                    }
+                    if (identity !== authentication.flow.selectedIdentity) {
+                        // Another person's conversation starts, and asks anew.
+                        authentication.answerFor = typed
+                        authentication.flow.selectedIdentity = identity
+                        return true
+                    }
+                }
+                authentication.flow.submit(typed)
+                return true
             },
             cancelled: () => {
                 authentication.asking = false

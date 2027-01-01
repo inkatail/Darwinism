@@ -9,6 +9,7 @@ import QtQuick.Effects
 import Quickshell
 import Quickshell.Wayland
 import "AppGridOrder.js" as AppGridOrder
+import "AppGridPlaces.js" as AppGridPlaces
 import "ApplicationMatch.js" as ApplicationMatch
 import "ApplicationName.js" as ApplicationName
 import "StartProgram.js" as StartProgram
@@ -33,6 +34,8 @@ PanelWindow {
     // The settings object written by src/session/make_shell_config.py.
     required property var settings
     property var desktopFill: settings.theme.desktop.background
+    // What tells the numbers on the programs' icons (Dock.qml); null for none.
+    property var badges: null
 
     readonly property var theme: settings.theme
     readonly property var looks: theme.app_grid ?? ({})
@@ -43,9 +46,11 @@ PanelWindow {
     // { kind: "none" | "fade" | "zoom", duration_ms, close_duration_ms }.
     readonly property var motion: (theme.animation ?? ({})).app_grid ?? ({ kind: "none" })
     // With "zoom", the icons come from this size and go back to it: a little
-    // larger than at rest. They settle in decelerating and leave
-    // accelerating, while the fade beside them keeps an even pace.
-    readonly property real awayScale: 1.1
+    // larger than at rest (`away_scale`). With `curve` and `close_curve`, they
+    // and the fade follow those; else the icons settle in decelerating and
+    // leave accelerating, while the fade beside them keeps an even pace.
+    readonly property real awayScale: motion.away_scale ?? 1.1
+    readonly property var curve: open ? motion.curve : motion.close_curve ?? motion.curve
     readonly property int openDuration: motion.kind === "none" ? 0 : (motion.duration_ms ?? 150)
     readonly property int closeDuration: motion.kind === "none" ? 0
                                          : (motion.close_duration_ms ?? openDuration)
@@ -75,6 +80,7 @@ PanelWindow {
             searchField.text = ""
             searchEngaged = false
             openFolderId = ""
+            selectedId = ""
             jumpToPage(0)
             open = true
         }
@@ -83,7 +89,7 @@ PanelWindow {
     function close() {
         if (draggedId !== "") {
             letGo()
-            dragGivenUp()
+            giveUpProgram()
         }
         programMenu.open = false
         open = false
@@ -224,6 +230,46 @@ PanelWindow {
         close()
     }
 
+    // --- The selected item ----------------------------------------------------
+    //
+    // [app_grid.selection]: with it, the arrow keys go from item to item on a
+    // page, the first one found is selected, and Return takes the selected.
+
+    readonly property var selectionLooks: looks.selection ?? null
+    property string selectedId: ""
+    onFoundChanged: {
+        if (selectionLooks !== null && wanted !== "") {
+            selectedId = found[0]?.id ?? ""
+        }
+    }
+    function take(item) {
+        if (item.entries !== undefined) {
+            openFolderId = item.id
+        } else {
+            start(item.entry)
+        }
+    }
+    function takeSelected() {
+        const item = items.find(one => one.id === selectedId) ?? (items.length === 1 ? items[0] : undefined)
+        if (item !== undefined) {
+            take(item)
+        }
+    }
+    function select(direction) {
+        const first = page * perPage
+        const onPage = items.slice(first, first + perPage)
+        const next = AppGridPlaces.stepped(onPage.findIndex(item => item.id === selectedId),
+                                           direction, columns, onPage.length)
+        selectedId = onPage[next]?.id ?? ""
+    }
+    function selectAfterTurn(by) {
+        const target = Math.max(0, Math.min(pageCount - 1, page + by))
+        if (selectedId !== "" && target !== page) {
+            selectedId = items[target * perPage]?.id ?? ""
+        }
+        turnPage(by)
+    }
+
     // --- The open folder ------------------------------------------------------
 
     // The shell's Features; the chosen variant of app_grid_folders shows it.
@@ -231,14 +277,23 @@ PanelWindow {
     property string openFolderId: ""
     readonly property int openFolderIndex:
         openFolderId !== "" && wanted === "" ? items.findIndex(item => item.id === openFolderId) : -1
-    readonly property var openFolder: items[openFolderIndex] ?? null
-    // Its icon's middle and top, before the grid makes room.
-    readonly property point openFolderPlace: Qt.point(cellX(openFolderIndex) + scaledColumnPitch / 2, cellY(openFolderIndex))
+    // A program stands for the folder that something held over it would make.
+    readonly property var openFolder: {
+        const item = items[openFolderIndex] ?? null
+        return item === null || item.entries !== undefined ? item
+            : { id: item.id, name: nameOfBoth(item.entry, items[draggedFrom]?.entry), entries: [item.entry] }
+    }
+    // The middle of its icon's top edge. Not a property: one would still hold
+    // the last folder's place while `openFolder` tells of its change.
+    function placeOfOpenFolder() {
+        const place = shownIndex(openFolderIndex)
+        return Qt.point(cellX(place) + scaledColumnPitch / 2, cellY(place))
+    }
     // Holds while the folder shuts, as the variant's room does.
     property int roomRow: 0
     onOpenFolderIndexChanged: {
         if (openFolderIndex >= 0) {
-            roomRow = Math.floor((openFolderIndex % perPage) / columns)
+            roomRow = Math.floor((shownIndex(openFolderIndex) % perPage) / columns)
         }
     }
     function closeFolder() {
@@ -260,6 +315,50 @@ PanelWindow {
     property int landing: -1
     // What it would go into or make a folder with.
     property string gathersWith: ""
+    onGathersWithChanged: {
+        folderOpens.stop()
+        if (gathersWith !== "" && folderOpens.interval > 0) {
+            folderOpens.start()
+        }
+    }
+    // [app_grid.drop_highlight] opens_after_ms: held there for so long, the
+    // folder opens, and the program is let go at a place in it. It shuts once
+    // the pointer has been in it and leaves.
+    Timer {
+        id: folderOpens
+        interval: grid.looks.drop_highlight?.opens_after_ms ?? 0
+        onTriggered: {
+            grid.enteredFolder = false
+            grid.openFolderId = grid.gathersWith
+            grid.gathersWith = ""
+        }
+    }
+    property bool enteredFolder: false
+    function overOpenFolder(x, y) {
+        const page = folderSlot.item?.programsPage ?? null
+        return page !== null && page.holds(page.mapFromItem(null, x, y))
+    }
+    function nameOfBoth(one, other) {
+        return one !== undefined && other !== undefined ? folderNameFor([one, other]) : ""
+    }
+
+    // The program under the pointer, from the page or from an open folder.
+    property var held: null
+    function holdProgram(entry, iconSource, x, y) {
+        if (held === null) {
+            held = { id: entry.id, entry: entry }
+        }
+        dragPlace = Qt.point(x, y)
+        dragMoved(entry, iconSource, x, y)
+    }
+    function letGoProgram() {
+        held = null
+        dragEnded()
+    }
+    function giveUpProgram() {
+        held = null
+        dragGivenUp()
+    }
     property point dragPlace
 
     // Where the item at `index` is shown while the others make room.
@@ -288,6 +387,17 @@ PanelWindow {
             settle.stop()
             gathersWith = ""
             landing = draggedFrom
+            return
+        }
+        if (openFolder !== null) {
+            settle.stop()
+            edgeTurn.direction = 0
+            gathersWith = ""
+            if (overOpenFolder(x, y)) {
+                enteredFolder = true
+            } else if (enteredFolder) {
+                closeFolder()
+            }
             return
         }
         const column = Math.max(0, Math.min(columns - 1, Math.floor((x - cellX(0)) / scaledColumnPitch)))
@@ -324,7 +434,11 @@ PanelWindow {
 
     function drop() {
         const id = draggedId
-        const target = gathersWith
+        const folder = openFolder
+        const target = folder !== null ? folder.id : gathersWith
+        const page = folderSlot.item?.programsPage ?? null
+        const beforeInFolder = folder !== null && overOpenFolder(dragPlace.x, dragPlace.y)
+            ? page.programAt(page.mapFromItem(null, dragPlace.x, dragPlace.y), id) : ""
         const others = items.filter(item => item.id !== id)
         const before = others[landing]?.id ?? ""
         const moves = landing !== draggedFrom && ownOrder
@@ -336,7 +450,11 @@ PanelWindow {
         if (target !== "") {
             const one = programs.find(entry => entry.id === target)
             const other = programs.find(entry => entry.id === id)
-            keepOrder(AppGridOrder.gathered(order, id, target, one !== undefined ? folderNameFor([one, other]) : ""))
+            const gathered = AppGridOrder.gathered(order, id, target, nameOfBoth(one, other))
+            keepOrder(beforeInFolder !== "" ? AppGridOrder.movedWithin(gathered, id, beforeInFolder) : gathered)
+            if (folder !== null) {
+                openFolderId = AppGridOrder.folderOf(gathered, id)
+            }
         } else if (moves) {
             keepOrder(AppGridOrder.moved(order, id, before))
         }
@@ -354,33 +472,57 @@ PanelWindow {
     readonly property int columns: looks.columns ?? 6
     readonly property int rows: looks.rows ?? 4
     readonly property int perPage: columns * rows
-    // Scale the grid proportionally to each screen while keeping it inside
-    // the search field above and the page dots below.
+    // [app_grid.filling]: the page takes all the room there is, and the icons
+    // follow from it. Else the theme's measures, in proportion to the screen,
+    // between the search field above and the page dots below.
+    readonly property var dockRoom: {
+        const height = dock?.restingHeight ?? 0
+        const place = dock?.position ?? "bottom"
+        return { left: place === "left" ? height : 0, right: place === "right" ? height : 0,
+                 bottom: place === "bottom" ? height : 0 }
+    }
+    readonly property var filled: looks.filling !== undefined && width > 0 && height > 0
+        ? AppGridPlaces.filling(looks.filling, width, height, dockRoom, columns, rows) : null
     readonly property real baseColumnPitch: looks.column_pitch ?? 160
     readonly property real baseRowPitch: looks.row_pitch ?? 120
     readonly property bool searchFieldShown: grid.choices?.value("app_grid", "search_field") ?? true
     readonly property real searchBottom: searchFieldShown || wanted !== ""
         ? (searchLooks.top ?? 24) + (searchLooks.height ?? 28) + 26 : 36
-    readonly property real dotsReserve: (dotLooks.center_above_bottom ?? 40) + 28
+    readonly property real dotsAbove: filled?.dotsAbove ?? dotLooks.center_above_bottom ?? 40
+    readonly property real dotsReserve: dotsAbove + (filled !== null ? 0 : 28)
     readonly property real gridScale: {
         if (width <= 0 || height <= 0) {
             return 1
+        }
+        if (filled !== null) {
+            return filled.icon / (looks.icon_size ?? 64)
         }
         const fitW = (width * 0.86) / (columns * baseColumnPitch)
         const fitH = Math.max(200, height - searchBottom - dotsReserve) / (rows * baseRowPitch)
         return Math.max(0.6, Math.min(1.55, Math.min(fitW, fitH)))
     }
-    readonly property real scaledColumnPitch: Math.round(baseColumnPitch * gridScale)
-    readonly property real scaledRowPitch: Math.round(baseRowPitch * gridScale)
-    readonly property real scaledIconSize: Math.round((looks.icon_size ?? 64) * gridScale)
-    readonly property real scaledGridTop: Math.round(
+    readonly property real labelScale: filled !== null ? 1 : Math.max(0.85, Math.min(1.25, gridScale))
+    readonly property real scaledColumnPitch: filled?.pitchX ?? Math.round(baseColumnPitch * gridScale)
+    readonly property real scaledRowPitch: filled?.pitchY ?? Math.round(baseRowPitch * gridScale)
+    readonly property real scaledIconSize: filled?.icon ?? Math.round((looks.icon_size ?? 64) * gridScale)
+    // From an icon's top to its name's baseline.
+    readonly property real scaledLabelBaseline: filled !== null
+        ? filled.icon + looks.filling.name_baseline
+        : Math.round((looks.label_baseline ?? ((looks.icon_size ?? 64) + 18)) * gridScale)
+    readonly property real scaledGridTop: filled !== null ? filled.y + filled.iconTop : Math.round(
         searchBottom + Math.max(0, (height - searchBottom - dotsReserve - rows * scaledRowPitch) * 0.35))
     // The place of the item shown at `index`, on its page. Columns are spread
     // evenly about the page's middle.
     function cellX(index) {
+        if (filled !== null) {
+            return filled.x + Math.max(0, index) % columns * scaledColumnPitch
+                + AppGridPlaces.shiftOfShortRow(items.length, columns, scaledColumnPitch, wanted !== "")
+        }
         return Math.round(width / 2 + (Math.max(0, index) % columns - columns / 2) * scaledColumnPitch)
             + Math.round((looks.columns_shift ?? 0) * gridScale)
     }
+    // What an open folder draws over the rows below it.
+    readonly property Item backdropItem: backdropClip
     function cellY(index) {
         return scaledGridTop + Math.floor(Math.max(0, index) % perPage / columns) * scaledRowPitch
     }
@@ -539,7 +681,10 @@ PanelWindow {
         anchors.fill: parent
         opacity: grid.open && (grid.contentReady || !grid.holdingBack) ? 1 : 0
         Behavior on opacity {
-            NumberAnimation { duration: grid.open ? grid.openDuration : grid.closeDuration }
+            NumberAnimation {
+                duration: grid.open ? grid.openDuration : grid.closeDuration
+                easing.bezierCurve: ThemeValues.bezier(grid.curve ?? "linear")
+            }
         }
 
         // The blurred picture is thin at its edges, where a full-screen
@@ -581,10 +726,10 @@ PanelWindow {
                     }
                 }
             }
-        }
-        Rectangle {
-            anchors.fill: parent
-            color: ThemeValues.color(grid.looks.background_veil ?? "#00000000")
+            Rectangle {
+                anchors.fill: parent
+                color: ThemeValues.color(grid.looks.background_veil ?? "#00000000")
+            }
         }
 
         // A press on empty space closes; a drag pulls the pages; the wheel
@@ -634,7 +779,8 @@ PanelWindow {
             Behavior on scale {
                 NumberAnimation {
                     duration: grid.open ? grid.openDuration : grid.closeDuration
-                    easing.type: grid.open ? Easing.OutQuad : Easing.InQuad
+                    easing.bezierCurve: ThemeValues.bezier(
+                        grid.curve ?? (grid.open ? [0.5, 1, 0.89, 1] : [0.11, 0, 0.5, 0]))
                 }
             }
 
@@ -685,11 +831,16 @@ PanelWindow {
                                         Math.floor(shownPlace % grid.perPage / grid.columns) > grid.roomRow
 
                                     host: grid
-                                    item: modelData
+                                    item: grid.openFolder?.id === modelData.id ? grid.openFolder : modelData
                                     onShownPage: page.distance < 0.5
                                     lifted: grid.draggedId === item.id
                                     takesIn: grid.gathersWith === item.id
-                                    opacity: item.id === grid.openFolderId && room.gap > 0 ? 1 : room.fade
+                                    selected: grid.selectedId === item.id && grid.draggedId === ""
+                                    readonly property bool spared: item.id === room.sparedId
+                                    opacity: spared ? 1 : room.fade
+                                    nameless: spared && room.hidesName
+                                    grey: spared ? 0 : room.grey
+                                    darker: spared ? 0 : room.darker
                                     x: grid.cellX(shownPlace)
                                        + (Math.floor(shownPlace / grid.perPage) - page.index) * content.width
                                     y: grid.cellY(shownPlace) + restY
@@ -703,13 +854,7 @@ PanelWindow {
                                         NumberAnimation { duration: 180; easing.type: Easing.OutQuad }
                                     }
 
-                                    onChosen: {
-                                        if (isFolder) {
-                                            grid.openFolderId = item.id
-                                        } else {
-                                            grid.start(item.entry)
-                                        }
-                                    }
+                                    onChosen: grid.take(item)
                                     onMenuWanted: (screenX, screenY) => {
                                         if (!isFolder) {
                                             grid.openMenu(item.entry, screenX, screenY)
@@ -717,7 +862,7 @@ PanelWindow {
                                     }
                                     onDraggedTo: (screenX, screenY) => {
                                         if (!isFolder) {
-                                            grid.dragMoved(item.entry, iconSource, screenX, screenY)
+                                            grid.holdProgram(item.entry, iconSource, screenX, screenY)
                                         }
                                         grid.drag(item.id, screenX, screenY)
                                     }
@@ -727,12 +872,12 @@ PanelWindow {
                                         const window = grid
                                         window.drop()
                                         if (ended) {
-                                            window.dragEnded()
+                                            window.letGoProgram()
                                         }
                                     }
                                     onDragGivenUp: {
                                         grid.letGo()
-                                        grid.dragGivenUp()
+                                        grid.giveUpProgram()
                                     }
                                 }
                             }
@@ -741,16 +886,34 @@ PanelWindow {
                 }
             }
 
-            // A folder under the pointer; a program's icon is the dock's to draw.
+            // What is held under the pointer. Without [app_grid.dragged], a
+            // program's icon is the dock's to draw, as it always is over the dock.
             Loader {
-                active: grid.items[grid.draggedFrom]?.entries !== undefined
+                readonly property var folder: {
+                    const item = grid.items[grid.draggedFrom]
+                    return item?.entries !== undefined ? item : null
+                }
+                readonly property var shownItem: folder ?? (grid.looks.dragged !== undefined && !grid.overDock ? grid.held : null)
+                active: shownItem !== null
                 x: grid.dragPlace.x - width / 2
                 y: grid.dragPlace.y - grid.scaledIconSize / 2
-                z: 1
+                z: 2
                 sourceComponent: AppGridCell {
+                    readonly property var heldLooks: grid.looks.dragged ?? ({})
+                    readonly property bool overAnother: grid.gathersWith !== ""
                     enabled: false
                     host: grid
-                    item: grid.items[grid.draggedFrom]
+                    item: parent.shownItem
+                    nameless: overAnother
+                    opacity: overAnother ? 1 : heldLooks.opacity ?? 1
+                    shadowOpacity: overAnother ? 1 : (heldLooks.shadow_opacity ?? 1) / (heldLooks.opacity ?? 1)
+                    transform: Scale {
+                        origin.x: width / 2
+                        origin.y: grid.scaledIconSize / 2
+                        xScale: overAnother ? 1 : heldLooks.scale ?? 1
+                        yScale: xScale
+                        Behavior on xScale { NumberAnimation { duration: 250 } }
+                    }
                 }
             }
 
@@ -773,11 +936,28 @@ PanelWindow {
                 readonly property real lift: folderSlot.item?.lift ?? 0
                 readonly property real gap: folderSlot.item?.gap ?? 0
                 readonly property real fade: folderSlot.item?.fade ?? 1
+                // The open folder, which does not fade, and whether its name
+                // goes; how grey the other icons are, from 0 to 1.
+                readonly property string sparedId: folderSlot.item?.sparedId ?? ""
+                readonly property bool hidesName: folderSlot.item?.hidesName ?? false
+                readonly property bool keepsSearchField: folderSlot.item?.keepsSearchField ?? false
+                readonly property real grey: folderSlot.item?.grey ?? 0
+                readonly property real darker: folderSlot.item?.darker ?? 0
             }
             Item {
                 id: folderPlace
                 anchors.fill: parent
                 z: 1
+            }
+
+            AppGridNothingFound {
+                visible: grid.wanted !== "" && grid.found.length === 0
+                looks: grid.looks
+                fonts: grid.theme.fonts
+                text: grid.words.no_results_label ?? "No Results"
+                x: Math.round((content.width - width) / 2)
+                y: Math.round((grid.filled !== null ? grid.filled.y + grid.rows * grid.filled.pitchY / 2
+                                                    : content.height / 2) - height / 2)
             }
 
             // --- The search field ---------------------------------------------
@@ -786,7 +966,7 @@ PanelWindow {
             // typed. Only unseen, never invisible: it has the keyboard.
             Item {
                 id: searchBox
-                opacity: grid.openFolder === null
+                opacity: (grid.openFolder === null || room.keepsSearchField)
                     && (grid.searchFieldShown || grid.searchEngaged || searchField.text !== "") ? 1 : 0
                 width: grid.searchLooks.width ?? 240
                 height: grid.searchLooks.height ?? 28
@@ -798,11 +978,24 @@ PanelWindow {
                     fill: grid.searchLooks.background ?? ({ color: "#00000040", radius: 6 })
                     themeDirectory: grid.themeDirectory
                 }
-                // In the middle until the field is pressed or something is typed.
+                // The picture at the left, where the theme has the text begin.
+                readonly property bool iconStays: grid.searchLooks.text_left !== undefined
+                property bool pressedInto: false
+                Connections {
+                    target: grid
+                    function onOpenChanged() { searchBox.pressedInto = false }
+                }
+                Image {
+                    visible: searchBox.iconStays && grid.searchLooks.icon !== undefined
+                    x: (grid.searchLooks.icon_inset ?? [8, 5])[0]
+                    y: (grid.searchLooks.icon_inset ?? [8, 5])[1]
+                    source: visible ? "file://" + grid.themeDirectory + "/" + grid.searchLooks.icon : ""
+                }
+                // Else in the middle until the field is pressed or something is typed.
                 Row {
                     anchors.centerIn: parent
                     spacing: 5
-                    visible: !grid.searchEngaged && searchField.text === ""
+                    visible: !searchBox.iconStays && !grid.searchEngaged && searchField.text === ""
 
                     Image {
                         visible: grid.searchLooks.icon !== undefined
@@ -854,19 +1047,28 @@ PanelWindow {
 
                 TextInput {
                     id: searchField
-                    x: 10
-                    width: parent.width - 20
+                    x: grid.searchLooks.text_left ?? 10
+                    width: parent.width - x - (clearButton.visible ? clearButton.width + 8 : 10)
                     anchors.verticalCenter: parent.verticalCenter
                     clip: true
                     focus: true
                     color: ThemeValues.color(grid.searchLooks.text_color ?? "#ffffff")
                     font.family: grid.theme.fonts.interface.family
-                    font.pixelSize: grid.theme.fonts.interface.size
+                    font.pixelSize: grid.searchLooks.text_size ?? grid.theme.fonts.interface.size
+                    // Where the picture stays, the caret comes with a press.
+                    cursorDelegate: searchBox.iconStays && !searchBox.pressedInto ? noCaret : null
+                    Component {
+                        id: noCaret
+                        Item {}
+                    }
                     onTextChanged: {
                         if (text !== "") {
                             grid.searchEngaged = true
                         }
                         grid.openFolderId = ""
+                        if (text === "") {
+                            grid.selectedId = ""
+                        }
                         grid.jumpToPage(0)
                     }
 
@@ -884,13 +1086,24 @@ PanelWindow {
                             grid.close()
                         }
                     }
-                    // Return starts the only application left.
-                    onAccepted: {
-                        if (grid.items.length === 1 && grid.items[0].entry !== undefined) {
-                            grid.start(grid.items[0].entry)
-                        }
-                    }
+                    // Return takes the selected item, or the only one left.
+                    onAccepted: grid.takeSelected()
                     Keys.onPressed: event => {
+                        if (grid.selectionLooks !== null && grid.openFolder === null) {
+                            const direction = ({ [Qt.Key_Left]: "left", [Qt.Key_Right]: "right",
+                                                 [Qt.Key_Up]: "up", [Qt.Key_Down]: "down" })[event.key]
+                            if (direction === undefined) {
+                                return
+                            }
+                            const sideways = direction === "left" || direction === "right"
+                            if (sideways && (event.modifiers & (Qt.MetaModifier | Qt.ControlModifier))) {
+                                grid.selectAfterTurn(direction === "left" ? -1 : 1)
+                            } else {
+                                grid.select(direction)
+                            }
+                            event.accepted = true
+                            return
+                        }
                         // With text typed, the arrow keys move in the text.
                         if (text !== "" || grid.openFolder !== null) {
                             return
@@ -910,7 +1123,22 @@ PanelWindow {
                     enabled: searchBox.opacity > 0
                     onClicked: {
                         grid.searchEngaged = true
+                        searchBox.pressedInto = true
                         searchField.forceActiveFocus()
+                    }
+                }
+                Image {
+                    id: clearButton
+                    visible: grid.searchLooks.clear_button !== undefined && searchField.text !== ""
+                    x: parent.width - width - (grid.searchLooks.clear_button?.right ?? 6)
+                    opacity: grid.searchLooks.clear_button?.opacity ?? 1
+                    anchors.verticalCenter: parent.verticalCenter
+                    source: grid.searchLooks.clear_button !== undefined
+                        ? "file://" + grid.themeDirectory + "/" + grid.searchLooks.clear_button.image : ""
+                    MouseArea {
+                        anchors.fill: parent
+                        anchors.margins: -4
+                        onClicked: searchField.text = ""
                     }
                 }
             }
@@ -922,7 +1150,7 @@ PanelWindow {
                 readonly property real dotSize: grid.dotLooks.size ?? 8
                 spacing: (grid.dotLooks.pitch ?? 16) - dotSize
                 x: Math.round((content.width - width) / 2)
-                y: content.height - (grid.dotLooks.center_above_bottom ?? 40) - dotSize / 2
+                y: Math.round(content.height - grid.dotsAbove - dotSize / 2)
 
                 Repeater {
                     model: grid.pageCount

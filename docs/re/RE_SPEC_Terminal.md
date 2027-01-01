@@ -7,10 +7,11 @@ Status: audited on 2026-12-30 (static REA). Slice 1 (menus, shortcuts, behaviors
 Level 1 (see [PARITY.md](PARITY.md)). Menus, shortcuts, escaping and the ten profiles are done; the rest is open:
 
 - Tabs belong into the title bar, with artwork from the theme.
-- Preferences and Inspector have the right size but not the compact layout; the Keyboard tab is missing.
-- Not built: split panes, window groups, Show Alternate Screen, `.terminal` files, the background picture of Solid Colors, settings for new windows.
-- [UNKNOWN] ANSI colors, some profile defaults, details of the emulator.
-- Nothing was compared; there is no reference picture.
+- Preferences follow `TTAppPreferences.nib` and agree with a recording of 10.9.5; what the port cannot do stands greyed in its place: Command key in the title, Run inside shell, ambiguous characters as wide, window groups, key mappings. Blinking text (0.5 s, `TTBlinker`), Control-V before each byte above 127 (`dataByEscapingEightBitCharacters` 0x10007d44d) and the keypad mode (`StrictVTKeypad`; its default is [UNKNOWN], off in the port) work, pinned by `terminal-menu-tests`. The Inspector has the right size but not the compact layout.
+- Split panes: the window keeps its size on a split `[INFERRED]`.
+- Not built: window groups, Show Alternate Screen, `.terminal` files, the background picture of Solid Colors, settings for new windows.
+- [UNKNOWN] details of the emulator.
+- Compared: the window of a new shell (picture of 2027-01-01) and Preferences (recording `02-03-06`).
 
 The table is §3.
 
@@ -39,6 +40,7 @@ Menus and windows below come from `MainMenu.nib`, `TTWindow.nib`, `TTAppPreferen
 - **Window**: Minimize ⌘M; Zoom; Cycle Through Windows ⌘`; Open Window Group ▸; Save Windows as Group…; Return to Default Size; Select Next Tab ⌘}; Select Previous Tab ⌘{; Move Tab to New Window; Merge All Windows; Bring All to Front.
 - **Help**: Terminal Help ⌘?; Open man Page for Selection ⌃⌘?; Open man Page for "%@" ⌃⌘?; Search man Page Index for Selection ⌃⌥⌘/; Search man Page Index for "%@" ⌃⌥⌘/.
 - Context menus (TTWindow.nib): text area (Open URL, New Window/T Tab at Folder, Open man Page, Search man Page Index, Look Up, Search the Web, Copy, Paste, Show Inspector); tab (New Tab with these settings, New Tab with Same Command, Inspect Tab, Close Tab, Close Other Tabs, Move Tab to New Window); tab-bar background (New Tab ▸, Show Inspector).
+- **Context menus** `[VERIFIED]` (`-[TTView menuForEvent:]` @0x1000609e5, `-[TTTabView menuForEvent:]` @0x10005272b): a right click outside the selection selects the path under the pointer, or else the word. Then only what fits is shown: for an address Open URL (for a file's also the two Folder items), for a path the two Folder items and Search man Page Index, for a word the two man items; with any text Look Up "…" (cut after 24 characters) and Search with the web search's name. Copy, Paste and Show Inspector are always there. Beside the tabs and on the scroller: New Tab ▸ and Show Inspector. The port takes a path for one only with a slash in it `[INFERRED]`, and has no Dictionary, so Look Up is grey.
 - `[INFERRED]` Close Tab/Close Window titles and key equivalents are swapped dynamically at runtime (the nib archives both items with tags 1/2 and Option-alternates; the ⇧⌘W/⌘W pairing seen in the running app is assembled in code). Not confirmed in the partial decompile.
 
 ### Windows and panels (nibs) — [VERIFIED]
@@ -75,6 +77,16 @@ Original ships **ten** profiles: Basic, Grass, Homebrew, Man Page, Novel, Ocean,
 
 Several profiles use **translucent colors and background blur**, which the port does not model at all.
 
+### What a profile has where its file is silent — [VERIFIED] (`-[TTBuiltinProfile init]` 0x100003da5)
+
+- Window: 24 rows, 80 columns; title with the active process's name and the dimensions, nothing else.
+- Cursor: block (0), no blinking, its color halfway between text and background. Text: bold fonts on, bright colors for bold off, blinking text on, ANSI colors on.
+- Scrollback: kept without limit by the settings, 10,000 lines in the built-in value; scrolls down on input.
+- Shell: `shellExitAction` 2, `warnOnShellCloseAction` 1, not run as a shell command.
+- Keyboard: Option is not Meta (accepted difference: on in the port), Delete does not send Backspace. Bell audible, not visual.
+- Advanced: `xterm-256color`, UTF-8 (4), East Asian ambiguous characters narrow, locale variables set, newlines converted on paste, non-ASCII characters not escaped.
+- ANSI colors, black to white without the greys: normal red 0.6, green and blue-green 0.65, yellow 0.6/0.6, blue and magenta 0.7, grey 0.75; bright grey 0.4, red, yellow, magenta, cyan, white 0.9, green 0.85, blue 1.0. Code: `Profiles.cpp`.
+
 ### Profile data pipeline (slice 2, 2026-12-30) — [VERIFIED]
 
 Repo §3 forbids hardcoding these values in `src/apps/`, so they travel through the theme pipeline instead of being edited in place:
@@ -90,6 +102,12 @@ Repo §3 forbids hardcoding these values in `src/apps/`, so they travel through 
 ### Resources the port does not use — [VERIFIED] (file listing)
 
 `TabClose*.tiff` (normal/pressed/rollover/busy variants), `TabAlert.tiff`, `splitopen.tiff`/`splitclose.tiff`, `ShadowedIBeam.tiff` (Terminal's own text cursor), `Startup.tiff`, `WindowGroups.tiff`, `Encodings.tiff`, `keyMappings.plist`, `Terminal.sdef` (AppleScript dictionary), per-profile `.terminal` files.
+
+### The window — [VERIFIED]
+
+- Padding 0x100012756, cell size 0x1000669ff. 80 x 24 in Menlo 11 gives a content of 585 x 365, a scroller of 15 included.
+- Title 0x10001ac7f; the folder's icon and path behind it 0x10001b4c7.
+- Split pane (0x100056c58), close it (0x10005714d): one divider of 7 (0x1000192f2). The upper pane shows what was scrolled away, the lower one goes on. `setActivePane:` (0x10001cba2) is called only when a tab is made (0x10004ae25), split or unsplit, so typing and the cursor stay in the lowest pane. Each pane has a selection of its own (`_textSelectionRanges`), and menu commands act on the one clicked last (`-[TTWindowController _targetPane]` 0x10002c051) [VERIFIED].
 
 ## 3. Gap table
 
@@ -116,12 +134,12 @@ Shortcut notation: original ⌘ maps to Ctrl in Darwinism by project convention 
 | Jump to Selection ⌘J = `centerSelectionInVisibleArea:` (centers selection, else cursor line, only when not fully visible) | MainMenu.nib connector + decompiled @0x10005f86b | Was an empty lambda; now implemented in `TermView::centerSelectionInVisibleArea()` | — | **yes** (slice 1) |
 | View menu: Show Tab Bar ⇧⌘T; Bigger ⌘+/Smaller ⌘−; scroll keys ⌘Home/⌘End/⌘PgUp/⌘PgDn/⌘↑/⌘↓; Enter Full Screen ⌃⌘F (`toggleFullScreen:`) | MainMenu.nib | All present with direct/policy shortcuts; Enter Full Screen toggles `showFullScreen()`; **removed port inventions**: Default Font Size Ctrl+0, hidden Ctrl+=, Shift+Home/End/PgUp/PgDn scroll handling in keyPressEvent, Ctrl+PgDn/PgUp tab-cycling extras | — | **yes** (slice 1) |
 | Show Alternate Screen ⌘L = `toggleShowAlternateDisplay:` → `activateAlternateScreen:clearing:` with clearing=0 | MainMenu.nib connector + decompiled @0x10005f9ef | Not ported; libvterm owns the alternate buffer and exposes no view of the inactive one | Emulator-layer buffer work | no |
-| Split Pane ⌘D / Close Split Pane ⇧⌘D (`splitActivePane:`/`closeActivePane:`), `splitopen.tiff`/`splitclose.tiff` | MainMenu.nib + Resources | Not ported (no split panes at all) | Large feature | no |
+| Split Pane ⌘D / Close Split Pane ⇧⌘D (`splitActivePane:`/`closeActivePane:`), `splitopen.tiff`/`splitclose.tiff` | MainMenu.nib + Resources | `src/apps/darwin-apps/terminal/src/TermView.cpp`: one split, each pane with its own selection (`panesSelectOnTheirOwn()` in the tests) | — | **yes** |
 | Window menu: Cycle Through Windows ⌘` (`_cycleWindows:`), Return to Default Size, Select Next/Previous Tab ⇧⌘]/⇧⌘[, Move Tab to New Window, Merge All Windows, Bring All to Front; Minimize ⌘M | MainMenu.nib + shared `addWindowMenu` | All present in nib order; Cycle Through Windows implemented; Minimize moved to Ctrl+Shift+M (⌘M is physical ^M = Return); tab-cycling extras removed | — | **yes** (slice 1) |
 | Open Window Group ▸ / Save Windows as Group… (`saveWorkspace:`), `TTWorkspaceSaveAccessory.nib` | MainMenu.nib + Resources | Not ported; prefs Window Groups pane is a placeholder label | Large feature | no |
 | Help menu: man-page items (`openManPageForSelection:`/`searchManPagesForSelection:`, ⌃⌘? and ⌃⌥⌘/, dynamic “%@” titles) | MainMenu.nib + Localizable.strings | Added; run `man`/`man -k` in a new window with the selected word (shell-escaped); titles update on menu show | — | **yes** (slice 1, Linux backend adaptation) |
 | Secure Keyboard Entry (`toggleSecureKeyboardEntry:`) | MainMenu.nib connector | Not ported — no Wayland equivalent | Recorded as accepted difference in PARITY.md | accepted difference |
-| Preferences: NSPanel 637×456, **not resizable**, style 3; Settings pane has **five** tabs incl. **Keyboard** (key mappings; `keyMappings.plist`) | TTAppPreferences.nib; Resources | Initial size now `resize(637, 456)` (`Prefs.cpp:165`) but still resizable with four tabs, no Keyboard tab; offscreen grabs showed the port's roomier layout needs ≈781×640 minimum, so a fixed 637×456 clips content | Compact-layout port to match the nib, then fixed size; add Keyboard tab | **partial** (initial size only; layout + Keyboard tab open) |
+| Preferences: NSPanel 637×456, **not resizable**; Settings has **five** tabs incl. **Keyboard**; Encodings | TTAppPreferences.nib; recording | `Prefs.cpp`, by the nib's frames with the original's small controls; encodings can be chosen | Key mappings, window groups and the background picture stand greyed | **yes** (layout), no (those functions) |
 | Inspector: utility NSPanel 262×435 (min 261×413) with tab view; find panel, run-command, pickers, save panels have own nibs | TTInspector.nib, TTFindPanel.nib, TTRunCommand.nib… | Initial size now `resize(262, 435)` (`TermWindow.cpp:988`), still resizable; custom panels (find/run-command use QInputDialog) | Compact-layout port, then fixed size/style masks; dedicated panels | **partial** (initial size only) |
 | Terminal's own text cursor `ShadowedIBeam.tiff` | Resources | `Qt::IBeamCursor` | Cursor artwork via theme-installer | no |
 | `.terminal` import/export format (profile plists) | Initial Settings; `open:`/`exportSettings:` | QSettings-only storage | Read/write `.terminal` plists (needs a plist + keyed-archive codec) | no |
@@ -131,8 +149,8 @@ Shortcut notation: original ⌘ maps to Ctrl in Darwinism by project convention 
 | Scrollback reflow: original 2.4 does not reflow scrollback on resize [INFERRED] — port enables libvterm reflow | `TermView.cpp:107` (`vterm_screen_enable_reflow`) | reflow on | Verify against 10.9 behavior; likely disable | no |
 | Minimum-contrast color adjustment (`readable()`, 4.0 ratio) | `TermView.cpp:577-606` | implemented | Verify whether 10.9.5 Terminal 2.4 has this at all [UNKNOWN]; if not, remove | no |
 | Dark-theme variant of Basic profile (`Profile::resolved()`) | `Profiles.cpp:31-41` | implemented | 10.9 has no dark mode — decide whether this stays as a Darwinism theme integration | no |
-| ANSI color defaults | not recovered this audit [UNKNOWN] | hardcoded `kMacAnsi` (`Profiles.cpp:9-12`) | Extract original defaults from binary data, then move to the theme pipeline | no |
-| Default profile values not in `.terminal` files (default `CursorBlink`, `ScrollbackLines`, `columnCount`/`rowCount`, title-component defaults) | not recovered [UNKNOWN] | `Profiles.h:22-38` defaults | Resolve from binary `registerDefaults` (partial decompile did not include the profile-defaults function) | no |
+| ANSI color defaults | `TTBuiltinProfile` (§2) | `Profiles.cpp` | Move them to the theme | **yes** (values) |
+| Default profile values not in `.terminal` files | `TTBuiltinProfile` (§2) | `Profiles.h`, pinned by `terminal-menu-tests` | — | **yes** |
 | About box | port said "Drawn after Terminal 2.1 for Mac OS X 10.6" | now "Drawn after Terminal 2.4 for OS X 10.9" | — | **yes** (slice 1) |
 
 Matches found (no change needed): toolbar pane names Startup/Settings/Window Groups/Encodings; "When the shell exits" three options; middle-click paste selection and selection-not-on-clipboard (`MouseCopyPasteUsesClipboard`=0, `PasteSelectionMouseButton`=2 vs `TermView.cpp` mouse handling); `[Process completed]` on shell exit; default profile Basic; default term type xterm-256color [INFERRED].

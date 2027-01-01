@@ -8,6 +8,7 @@ import Quickshell.Io
 import Quickshell.Services.Mpris
 import Quickshell.Wayland
 import Shell.Native
+import "ApplicationEntry.js" as ApplicationEntry
 import "QuitItem.js" as QuitItem
 import "PanelWindows.js" as PanelWindows
 
@@ -65,6 +66,7 @@ ShellRoot {
             dockPosition: dock.position
             roomAtRight: dock.atRight && dock.screen === modelData ? dock.exclusiveZone : 0
             sounds: desktopVariants.rootSounds
+            optionsShown: shell.desktopOptionsShown
         }
     }
 
@@ -129,9 +131,24 @@ ShellRoot {
         }
     }
 
-    readonly property var frontMenu: panelIsActive
-        ? (frontWindow !== null ? menuBeforePanel : { service: "", path: "" })
-        : { service: activeWindow.menuService, path: activeWindow.menuPath }
+    // The programs with a window, each as darwinism-start-program takes it.
+    function openPrograms() {
+        const found = {}
+        for (const toplevel of ToplevelManager.toplevels.values) {
+            const entry = PanelWindows.isPanel(settings.config, toplevel.appId ?? "")
+                ? null : ApplicationEntry.of(DesktopEntries, toplevel.appId ?? "")
+            if (entry !== null && (entry.command ?? []).length > 0) {
+                found[entry.id] = { id: entry.id, folder: entry.workingDirectory ?? "", command: Array.from(entry.command) }
+            }
+        }
+        return Object.values(found)
+    }
+
+    // Without a front window the address is of a program that has just gone: it
+    // is not taken back while a dialog of the shell has the keyboard.
+    readonly property var frontMenu: frontWindow === null
+        ? { service: "", path: "" }
+        : panelIsActive ? menuBeforePanel : { service: activeWindow.menuService, path: activeWindow.menuPath }
 
     ApplicationMenu {
         id: applicationMenu
@@ -147,6 +164,11 @@ ShellRoot {
         screen: shell.mainScreen
         id: confirmDialog
         settings: shell.settings
+        choices: userChoices
+        // The one option there is: the programs with a window start again at
+        // the next login.
+        onOptionAgreed: (option, command) =>
+            Quickshell.execDetached(["darwinism-end-session", JSON.stringify(shell.openPrograms())].concat(command))
         onRequestChanged: {
             if (request !== null) {
                 sounds.play("dialog-question")
@@ -163,6 +185,12 @@ ShellRoot {
                 sounds.play("dialog-question")
             }
         }
+    }
+
+    AuthenticationDialog {
+        screen: shell.mainScreen
+        id: authenticationDialog
+        settings: shell.settings
     }
 
     ForceQuitDialog {
@@ -186,6 +214,7 @@ ShellRoot {
     }
 
     readonly property bool searchOpen: searchBox.open
+    readonly property bool notificationListOpen: notificationCenter.item?.open ?? false
     readonly property var notificationBanners: banners
 
     WindowOverview {
@@ -194,6 +223,8 @@ ShellRoot {
         settings: shell.settings
         desktopFill: shell.desktopFill
         userChoices: userChoices
+        dock: dock
+        dashboard: dashboard
     }
 
     Dashboard {
@@ -334,6 +365,7 @@ ShellRoot {
         onDragEnded: dock.endDrag()
         onDragGivenUp: dock.giveUpDrag()
         dock: dock
+        badges: dock
     }
 
     LockScreen {
@@ -356,7 +388,8 @@ ShellRoot {
 
     Authentication {
         settings: shell.settings
-        dialog: touchIdDialog
+        choices: userChoices
+        dialog: shell.settings.theme.dialog?.authentication?.layout === "window" ? authenticationDialog : touchIdDialog
     }
 
     BluetoothPairing {
@@ -378,9 +411,10 @@ ShellRoot {
         }
     }
 
-    // The window overview with some programs' windows only.
-    function showWindowsOf(appIds) {
-        windowOverview.showOnly(appIds)
+    // The window overview with some programs' windows only, and documents
+    // ([{ name, icon, command }]) to choose from.
+    function showWindowsOf(appIds, documents) {
+        windowOverview.showOnly(appIds, documents)
     }
 
     function run(action) {
@@ -412,6 +446,8 @@ ShellRoot {
             notificationCenter.item?.openAtQuietRow?.()
         } else if (action === "search") {
             searchBox.toggle()
+        } else if (action === "help_menu") {
+            panelVariants.instances.find(panel => panel.isActiveDisplay)?.toggleSearchedMenu()
         } else if (action === "window_overview") {
             windowOverview.toggle()
         } else if (action === "switch_program") {
@@ -424,11 +460,17 @@ ShellRoot {
             quitActiveApp()
         } else if (action === "force_quit") {
             forceQuitDialog.showDialog()
+        } else if (action === "log_out" || action === "log_out_without_asking") {
+            const entry = (settings.config.panel?.logo_menu ?? []).find(one => one.named === "log_out")
+            if (entry !== undefined) {
+                confirmDialog.run(action === "log_out" ? entry : entry.with_option ?? entry)
+            }
         } else {
             console.warn("shell: the config asks for an action the shell does not have:", action,
                          "- known: app_grid, volume_up, volume_down, volume_mute, brightness_up, brightness_down,",
                          "media_play_pause, media_next, media_previous, lock, notification_list, search,",
-                         "window_overview, switch_program, switch_program_back, empty_trash, quit_app, force_quit")
+                         "window_overview, switch_program, switch_program_back, empty_trash, quit_app, force_quit,",
+                         "log_out, log_out_without_asking, help_menu")
         }
     }
 
@@ -496,6 +538,16 @@ ShellRoot {
         }
     }
 
+    // `darwinism-desktop-options-shown true|false` says whether the window with
+    // the desktop's options is open.
+    property bool desktopOptionsShown: false
+    IpcHandler {
+        target: "desktop"
+        function optionsShown(shown: bool): void {
+            shell.desktopOptionsShown = shown
+        }
+    }
+
     // `darwinism-sound EVENT` runs `qs ipc call sounds play EVENT`.
     IpcHandler {
         target: "sounds"
@@ -525,6 +577,7 @@ ShellRoot {
 
     Dock {
         id: dock
+        sourceDrawsIcon: appGrid.looks.dragged !== undefined
         screen: shell.sideDockScreen ?? shell.dockScreen ?? shell.mainScreen
         settings: shell.settings
         shell: shell
@@ -533,7 +586,8 @@ ShellRoot {
         sounds: sounds
         banners: banners
         confirmDialog: confirmDialog
-        concealed: dashboard.coversScreen && dock.screen === shell.mainScreen
+        concealed: dock.screen === shell.mainScreen
+            && (windowOverview.leavingDock || dashboard.coversScreen && !windowOverview.open)
         // In front of overlays that reach down behind it.
         raised: appGrid.open || ((notificationCenter.item?.showing ?? false) && !(notificationCenter.item?.underDesktop ?? false)) || windowOverview.showing
     }

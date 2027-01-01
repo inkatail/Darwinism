@@ -37,6 +37,8 @@ class Desktops : public QObject
     qreal swipeDockSunk() const { return m_swipeDockSunk; }
 
     Q_INVOKABLE void show(int index);
+    // The same without the slide, for when something covers the screen.
+    Q_INVOKABLE void showAtOnce(int index);
     // The compositor sends no event when the count changes; whoever
     // changed the setting calls this.
     Q_INVOKABLE void refresh();
@@ -47,7 +49,7 @@ class Desktops : public QObject
     // Reorders space at column `from` to column `to` on the current screen.
     Q_INVOKABLE void moveSpace(int from, int to);
     // Animates the top bar of server-decorated fullscreen windows on `output`.
-    Q_INVOKABLE void setFullscreenBar(const QString& output, bool shown, qreal panelHeight,
+    Q_INVOKABLE void setFullscreenBar(const QString& output, bool shown, bool withTitles, qreal panelHeight,
         int durationMs, const QString& curve);
 
     // Coordinates are relative to the desktop shown.
@@ -58,6 +60,9 @@ class Desktops : public QObject
 
     // Asks the window to close, as its close button would.
     Q_INVOKABLE void closeWindow(int id);
+    // The next window to open comes from this icon, in the coordinates of its
+    // screen; the theme decides whether that is seen.
+    Q_INVOKABLE void openFrom(qreal x, qreal y, qreal width, qreal height);
 
   signals:
     void screenNameChanged();

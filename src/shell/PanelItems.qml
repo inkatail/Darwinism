@@ -420,6 +420,7 @@ Row {
             itemRow: row
             visible: row.activeApplicationName !== ""
             text: row.activeApplicationName
+            ofProgram: true
             bold: row.panel.looks.app_name_bold ?? false
 
             // Every app gets one "Quit" (worded by the config, %1 the app's name),
@@ -455,6 +456,10 @@ Row {
                     return own
                 }
                 return QuitItem.placed(own, quitEntry, lineEntry, row.panel.layout.quit_label ?? "Quit %1")
+            }
+            hiddenItems: {
+                const quit = QuitItem.own(row.ownMenu?.children ?? [], row.panel.layout.quit_label ?? "Quit %1")
+                return quit !== null ? [quit] : []
             }
             onOpening: {
                 if (row.ownMenu !== null) {
@@ -500,6 +505,7 @@ Row {
                         panel: row.panel
                         itemRow: row
                         text: topMenu?.label ?? ""
+                        ofProgram: true
                         menuItems: topMenu?.children ?? []
                         hasLazyMenu: Boolean(topMenu?.hasSubmenu ?? false)
                         onOpening: {

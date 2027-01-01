@@ -5,15 +5,21 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QLocale>
 #include <QMap>
 #include <QRegularExpression>
+#include <QSaveFile>
 #include <QSet>
+#include <QSettings>
+#include <QStandardPaths>
 #include <QStorageInfo>
 #include <QStringList>
 #include <QSysInfo>
 #include <QtConcurrent/QtConcurrent>
 
+#include <algorithm>
 #include <cmath>
 
 // --- Reading small files ---------------------------------------------------------
@@ -487,6 +493,112 @@ QString Machine::startupDisk() const
     return device;
 }
 
+// The folder in /sys/block of the disk a block device is on: a partition's
+// disk, and for an encrypted or otherwise layered volume the disk below it.
+static QString disk_folder(const QString& device_name)
+{
+    QString folder = QFileInfo(QStringLiteral("/sys/class/block/") + device_name).canonicalFilePath();
+    for (int layer = 0; layer < 8 && !folder.isEmpty(); ++layer)
+    {
+        if (QFileInfo::exists(folder + QStringLiteral("/partition")))
+        {
+            folder = QFileInfo(folder).path();
+        }
+        const QStringList below = QDir(folder + QStringLiteral("/slaves")).entryList(QDir::Dirs | QDir::NoDotAndDotDot);
+        if (below.isEmpty())
+        {
+            break;
+        }
+        folder = QFileInfo(folder + QStringLiteral("/slaves/") + below.first()).canonicalFilePath();
+    }
+    return folder;
+}
+
+// How the disk is connected, as a Mac words it, from its place in /sys;
+// empty if that says nothing.
+static QString disk_protocol(const QString& folder)
+{
+    const QString place = QFileInfo(folder + QStringLiteral("/device")).canonicalFilePath();
+    if (place.contains(QLatin1String("/usb")))
+        return QStringLiteral("USB");
+    if (place.contains(QLatin1String("/ata")))
+        return QStringLiteral("SATA");
+    if (place.contains(QLatin1String("/nvme")))
+        return QStringLiteral("PCI");
+    return QString();
+}
+
+// Every disk with a mounted volume of the user's, the startup disk first
+// (SPInfoDisk diskListWithDocument: takes the disks that are neither optical
+// nor images, and leaves out those without such a partition).
+QVariantList Machine::disks()
+{
+    QList<QPair<QString, QVariantMap>> found;
+    QSet<QByteArray> seen;
+    QList<QStorageInfo> volumes = QStorageInfo::mountedVolumes();
+    std::stable_sort(volumes.begin(), volumes.end(), [](const QStorageInfo& a, const QStorageInfo& b) {
+        return a.isRoot() != b.isRoot() ? a.isRoot() : a.rootPath() < b.rootPath();
+    });
+    // The Finder's name for the startup volume, if its owner changed it.
+    const QString given_name =
+        QSettings(QStringLiteral("Darwinism"), QStringLiteral("Finder")).value(QStringLiteral("Sidebar/RootDiskName")).toString();
+    for (const QStorageInfo& volume : volumes)
+    {
+        const QString device = QFileInfo(QString::fromLocal8Bit(volume.device())).canonicalFilePath();
+        const QString path = volume.rootPath();
+        // The parts that start the computer are no volumes of the user's.
+        const bool starts_computer = path == QLatin1String("/boot") || path == QLatin1String("/efi")
+            || path.startsWith(QLatin1String("/boot/"));
+        if (!device.startsWith(QLatin1String("/dev/")) || !volume.isValid() || !volume.isReady() || starts_computer
+            || volume.bytesTotal() <= 0 || seen.contains(volume.device()))
+        {
+            continue;
+        }
+        const QString folder = disk_folder(QFileInfo(device).fileName());
+        const QString disk_name = QFileInfo(folder).fileName();
+        if (disk_name.isEmpty() || disk_name.startsWith(QLatin1String("loop")) || disk_name.startsWith(QLatin1String("sr")))
+        {
+            continue;
+        }
+        seen.insert(volume.device());
+
+        QVariantMap partition;
+        partition.insert(QStringLiteral("name"),
+            volume.isRoot() ? given_name : volume.name().isEmpty() ? QFileInfo(path).fileName() : volume.name());
+        partition.insert(QStringLiteral("mount_path"), path);
+        partition.insert(QStringLiteral("capacity_bytes"), volume.bytesTotal());
+        partition.insert(QStringLiteral("used_bytes"), qMax<qint64>(0, volume.bytesTotal() - volume.bytesAvailable()));
+        partition.insert(QStringLiteral("free_bytes"), volume.bytesAvailable());
+        partition.insert(QStringLiteral("boot"), volume.isRoot());
+
+        auto disk = std::find_if(found.begin(), found.end(), [&](const auto& entry) { return entry.first == disk_name; });
+        if (disk == found.end())
+        {
+            QVariantMap facts;
+            // The kernel counts a disk in blocks of 512 bytes, whatever its own.
+            facts.insert(QStringLiteral("total_bytes"), file_text(folder + QStringLiteral("/size")).toLongLong() * 512);
+            const QString protocol = disk_protocol(folder);
+            facts.insert(QStringLiteral("protocol"), protocol);
+            facts.insert(QStringLiteral("internal"),
+                protocol != QLatin1String("USB") && file_text(folder + QStringLiteral("/removable")) != QLatin1String("1"));
+            facts.insert(QStringLiteral("solid_state"),
+                file_text(folder + QStringLiteral("/queue/rotational")) == QLatin1String("0"));
+            facts.insert(QStringLiteral("raid"), disk_name.startsWith(QLatin1String("md")));
+            found.append({disk_name, facts});
+            disk = found.end() - 1;
+        }
+        QVariantList partitions = disk->second.value(QStringLiteral("partitions")).toList();
+        partitions.append(partition);
+        disk->second.insert(QStringLiteral("partitions"), partitions);
+    }
+    QVariantList list;
+    for (const auto& entry : found)
+    {
+        list.append(entry.second);
+    }
+    return list;
+}
+
 QVariantMap Machine::storageStats() const
 {
     const QStorageInfo root = QStorageInfo::root();
@@ -505,72 +617,38 @@ QVariantMap Machine::storageStats() const
     stats.insert(QStringLiteral("total_bytes"), total);
     stats.insert(QStringLiteral("available_bytes"), available);
     stats.insert(QStringLiteral("used_bytes"), used);
-    // SPInfoDisk's flags, as far as Linux can tell them. The root disk is
-    // internal; solid state comes from sysfs when the device resolves;
-    // RAID, onboard flash and fusion drives have no Linux equivalent and
-    // stay false, which selects the plain DISK_SIZE wording. The protocol
-    // (USB, SATA, …) that feed SPInfoDisk's *_TYPE title variants has no
-    // stable Linux equivalent either, so it stays empty.
-    stats.insert(QStringLiteral("internal"), true);
-    stats.insert(QStringLiteral("raid"), false);
-    stats.insert(QStringLiteral("flash"), false);
-    stats.insert(QStringLiteral("fusion"), false);
-    stats.insert(QStringLiteral("protocol"), QString());
-    bool solidState = false;
-    const QString device = root.device(); // e.g. "/dev/sda1" or "/dev/nvme0n1p1"
-    if (device.startsWith(QLatin1String("/dev/")))
-    {
-        const QString full = device.mid(5);
-        // Candidate block-device names: the full name, then with a
-        // partition suffix stripped (sda1 -> sda, nvme0n1p1 -> nvme0n1,
-        // mmcblk0p1 -> mmcblk0). The first that exists under /sys/block
-        // wins, so a whole-disk name is never mis-stripped.
-        QStringList candidates{full};
-        QString stripped = full;
-        while (!stripped.isEmpty() && stripped.back().isDigit())
-            stripped.chop(1);
-        if (stripped.size() < full.size()) {
-            if (stripped.size() > 1 && stripped.back() == QLatin1Char('p')
-                && stripped.at(stripped.size() - 2).isDigit()) {
-                stripped.chop(1);
-            }
-            candidates << stripped;
-        }
-        for (const QString& candidate : candidates) {
-            const QString block = QStringLiteral("/sys/block/") + candidate;
-            if (!QDir(block).exists())
-                continue;
-            QFile rotational(block + QStringLiteral("/queue/rotational"));
-            if (rotational.open(QIODevice::ReadOnly | QIODevice::Text)) {
-                solidState = rotational.readAll().trimmed() == QLatin1String("0");
-            }
-            break;
-        }
-    }
-    stats.insert(QStringLiteral("solid_state"), solidState);
-    // One partition cell for the root volume, mirroring SPInfoDiskPartition.
-    // The per-category byte counts start at zero and are filled in when the
-    // background scan finishes (startStorageScan below), mirroring the
-    // verified 10.9.5 flow: setPartition: shows the cell with reset bar
-    // values, startProfiler: scans on a background queue, and scanDone:
-    // (DiskScanCompleted) delivers the category sizes.
-    QVariantMap partition;
-    partition.insert(QStringLiteral("name"), startupDisk());
-    partition.insert(QStringLiteral("mount_path"), QStringLiteral("/"));
-    partition.insert(QStringLiteral("capacity_bytes"), total);
-    partition.insert(QStringLiteral("used_bytes"), used);
-    partition.insert(QStringLiteral("free_bytes"), available);
-    partition.insert(QStringLiteral("locked"), false);
-    partition.insert(QStringLiteral("encrypted"), false);
-    partition.insert(QStringLiteral("boot"), true);
-    partition.insert(QStringLiteral("time_machine"), false);
-    partition.insert(QStringLiteral("music_bytes"), 0);
-    partition.insert(QStringLiteral("photos_bytes"), 0);
-    partition.insert(QStringLiteral("movies_bytes"), 0);
-    partition.insert(QStringLiteral("apps_bytes"), 0);
-    partition.insert(QStringLiteral("backups_bytes"), 0);
-    stats.insert(QStringLiteral("partitions"), QVariantList{partition});
+    stats.insert(QStringLiteral("disks"), disks());
     return stats;
+}
+
+static QString storage_memory_file()
+{
+    return QStandardPaths::writableLocation(QStandardPaths::GenericCacheLocation)
+        + QStringLiteral("/darwinism/storage-sizes.json");
+}
+
+static QJsonObject remembered_sizes()
+{
+    QFile file(storage_memory_file());
+    return file.open(QIODevice::ReadOnly) ? QJsonDocument::fromJson(file.readAll()).object() : QJsonObject();
+}
+
+static void remember_storage(const QString& volume, const QVariantMap& sizes)
+{
+    QJsonObject all = remembered_sizes();
+    all.insert(volume, QJsonObject::fromVariantMap(sizes));
+    QDir().mkpath(QFileInfo(storage_memory_file()).path());
+    QSaveFile file(storage_memory_file());
+    if (file.open(QIODevice::WriteOnly))
+    {
+        file.write(QJsonDocument(all).toJson(QJsonDocument::Compact));
+        file.commit();
+    }
+}
+
+QVariantMap Machine::rememberedStorage(const QString& volume) const
+{
+    return remembered_sizes().value(volume).toObject().toVariantMap();
 }
 
 // SPInfoDiskProfiler startForPath:/executeQuery: mapped to Linux: the walk
@@ -579,13 +657,14 @@ QVariantMap Machine::storageStats() const
 // notification scanDone: receives. The worker captures only the shared
 // cancel flag, never this, so a quit during the scan is safe; aboutToQuit
 // sets the flag so the walk stops instead of delaying the exit.
-void Machine::startStorageScan(const QString& root_path)
+void Machine::startStorageScan(const QStringList& volumes)
 {
     if (m_scanStarted)
     {
         return;
     }
     m_scanStarted = true;
+    m_volumesToScan = volumes;
     m_scanCancel = std::make_shared<std::atomic<bool>>(false);
     connect(&m_storageWatcher, &QFutureWatcher<StorageCategories>::finished, this, [this]() {
         const StorageCategories categories = m_storageWatcher.result();
@@ -595,21 +674,32 @@ void Machine::startStorageScan(const QString& root_path)
         result.insert(QStringLiteral("photos_bytes"), static_cast<qint64>(categories.photos));
         result.insert(QStringLiteral("apps_bytes"), static_cast<qint64>(categories.apps));
         result.insert(QStringLiteral("backups_bytes"), static_cast<qint64>(categories.backups));
-        emit storageScanFinished(result);
+        if (m_scanCancel->load())
+        {
+            return;
+        }
+        const QString volume = m_volumesToScan.takeFirst();
+        remember_storage(volume, result);
+        emit storageScanFinished(volume, result);
+        scanNextVolume();
     });
     if (QCoreApplication::instance() != nullptr)
     {
         connect(QCoreApplication::instance(), &QCoreApplication::aboutToQuit, this,
-            [this]() {
-                if (m_scanCancel)
-                {
-                    m_scanCancel->store(true);
-                }
-            });
+            [cancel = m_scanCancel]() { cancel->store(true); });
+    }
+    scanNextVolume();
+}
+
+void Machine::scanNextVolume()
+{
+    if (m_volumesToScan.isEmpty())
+    {
+        return;
     }
     const std::shared_ptr<std::atomic<bool>> cancel = m_scanCancel;
     // Copied into the worker: the QString must not dangle while the walk runs.
-    const QByteArray root = root_path.toLocal8Bit();
+    const QByteArray root = m_volumesToScan.first().toLocal8Bit();
     m_storageWatcher.setFuture(QtConcurrent::run([cancel, root]() { return scan_storage_tree(root.constData(), cancel.get()); }));
 }
 

@@ -32,4 +32,10 @@ void paint_fill(cairo_t *cr, const fill_t& fill, double x, double y, double widt
     double height, double scale);
 
 void set_source_color(cairo_t *cr, const rgba_t& color);
+
+/**
+ * Drops every picture kept in memory, so the next fill reads its file again.
+ * A new import writes new pictures under the same names.
+ */
+void forget_pictures();
 }

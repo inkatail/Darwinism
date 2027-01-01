@@ -98,6 +98,9 @@ public:
     void applyTheme();
     QLineEdit *edit() const { return m_edit; }
 
+signals:
+    void changed();
+
 protected:
     void paintEvent(QPaintEvent *e) override;
     void mousePressEvent(QMouseEvent *e) override;
@@ -130,7 +133,12 @@ public:
     void setChoices(const QVector<PanelChoice> &choices);
     void setFolder(const QString &dir);
     void setFileName(const QString &name);
+    // A save panel for something that cannot be tagged.
+    void setTagsShown(bool shown);
     void selectFile(const QString &path);
+
+    // Asks from under `top` of `window` instead of in a window of its own.
+    int execAsSheet(QWidget *window, int top);
 
     QStringList selectedPaths() const { return m_result; }
     QStringList tags() const;
@@ -150,6 +158,7 @@ protected:
     void changeEvent(QEvent *e) override;
     void keyPressEvent(QKeyEvent *e) override;
     void showEvent(QShowEvent *e) override;
+    void resizeEvent(QResizeEvent *e) override;
     void done(int r) override;
     bool eventFilter(QObject *o, QEvent *e) override;
 
@@ -185,6 +194,7 @@ private:
 
     Mode m_mode;
     bool m_shadowOn = true;
+    bool m_sheet = false;
     bool m_multiple = false;
     bool m_directory = false;
     bool m_expanded = true;
@@ -207,6 +217,7 @@ private:
     QWidget *m_toolRow = nullptr;
     QLineEdit *m_name = nullptr;
     TagField *m_tags = nullptr;
+    QWidget *m_tagRow = nullptr;
     QAbstractButton *m_disclose = nullptr;
     AquaPopup *m_where = nullptr;
     SegButton *m_nav = nullptr;

@@ -95,6 +95,12 @@ background = { gradient = ["#ebebeb", "#d2d2d2"] }
 background = { gradient = ["#f0f0f0", "#d8d8d8", "#c0c0c0"], positions = [0.0, 0.3, 1.0] }
 ```
 
+With `radial` the gradient is a glow, from its middle at `from` to `to`, both in parts of the area (they may lie outside it):
+
+```toml
+background = { gradient = ["#51525b", "#2d2d32"], radial = { from = [0.5, 0.4], to = [1.2, -0.5] } }
+```
+
 A picture that stretches. `slice` says how many pixels at each edge stay fixed while the middle stretches (top, right, bottom, left). It's the same idea as CSS `border-image`:
 
 ```toml
@@ -173,10 +179,14 @@ banner_text  = { family = "Lucida Grande", size = 12 }
 notification_list = { family = "Helvetica", size = 13 }
 notification_list_heading = { family = "Helvetica", size = 14, bold = true }
 notification_list_time = { family = "Helvetica", size = 11, bold = true }
+notification_list_empty = { family = "Helvetica", size = 15, bold = true }   # optional: the line of an empty list
 dashboard = { family = "Helvetica Neue", size = 12 }           # the Dashboard's widgets
 dashboard_note = { family = "Marker Felt", size = 18 }         # optional: its sticky notes; size is the largest, a long note gets smaller
 app_grid_label = { family = "Lucida Grande", size = 12 }
+app_grid_nothing_found = { family = "Helvetica Neue", size = 40, bold = true }   # optional: "No Results"
 window_overview_label = { family = "Lucida Grande", size = 13 }
+window_overview_desktop = { family = "Lucida Grande", size = 16, bold = true }   # optional: the desktops' names in its strip
+window_overview_name = { family = "Lucida Grande", size = 12, bold = true }      # optional: names of one program's windows
 lock_name    = { family = "Lucida Grande", size = 18, bold = true }
 search       = { family = "Lucida Grande", size = 13 }
 search_heading = { family = "Lucida Grande", size = 12 }
@@ -242,7 +252,8 @@ curve = "ease-out"
 
 - `kind` picks the effect. `"none"` always works.
   - For `minimize`: `"genie"` (the window pours through a funnel into its place in the dock) or `"scale"` (it shrinks straight onto that place). That place is the window's tile in the dock. Both effects do their own easing, so `curve` isn't used.
-  - For `window_open` and `window_close`: `"fade"`, `"zoom"` (the compositor's own effects: zoom grows the window from a third of its size) or `"pop"` (the window grows from a little smaller as it fades in, as on OS X). If both use the same kind, they have to have the same timing.
+  - For `window_open` and `window_close`: `"fade"`, `"zoom"` (the compositor's own effects: zoom grows the window from a third of its size) or `"pop"` (the window grows from a little smaller as it fades in, as on OS X). If both use the same kind, they have to have the same timing. `"return"` is for `window_close`: a window goes back into the icon it came out of, a window of `fading_programs` fades, others are gone at once.
+    With `"pop"`, three more keys of `window_open`: `programs`, the app IDs whose windows pop (all without it; dialogs always do), `fading_programs`, whose windows only fade, and `from_icon_ms = [150, 270]`, how long a window takes to grow out of the icon it was opened from, for a near and for a far one.
   - For `window_resize`: `"blend"`. This is for a window that jumps to a new size in one go, like when it's made as large as the screen and back, or put on half of it. The window's old picture is stretched to the new size while the new one fades in over it. Without the table, the change is instant.
 - `curve` is one of `"linear"`, `"ease-in"`, `"ease-out"`, `"ease-in-out"` or `"ease-in-out-sine"`, half a cosine wave. The compositor has no real ease-in, so it uses ease-in-out instead.
 
@@ -283,15 +294,30 @@ The desktops sit in a row and slide sideways. Without `[animation.desktop_switch
 
 Here and in `[animation.fullscreen]`, `curve` can also be four numbers. They're the two inner points of a cubic Bézier curve from (0, 0) to (1, 1), written the way CSS writes one. (The compositor does this slide, and it takes such a curve. The shell's own animations only take the names.)
 
+### The start of the session
+
+```toml
+[animation.session_start]
+duration_ms = 800
+scale = 0.8               # the desktop grows from this share of its size
+curve = "ease-in-out"     # a name or four numbers
+dock_ms = 370             # optional: then the dock rises from the screen's edge in this time
+```
+
+After the login the screen shows the glow of `[desktops] full_screen_backdrop` until the wallpaper and the first bar are there. Then the desktop grows out of black while the glow fades, and the menu bar and the dock come last. Without the table, the desktop is there as soon as it is drawn.
+
 ### Full screen
 
 ```toml
 [animation.fullscreen]
 duration_ms = 500
 curve = [0.25, 0.1, 0.25, 1.0]
+slide_curve = [0.3642, 0.0, 0.6358, 1.0]   # optional: the desktops' slide; `curve` without it
 ```
 
-How a window grows to full screen and back, while the desktops slide in the same time: its new picture fades in over the old one. `curve` is a name or four numbers, as for `desktop_switch`.
+How a window grows to full screen and back, while the desktops slide in the same time: its new picture fades in over the old one. `curve` and `slide_curve` are a name or four numbers, as for `desktop_switch`.
+
+What is behind the window on its own desktop is the theme's `[desktops] full_screen_backdrop`, a `radial` gradient of two colours. Without it, it's the desktop's picture.
 
 ### The shell's own parts
 

@@ -1,0 +1,94 @@
+#!/usr/bin/env python3
+"""The computer's disc drives, for the menu bar's Eject menu.
+
+    darwinism-disc-drives list            JSON: [{device, name, external, state, volume, can_open, can_close}]
+    darwinism-disc-drives open DEVICE     opens the tray
+    darwinism-disc-drives close DEVICE    closes the tray
+    darwinism-disc-drives eject DEVICE    unmounts the disc and gives it out
+
+`state` is "empty", "open", "busy" or "disc".
+"""
+import fcntl
+import json
+import os
+import re
+import sys
+from pathlib import Path
+
+BLOCK_DEVICES = Path(os.environ.get("DARWINISM_BLOCK_DEVICES", "/sys/class/block"))
+UDEV_DATA = Path(os.environ.get("DARWINISM_UDEV_DATA", "/run/udev/data"))
+DEVICES = Path(os.environ.get("DARWINISM_DEVICES", "/dev"))
+
+# linux/cdrom.h
+CDROM_DRIVE_STATUS = 0x5326
+CDROM_GET_CAPABILITY = 0x5331
+CDS_NO_DISC, CDS_TRAY_OPEN, CDS_DRIVE_NOT_READY, CDS_DISC_OK = 1, 2, 3, 4
+CDSL_CURRENT = 0x7FFFFFFF
+CDC_CLOSE_TRAY, CDC_OPEN_TRAY = 0x1, 0x2
+STATES = {CDS_NO_DISC: "empty", CDS_TRAY_OPEN: "open", CDS_DRIVE_NOT_READY: "busy", CDS_DISC_OK: "disc"}
+
+
+def first_line(file):
+    try:
+        return file.read_text(errors="replace").strip()
+    except OSError:
+        return ""
+
+
+def volume_name(entry):
+    """The name of the disc's file system, "" for none."""
+    for line in first_line(UDEV_DATA / f"b{first_line(entry / 'dev')}").splitlines():
+        if line.startswith("E:ID_FS_LABEL_ENC="):
+            held = line.split("=", 1)[1].encode()
+            plain = re.sub(rb"\\x([0-9a-fA-F]{2})", lambda code: bytes([int(code[1], 16)]), held)
+            return plain.decode(errors="replace").strip()
+    return ""
+
+
+def ask(device):
+    """The drive's state and capabilities; without permission or an answer, an empty drive that can open."""
+    try:
+        handle = os.open(device, os.O_RDONLY | os.O_NONBLOCK)
+    except OSError:
+        return "empty", CDC_OPEN_TRAY
+    try:
+        state = STATES.get(fcntl.ioctl(handle, CDROM_DRIVE_STATUS, CDSL_CURRENT), "empty")
+        return state, fcntl.ioctl(handle, CDROM_GET_CAPABILITY, 0)
+    except OSError:
+        return "empty", CDC_OPEN_TRAY
+    finally:
+        os.close(handle)
+
+
+def drives():
+    result = []
+    for entry in sorted(BLOCK_DEVICES.glob("sr[0-9]*"), key=lambda entry: int(entry.name[2:])):
+        made_by, model = first_line(entry / "device/vendor"), first_line(entry / "device/model")
+        device = str(DEVICES / entry.name)
+        state, abilities = ask(device)
+        result.append({
+            "device": device,
+            "name": " ".join(f"{made_by} {model}".split()) or entry.name,
+            "external": "/usb" in str(entry.resolve()),
+            "state": state,
+            "volume": volume_name(entry) if state == "disc" else "",
+            "can_open": bool(abilities & CDC_OPEN_TRAY),
+            "can_close": bool(abilities & CDC_CLOSE_TRAY),
+        })
+    return result
+
+
+def main(words):
+    if words == ["list"]:
+        print(json.dumps(drives()))
+        return 0
+    if len(words) == 2 and words[0] in ("open", "close", "eject"):
+        # util-linux's, which also unmounts.
+        command = ["eject", "-t", words[1]] if words[0] == "close" else ["eject", words[1]]
+        os.execvp(command[0], command)
+    print(__doc__, file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

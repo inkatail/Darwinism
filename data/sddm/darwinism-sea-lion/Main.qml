@@ -14,7 +14,7 @@ Item {
 
     readonly property TextInput password: passwordField.input
     readonly property TextInput typedName: nameField.input
-    readonly property string clockFormat: config.clockFormat ? String(config.clockFormat) : "ddd HH:mm"
+    readonly property string clockFormat: config.clockFormat ? String(config.clockFormat) : "HH:mm"
     readonly property string fontFamily: face.status === FontLoader.Ready ? face.name
         : (config.fontFamily ? String(config.fontFamily) : "Sans")
     FontLoader {
@@ -128,28 +128,22 @@ Item {
         strip.showItem(marked)
     }
 
-    // --- Backdrop: one glow in a square of the screen's longer side ---
+    // --- Backdrop: the glow that is also behind the desktops ---
 
-    Rectangle {
-        anchors.fill: parent
-        color: "#44454b"
-    }
     Canvas {
-        id: backdrop
-        readonly property real side: Math.max(root.width, root.height)
-        anchors.centerIn: parent
-        width: side
-        height: side
+        anchors.fill: parent
+        onWidthChanged: requestPaint()
+        onHeightChanged: requestPaint()
         onPaint: {
             const ctx = getContext("2d")
             ctx.reset()
-            const glow = ctx.createRadialGradient(0, 0, 0, 0, 0, side * 0.5)
-            glow.addColorStop(0, "#767881")
-            glow.addColorStop(1, "#44454b")
-            ctx.translate(side * 0.5, side * 0.3)
-            ctx.scale(1, 0.6)
+            const glow = ctx.createRadialGradient(0, 0, 0, 0, 0, 1)
+            glow.addColorStop(0, "#51525b")
+            glow.addColorStop(1, "#2d2d32")
+            ctx.translate(width * 0.5, height * 0.4)
+            ctx.scale(width * 0.7, height * 0.9)
             ctx.fillStyle = glow
-            ctx.fillRect(-side, -side, 2 * side, 3 * side)
+            ctx.fillRect(-1, -1, 2, 2)
         }
     }
 
@@ -167,7 +161,7 @@ Item {
     Image {
         id: apple
         x: Math.round((root.width - width) / 2) + 1
-        y: Math.round(root.height / 2) - 184 - height
+        y: Math.ceil(root.height / 2 - 184 - height / 2)
         source: root.picture("apple_s1")
     }
 
@@ -245,7 +239,7 @@ Item {
 
                 Item {
                     x: 45
-                    y: 2
+                    y: 1
                     width: 88
                     height: 88
 
@@ -310,7 +304,7 @@ Item {
                 Words {
                     id: name
                     anchors.horizontalCenter: parent.horizontalCenter
-                    y: 97
+                    y: 95
                     width: Math.min(140, implicitWidth)
                     text: root.typesName ? "" : root.person(item.index, 2) || root.person(item.index, 1)
                     wrapMode: Text.Wrap
@@ -395,57 +389,65 @@ Item {
         property alias input: entry
         property string placeholder: ""
         property real taken: 0
-        width: 164
-        height: 30
+        // Dimmed and without its ring while the password is checked.
+        property bool waits: false
+        onWaitsChanged: entry.cursorVisible = focused
+        readonly property bool focused: entry.activeFocus && !waits
+        width: 162
+        height: 27
 
-        Row {
-            id: ring
-            visible: entry.activeFocus && ringLeft.status === Image.Ready
-            x: -2
-            y: -2
-            Image { id: ringLeft; source: root.picture("textfieldSelection-LeftCap") }
-            Image { width: field.width + 4 - 16; source: root.picture("textfieldSelection-Tile"); fillMode: Image.TileHorizontally }
-            Image { source: root.picture("textfieldSelection-RightCap") }
-        }
-        Row {
-            id: ground
-            visible: groundLeft.status === Image.Ready
-            z: -1
-            Image { id: groundLeft; source: root.picture("textfield-LeftCap") }
-            Image { width: field.width - 12; source: root.picture("textfield-Tile"); fillMode: Image.TileHorizontally }
-            Image { source: root.picture("textfield-RightCap") }
+        // The focus ring, weaker outwards.
+        Repeater {
+            model: field.focused ? ["#d9599bd7", "#8c599bd7", "#3d599bd7"] : []
+            Rectangle {
+                required property int index
+                required property string modelData
+                anchors.fill: parent
+                anchors.margins: -1 - index
+                color: "transparent"
+                radius: 2 + index
+                border.color: modelData
+                border.width: 1
+            }
         }
         Rectangle {
-            visible: !ground.visible
-            z: -1
             anchors.fill: parent
-            radius: 4
-            color: "#fdfdfd"
-            border.color: entry.activeFocus ? "#4290e0" : "#808080"
-            border.width: entry.activeFocus ? 2 : 1
+            radius: 2
+            gradient: Gradient {
+                GradientStop { position: 0.07; color: "#f1f1f1" }
+                GradientStop { position: 0.44; color: "#ffffff" }
+            }
+        }
+        Rectangle {
+            anchors.fill: parent
+            radius: 2
+            color: "transparent"
+            border.color: field.focused ? "#78599bd7" : "#60000000"
+            border.width: field.focused ? 2 : 1
         }
         Text {
             visible: entry.text === ""
             anchors.left: entry.left
             anchors.verticalCenter: entry.verticalCenter
             text: field.placeholder
-            color: "#a9a9a9"
+            color: "#808080"
             font: entry.font
             renderType: Text.NativeRendering
         }
         TextInput {
             id: entry
-            x: 8
-            width: field.width - 16 - field.taken
+            x: 4
+            width: field.width - 8 - field.taken
             height: 18
             anchors.verticalCenter: parent.verticalCenter
             verticalAlignment: TextInput.AlignVCenter
             clip: true
-            color: "#000000"
+            readOnly: field.waits
+            color: field.waits ? "#808080" : "#000000"
             selectionColor: "#b5d5ff"
             selectedTextColor: "#000000"
             font.family: root.fontFamily
-            font.pixelSize: 13
+            font.pixelSize: 12
             font.hintingPreference: Font.PreferNoHinting
             renderType: TextInput.NativeRendering
         }
@@ -454,12 +456,12 @@ Item {
     Item {
         id: panel
         property real away: 0
-        x: Math.round((root.width - 164) / 2) + away
+        x: Math.round((root.width - 162) / 2) + away
         // Lower by a line for a name in two.
-        y: Math.round(root.height / 2) + 102
+        y: Math.round(root.height / 2) + 104
             + (!root.typesName && (itemsRow.itemAt(strip.centred)?.nameLines ?? 1) > 1 ? 17 : 0)
-        width: 164
-        height: 30
+        width: 162
+        height: 27
         opacity: strip.focused
         visible: root.asking
 
@@ -492,6 +494,7 @@ Item {
             y: -38
             visible: root.typesName
             placeholder: "Name"
+            waits: root.checking
             input.onAccepted: password.forceActiveFocus()
             input.KeyNavigation.tab: password
         }
@@ -502,14 +505,15 @@ Item {
             input.echoMode: TextInput.Password
             input.passwordCharacter: "•"
             input.passwordMaskDelay: 0
-            input.readOnly: root.checking
+            waits: root.checking
             input.onAccepted: root.logIn()
             Keys.onEscapePressed: root.goBack()
 
             Image {
                 visible: password.text !== "" && !root.checking
-                x: parent.width - width - y
-                y: Math.floor((parent.height - height) / 2)
+                opacity: goPress.pressed ? 1 : 0.5
+                x: parent.width - width - 7
+                y: 6
                 width: 16
                 height: 17
                 source: root.picture(goPress.pressed ? "goPressed_s4" : "go_s4")
@@ -526,18 +530,18 @@ Item {
                 }
             }
             Image {
-                property int step: 0
                 visible: root.checking
                 width: 16
                 height: 16
                 x: parent.width - width - 7
-                y: 7
-                source: root.picture("SpinnerRegular" + step)
+                y: 6
+                source: root.picture("spinner")
+                mipmap: true
                 Timer {
                     running: root.checking
                     interval: 1000 / 24
                     repeat: true
-                    onTriggered: parent.step = (parent.step + 1) % 24
+                    onTriggered: parent.rotation = (parent.rotation + 30) % 360
                 }
             }
         }
@@ -556,17 +560,18 @@ Item {
             required property var modelData
             required property int index
             readonly property bool held: buttonPress.pressed && buttonPress.containsMouse
+            readonly property bool usable: modelData.enabled && !root.checking
             // 34 wide and 64 apart, the row's middle in the screen's.
             x: Math.round(root.width / 2 + (index - 1) * 98 - 17)
-            y: root.height - 35 - 56
+            y: root.height - 37 - 60
             width: 34
-            height: 56
+            height: 60
 
             Image {
                 id: buttonPicture
                 x: 1
                 source: root.picture(button.modelData.name + (button.held ? "Pressed_s1" : "_s1"))
-                opacity: button.modelData.enabled ? 1 : 0.5
+                opacity: button.usable ? 1 : 0.75
             }
             Rectangle {
                 visible: buttonPicture.status !== Image.Ready
@@ -580,10 +585,10 @@ Item {
             Text {
                 id: buttonTitle
                 anchors.horizontalCenter: parent.horizontalCenter
-                y: 34 + 18 - baselineOffset
+                y: 56 - baselineOffset
                 text: button.modelData.title
                 color: button.held ? "#f0f0f0" : "#ffffff"
-                opacity: button.held ? 1 : button.modelData.enabled ? 0.55 : 0.3
+                opacity: button.held ? 1 : button.usable ? 0.55 : 0.35
                 font.family: root.fontFamily
                 font.pixelSize: 13
                 font.hintingPreference: Font.PreferNoHinting
@@ -596,7 +601,7 @@ Item {
                 x: Math.min(0, buttonTitle.x)
                 width: Math.max(34, buttonTitle.width)
                 height: parent.height
-                enabled: button.modelData.enabled
+                enabled: button.usable
                 onClicked: button.modelData.act()
             }
         }
@@ -605,8 +610,6 @@ Item {
     // --- Top right: the clock, and SDDM's session, which 10.9 has nothing like ---
 
     component Status: Text {
-        height: 22
-        verticalAlignment: Text.AlignVCenter
         color: "#ffffff"
         opacity: 0.55
         font.family: root.fontFamily
@@ -618,7 +621,8 @@ Item {
     }
     Row {
         anchors.right: parent.right
-        anchors.rightMargin: 10
+        anchors.rightMargin: 21
+        y: 20 - clock.baselineOffset
         spacing: 8
         Status {
             visible: sessionModel.count > 1

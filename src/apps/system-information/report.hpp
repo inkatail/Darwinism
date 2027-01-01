@@ -146,6 +146,8 @@ class Report
     // The model name Mavericks puts in the window title (for example MacBook
     // Pro), which is distinct from the computer's host name in the path bar.
     QString computerName() const;
+    // Whether the computer is a laptop or a tablet, which the path bar's picture shows.
+    bool isPortable() const;
     // The board's serial number, without the placeholder strings that some
     // boards and virtual machines report. Speak Serial Number uses this value.
     QString serialNumber() const;

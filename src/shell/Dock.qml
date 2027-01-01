@@ -132,6 +132,9 @@ PanelWindow {
     // Where it would land, counted among all kept tiles along the dock.
     property int dragLanding: 0
     property bool draggedOut: false
+    // Where it comes from draws it until it is over the dock.
+    property bool sourceDrawsIcon: false
+    readonly property bool drawnElsewhere: sourceDrawsIcon && draggedOut && (dragged?.fromOutside ?? false)
     property real dragScreenX: 0
     property real dragScreenY: 0
 
@@ -245,6 +248,7 @@ PanelWindow {
         // Count the other kept tiles whose middle is left of the pointer, as
         // they are shown: pushed apart by magnification. (Their resting
         // places put the gap, and the drop, tiles away from the pointer.)
+        // The program that always runs keeps the first place if it has it.
         const wanted = entryText(dragged.listedAs)
         let before = 0
         for (let number = 0; number < places.length; number++) {
@@ -254,7 +258,8 @@ PanelWindow {
             }
             const resting = row.tiles[number]
             const shown = DockLayout.tileEdges(resting.left, resting.width, pushNow)
-            if ((shown.left + shown.right) / 2 < pointer) {
+            if ((shown.left + shown.right) / 2 < pointer
+                    || (before === 0 && tiles.itemAt(number).alwaysRunning)) {
                 before += 1
             }
         }
@@ -376,7 +381,7 @@ PanelWindow {
         looks: dock.looks
         themeDirectory: dock.themeDirectory
         iconSource: dock.dragged?.iconSource ?? landing.iconSource
-        showsIcon: dock.dragged !== null || landing.running
+        showsIcon: (dock.dragged !== null && !dock.drawnElsewhere) || landing.running
         iconOpacity: {
             const held = dock.looks.dragged_opacity ?? 1
             return dock.dragged !== null ? held : held + (1 - held) * landing.share
@@ -818,6 +823,16 @@ PanelWindow {
         return recentItems.documentsOf([place.entry?.id ?? "", place.entry?.name ?? "",
                                         command.slice(command.lastIndexOf("/") + 1), place.appId ?? ""])
     }
+    // The window overview with the program's windows and what it had open lately.
+    function showWindowsAndRecents(place, tile) {
+        const documents = tile.alwaysRunning || place.entry === null ? [] : recentsOf(place)
+        shell?.showWindowsOf(tile.windows.map(window => window.appId), documents.map(document => ({
+            name: document.name,
+            icon: menus.icons === null ? "" : menus.icons.forFolderEntry(document),
+            command: (config.open_with_command ?? []).concat(
+                [folders.programDesktopFile(place.entry.id), document.path])
+        })))
+    }
     // Every window of the program, now and later; undefined gives them free.
     function assign(tile, desktop) {
         const assigned = Object.assign({}, choices.value("dock", "assigned") ?? ({}))
@@ -1184,7 +1199,7 @@ PanelWindow {
         if (place.custom?.folder !== undefined) {
             folders.openWhole(place.custom)
         } else if (tile.running && shell !== null) {
-            shell.showWindowsOf(tile.windows.map(window => window.appId))
+            showWindowsAndRecents(place, tile)
         } else {
             tile.activate()
         }
@@ -1607,7 +1622,8 @@ PanelWindow {
     // --- Hiding ----------------------------------------------------------------------
     property bool switchingScreen: false
     property bool wasFullscreen: false
-    // Out of sight while something that has no dock covers its screen.
+    // While something that has no dock covers its screen, it is only brought out
+    // at the screen's edge.
     property bool concealed: false
     property bool fullscreenTransitioning: false
     onFullscreenApplicationChanged: {
@@ -1647,10 +1663,10 @@ PanelWindow {
     }
     // What keeps the dock in view: the pointer, a menu or folder, a drag, a
     // resize, or the shell raising it.
-    readonly property bool keptInView: !switchingScreen && !concealed && ((!hidesItself && !fullscreenApplication)
+    readonly property bool keptInView: !switchingScreen && ((!hidesItself && !fullscreenApplication && !concealed)
         || ((!fullScreen.active || fullScreen.edgesReveal)
             && (pointerInside || atScreenEdge.hovered || edgeMouse.containsMouse))
-        || menuIndex >= 0 || folderIndex >= 0 || dragged !== null || draggedIconSize > 0 || raised)
+        || menuIndex >= 0 || folderIndex >= 0 || dragged !== null || draggedIconSize > 0 || raised && !concealed)
     property bool inView: true
     onKeptInViewChanged: {
         if (dockDesktops.swipeActive || dock.holdingSwipeTarget) {
@@ -2313,7 +2329,7 @@ PanelWindow {
             onMenuDragged: (windowX, windowY) => placeMenu.markAt(dock.toScreenX(windowX), dock.toScreenY(windowY))
             onMenuReleased: (windowX, windowY) => placeMenu.chooseAt(dock.toScreenX(windowX), dock.toScreenY(windowY))
             onMenuGivenUp: dock.closeMenu()
-            draggable: place.listedAs !== undefined
+            draggable: place.listedAs !== undefined && !alwaysRunning
             lifted: place.listedAs !== undefined
                     && (dock.dragged !== null ? dock.entryText(place.listedAs) === dock.entryText(dock.dragged.listedAs)
                                               : landing.running && dock.entryText(place.listedAs) === landing.entry)
@@ -2461,6 +2477,8 @@ PanelWindow {
         id: menus
         config: dock.config
         icons: themeIcons
+        windowIcon: dock.menuLooks.window_icon === undefined ? ""
+            : "file://" + dock.themeDirectory + "/" + dock.menuLooks.window_icon
         words: dock.words
         dockFolders: folders
         magnificationWanted: dock.magnificationWanted
@@ -2557,7 +2575,7 @@ PanelWindow {
             folders.openWhole(place.custom)
         } else if (id >= menus.programBaseId) {
             const number = id - menus.programBaseId
-            if (!tile.running) {
+            if (!tile.running && !tile.alwaysRunning) {
                 Quickshell.execDetached(closedMenus[place.entry.id][number].command)
                 return
             }
@@ -2613,8 +2631,8 @@ PanelWindow {
                 [opensAtLogin(place.entry.id) ? "off" : "on", fileOf(place)]))
         } else if (id === menus.revealId) {
             reveal(place)
-        } else if (id === menus.showAllId) {
-            shell?.showWindowsOf(tile.windows.map(window => window.appId))
+        } else if (id === menus.showAllId || id === menus.showRecentsId) {
+            showWindowsAndRecents(place, tile)
         } else if (id === menus.hideId) {
             hidePrograms(tile, "self")
         } else if (id === menus.hideOthersId) {

@@ -47,6 +47,8 @@
 #include <wayfire/workspace-set.hpp>
 #include <wlr/types/wlr_pointer.h>
 
+#include "space-backdrop.hpp"
+
 namespace fullscreen_spaces
 {
 class instance_t : public wf::per_output_plugin_instance_t
@@ -88,8 +90,51 @@ class instance_t : public wf::per_output_plugin_instance_t
         }
     }
 
-    // The zoom to and from full screen; the desktops slide in the same time.
+    // The zoom to and from full screen, and the desktops' slide meanwhile.
     wf::option_wrapper_t<wf::animation_description_t> zoom{"fullscreen-spaces/zoom"};
+    wf::option_wrapper_t<wf::animation_description_t> slide{"fullscreen-spaces/slide"};
+    wf::option_wrapper_t<std::string> backdrop_look{"fullscreen-spaces/backdrop"};
+    std::shared_ptr<fullscreen_spaces::space_backdrop_t> backdrop;
+
+    std::vector<int> backdrop_columns() const
+    {
+        std::vector<int> found;
+        for (int col = 0; col < int(slots.size()); col++)
+        {
+            if (slots[col].is_fullscreen())
+            {
+                // The one being left still stands where it was.
+                found.push_back(col + ((pending_collapse_col >= 0) && (col >= pending_collapse_col) ? 1 : 0));
+            }
+        }
+        if (pending_collapse_col >= 0)
+        {
+            found.push_back(pending_collapse_col);
+        }
+        return found;
+    }
+
+    void place_backdrop()
+    {
+        if (backdrop)
+        {
+            wf::scene::remove_child(backdrop);
+            backdrop = nullptr;
+        }
+        glow::look_t look;
+        if (look.read(backdrop_look))
+        {
+            backdrop = std::make_shared<fullscreen_spaces::space_backdrop_t>(output, look,
+                [=] () { return backdrop_columns(); });
+            wf::scene::add_back(output->wset()->get_node(), backdrop);
+        }
+    }
+
+    wf::signal::connection_t<wf::workspace_set_changed_signal> on_wset_changed =
+        [=] (wf::workspace_set_changed_signal*)
+    {
+        place_backdrop();
+    };
 
     void request_workspace_with_zoom(const wf::point_t& target)
     {
@@ -99,7 +144,7 @@ class instance_t : public wf::per_output_plugin_instance_t
             {
                 saved_vswitch_duration = opt->get_value_str();
             }
-            const wf::animation_description_t motion = zoom;
+            const wf::animation_description_t motion = slide;
             opt->set_value_str(std::to_string(motion.length_ms) + "ms " + motion.easing_name);
             output->wset()->request_workspace(target);
             restore_vswitch_timer.set_timeout(motion.length_ms + 40, [=] () { restore_vswitch_duration_now(); });
@@ -1002,8 +1047,11 @@ class instance_t : public wf::per_output_plugin_instance_t
         if (was_there && (home_before >= 0))
         {
             pending_collapse_col = index;
+            // For still-surfaces, which the switch tells at once.
+            output->store_data(std::make_unique<wf::custom_data_t>(), "fullscreen-spaces-leaving");
             request_workspace_with_zoom({home_before, 0});
-            fit_timer.set_timeout(800, [=] () { finish_collapse(); });
+            output->erase_data("fullscreen-spaces-leaving");
+            fit_timer.set_timeout(wf::animation_description_t(slide).length_ms + 300, [=] () { finish_collapse(); });
             notify_changed();
         } else
         {
@@ -1072,6 +1120,18 @@ class instance_t : public wf::per_output_plugin_instance_t
 
   public:
     std::function<void()> on_changed;
+
+    // Without the slide: whoever asks has something in front of it.
+    bool show_space(int index)
+    {
+        auto wset = output->wset();
+        if ((index < 0) || (index >= wset->get_workspace_grid_size().width))
+        {
+            return false;
+        }
+        wset->set_workspace({index, wset->get_current_workspace().y});
+        return true;
+    }
 
     bool move_space(int from, int to)
     {
@@ -1237,6 +1297,9 @@ class instance_t : public wf::per_output_plugin_instance_t
             slots.push_back({{}, next_desktop_id++, 0});
         }
 
+        place_backdrop();
+        backdrop_look.set_callback([=] () { place_backdrop(); });
+        output->connect(&on_wset_changed);
         output->connect(&on_fullscreen);
         output->connect(&on_mapped);
         output->connect(&on_unmapped);
@@ -1266,6 +1329,12 @@ class instance_t : public wf::per_output_plugin_instance_t
     void fini() override
     {
         fit_timer.disconnect();
+        on_wset_changed.disconnect();
+        if (backdrop)
+        {
+            wf::scene::remove_child(backdrop);
+            backdrop = nullptr;
+        }
         restore_vswitch_duration_now();
         if (overlay_hook_active)
         {
@@ -1367,6 +1436,16 @@ class plugin_t : public wf::per_output_plugin_t<instance_t>
         if (!inst->move_space(from, to))
         {
             return wf::ipc::json_error("invalid move-space indices");
+        }
+        return wf::ipc::json_ok();
+    };
+
+    wf::ipc::method_callback on_show_space = [=] (const wf::json_t& data)
+    {
+        auto *inst = instance_for(data);
+        if (!inst || !inst->show_space(int(wf::ipc::json_get_int64(data, "index"))))
+        {
+            return wf::ipc::json_error("no such space");
         }
         return wf::ipc::json_ok();
     };
@@ -1498,6 +1577,7 @@ class plugin_t : public wf::per_output_plugin_t<instance_t>
         repo->register_method("fullscreen-spaces/watch", on_watch);
         repo->register_method("fullscreen-spaces/move-space", on_move_space);
         repo->register_method("fullscreen-spaces/remove-space", on_remove_space);
+        repo->register_method("fullscreen-spaces/show-space", on_show_space);
         repo->connect(&on_client_disconnected);
         wf::get_core().connect(&on_swipe_begin);
         wf::get_core().connect(&on_swipe_update);
@@ -1510,6 +1590,7 @@ class plugin_t : public wf::per_output_plugin_t<instance_t>
         on_swipe_update.disconnect();
         on_swipe_begin.disconnect();
         on_client_disconnected.disconnect();
+        repo->unregister_method("fullscreen-spaces/show-space");
         repo->unregister_method("fullscreen-spaces/remove-space");
         repo->unregister_method("fullscreen-spaces/move-space");
         repo->unregister_method("fullscreen-spaces/watch");

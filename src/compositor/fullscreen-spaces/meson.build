@@ -4,7 +4,7 @@
 # name in metadata/fullscreen-spaces.xml.
 shared_module(
     'fullscreen-spaces',
-    ['fullscreen-spaces.cpp'],
+    ['fullscreen-spaces.cpp', 'space-backdrop.cpp', '../glow/glow.cpp'],
     dependencies: [wayfire],
     cpp_args: wayfire_plugin_args,
     install: true,

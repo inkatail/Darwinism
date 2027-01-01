@@ -120,6 +120,8 @@ class decoration_layout_t
     void set_fullscreen(bool is_fullscreen);
     /** A window that waits for its sheet can't be closed. */
     void set_close_enabled(bool is_enabled);
+    /** A window as large as it may get can't be zoomed. */
+    void set_zoom_enabled(bool is_enabled);
 
   private:
     /* Re-read from the theme on every resize(): the decorator sets window
@@ -146,6 +148,7 @@ class decoration_layout_t
     int frame_height = 0;
     bool fixed_size  = false;
     bool close_enabled = true;
+    bool zoom_enabled  = true;
     bool fullscreen_mode = false;
 
     void create_resize_areas(int width, int height);

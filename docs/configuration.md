@@ -68,7 +68,7 @@ A desktop based on another one shares its file. So whatever you set under one st
 
 In the config, keys are under `[shortcuts]` and `[commands]`, touchpad gestures under `[gestures]`, and the touchpad itself under `[input]`. The Keyboard pane in Settings changes keys without you having to edit any files.
 
-Some games need the function keys that are also the desktop's shortcuts, like Sea Lion's F3, F4 and F11. Pressed alone, these keys go to the game instead when its window is full screen, or when its app ID (an X11 program's WM_CLASS) matches `[game_keys] games`. By default that list is Steam's games (`"steam_app_*"`) and Minecraft. `[game_keys] all_x11 = true` (Settings, Keyboard) sends them to every X11 program, which suits games run under Wine.
+Some games need the function keys that are also the desktop's shortcuts, like Sea Lion's F3, F4 and F11. Pressed alone, these keys go to the game instead when its window is full screen, or when its app ID (an X11 program's WM_CLASS) matches `[game_keys] games`. By default that list is Steam's games (`"steam_app_*"`) and Minecraft. `[game_keys] all_x11 = true` (Settings, Keyboard) sends them to every X11 program, which suits games run under Wine. `[game_keys] full_screen = "x11"`, as Sea Lion has it, gives them only to full-screen windows of X11 programs, so that Mission Control and Launchpad open over any other full-screen window.
 
 Closing and quitting work like this:
 - `close_window` closes the front window.
@@ -81,7 +81,7 @@ In the program switcher, Down on the marked program shows its windows, most rece
 
 Windows of `utility_panel_apps` get a small title bar, stay above ordinary windows and cannot be minimized.
 
-`[window] no_fullscreen_button_apps` lists app IDs whose windows cannot go full screen: the decoration draws no fullscreen button for them, though they stay resizable. The Sea Lion desktop lists `["darwinism-about", "darwinism-settings"]` because OS X 10.9.5's About This Mac has no fullscreen button even on its resizable Storage page (RE_SPEC U7.3), and its System Preferences has none either; the key is written to the compositor as the `no_fullscreen_views` window matcher, next to `joined_views`.
+`[window] no_fullscreen_button_apps` lists app IDs whose windows cannot go full screen: the decoration draws no fullscreen button for them, though they stay resizable. The Sea Lion desktop lists `["darwinism-about", "darwinism-settings", "darwinism-system-information"]` because OS X 10.9.5's About This Mac has no fullscreen button even on its resizable Storage page (RE_SPEC U7.3), and its System Preferences and System Information have none either; the key is written to the compositor as the `no_fullscreen_views` window matcher, next to `joined_views`.
 
 Two keys belong to the compositor, so they work even when nothing else does: Super+Enter opens a terminal, and Ctrl+Alt+Backspace ends the session right away. [Using the desktop](usage.md) lists the keys for each desktop.
 
@@ -178,9 +178,19 @@ With `[power] lid_turns_off_screen = true` (Settings, Energy Saver), closing the
 
 Before you rely on locking, try it once with the desktop running in a window inside another desktop (see [building](building.md#try-it-in-a-window)). The keys that end the session don't work while the screen is locked.
 
+## Asking for a password
+
+`[authentication]` has the words of the window that asks for an administrator's password. `text` names the program that asks as `%1`; for a request polkit makes on its own, its message stands there instead. `requests` gives other words and another button to some of them: `command` is how a command given to `pkexec` begins, `action` how the polkit action's name does, and the first that fits is used.
+
+## Scroll bars
+
+`[interface] scroll_bars` is `"automatic"`, `"when_scrolling"` or `"always"` (Settings, General). Automatic, also without the entry, keeps them in view while a mouse is connected and otherwise lays them over the contents while you scroll. Programs read it when they start.
+
 ## Programs started at login
 
 The programs in the config's `[session] autostart` start together with the desktop. So do the entries in `~/.config/autostart` and in your system's autostart folders (`/etc/xdg/autostart`), started through `dex`, unless you set `[session] users_autostart = false`.
+
+`[session] reopen_programs = true` also starts the programs again that had a window when the session was ended from the menu. A dialog can offer it as a tick box: `option = { label = "…", choice = "session.reopen_programs" }` in the entry's `confirm` table.
 
 Settings, Startup lists them all. Unticking one writes a copy into `~/.config/autostart` that says `Hidden=true`. Add… copies an installed program's entry there.
 
@@ -198,6 +208,10 @@ The icons at the right end of the panel show what your computer's own services r
 Which items show up, and in what order, is set by `right` under `[panel]`. [Panel items](panel-items.md) explains how to add your own.
 
 An entry of `logo_menu` can have a `with_option = { label = "…", command = […] }`: what it turns into while Alt is held. An entry with `special = "dock"` or `"recent_items"` gets that submenu.
+
+`named = "…"` gives a `logo_menu` entry a name for shortcuts and actions: `log_out` and `log_out_without_asking` run the one named `"log_out"`, with its question or without.
+
+`menu_search = { titles = ["Help"], label = "Search", entries = "Menu Items", nothing_found = "No Results Found", key = ["Super", "?"] }` puts a field for searching the program's menus into its menus with those titles, if the theme has `[menu.search]`. An entry of such a menu whose shortcut is `key` does not show it: that is for the key that opens the menu, the action `help_menu` in `[shortcuts]`.
 
 The clock's menu has the date, and with `clock_words` under `[panel]` also the choice between an analog and a digital clock and a settings entry:
 
@@ -227,7 +241,8 @@ These change how the sound, network, Bluetooth and battery menus work. Without t
 | `[status.bluetooth]` | `send_file_command` | an entry that sends a file, shown if that program is installed |
 | `[status.user]` | `display` | `"name"`, `"account"` or `"icon"` |
 | | `show_alone` | show the item although only one person uses the computer |
-| `[status.input]` | `show_name` | the layout's whole name instead of two letters |
+| `[status.input]` | `show_name` | the layout's whole name beside its flag, or instead of two letters |
+| `[status.eject]` | `none_label`, `open_label`, `close_label`, `eject_label` | wording; `%1` is the drive or the disc in it |
 | `[status.battery]` | `energy_label` | a list of open programs that used more than `energy_seconds` (60) of processor time in the last ten minutes; choosing one runs `activity_command` |
 | | `calculating_full_label`, `calculating_remaining_label`, `not_charging_label` | wording while the time isn't known, and while plugged in but not charging |
 | | `condition_label`, `condition_normal`, `condition_worn` | the battery's condition; a normal one shows only with Alt held |
@@ -239,6 +254,8 @@ These change how the sound, network, Bluetooth and battery menus work. Without t
 ## Notifications
 
 `[notifications]` has the wording of the list and the banners. With `time_today`, `time_yesterday`, `time_days` and `time_date`, older notifications show when they came instead of how many hours ago. `most_of_a_program` limits how many each program shows.
+
+An alert shows its first action as a button; held down, the button opens a menu with the others. With the hint `x-darwinism-action-menu` set to true, the program makes it a button that only opens the menu.
 
 Do Not Disturb, turned on by hand, ends at midnight. With `quiet_scheduled` it is also on from `quiet_from` to `quiet_to`, both in minutes after midnight; the switch wins until midnight or until the hours are changed. With `quiet_when_mirroring` it is also on while a screen shows another one's picture.
 
@@ -289,7 +306,7 @@ Holding Super while clicking an icon shows it in the file manager. Holding Alt a
 
 `[dock] position` is `"bottom"`, `"left"` or `"right"`; the divider's menu and Settings set it too. At a side, the dock is on the outermost screen.
 
-A program's menu starts with the documents it last used, from the desktop's list of recent files (`recently-used.xbel`). With more than one desktop, Options ▸ Assign To keeps a program's windows on one of them, or on all; the choice is saved as `[dock] assigned`, app ID to desktop (from 0, the Dashboard counted; -1 for all). With several displays the menu offers the desktop each shows, saved as `{ output = "DP-1", desktop = 1 }`. A program that hangs says so and offers Force Quit; an X11 program can only be asked if it knows `_NET_WM_PING`, as those made with Qt, GTK or Electron do.
+Show Recents, in the menu of a program that isn't running, shows them in the window overview. A program's menu starts with the documents it last used, from the desktop's list of recent files (`recently-used.xbel`). With more than one desktop, Options ▸ Assign To keeps a program's windows on one of them, or on all; the choice is saved as `[dock] assigned`, app ID to desktop (from 0, the Dashboard counted; -1 for all). With several displays the menu offers the desktop each shows, saved as `{ output = "DP-1", desktop = 1 }`. A program that hangs says so and offers Force Quit; an X11 program can only be asked if it knows `_NET_WM_PING`, as those made with Qt, GTK or Electron do.
 
 `[desktops] more_widgets` is the page "More Widgets…" opens from the Dashboard's page of widgets; without it there is no such button. Some widgets ask services on the net, and only once they are on the Dashboard: Weather and Ski Report open-meteo.com (Ski Report's search also photon.komoot.io), Stocks Yahoo, ESPN espn.com, Movies Apple, Translation mymemory.translated.net, Dictionary dictionaryapi.dev and Wiktionary, Flight Tracker adsbdb.com and adsb.lol, Unit Converter frankfurter.dev for currencies. Contacts reads vCards (`*.vcf`) from `~/.local/share/contacts` and `~/.contacts`.
 
@@ -363,11 +380,21 @@ entries = [
 ]
 ```
 
-An entry either runs a `command` or one of the shell's `action`s. In a command, a leading `~` means your home folder, and adding a `confirm` table makes it ask first, like the logo menu does. The actions are `app_grid`, `window_overview`, `search`, `notification_list`, `do_not_disturb` (the list with its Do Not Disturb switch in view), `dashboard`, `lock`, `force_quit` and `empty_trash`.
+An entry either runs a `command` or one of the shell's `action`s. In a command, a leading `~` means your home folder, and adding a `confirm` table makes it ask first, like the logo menu does. The actions are `app_grid`, `window_overview`, `search`, `notification_list`, `do_not_disturb` (the list with its Do Not Disturb switch in view), `dashboard`, `lock`, `force_quit`, `empty_trash`, `log_out`, `log_out_without_asking` and `help_menu` (opens or shuts the menu of the program in front that has the search field).
 
 Without a `[desktop_menus]` table, the panel stays empty while no window is active.
 
 You can rename the desktop in Settings, Desktop ("Name in the menu bar"), for example to "Finder". The first menu stays under the name.
+
+## Force Quit
+
+The window that ends programs which hang opens with the action `force_quit` (a menu entry or a key). `[force_quit] restarted` names programs the desktop cannot do without, app ID to command; they stand last in its list, and their button says `restart`, since they are started again. The words are in `[force_quit.words]`; `%1` is a program's name, or how many are chosen in `confirm_several`. The window's measures are the theme's `[dialog.force_quit]`.
+
+## Files on the desktop
+
+Folders of your own go by their usual English names in a config: `~/Desktop`, `~/Documents`, `~/Downloads`, `~/Movies` (or `~/Videos`), `~/Music`, `~/Pictures`, `~/Public` and `~/Templates`, and `$HOME/Desktop` and so on inside a shell command. When the desktop starts they're replaced by the folders in `~/.config/user-dirs.dirs`, so `~/Desktop` is `~/Pulpit` on a Polish system. To mean a folder that is really called that, write its whole path.
+
+`[desktop_files]` says which folder's files stand on the desktop, what its menus run, and how the icons are ordered. An order is offered if it has a word (`sort_by_name`, `sort_by_tags` …). With `sort_by_none` icons stay where they are put, and with `sort_by_grid` they do so in the slots. `info_command`, `quick_look_command` and `options_command` add their entries when they are given. `icon_size`, `grid_spacing`, `text_size`, `names_beside`, `item_info` and `icon_preview` change the icons; the window behind `options_command` writes them. The comments in `data/config/plain.toml` list every key.
 
 ## About This Computer
 

@@ -1,6 +1,8 @@
 #include "running-apps.hpp"
 
 #include <QCoreApplication>
+#include <QDir>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QMap>
@@ -91,6 +93,28 @@ void RunningApps::refresh()
             emit appsChanged();
         }
     });
+}
+
+QVariantList RunningApps::processes(const QString& program) const
+{
+    QVariantList pids;
+    if (program.isEmpty())
+    {
+        return pids;
+    }
+    const QString name = QFileInfo(program).fileName();
+    const QFileInfoList folders = QDir(QStringLiteral("/proc")).entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot);
+    for (const QFileInfo& folder : folders)
+    {
+        bool isProcess = false;
+        const int pid = folder.fileName().toInt(&isProcess);
+        // Another user's `exe` link cannot be read, and gives no name.
+        if (isProcess && QFileInfo(QFileInfo(folder.filePath() + QStringLiteral("/exe")).symLinkTarget()).fileName() == name)
+        {
+            pids.append(pid);
+        }
+    }
+    return pids;
 }
 
 bool RunningApps::forceQuit(const QVariantList& pids)

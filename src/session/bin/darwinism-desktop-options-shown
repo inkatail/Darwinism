@@ -1,0 +1,7 @@
+#!/bin/sh
+# Tells the shell whether View Options for the desktop are on the screen, so
+# that the desktop's menu offers to show or to hide them:
+# darwinism-desktop-options-shown true|false. The Finder runs it.
+SHELL_DIR=/usr/share/darwinism/shell
+
+exec qs -p "$SHELL_DIR" ipc call desktop optionsShown "$1"

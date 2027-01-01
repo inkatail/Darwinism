@@ -11,6 +11,9 @@ Item {
     required property var folder
     property int size: 20
     property bool centered: false
+    property bool bold: false
+    // Its baseline at the foot; else it is in the middle of the height.
+    property bool atFoot: false
 
     Rectangle {
         visible: field.activeFocus
@@ -23,13 +26,16 @@ Item {
         readonly property string name: title.folder?.name ?? ""
         onNameChanged: text = name
         Component.onCompleted: text = name
-        anchors.verticalCenter: parent.verticalCenter
+        y: title.atFoot ? Math.round(title.height - baselineOffset) : Math.round((title.height - height) / 2)
         x: title.centered ? Math.round((title.width - width) / 2) : 0
         width: Math.min(title.width, Math.max(implicitWidth + 4, 40))
         clip: true
         color: ThemeValues.color(title.host.looks.label_color ?? "#ffffff")
         font.family: title.host.theme.fonts.interface.family
         font.pixelSize: title.size
+        font.bold: title.bold
+        font.hintingPreference: Font.PreferNoHinting
+        renderType: TextInput.NativeRendering
         selectByMouse: true
         maximumLength: 60
         onActiveFocusChanged: {

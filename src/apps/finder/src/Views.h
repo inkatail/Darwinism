@@ -18,6 +18,7 @@
 #include <functional>
 
 class QAbstractItemView;
+class QFileInfo;
 
 constexpr int kMostIconPixels = 512;
 
@@ -57,6 +58,14 @@ class FinderHeader : public QHeaderView {
 public:
     explicit FinderHeader(QWidget *parent = nullptr);
     QSize sizeHint() const override;
+    // In a grouped list, the group at the top of the view, instead of "Name";
+    // the next one pushes it out as the list scrolls.
+    struct GroupTitles {
+        QString current, next;
+        // How far the next one has come up, of the title's height.
+        int pushed = 0;
+    };
+    std::function<GroupTitles()> groupTitles;
 
 protected:
     void paintEvent(QPaintEvent *e) override;
@@ -75,6 +84,8 @@ public:
     void destroyEditor(QWidget *editor, const QModelIndex &index) const override;
 
     bool columnMode = false;
+    // Whether columns have headings of groups.
+    bool grouped = false;
 
 private:
     mutable QPersistentModelIndex m_editing;
@@ -88,6 +99,9 @@ public:
     void applyColumnLayout();
     // Whether the model has headings of groups among its files.
     void setGrouped(bool grouped);
+    // Whose columns these are (columnKey), and whether All My Files'.
+    void setColumnScope(const QString &scope) { m_scope = scope; }
+    QString columnScope() const { return m_scope; }
 
 signals:
     void sortRequested(int column, Qt::SortOrder order);
@@ -98,16 +112,24 @@ protected:
     void drawBranches(QPainter *p, const QRect &rect, const QModelIndex &index) const override;
     void focusInEvent(QFocusEvent *e) override;
     void focusOutEvent(QFocusEvent *e) override;
+    void resizeEvent(QResizeEvent *e) override;
 
 private:
+    FinderHeader::GroupTitles titles() const;
+    void fitNameColumn();
+    bool rowSelected(const QModelIndex &index) const;
+
     bool m_grouped = false;
+    QString m_scope;
+    // The name takes what the other columns leave, until one is resized.
+    bool m_fitName = false;
 };
 
 class IconDelegate : public QStyledItemDelegate {
     Q_OBJECT
 public:
     // The room one icon and its name take.
-    static QSize cell(int px);
+    static QSize cell(int px, bool grouped = false);
     using QStyledItemDelegate::QStyledItemDelegate;
     void paint(QPainter *p, const QStyleOptionViewItem &opt, const QModelIndex &index) const override;
     QSize sizeHint(const QStyleOptionViewItem &opt, const QModelIndex &index) const override;
@@ -116,6 +138,7 @@ public:
     void updateEditorGeometry(QWidget *editor, const QStyleOptionViewItem &opt, const QModelIndex &index) const override;
     void destroyEditor(QWidget *editor, const QModelIndex &index) const override;
     int iconSize = 64;
+    bool grouped = false;
 
 private:
     mutable QPersistentModelIndex m_editing;
@@ -164,6 +187,11 @@ protected:
 
 private:
     QString m_path;
+    // Mavericks' pane (ColumnPreview.nib): the picture above, facts below.
+    void paintMavericks(QPainter &p, const QFileInfo &file);
+    // The file's picture or icon, or the frame of a film, inside `box`.
+    QRect paintPicture(QPainter &p, const QFileInfo &file, const QRect &box, bool framed);
+
     MediaPreview *m_media = nullptr;
     QRect m_box;
     bool m_hover = false;
@@ -184,8 +212,16 @@ signals:
 protected:
     void paintEvent(QPaintEvent *e) override;
     QAbstractItemView *createColumn(const QModelIndex &index) override;
+    bool eventFilter(QObject *o, QEvent *e) override;
+    void resizeEvent(QResizeEvent *e) override;
 
 private:
+    // Shows or hides the strip beside a column that always has its scroll bar.
+    void dressColumn(QAbstractItemView *column);
+    void setColumnWidth(QAbstractItemView *column, int width);
+    QWidget *previewColumn() const;
+    void fitPreview();
+
     PreviewPane *m_preview;
     bool m_grouped = false;
 };
@@ -230,8 +266,12 @@ private:
     QHash<QString, QImage> m_cards;
     QPixmap m_bgCache;
     QVector<Slot> m_slots;
+    QRectF gripRect() const;
     int m_wheel = 0;
     bool m_dragging = false;
+    // The divider is dragged by its grip, this far from the lower edge.
+    bool m_resizing = false;
+    qreal m_resizeGrab = 0;
     qreal m_dragGrab = 0;
     QMetaObject::Connection m_currentConn;
     QPointer<QAbstractItemModel> m_watched;

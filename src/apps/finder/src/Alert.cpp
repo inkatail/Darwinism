@@ -45,20 +45,36 @@ void MacDialog::setLightsEnabled(bool close, bool minimize, bool zoom)
     update();
 }
 
+void MacDialog::setUtility()
+{
+    m_utility = true;
+    setLightsEnabled(true, false, false);
+    QMargins m = layout()->contentsMargins();
+    m.setTop((m_shadowOn ? Frame::shadowMargins().top() : 1) + titleHeight());
+    layout()->setContentsMargins(m);
+}
+
 void MacDialog::setWhiteBody(bool on)
 {
     m_white = on;
     update();
 }
 
+QMargins MacDialog::shadow() const
+{
+    return m_shadowOn ? Frame::shadowMargins() : QMargins();
+}
+
 QRect MacDialog::frameRect() const
 {
-    return rect().marginsRemoved(m_shadowOn ? Frame::shadowMargins() : QMargins());
+    return rect().marginsRemoved(shadow());
 }
 
 QRectF MacDialog::lightRect(int i) const
 {
     const QRect f = frameRect();
+    if (m_utility)
+        return i == 0 ? QRectF(f.left() + 5, f.top() + 1, 13, 14) : QRectF();
     return QRectF(f.left() + 8 + i * 20, f.top() + 5, 12, 12);
 }
 
@@ -77,7 +93,7 @@ void MacDialog::paintEvent(QPaintEvent *)
         Frame::drawNinePatch(p, f.marginsAdded(sm), m_shadow, QMargins(sm.left() + 12, sm.top() + 12, sm.right() + 12, sm.bottom() + 12));
     }
     p.setRenderHint(QPainter::Antialiasing, true);
-    const qreal rad = m_shadowOn ? 5 : 0;
+    const qreal rad = m_shadowOn && !m_utility ? 5 : 0;
     QPainterPath shape;
     shape.addRoundedRect(QRectF(f), rad, rad);
     const QColor body = m_white ? (c.dark ? QColor(44, 44, 46) : QColor(255, 255, 255))
@@ -97,12 +113,25 @@ void MacDialog::paintEvent(QPaintEvent *)
     if (!m_unified)
         p.fillRect(QRect(f.left(), f.top() + titleHeight() - 1, f.width(), 1), c.toolbarLine);
     p.setRenderHint(QPainter::Antialiasing, true);
-    for (int i = 0; i < 3; ++i)
+    if (m_utility)
+        Glyph::utilityClose(p, lightRect(0), active, m_hoverLights, m_pressed == 0);
+    for (int i = 0; i < 3 && !m_utility; ++i)
         Glyph::trafficLight(p, lightRect(i), Glyph::Light(i), active, m_hoverLights && m_enabled[i], m_pressed == i,
                             !m_enabled[i]);
-    p.setFont(Theme::font(13));
+    p.setFont(Theme::font(m_utility ? 11 : 13));
     const int textW = p.fontMetrics().horizontalAdvance(windowTitle());
-    if (textW <= f.width() - 140)
+    if (!m_titleIcon.isNull()) {
+        constexpr int kIcon = 16, kGap = 4;
+        const int room = f.width() - 76;
+        const int words = qMin(textW, room - kIcon - kGap);
+        const int all = kIcon + kGap + words;
+        const int left = qMax(f.left() + 68, f.left() + (f.width() - all) / 2);
+        p.setOpacity(active ? 1 : 0.5);
+        m_titleIcon.paint(&p, QRect(left, f.top() + 3, kIcon, kIcon));
+        p.setOpacity(1);
+        Glyph::titleText(p, QRect(left + kIcon + kGap, f.top(), words + 2, titleHeight()), Qt::AlignLeft | Qt::AlignVCenter,
+                         words < textW ? p.fontMetrics().elidedText(windowTitle(), Qt::ElideMiddle, words) : windowTitle(), active);
+    } else if (textW <= f.width() - 140)
         Glyph::titleText(p, QRect(f.left() + 70, f.top(), f.width() - 140, titleHeight()), Qt::AlignCenter, windowTitle(), active);
     else
         Glyph::titleText(p, QRect(f.left() + 68, f.top(), f.width() - 76, titleHeight()), Qt::AlignCenter,
@@ -128,7 +157,7 @@ void MacDialog::mousePressEvent(QMouseEvent *e)
 
 void MacDialog::mouseMoveEvent(QMouseEvent *e)
 {
-    const QRectF lights = lightRect(0).united(lightRect(2)).adjusted(-3, -3, 3, 3);
+    const QRectF lights = (m_utility ? lightRect(0) : lightRect(0).united(lightRect(2))).adjusted(-3, -3, 3, 3);
     const bool hover = lights.contains(e->pos());
     if (hover != m_hoverLights) {
         m_hoverLights = hover;
@@ -151,7 +180,7 @@ void MacDialog::mouseReleaseEvent(QMouseEvent *e)
     else if (pressed == 1)
         showMinimized();
     else
-        isMaximized() ? showNormal() : showMaximized();
+        zoom();
 }
 
 void MacDialog::leaveEvent(QEvent *e)

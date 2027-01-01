@@ -4,6 +4,7 @@
 #include "FilePanel.h"
 #include "FileUtil.h"
 #include "Panels.h"
+#include "SheetMotion.h"
 #include "Theme.h"
 
 #include <QApplication>
@@ -17,7 +18,32 @@
 #include <QSettings>
 
 namespace {
-constexpr int kWidth = 620, kRowHeight = 58, kColumns = 7, kTop = 38, kSide = 20;
+// Measured in a recording of 10.9.5, from the sheet's top left corner; the
+// order and the fonts are those of AppKit's NSToolbarConfigPanel.nib.
+constexpr int kWidth = 632, kTextLeft = 28, kItemsLeft = 37, kItemsRight = 600, kGap = 10;
+constexpr int kItemsTop = 55, kRowHeight = 56, kLabelMiddle = 39;
+constexpr int kSetWidth = 575, kSetHeight = 48, kSetLabelMiddle = 35;
+
+QSize pointsOf(const QPixmap &picture)
+{
+    return picture.size() / picture.devicePixelRatio();
+}
+
+int cellWidth(const QPixmap &picture, const QString &label)
+{
+    return qMax(pointsOf(picture).width(), QFontMetrics(Theme::font(11)).horizontalAdvance(label));
+}
+
+// An item and its name, in a cell whose buttons are all in one line.
+void paintItem(QPainter &p, const QRect &cell, const QPixmap &picture, const QString &label,
+               int labelMiddle = kLabelMiddle)
+{
+    const QSize size = pointsOf(picture);
+    p.drawPixmap(cell.x() + (cell.width() - size.width()) / 2, cell.y() + (29 - size.height()) / 2, picture);
+    p.setFont(Theme::font(11));
+    p.setPen(Theme::dark() ? QColor(230, 230, 230) : QColor(0, 0, 0));
+    p.drawText(QRect(cell.x() - 10, cell.y() + labelMiddle - 8, cell.width() + 20, 16), Qt::AlignCenter, label);
+}
 
 // Something to drag to the tool bar, with its name below.
 class Piece : public QWidget {
@@ -35,11 +61,10 @@ protected:
     void paintEvent(QPaintEvent *) override
     {
         QPainter p(this);
-        const QSize s = m_picture.size() / m_picture.devicePixelRatio();
-        p.drawPixmap((width() - s.width()) / 2, m_label.isEmpty() ? (height() - s.height()) / 2 : (28 - s.height()) / 2 + 1, m_picture);
-        p.setFont(Theme::font(11));
-        p.setPen(Theme::dark() ? QColor(230, 230, 230) : QColor(0, 0, 0));
-        p.drawText(QRect(-10, 32, width() + 20, 16), Qt::AlignCenter, m_label);
+        if (m_label.isEmpty())
+            p.drawPixmap(0, 0, m_picture);
+        else
+            paintItem(p, rect(), m_picture, m_label);
     }
     void mousePressEvent(QMouseEvent *e) override { m_press = e->pos(); }
     void mouseMoveEvent(QMouseEvent *e) override
@@ -65,24 +90,24 @@ private:
 QPixmap defaultSet(TitleToolbar *bar)
 {
     const qreal dpr = bar->devicePixelRatioF();
-    QPixmap out(QSize(kWidth - 2 * kSide, 40) * dpr);
+    QPixmap out(QSize(kSetWidth, kSetHeight) * dpr);
     out.setDevicePixelRatio(dpr);
     out.fill(Qt::transparent);
     QPainter p(&out);
-    p.setPen(QColor(0, 0, 0, 70));
-    p.setBrush(QColor(0, 0, 0, 12));
-    p.drawRect(QRectF(0.5, 0.5, kWidth - 2 * kSide - 1, 39));
-    int x = 12;
+    p.setPen(QColor(0, 0, 0, 90));
+    p.drawRect(QRectF(0.5, 0.5, kSetWidth - 1, kSetHeight - 1));
+    int x = kItemsLeft - kTextLeft;
     const QStringList items = TitleToolbar::defaultItems();
     for (const QString &id : items) {
         if (id == QLatin1String("flxs")) {
-            x += 12;
+            x += 3;
             continue;
         }
-        const QPixmap one = bar->itemPicture(id);
-        const QSize s = one.size() / one.devicePixelRatio();
-        p.drawPixmap(x, (40 - s.height()) / 2, one);
-        x += s.width() + 8;
+        const QPixmap picture = bar->itemPicture(id);
+        const QString label = TitleToolbar::itemLabel(id);
+        const QRect cell(x, 3, cellWidth(picture, label), kSetHeight - 3);
+        paintItem(p, cell, picture, label, kSetLabelMiddle);
+        x += cell.width() + kGap;
     }
     return out;
 }
@@ -96,40 +121,43 @@ ToolbarSheet::ToolbarSheet(TitleToolbar *bar, QWidget *window)
     setFocusPolicy(Qt::StrongFocus);
     auto words = [this](const QString &text, int y) {
         auto *l = new QLabel(text, this);
-        l->setFont(Theme::font(13));
+        l->setFont(Theme::font(13, true));
         l->setStyleSheet(Theme::dark() ? QStringLiteral("color:#e6e6e6;") : QStringLiteral("color:#000000;"));
-        l->setGeometry(kSide, y, kWidth - 2 * kSide, 18);
+        l->move(kTextLeft, y);
+        l->adjustSize();
     };
-    words(tr("Drag your favorite items into the toolbar…"), 12);
-    const QStringList items = TitleToolbar::allowedItems();
-    const int cell = (kWidth - 2 * kSide) / kColumns;
-    // The search field and the view buttons are wider than a cell.
-    int column = 0, row = 0;
-    for (const QString &id : items) {
+    words(tr("Drag your favorite items into the toolbar…"), 18);
+    QStringList items = TitleToolbar::allowedItems();
+    // Finder allows them, but its sheet does not offer them.
+    items.removeAll(QStringLiteral("CMTB"));
+    items.removeAll(QStringLiteral("sepa"));
+    int x = kItemsLeft, y = kItemsTop;
+    for (const QString &id : std::as_const(items)) {
         const QPixmap picture = bar->itemPicture(id);
-        const int span = picture.width() / picture.devicePixelRatio() > cell ? 2 : 1;
-        if (column + span > kColumns) {
-            column = 0;
-            ++row;
+        const QString label = TitleToolbar::itemLabel(id);
+        const int wide = cellWidth(picture, label);
+        if (x > kItemsLeft && x + wide > kItemsRight) {
+            x = kItemsLeft;
+            y += kRowHeight;
         }
-        auto *piece = new Piece(id, picture, TitleToolbar::itemLabel(id), this);
-        piece->setGeometry(kSide + column * cell, kTop + row * kRowHeight, cell * span, 50);
-        column += span;
+        auto *piece = new Piece(id, picture, label, this);
+        piece->setGeometry(x, y, wide, kLabelMiddle + 9);
+        x += wide + kGap;
     }
-    int y = kTop + (row + 1) * kRowHeight + 4;
+    y += 71;
     words(tr("… or drag the default set into the toolbar."), y);
+    y += 24;
     auto *set = new Piece(QLatin1String(TitleToolbar::kDefaultSet), defaultSet(bar), QString(), this);
-    set->setGeometry(kSide, y + 24, kWidth - 2 * kSide, 40);
-    y += 78;
-    auto *show = new QLabel(tr("Show"), this);
-    show->setFont(Theme::font(13));
-    show->setStyleSheet(Theme::dark() ? QStringLiteral("color:#e6e6e6;") : QStringLiteral("color:#000000;"));
-    show->setGeometry(kSide, y + 3, 42, 18);
+    set->setGeometry(kTextLeft, y, kSetWidth, kSetHeight);
+    y += 64;
+    m_line = y;
+    y += 14;
+    words(tr("Show"), y + 3);
     auto *how = new AquaPopup(this);
     how->setFont(Theme::font(13));
     how->setItems({{QIcon(), tr("Icon and Text"), 0}, {QIcon(), tr("Icon Only"), 1}, {QIcon(), tr("Text Only"), 2}},
                   qBound(0, QSettings().value(QStringLiteral("Toolbar/Display"), int(TitleToolbar::IconOnly)).toInt(), 2));
-    how->setGeometry(kSide + 44, y, 130, 24);
+    how->setGeometry(66, y, 130, 24);
     connect(how, &AquaPopup::activated, this, [](int i) {
         QSettings().setValue(QStringLiteral("Toolbar/Display"), i);
         PrefsNotifier::instance().notify();
@@ -137,13 +165,12 @@ ToolbarSheet::ToolbarSheet(TitleToolbar *bar, QWidget *window)
     auto *done = new AquaButton(tr("Done"), this);
     done->setFont(Theme::font(13));
     done->setDefault(true);
-    done->setGeometry(kWidth - kSide - 82, y, 82, 24);
+    done->setGeometry(527, y, 72, 24);
     connect(done, &QPushButton::clicked, this, &QWidget::close);
-    resize(kWidth, y + 40);
+    resize(kWidth, y + 44);
     window->installEventFilter(this);
     bar->setCustomizing(true);
     place();
-    show->show();
     raise();
     setFocus();
 }
@@ -151,6 +178,22 @@ ToolbarSheet::ToolbarSheet(TitleToolbar *bar, QWidget *window)
 ToolbarSheet::~ToolbarSheet()
 {
     m_bar->setCustomizing(false);
+}
+
+void ToolbarSheet::comeOut()
+{
+    place();
+    Aqua::SheetPicture::run(this, Aqua::SheetMotion::of(size(), m_bar->width(), false), true);
+    show();
+    raise();
+    setFocus();
+}
+
+void ToolbarSheet::closeEvent(QCloseEvent *e)
+{
+    if (isVisible())
+        Aqua::SheetPicture::run(this, Aqua::SheetMotion::of(size(), m_bar->width(), false), false);
+    QWidget::closeEvent(e);
 }
 
 void ToolbarSheet::place()
@@ -175,12 +218,6 @@ void ToolbarSheet::keyPressEvent(QKeyEvent *e)
 void ToolbarSheet::paintEvent(QPaintEvent *)
 {
     QPainter p(this);
-    p.fillRect(rect(), Theme::dark() ? QColor(50, 50, 52) : QColor(237, 237, 237));
-    p.setPen(QColor(0, 0, 0, 110));
-    p.drawPolyline(QPolygon({QPoint(0, 0), QPoint(0, height() - 1), QPoint(width() - 1, height() - 1), QPoint(width() - 1, 0)}));
-    // The window's title bar casts a shadow on it.
-    QLinearGradient shade(0, 0, 0, 6);
-    shade.setColorAt(0, QColor(0, 0, 0, 80));
-    shade.setColorAt(1, Qt::transparent);
-    p.fillRect(QRect(1, 0, width() - 2, 6), shade);
+    Frame::paintSheet(p, rect());
+    p.fillRect(QRect(1, m_line, width() - 2, 1), QColor(0, 0, 0, 90));
 }

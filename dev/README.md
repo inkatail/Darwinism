@@ -29,6 +29,9 @@ read-only for it. Build first; an installed copy is not used. Needs
 dev/test-session -- build/src/apps/settings/darwinism-settings
 # Menu bar and Dock, driven by a script, in Graphite
 dev/test-session --shell --choice appearance.color=graphite drive.py
+dev/test-session --shell --locale pl_PL.UTF-8 --user-folder DESKTOP=Pulpit --user-folder DOWNLOAD=Pobrane drive.py
+# As a login starts it, with the session's first animation
+dev/test-session --shell --autostart shell='…' drive.py
 # Another build folder; a program from a CMake build
 dev/test-session --build /path/to/build -- build-darwin-apps/calculator/darwinism-calculator
 ```
@@ -110,6 +113,16 @@ dev/re-tool inventory TextEdit.app
 ```
 
 and see `docs/re/README.md` for the rest.
+
+## Asking for a password in a test
+
+Never try passwords with the real polkit: a few wrong ones lock your account.
+In a `test-session` the shell has a stand-in, whose password is "right":
+
+```sh
+qs -p "$SHARE/shell" ipc call polkit-stand-in ask ACTION_ID "The message"
+qs -p "$SHARE/shell" ipc call polkit-stand-in state
+```
 
 ## Pitfalls
 

@@ -18,12 +18,15 @@
 
 #include <QApplication>
 #include <QCloseEvent>
+#include <QDesktopServices>
 #include <QDir>
 #include <QFile>
+#include <QFileIconProvider>
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QKeyEvent>
 #include <QMenu>
 #include <QMenuBar>
 #include <QMouseEvent>
@@ -32,10 +35,14 @@
 #include <QScreen>
 #include <QSettings>
 #include <QStandardPaths>
+#include <QSysInfo>
 #include <QTimer>
+#include <QUrl>
 #include <QVariantAnimation>
 #include <QVBoxLayout>
 #include <QWindow>
+
+#include <memory>
 
 namespace Aqua {
 using namespace Paint;
@@ -177,12 +184,6 @@ void TitleBar::setToolbarVisible(bool visible)
 bool TitleBar::toolbarVisible() const
 {
     return m_toolbar->isVisibleTo(this);
-}
-
-void TitleBar::setUnified(bool on)
-{
-    m_unified = on;
-    update();
 }
 
 void TitleBar::setSquareCorners(bool square)
@@ -327,6 +328,7 @@ void TitleBar::paintEvent(QPaintEvent *)
         const int tw = fm.horizontalAdvance(t) + iconW;
         const int x = (width() - tw) / 2;
         const int th = titleHeight();
+        m_titleRect = QRect(x, 0, tw, th);
         if (iconW) {
             QIcon::Mode mode = active ? QIcon::Normal : QIcon::Disabled;
             m_proxy.paint(&p, QRect(x, (th - 16) / 2 + 1, 16, 16), Qt::AlignCenter, mode);
@@ -347,8 +349,41 @@ void TitleBar::setBackground(const Background &paint, const QColor &text)
     update();
 }
 
+// The file with every folder above it, the disk and the computer.
+QMenu *TitleBar::pathMenu()
+{
+    auto *menu = new QMenu(this);
+    const auto open = [](const QString &folder) { QDesktopServices::openUrl(QUrl::fromLocalFile(folder)); };
+    const QSettings finder(QStringLiteral("Darwinism"), QStringLiteral("Finder"));
+    const QString diskName = finder.value(QStringLiteral("Sidebar/RootDiskName"), QStringLiteral("Macintosh HD")).toString();
+    const QFileIconProvider icons;
+    for (QString path = QDir::cleanPath(m_proxyPath);; path = QFileInfo(path).absolutePath()) {
+        const bool disk = path == QLatin1String("/");
+        QIcon icon = disk ? QIcon::fromTheme(QStringLiteral("drive-harddisk"))
+            : path == QDir::homePath() ? QIcon::fromTheme(QStringLiteral("user-home"), icons.icon(QFileInfo(path)))
+                                       : icons.icon(QFileInfo(path));
+        QString name = disk ? diskName : QFileInfo(path).fileName();
+        menu->addAction(icon, name.replace(QLatin1Char('&'), QLatin1String("&&")), this, [open, path] {
+            open(QFileInfo(path).isDir() ? path : QFileInfo(path).absolutePath());
+        });
+        if (disk)
+            break;
+    }
+    menu->addAction(QIcon::fromTheme(QStringLiteral("computer")), QSysInfo::machineHostName(), this, [open] { open(QStringLiteral("/")); });
+    for (QAction *item : menu->actions())
+        item->setIconVisibleInMenu(true);
+    return menu;
+}
+
 void TitleBar::mousePressEvent(QMouseEvent *e)
 {
+    const bool withCommand = e->button() == Qt::RightButton
+        || (e->button() == Qt::LeftButton && (e->modifiers() & (Qt::ControlModifier | Qt::MetaModifier)));
+    if (withCommand && QDir::isAbsolutePath(m_proxyPath) && m_titleRect.adjusted(-6, 0, 6, 0).contains(e->pos())) {
+        const std::unique_ptr<QMenu> menu(pathMenu());
+        menu->exec(mapToGlobal(QPoint(m_titleRect.left() - 22, 0)), menu->actions().constFirst());
+        return;
+    }
     if (e->button() != Qt::LeftButton)
         return;
     m_pressed = lightAt(e->pos());
@@ -545,7 +580,8 @@ protected:
     }
     void paintEvent(QPaintEvent *) override
     {
-        if (Theme::mojave())
+        // Windows lost the picture there with 10.7; the corner still resizes.
+        if (Theme::mojave() || Theme::mavericks())
             return;
         QPainter p(this);
         const bool dark = Theme::c().dark;
@@ -784,7 +820,90 @@ Window::Window(QWidget *parent)
     updateMargins();
 }
 
-Window::~Window() = default;
+namespace {
+// The window whose menus are shown while one without menus is in front, and
+// the window in front.
+QPointer<Window> &lastWithMenus()
+{
+    static QPointer<Window> window;
+    return window;
+}
+
+QPointer<Window> &inFront()
+{
+    static QPointer<Window> window;
+    return window;
+}
+
+QAction *actionFor(const QKeySequence &keys, const QList<QAction *> &actions)
+{
+    for (QAction *action : actions) {
+        if (action->menu()) {
+            if (QAction *found = actionFor(keys, action->menu()->actions()))
+                return found;
+        } else if (action->isEnabled() && action->shortcuts().contains(keys)) {
+            return action;
+        }
+    }
+    return nullptr;
+}
+}
+
+Window::~Window()
+{
+    if (!m_menuExport)
+        return;
+    m_menuExport = nullptr;
+    // A window that showed these menus needs those of another one.
+    if (inFront() && inFront() != this)
+        QTimer::singleShot(0, inFront(), &Window::registerMenus);
+}
+
+Window *Window::menuOwner() const
+{
+    if (m_menuExport)
+        return const_cast<Window *>(this);
+    if (!m_menuBar->actions().isEmpty())
+        return nullptr;
+    if (lastWithMenus() && lastWithMenus()->m_menuExport)
+        return lastWithMenus();
+    for (QWidget *widget : QApplication::topLevelWidgets()) {
+        if (auto *window = qobject_cast<Window *>(widget); window && window->m_menuExport)
+            return window;
+    }
+    return nullptr;
+}
+
+bool Window::frontWindowTakes(const QAction *action)
+{
+    Window *front = inFront();
+    if (!front || !front->isVisible() || front->m_menuExport || !front->menuOwner())
+        return false;
+    if (action->shortcuts().contains(QKeySequence(Qt::CTRL | Qt::Key_W))) {
+        front->close();
+        return true;
+    }
+    if (action->shortcuts().contains(QKeySequence(Qt::CTRL | Qt::Key_M))) {
+        if (front->titleBar()->canMinimize())
+            front->showMinimized();
+        return true;
+    }
+    return false;
+}
+
+void Window::keyPressEvent(QKeyEvent *e)
+{
+    Window *owner = m_menuExport ? nullptr : menuOwner();
+    const bool modifier = e->key() == Qt::Key_Control || e->key() == Qt::Key_Shift || e->key() == Qt::Key_Alt || e->key() == Qt::Key_Meta;
+    if (owner && !modifier && (e->modifiers() & Qt::ControlModifier)) {
+        if (QAction *action = actionFor(QKeySequence(e->keyCombination()), owner->menuBar()->actions())) {
+            if (!frontWindowTakes(action))
+                action->trigger();
+            return;
+        }
+    }
+    QWidget::keyPressEvent(e);
+}
 
 void Window::setCentralWidget(QWidget *w)
 {
@@ -976,6 +1095,9 @@ void Window::changeEvent(QEvent *e)
             if (windowHandle())
                 windowHandle()->setProperty("_darwinism_moving", false);
             releaseTitle();
+            inFront() = this;
+            if (m_menuExport)
+                lastWithMenus() = this;
             registerMenus();
         } else {
             sendFullscreenTitlebarHover(false);
@@ -1030,6 +1152,10 @@ void Window::sendFullscreenTitlebarHover(bool hovered)
 
 void Window::setFullscreenTitleShown(bool shown, int panelHeight, int durationMs, const QString &curve)
 {
+    // Up to 10.9 a full screen window has no title bar at all: only the menu
+    // bar comes down, over the window's own content.
+    if (Theme::mavericks() || Theme::mountainLion())
+        return;
     if (!isFullScreen() || !m_titleHiddenForFs || m_title->parent() != m_frame)
         return;
     m_fsPanelHeight = qMax(0, panelHeight);
@@ -1208,6 +1334,7 @@ void Window::publishMenus()
         for (QAction *top : m_menuBar->actions())
             if (top->menu())
                 menus << top->menu();
+        DBusMenuExporter::takesInstead = &Window::frontWindowTakes;
         auto *exporter = new DBusMenuExporter(menus, m_menuBar);
         exporter->publish(m_menuPath);
         m_menuExport = exporter;
@@ -1219,8 +1346,11 @@ void Window::publishMenus()
 void Window::registerMenus()
 {
 #ifdef HAVE_DBUS
-    if (!m_menuExport)
+    Window *owner = menuOwner();
+    if (!owner)
         return;
+    QObject *const exported = owner->m_menuExport;
+    const QString path = owner->m_menuPath;
     QDBusConnection bus = QDBusConnection::sessionBus();
 #ifdef HAVE_WAYLAND_APPMENU
     if (QGuiApplication::platformName().startsWith(QLatin1String("wayland")) && WaylandAppMenu::available()) {
@@ -1229,12 +1359,12 @@ void Window::registerMenus()
             return;
         }
         QDBusConnection shell = WaylandAppMenu::shellBus();
-        const QStringList on = m_menuExport->property("publishedOn").toStringList();
+        const QStringList on = exported->property("publishedOn").toStringList();
         if (shell.name() != bus.name() && !on.contains(shell.name())) {
-            static_cast<DBusMenuExporter *>(m_menuExport)->publish(m_menuPath, shell);
-            m_menuExport->setProperty("publishedOn", on + QStringList{shell.name()});
+            static_cast<DBusMenuExporter *>(exported)->publish(path, shell);
+            exported->setProperty("publishedOn", on + QStringList{shell.name()});
         }
-        const bool sent = WaylandAppMenu::publish(windowHandle(), shell.baseService(), m_menuPath);
+        const bool sent = WaylandAppMenu::publish(windowHandle(), shell.baseService(), path);
         setMenusOnShell(sent || !isVisible());
         return;
     }
@@ -1260,12 +1390,12 @@ void Window::registerMenus()
     }
     QDBusMessage call = QDBusMessage::createMethodCall(registrar, QStringLiteral("/com/canonical/AppMenu/Registrar"), registrar,
                                                        QStringLiteral("RegisterWindow"));
-    call << uint(winId()) << QVariant::fromValue(QDBusObjectPath(m_menuPath));
+    call << uint(winId()) << QVariant::fromValue(QDBusObjectPath(path));
     auto *watcher = new QDBusPendingCallWatcher(bus.asyncCall(call), this);
-    const QPointer<QObject> exporter(m_menuExport);
+    const QPointer<QObject> exporter(exported);
     connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher, exporter] {
         watcher->deleteLater();
-        if (exporter && exporter == m_menuExport)
+        if (exporter)
             setMenusOnShell(!watcher->isError());
     });
 #endif
@@ -1273,7 +1403,7 @@ void Window::registerMenus()
 
 void Window::setMenusOnShell(bool on)
 {
-    if (m_menuBar->isNativeMenuBar() || on == m_menuOnShell)
+    if (!m_menuExport || m_menuBar->isNativeMenuBar() || on == m_menuOnShell)
         return;
     m_menuOnShell = on;
     m_menuBar->setVisible(!on);

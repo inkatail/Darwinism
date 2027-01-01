@@ -1,0 +1,8 @@
+<?xml version="1.0"?>
+<wayfire>
+	<plugin name="menu-keys">
+		<_short>Menu Keys</_short>
+		<_long>Tells the shell when a shortcut of the front program's menu is pressed, so the menu's title lights up for a moment.</_long>
+		<category>Desktop</category>
+	</plugin>
+</wayfire>

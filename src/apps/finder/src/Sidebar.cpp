@@ -89,7 +89,7 @@ public:
     QSize sizeHint(const QStyleOptionViewItem &, const QModelIndex &index) const override
     {
         if (index.data(Sidebar::KindRole).toInt() == Sidebar::Header)
-            return QSize(100, index.data(Sidebar::FirstRole).toBool() ? 20 : 28);
+            return QSize(100, index.data(Sidebar::FirstRole).toBool() ? (usesMavericksSidebar() ? 21 : 20) : 28);
         if (usesMavericksSidebar())
             return QSize(100, Sidebar::rowHeight());
         return QSize(100, Theme::snowLeopard() && Sidebar::iconSize() <= 18 ? 20
@@ -719,7 +719,9 @@ void Sidebar::rebuild()
     bool more = false;
     if (mavericks) {
         for (const FileUtil::TagDef &t : FileUtil::tagDefs())
-            if (FileUtil::tagInSidebar(t.name) != FileUtil::TagInSidebar::Hidden)
+            // Of the tags nobody chose, only the colours are shown.
+            if (const auto state = FileUtil::tagInSidebar(t.name); state == FileUtil::TagInSidebar::Shown
+                || (state == FileUtil::TagInSidebar::Recent && t.colour > 0))
                 tags << t;
         more = !tags.isEmpty() && tags.size() < FileUtil::tagDefs().size() && !m_allTags;
         if (!tags.isEmpty() && m_allTags)
@@ -1101,10 +1103,8 @@ void Sidebar::contextMenuEvent(QContextMenuEvent *e)
             });
         if (k == Place && SmartQuery::isSmartFolder(path))
             menu.addAction(tr("Edit Smart Folder…"), this, [this, path] {
-                auto *dlg = new SmartFolderDialog(SmartQuery::load(path), QString(), window());
-                dlg->setWindowTitle(tr("Edit Smart Folder"));
-                dlg->setFile(path);
-                connect(dlg, &SmartFolderDialog::saved, this, [path](const QString &, bool) { Sidebar::refreshAll(); });
+                auto *dlg = new SmartFolderDialog(path, window());
+                connect(dlg, &SmartFolderDialog::saved, this, [] { Sidebar::refreshAll(); });
                 dlg->show();
             });
         if (k == Place)

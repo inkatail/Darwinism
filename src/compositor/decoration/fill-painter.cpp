@@ -43,9 +43,15 @@ cairo_surface_t *load_png(const std::string& path)
  * Pictures are loaded once and kept: a theme has a few dozen small ones.
  * A missing one is remembered too, so the disk is not asked on every repaint.
  */
-const picture_t& picture_for(const std::string& path, double scale)
+std::map<std::string, picture_t>& loaded_pictures()
 {
     static std::map<std::string, picture_t> loaded;
+    return loaded;
+}
+
+const picture_t& picture_for(const std::string& path, double scale)
+{
+    auto& loaded = loaded_pictures();
 
     // From 1.5 upwards the double-density picture looks better scaled down
     // than the ordinary one does scaled up.
@@ -210,6 +216,17 @@ void paint_overlay(cairo_t *cr, const overlay_t& overlay, double x, double y, do
 void set_source_color(cairo_t *cr, const rgba_t& color)
 {
     cairo_set_source_rgba(cr, color.red, color.green, color.blue, color.alpha);
+}
+
+void forget_pictures()
+{
+    for (auto& [path, picture] : loaded_pictures())
+    {
+        // A missing one has none; cairo takes that.
+        cairo_surface_destroy(picture.surface);
+    }
+
+    loaded_pictures().clear();
 }
 
 void rounded_rectangle_path(cairo_t *cr, double x, double y, double width, double height,

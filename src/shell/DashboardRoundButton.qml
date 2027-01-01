@@ -8,8 +8,8 @@ Item {
     id: button
 
     property bool plus: false
-    // 0 to 1: how far the plus has turned into a cross.
-    property real turned: 0
+    // Drawn pressed for as long as what it opened is there.
+    property bool sunk: false
     signal clicked()
 
     width: 36
@@ -18,7 +18,7 @@ Item {
     Canvas {
         id: ring
         anchors.fill: parent
-        readonly property bool held: press.pressed && press.containsMouse
+        readonly property bool held: button.sunk || press.pressed && press.containsMouse
         onHeldChanged: requestPaint()
         onPaint: {
             const ctx = getContext("2d")
@@ -35,7 +35,6 @@ Item {
     }
     Canvas {
         anchors.fill: parent
-        rotation: button.turned * 135
         readonly property bool held: ring.held
         onHeldChanged: requestPaint()
         onPaint: {

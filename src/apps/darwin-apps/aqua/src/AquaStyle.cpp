@@ -4,6 +4,7 @@
 #include "AquaWindow.h"
 #include "OverlayScrollBar.h"
 
+#include <QTabWidget>
 #include <QAbstractItemView>
 #include <QAbstractScrollArea>
 #include <QApplication>
@@ -143,25 +144,11 @@ void Style::polish(QApplication *app)
     QProxyStyle::polish(app);
 }
 
-static bool aquaTransientScrollBars()
-{
-    QFile plain(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation)
-                + QStringLiteral("/darwinism/plain.json"));
-    if (plain.open(QIODevice::ReadOnly)) {
-        const QString mode = QJsonDocument::fromJson(plain.readAll()).object()
-                                 .value(QStringLiteral("interface")).toObject()
-                                 .value(QStringLiteral("scroll_bars")).toString();
-        if (mode == QLatin1String("always"))
-            return false;
-    }
-    return true;
-}
-
 void Style::polish(QWidget *w)
 {
     QProxyStyle::polish(w);
     if (auto *sb = qobject_cast<QScrollBar *>(w)) {
-        if (aquaTransientScrollBars())
+        if (OverlayScrollBar::wanted())
             OverlayScrollBar::attach(sb, Theme::c().dark);
         else
             OverlayScrollBar::detach(sb);
@@ -170,6 +157,13 @@ void Style::polish(QWidget *w)
         qobject_cast<QComboBox *>(w) || qobject_cast<QScrollBar *>(w) || qobject_cast<QSlider *>(w) ||
         qobject_cast<QToolButton *>(w) || qobject_cast<QTabBar *>(w))
         w->setAttribute(Qt::WA_Hover, true);
+    // Only fields and lists take the keyboard, as with "Full Keyboard Access:
+    // Text boxes and lists only".
+    if (const auto *combo = qobject_cast<QComboBox *>(w);
+        Theme::c().mavericks && !Theme::c().mojave &&
+        (qobject_cast<QPushButton *>(w) || qobject_cast<QCheckBox *>(w) || qobject_cast<QRadioButton *>(w) ||
+         (combo && !combo->isEditable())))
+        w->setFocusPolicy(Qt::NoFocus);
     if (auto *menu = qobject_cast<QMenu *>(w)) {
         if (!menu->testAttribute(Qt::WA_WState_Created))
             menu->setAttribute(Qt::WA_TranslucentBackground, true);
@@ -247,11 +241,23 @@ void Style::tick()
         m_timer.stop();
 }
 
+// Tabs with the small face are a small control.
+static bool smallTabs(const QWidget *w)
+{
+    return w && (qobject_cast<const QTabBar *>(w) || qobject_cast<const QTabWidget *>(w)) && w->font().pixelSize() > 0
+        && w->font().pixelSize() <= 11;
+}
+
+static bool hasSmallFace(const QWidget *w)
+{
+    return qobject_cast<const QAbstractButton *>(w) && w->font().pixelSize() > 0 && w->font().pixelSize() <= 11;
+}
+
 int Style::pixelMetric(PixelMetric m, const QStyleOption *opt, const QWidget *w) const
 {
     switch (m) {
     case PM_ScrollBarExtent:
-        return aquaTransientScrollBars() ? OverlayScrollBar::Extent : 15;
+        return OverlayScrollBar::wanted() ? OverlayScrollBar::Extent : 15;
     case PM_ScrollBarSliderMin:
         return OverlayScrollBar::ShortestKnob;
     case PM_DefaultFrameWidth:
@@ -271,18 +277,21 @@ int Style::pixelMetric(PixelMetric m, const QStyleOption *opt, const QWidget *w)
     case PM_MenuDesktopFrameWidth:
         return 0;
     case PM_ScrollView_ScrollBarOverlap:
-        return aquaTransientScrollBars() ? OverlayScrollBar::Extent : 0;
+        return OverlayScrollBar::wanted() ? OverlayScrollBar::Extent : 0;
     case PM_ButtonMargin:
         return 14;
     case PM_MenuButtonIndicator:
         return 14;
     case PM_IndicatorWidth:
     case PM_IndicatorHeight:
+        // Buttons with the small face are small themselves.
+        return hasSmallFace(w) ? 12 : 14;
     case PM_ExclusiveIndicatorWidth:
     case PM_ExclusiveIndicatorHeight:
-        return 14;
-    case PM_CheckBoxLabelSpacing:
+        return hasSmallFace(w) ? 14 : 17;
     case PM_RadioButtonLabelSpacing:
+        return hasSmallFace(w) ? 5 : 3;
+    case PM_CheckBoxLabelSpacing:
         return 5;
     case PM_SliderThickness:
         return 21;
@@ -290,11 +299,11 @@ int Style::pixelMetric(PixelMetric m, const QStyleOption *opt, const QWidget *w)
     case PM_SliderControlThickness:
         return 17;
     case PM_TabBarTabHSpace:
-        return 26;
+        return smallTabs(w) ? 21 : 26;
     case PM_TabBarTabVSpace:
         return 6;
     case PM_TabBarBaseOverlap:
-        return 11;
+        return smallTabs(w) ? 9 : 11;
     case PM_MenuVMargin:
         return 4;
     case PM_MenuBarHMargin:
@@ -351,7 +360,7 @@ int Style::styleHint(StyleHint h, const QStyleOption *opt, const QWidget *w, QSt
     case SH_ComboBox_AllowWheelScrolling:
         return 1;
     case SH_ScrollBar_Transient:
-        return aquaTransientScrollBars() ? 1 : 0;
+        return OverlayScrollBar::wanted() ? 1 : 0;
     case SH_ScrollBar_ContextMenu:
     case SH_ScrollBar_LeftClickAbsolutePosition:
     case SH_ScrollBar_MiddleClickAbsolutePosition:
@@ -438,7 +447,7 @@ QSize Style::sizeFromContents(ContentsType t, const QStyleOption *opt, const QSi
         const auto *tab = qstyleoption_cast<const QStyleOptionTab *>(opt);
         if (tab && tab->documentMode)
             return QSize(s.width(), 24);
-        return QSize(s.width(), 22);
+        return QSize(s.width(), smallTabs(w) ? 19 : 22);
     }
     case CT_HeaderSection: {
         QSize s = QProxyStyle::sizeFromContents(t, opt, size, w);
@@ -480,6 +489,9 @@ QRect Style::subElementRect(SubElement e, const QStyleOption *opt, const QWidget
 
 static int cornerTail(const QWidget *w)
 {
+    // Without the picture in the corner there is nothing to keep clear of.
+    if (Theme::mavericks())
+        return 0;
     const auto *sb = qobject_cast<const QScrollBar *>(w);
     if (!sb || !sb->isVisible())
         return 0;
@@ -508,7 +520,7 @@ static bool scrollable(const QStyleOptionSlider *sb)
 static QRect scrollGroove(const QStyleOptionSlider *sb, const QWidget *w)
 {
     const QRect r = sb->rect;
-    if (aquaTransientScrollBars())
+    if (OverlayScrollBar::wanted())
         return r;
     const int cut = (scrollable(sb) && !Theme::mavericks() ? 32 : 0) + cornerTail(w);
     if (sb->orientation == Qt::Vertical)
@@ -640,7 +652,7 @@ void Style::drawScrollBar(const QStyleOptionComplex *opt, QPainter *p, const QWi
 {
     const auto *sb = qstyleoption_cast<const QStyleOptionSlider *>(opt);
     // OverlayScrollBar draws the ones over the contents.
-    if (!sb || aquaTransientScrollBars())
+    if (!sb || OverlayScrollBar::wanted())
         return;
     const Colors &c = Theme::c();
     const bool vert = sb->orientation == Qt::Vertical;
@@ -660,13 +672,16 @@ void Style::drawScrollBar(const QStyleOptionComplex *opt, QPainter *p, const QWi
             p->setTransform(QTransform(0, 1, 1, 0, 0, 0), true);
         p->setRenderHint(QPainter::Antialiasing, true);
         const QRectF R = norm(sb->rect);
-        p->fillRect(R, c.trackBottom);
-        p->fillRect(QRectF(R.left(), R.top(), 1, R.height()), c.trackEdge);
-        if (tail) {
-            const QRectF box(R.left(), R.bottom() + 1 - tail, R.width(), tail);
-            p->fillRect(box, c.dark ? c.trackBottom : QColor(250, 250, 250));
-            p->fillRect(QRectF(box.left(), box.top(), box.width(), 1), c.trackEdge);
+        if (c.dark) {
+            p->fillRect(R, c.trackBottom);
+        } else {
+            QLinearGradient track(R.left(), 0, R.right() + 1, 0);
+            const std::pair<qreal, int> stops[] = {{0.1, 242}, {0.3, 247}, {0.5, 251}, {0.67, 253}, {0.9, 248}, {1, 236}};
+            for (const auto &[at, v] : stops)
+                track.setColorAt(at, QColor(v, v, v));
+            p->fillRect(R, track);
         }
+        p->fillRect(QRectF(R.left(), R.top(), 1, R.height()), c.trackEdge);
         if (enabled && slider.isValid()) {
             const bool pressed = (sb->activeSubControls & SC_ScrollBarSlider) && (sb->state & State_Sunken);
             const bool hover = sb->activeSubControls & SC_ScrollBarSlider && sb->state & State_MouseOver;
@@ -795,7 +810,8 @@ void Style::drawCheck(const QStyleOption *opt, QPainter *p, bool radio) const
     const bool sunken = opt->state & State_Sunken;
     const bool enabled = opt->state & State_Enabled;
     const QRectF r = QRectF(opt->rect).adjusted(0.5, 0.5, -0.5, -1.5);
-    const QRectF box(r.center().x() - 6.5, r.center().y() - 6.5, 13, 13);
+    const qreal side = qMin(radio ? 16 : 13, opt->rect.width() - 1);
+    const QRectF box(r.center().x() - side / 2, r.center().y() - side / 2, side, side);
     const QPainterPath shape = radio ? capsule(box) : roundRect(box, 2.5);
     Gloss g;
     if (!enabled)
@@ -813,7 +829,7 @@ void Style::drawCheck(const QStyleOption *opt, QPainter *p, bool radio) const
     if (radio && on) {
         p->setPen(Qt::NoPen);
         p->setBrush(mark);
-        p->drawEllipse(box.center(), 2.8, 2.8);
+        p->drawEllipse(box.center(), side * 0.2, side * 0.2);
     } else if (partial) {
         p->setPen(QPen(mark, 2, Qt::SolidLine, Qt::RoundCap));
         p->drawLine(QPointF(box.left() + 3.5, box.center().y()), QPointF(box.right() - 3.5, box.center().y()));
@@ -966,7 +982,8 @@ void Style::drawPrimitive(PrimitiveElement pe, const QStyleOption *opt, QPainter
         p->setBrush(c.groupFill);
         p->drawRoundedRect(r, 4.5, 4.5);
         p->setPen(QPen(c.groupTopShade, 1));
-        p->drawLine(QPointF(r.left() + 4, r.top() + 1), QPointF(r.right() - 4, r.top() + 1));
+        const qreal shaded = Theme::mavericks() ? r.top() : r.top() + 1;
+        p->drawLine(QPointF(r.left() + 4, shaded), QPointF(r.right() - 4, shaded));
         p->restore();
         return;
     }
@@ -1292,7 +1309,7 @@ void Style::drawControl(ControlElement ce, const QStyleOption *opt, QPainter *p,
         if (!tab || tab->documentMode)
             break;
         p->save();
-        p->setFont(Theme::font(13));
+        p->setFont(Theme::font(smallTabs(w) ? 11 : 13));
         const bool selected = tab->state & State_Selected;
         const bool light = selected && (c.dark || c.mavericks);
         if (light && c.mavericks && !c.mojave) {

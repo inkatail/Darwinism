@@ -304,7 +304,7 @@ PreferencesDialog::PreferencesDialog(QWidget *parent)
         {FileUtil::rootDiskName(), QStringLiteral("/")},
         {(Theme::mojave() ? tr("Recents") : tr("All My Files")), QString::fromLatin1(Sidebar::RecentsToken)},
     };
-    const QString current = QSettings().value(QStringLiteral("General/NewWindowPath"), QDir::homePath()).toString();
+    const QString current = QSettings().value(QStringLiteral("General/NewWindowPath"), FileUtil::defaultNewWindowPath()).toString();
     for (const auto &pl : places)
         newWin->addItem(pl.first, pl.second);
     if (newWin->findData(current) < 0)
@@ -426,7 +426,7 @@ PreferencesDialog::PreferencesDialog(QWidget *parent)
 
     auto *adv = new QWidget;
     auto *av = new QFormLayout(adv);
-    av->addRow(settingBox(tr("Show all filename extensions"), QStringLiteral("Advanced/ShowExtensions"), true, adv));
+    av->addRow(settingBox(tr("Show all filename extensions"), QStringLiteral("Advanced/ShowExtensions"), false, adv));
     av->addRow(settingBox(tr("Show warning before emptying the Trash"), QStringLiteral("Advanced/WarnEmptyTrash"), true, adv));
     auto *scripts = new QComboBox(adv);
     scripts->addItem(tr("Ask what to do"), QStringLiteral("ask"));
@@ -468,14 +468,14 @@ PreferencesDialog::PreferencesDialog(QWidget *parent)
 }
 
 ViewOptions::ViewOptions(Mode mode, const QString &folderName, int sortColumn, int iconSize, QWidget *parent,
-                         const QString &modeKey, GroupBy groupBy)
+                         const QString &modeKey, GroupBy groupBy, const QString &columnScope)
     : MacDialog(parent)
 {
     setAttribute(Qt::WA_DeleteOnClose);
     setWindowModality(Qt::NonModal);
     setWindowTitle(folderName);
     if (Theme::mavericks()) {
-        buildMavericks(mode, sortColumn, iconSize, modeKey, groupBy);
+        buildMavericks(mode, sortColumn, iconSize, modeKey, groupBy, columnScope);
         return;
     }
     auto *v = new QVBoxLayout(body());

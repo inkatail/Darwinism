@@ -7,11 +7,13 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QFileSystemWatcher>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QPointer>
 #include <QRegularExpression>
+#include <QSocketNotifier>
 #include <QStandardPaths>
 #include <QStorageInfo>
 
@@ -65,6 +67,22 @@ static QString backingFile(const QString &loopDevice)
     return file;
 }
 
+// "Error mounting /dev/sdb1: GDBus.Error:org.freedesktop.UDisks2.Error.Failed: The
+// reason" is meant for a terminal; only the reason is for a person.
+QString plainReason(const QString &answer)
+{
+    static const QRegularExpression wrapping(QStringLiteral("^.*GDBus\\.Error:[\\w.]+:\\s*"),
+                                             QRegularExpression::DotMatchesEverythingOption);
+    return QString(answer).remove(wrapping).trimmed();
+}
+
+// Whoever closes the window that asks for a password knows why nothing opened.
+bool passwordDismissed(const QString &answer)
+{
+    return answer.contains(QLatin1String("NotAuthorizedDismissed")) ||
+        answer.contains(QLatin1String("authentication dialog was dismissed"));
+}
+
 bool Volumes::isDiskImage(const QString &path)
 {
     static const QStringList suffixes = {QStringLiteral(".iso"), QStringLiteral(".img"), QStringLiteral(".raw"),
@@ -87,13 +105,49 @@ Volumes::Volumes()
     p.start(QStringLiteral("lsblk"), lsblkArgs());
     if (p.waitForFinished(3000))
         parse(p.readAllStandardOutput());
-    if (!tool("gio").isEmpty()) {
-        QProcess g;
-        g.start(QStringLiteral("gio"), {QStringLiteral("mount"), QStringLiteral("-li")});
-        if (g.waitForFinished(3000))
-            parsePhones(g.readAllStandardOutput());
+    // Phones may come a little later: asking for them takes half a second.
+    pollPhones();
+    watch();
+}
+
+// Disks and phones are looked for as the system says that something changed.
+void Volumes::watch()
+{
+    m_settle.setSingleShot(true);
+    m_settle.setInterval(250);
+    connect(&m_settle, &QTimer::timeout, this, [this] {
+        poll();
+        // A disk's name and a phone are only known some time after the device.
+        QTimer::singleShot(2000, this, &Volumes::poll);
+    });
+    const auto changed = [this] {
+        if (!m_settle.isActive())
+            m_settle.start();
+    };
+    auto *devices = new QFileSystemWatcher(this);
+    const auto watchFolders = [devices] {
+        QStringList folders{QStringLiteral("/dev"), QStringLiteral("/dev/disk"), QStringLiteral("/dev/disk/by-uuid"),
+                            QStringLiteral("/dev/disk/by-label"), QStringLiteral("/dev/bus/usb")};
+        for (const QString &bus : QDir(QStringLiteral("/dev/bus/usb")).entryList(QDir::Dirs | QDir::NoDotAndDotDot))
+            folders << QStringLiteral("/dev/bus/usb/") + bus;
+        const QStringList known = devices->directories();
+        for (const QString &folder : std::as_const(folders))
+            if (!known.contains(folder) && QFileInfo(folder).isDir())
+                devices->addPath(folder);
+    };
+    watchFolders();
+    connect(devices, &QFileSystemWatcher::directoryChanged, this, [changed, watchFolders] {
+        watchFolders();
+        changed();
+    });
+    // The kernel reports a mount as an exceptional state of this file.
+    m_mounts.setFileName(QStringLiteral("/proc/self/mountinfo"));
+    if (m_mounts.open(QIODevice::ReadOnly | QIODevice::Unbuffered)) {
+        auto *mounts = new QSocketNotifier(m_mounts.handle(), QSocketNotifier::Exception, this);
+        connect(mounts, &QSocketNotifier::activated, this, changed);
     }
-    m_timer.setInterval(2500);
+    // For what is not reported, such as a server that a phone's program mounts.
+    m_timer.setInterval(30000);
     connect(&m_timer, &QTimer::timeout, this, &Volumes::poll);
     m_timer.start();
 }
@@ -379,9 +433,9 @@ void Volumes::mount(const QString &device, QWidget *parent, std::function<void(c
                 q.waitForFinished(3000);
                 const QString where = QString::fromLocal8Bit(q.readAllStandardOutput()).trimmed().section(QLatin1Char('\n'), 0, 0);
                 if (where.isEmpty()) {
-                    if (owner)
-                        Alerts::warning(owner, QApplication::translate("Finder", "The disk couldn’t be opened.\n\n%1")
-                                                 .arg(code == 0 ? QString() : out));
+                    if (owner && !passwordDismissed(out))
+                        Alerts::warning(owner, QApplication::translate("Finder", "The disk couldn’t be opened."),
+                                        code == 0 ? QString() : plainReason(out));
                     done(QString());
                     return;
                 }
@@ -507,8 +561,11 @@ void Volumes::openImage(const QString &file, QWidget *parent, std::function<void
                 const QString out = QString::fromLocal8Bit(p->readAll()).trimmed();
                 p->deleteLater();
                 const QString loop = QRegularExpression(QStringLiteral("/dev/loop\\d+")).match(out).captured(0);
+                if (passwordDismissed(out))
+                    return done(QString());
                 if (code != 0 || loop.isEmpty())
-                    return fail(QApplication::translate("Finder", "“%1” couldn’t be opened.\n\n%2").arg(name, out));
+                    return fail(QApplication::translate("Finder", "“%1” couldn’t be opened.").arg(name) +
+                                QStringLiteral("\n\n") + plainReason(out));
                 auto tries = std::make_shared<int>(0);
                 auto step = std::make_shared<std::function<void()>>();
                 *step = [this, loop, tries, step, owner, done, fail, name]() {

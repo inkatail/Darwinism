@@ -738,8 +738,6 @@ class TestSettingsFrame : public QObject
         QCOMPARE(highlight->currentText(), QStringLiteral("Blue"));
         QVERIFY(!highlight->model()->flags(highlight->model()->index(0, 0)).testFlag(Qt::ItemIsEnabled));
         pane->findChild<QCheckBox*>("general_ask_changes")->click();
-        pane->findChild<QButtonGroup*>("general_scroll_bars")->button(2)->click();
-        QCOMPARE(pane->findChild<QButtonGroup*>("general_scroll_bars")->checkedId(), 2);
         QVERIFY(!QFile::exists(choicesPath()));
 
         Q_EMIT appearance->activated(1);
@@ -789,6 +787,11 @@ class TestSettingsFrame : public QObject
         auto* pane = window.findChild<GeneralPane*>();
         auto* sidebar = pane->findChild<QComboBox*>(QStringLiteral("general_sidebar"));
         QCOMPARE(sidebar->currentText(), QStringLiteral("Medium"));
+
+        auto* bars = pane->findChild<QButtonGroup*>(QStringLiteral("general_scroll_bars"));
+        QCOMPARE(bars->checkedId(), 0);
+        bars->button(2)->click();
+        QCOMPARE(choices.value("interface", "scroll_bars").toString(), QStringLiteral("always"));
 
         sidebar->setCurrentIndex(0);
         Q_EMIT sidebar->activated(0);

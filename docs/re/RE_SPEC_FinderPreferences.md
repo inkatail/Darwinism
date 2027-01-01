@@ -8,7 +8,7 @@ since December 2026 it is read in IDA. Its addresses below are of the x86_64 sli
 
 Level 2 (see [PARITY.md](PARITY.md)). The panes, their defaults and the spring delay follow the code.
 
-- Not built: the animation between panes.
+- Between panes the old one goes, the window takes the new one's height along AppKit's resize curve, and only then the new pane appears `[VERIFIED]` (`selectPaneAtIndex:` @0x1001c14ac; time in [APPKIT_FACTS](APPKIT_FACTS.md)).
 - The black-framed box of the Sidebar pane is not checked.
 - No capture of the Sidebar pane or of Advanced was found.
 - `[INFERRED]` Colour menu on a tag's dot, "Keep" giving the new name with the old
@@ -164,7 +164,7 @@ Important. Fill and edge of the seven colours:
   | warn before changing an extension, warn before emptying the Trash | show all extensions, empty securely |
   | folders open in tabs, spring loading, sounds, sidebar and all its sections open | tab bar, path bar, status bar, path in the title, hidden files, Quit in the menu |
 
-  New windows open the home folder (`NewWindowTargetIsHome`). Search looks in This Mac
+  New windows open All My Files (`PfAF`, `defaultWindowTarget` 0x100067DEA). Search looks in This Mac
   (`SCev`; `SCcf` is the current folder, `SCsp` the previous scope). The last pane is
   remembered; General at first.
 - **Pane change** (0x1001c14ac): the old view goes, the window grows or shrinks with its

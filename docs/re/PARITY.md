@@ -20,33 +20,37 @@ Raise a level only with evidence recorded in the spec (test names, comparison da
 
 | Part | Level | Known gaps (see the spec for all) | Spec |
 |---|---|---|---|
-| Window frames, AppKit controls | 2 | Overlay scroll bars follow AppKit in the darwin-apps and Finder (tests, captures) and in Messages (built, not seen scrolling); the settings program still has its toolkit's; check pop-up button sizes and sheets against [shared facts](APPKIT_FACTS.md); Title bars, their buttons, the full screen button and the titles agree with 10.9 screenshots (2026-12-31), the joined bar's slope is close; Remaining unknowns in §13; Aqua widget colors live in code by design | [Chrome](RE_SPEC_Mavericks_Chrome.md) |
-| Dock, menu bar | 2 | Graphite not audited; in the Apple menu the Dock's position can't be chosen and Location is missing; some extras; a full screen bar can hide while a button is down | [Spec](RE_SPEC_Dock_MenuBar.md) |
+| Window frames, AppKit controls | 2 | Overlay scroll bars follow AppKit in the darwin-apps and Finder (tests, captures) and in Messages (built, not seen scrolling); the settings program still has its toolkit's; sheets come out and bend as in the code and a recording (2027-01-01; the settings program's do not yet); check pop-up button sizes against [shared facts](APPKIT_FACTS.md); Title bars, their buttons, the full screen button and the titles agree with 10.9 screenshots (2026-12-31), the joined bar's slope is close; Remaining unknowns in §13; Aqua widget colors live in code by design | [Chrome](RE_SPEC_Mavericks_Chrome.md) |
+| Dock, menu bar | 2 | Graphite not audited; Help's search does not search Help Topics; in the Apple menu the Dock's position can't be chosen and Location is missing; some extras; a full screen bar can hide while a button is down | [Spec](RE_SPEC_Dock_MenuBar.md) |
 | Menu bar glass, Apple logo | 2 | Its values are all proven from the code; whether a space can change them is unknown | [Glass](RE_SPEC_MenuBar_Glass.md) |
-| Finder | 1 | Its §7 lists the order of work: menus first, then tool bar and tabs, views, panels and dialogs. No reference for pure List view, context menus, View Options or Graphite | [Finder](RE_SPEC_Finder.md) |
+| Finder | 1 | Its §7 lists the order of work: menus first, then tool bar and tabs, views, panels and dialogs. All My Files, Get Info, the desktop's menus and View Options compared with captures and recordings (2027-01-01), also how windows grow out of icons, Save Search and Customize Toolbar. No reference for an ungrouped List view or Graphite | [Finder](RE_SPEC_Finder.md) |
 | Finder side bar | 2 | Hover and pressed Eject; whether Trash has artwork of its own | [Sidebar](RE_SPEC_FinderSidebar.md) |
-| Finder Preferences | 2 | The animation between panes; no capture of Sidebar and Advanced to compare with | [Preferences](RE_SPEC_FinderPreferences.md) |
+| Finder Preferences | 2 | No capture of Sidebar and Advanced to compare with | [Preferences](RE_SPEC_FinderPreferences.md) |
 | System Preferences window | 2 | Opening a result at its place inside a pane; exact style mask and grid constants | [System Preferences](RE_SPEC_SystemPreferences.md) |
 | General pane | 1 | Scroll bars, asking to keep changes, closing windows, recent items, font smoothing and Help change nothing | [Spec](RE_SPEC_GeneralPane.md) |
 | Displays pane | 2 | Calibrate… has no program behind it, AirPlay only says Off. Not built: a window for each display, the composed Retina picture, low resolution modes and other groups for special hardware, red frames and Option-drag in Arrangement. Compared with a recording of 10.9.5 at 1x and a picture at 2x, both in Aqua; Graphite and dark looked at | [Spec](RE_SPEC_DisplaysPane.md) |
-| About This Mac | 2 | Which picture Overview shows; the classic panel's progress, tooltips and serial number; Zoom's animation; not compared in inactive and Graphite | [Spec](RE_SPEC_SystemInformation_About.md) |
+| About This Mac | 2 | All tabs compared with a recording (2027-01-01). Which picture Overview shows (the recording has the Mac's own model); optical drives in Storage; the classic panel's progress, tooltips and serial number; Zoom's animation; not compared in inactive and Graphite | [Spec](RE_SPEC_SystemInformation_About.md) |
 | System Information (report) | 2 | Opening and saving `.spx`, RTF, Help, Spelling, Network Utility; paging on paper not compared | [Spec](RE_SPEC_SystemReport.md) |
 | Calculator | 2 | Scientific mode compared with the reference on 2026-12-30 (window-aligned diff: only glyph antialiasing remains); no reference for the other modes, Graphite, 1x or pressed/disabled keys. Speech, currency update and the tape's position are not ported; origin of `conversions.json` undecided | [Calculator](RE_SPEC_Calculator.md) |
+| Launchpad | 2 | The fade and a folder's opening follow the code but were not compared in motion | [Launchpad](RE_SPEC_Launchpad.md) |
 | Dashboard | 2 | Mostly services that no longer exist | [Dashboard](RE_SPEC_Dashboard.md) |
 | Notification Center | 2 | No reply field; mirroring never turns Do Not Disturb on; lock screen banners can't be pressed | [Notification Center](RE_SPEC_NotificationCenter.md) |
 | Notifications settings | 2 | Help does nothing, mirroring has no effect, FaceTime is greyed; compared in Aqua at 2x only | [Notifications pane](RE_SPEC_NotificationsPane.md) |
 | Spotlight | 2 | No Look Up; the preview is not Quick Look | [Spotlight](RE_SPEC_Spotlight.md) |
-| Login window | 2 | Name and password panel for "Other…" and Option-Return: check the port against the spec | [Login window](RE_SPEC_LoginWindow.md) |
-| Terminal | 1 | Menus, shortcuts and the ten profiles are done. Open: tabs in the title bar, compact Preferences and Inspector, Keyboard tab, split panes, window groups, `.terminal` files, the emulator's details. No reference picture | [Spec](RE_SPEC_Terminal.md) |
+| Authentication window | 2 | Compared with a recording. Who asks is known only for `pkexec`; Graphite not compared | [Authentication](RE_SPEC_Authentication.md) |
+| Login window | 2 | Typing and checking the password, and how the menu bar and the Dock come in, compared with a recording (2027-01-01). Name and password panel for "Other…" and Option-Return: check the port against the spec; no fade from the grey startup screen, which Linux does not have | [Login window](RE_SPEC_LoginWindow.md) |
+| Force Quit | 2 | Compared with a recording (2027-01-01). Its sheet slides down instead of opening as a trapezoid | [Dock and menu bar](RE_SPEC_Dock_MenuBar.md) |
+| TextEdit | 1 | Only Preferences and a new document's window compared. | [TextEdit](RE_SPEC_TextEdit.md) |
+| Terminal | 1 | Menus, shortcuts, the ten profiles with their defaults and Preferences are done. Open: tabs in the title bar, compact Inspector, key mappings, window groups, `.terminal` files, the emulator's details | [Spec](RE_SPEC_Terminal.md) |
 
 ## Parts without a spec of their own (level 0)
 
 Some have findings in other specs; `dev/re-tool find NAME` lists them, `dev/re-tool inventory NAME` what a port has to cover.
 
-- **Desktop:** Mission Control, Launchpad, Command-Tab, Spaces and full screen, minimize and open/close animations, Force Quit, lock screen, Stacks, volume and brightness displays, sounds, cursors.
+- **Desktop:** Command-Tab, minimize and open/close animations, lock screen, Stacks, volume and brightness displays, sounds, cursors.
 - **Settings panes:** every pane except General, Displays and Notifications.
-- **Programs:** TextEdit, Preview, QuickTime Player, iTunes, Calendar, Mail, Notes, Stickies, Activity Monitor, Font Book, Messages, App Store.
-- **Seen in `dev/compare-all` on 2026-12-31**, with nothing audited: Activity Monitor, Calendar, Notes and iTunes have the design of an earlier system (tabs below the list, tan title bar, lined yellow paper, side bar), not that of 10.9; Force Quit has a Close button and other text; most settings panes have their own layout and order instead of the original's.
+- **Programs:** Preview, QuickTime Player, iTunes, Calendar, Mail, Notes, Stickies, Activity Monitor, Font Book, Messages, App Store.
+- **Seen in `dev/compare-all` on 2026-12-31**, with nothing audited: Activity Monitor, Calendar, Notes and iTunes have the design of an earlier system (tabs below the list, tan title bar, lined yellow paper, side bar), not that of 10.9; most settings panes have their own layout and order instead of the original's.
 - **Shared panels:** Open/Save, Print, Font, Color, Quick Look as used by all programs.
 
 ## In 10.9 but with no program of its own in `src/apps/`
@@ -78,5 +82,6 @@ Only what Linux or the outside world makes impossible, or what the user decided.
   by role, in AppKit's modifier order ([Menu shortcuts](../mavericks-porting.md#menu-shortcuts)).
 - The menu's submenu arrow is a drawn triangle (user's decision).
 - Terminal's menu shortcuts (user's decision 2026-12-30, docs/re/RE_SPEC_Terminal.md §3): Command is physically Ctrl, which the shell needs for ^C/^D/^Z/^R/^W/^S/^Q/^H/^M, so conflicting ⌘X shortcuts stay on Ctrl+Shift+X and their ⇧⌘X partners on Ctrl+Shift+Alt+X (menus show the shifted glyphs); safe combinations map directly (⌥⌘X → Ctrl+Alt+X, ⌃⌘X → Ctrl+Meta+X, ⌘+navigation keys → Ctrl+same).
+- Terminal's Option key is Meta from the start, as Linux programs expect; 10.9's is not.
 - Terminal's Secure Keyboard Entry has no Wayland equivalent (not ported).
 - Terminal's "Default login shell" cannot run /usr/bin/login as on macOS (Linux login(1) needs root for a user session); the port starts $SHELL and synthesizes the "Last login:" line itself.

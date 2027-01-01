@@ -1,5 +1,5 @@
 // Draws a theme "fill" behind whatever it is placed in: a plain colour, a
-// top-to-bottom gradient, or a picture that stretches, covers or contains
+// top-to-bottom or radial gradient, or a picture that stretches, covers or contains
 // (docs/themes/, "Fills").
 //
 // Usage:  Fill { anchors.fill: parent; fill: theme.panel.background; themeDirectory: ... }
@@ -20,7 +20,8 @@ Item {
     property var corners: [fill.radius ?? 0, fill.radius ?? 0, fill.radius ?? 0, fill.radius ?? 0]
 
     readonly property bool isColor: fill.color !== undefined
-    readonly property bool isGradient: fill.gradient !== undefined
+    readonly property bool isRadial: fill.gradient !== undefined && fill.radial !== undefined
+    readonly property bool isGradient: fill.gradient !== undefined && !isRadial
     readonly property bool isImage: fill.image !== undefined
 
     Rectangle {
@@ -73,6 +74,14 @@ Item {
         Connections {
             target: root
             function onFillChanged() { gradientBox.rebuildStops() }
+        }
+    }
+
+    Loader {
+        anchors.fill: parent
+        active: root.isRadial
+        sourceComponent: RadialGlow {
+            fill: root.fill
         }
     }
 

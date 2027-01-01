@@ -78,6 +78,8 @@ public:
     static bool transientScrollBars();
     // One of the Go menu's 16 pt pictures; null if the theme has none.
     static QIcon menuPicture(const QString &name);
+    // The file the shell writes what it shows now to.
+    static QString shellSettingsPath();
     static QString themeDirectory();
     static QString assetPath(const QString &relative);
     static QString appDisplayName(const QString &appId, const QString &plainFallback);
@@ -100,6 +102,8 @@ public:
 
 signals:
     void changed();
+    // The user changed something about the desktop, a look or not.
+    void choicesChanged();
 
 protected:
     bool eventFilter(QObject *o, QEvent *e) override;

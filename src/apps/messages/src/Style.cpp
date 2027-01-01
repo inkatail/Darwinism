@@ -396,20 +396,6 @@ QString Style::assetPath(const QString &relative)
     return QFile::exists(p) ? p : QString();
 }
 
-static bool messagesTransientScrollBars()
-{
-    QFile plain(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation)
-                + QStringLiteral("/darwinism/plain.json"));
-    if (plain.open(QIODevice::ReadOnly)) {
-        const QString mode = QJsonDocument::fromJson(plain.readAll()).object()
-                                 .value(QStringLiteral("interface")).toObject()
-                                 .value(QStringLiteral("scroll_bars")).toString();
-        if (mode == QLatin1String("always"))
-            return false;
-    }
-    return true;
-}
-
 namespace {
 // Gives every scroll bar the overlay drawing as soon as it exists.
 class ScrollBarWatcher : public QObject {
@@ -432,7 +418,7 @@ protected:
 
 void Style::watchScrollBars()
 {
-    if (!messagesTransientScrollBars())
+    if (!OverlayScrollBar::wanted())
         return;
     qApp->installEventFilter(new ScrollBarWatcher(qApp));
     connect(this, &Style::changed, qApp, [] {
@@ -447,7 +433,7 @@ QString Style::styleSheet() const
 {
     const Palette &p = m_p;
     const QString fam = m_family;
-    const bool hideBars = messagesTransientScrollBars();
+    const bool hideBars = OverlayScrollBar::wanted();
     // OverlayScrollBar draws the ones over the contents; the sheet only gives
     // them its size.
     const QString barSize = hideBars ? QStringLiteral("width: 16px; margin: 0;") : QStringLiteral("width: 11px; margin: 2px 1px 2px 0;");

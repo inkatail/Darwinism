@@ -18,6 +18,8 @@ PanelWindow {
     property var sounds: null
     property bool concealed: false
     // Where the dock is, and how much of this screen's right side it takes.
+    // Whether the window with the desktop's options is open.
+    property bool optionsShown: false
     property string dockPosition: "bottom"
     property real roomAtRight: 0
 
@@ -61,6 +63,7 @@ PanelWindow {
             sounds: background.sounds
             dockPosition: background.dockPosition
             roomAtRight: background.roomAtRight
+            optionsShown: background.optionsShown
         }
     }
 }

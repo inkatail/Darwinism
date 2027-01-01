@@ -6,6 +6,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Wayland
 import Shell.Native
+import "MenuShortcuts.js" as MenuShortcuts
 import "ThemeValues.js" as ThemeValues
 
 PanelWindow {
@@ -115,8 +116,10 @@ PanelWindow {
     // The logo's drawing as a part of the glass, or null.
     readonly property Component glassLogo: isGlass ? glass.logo : null
 
-    readonly property bool translucentMenuBar:
-        choices?.value("panel", "translucent_menu_bar") ?? layout.translucent_menu_bar ?? false
+    // Solid over a full screen window: the desktop that would show through is
+    // not behind it.
+    readonly property bool translucentMenuBar: !hidesInFullscreen
+        && (choices?.value("panel", "translucent_menu_bar") ?? layout.translucent_menu_bar ?? false)
 
     Desktops {
         id: desktops
@@ -246,6 +249,7 @@ PanelWindow {
         desktops.setFullscreenBar(
             panel.screen?.name ?? "",
             panel.hidesInFullscreen && panel.inView && !panel.concealed,
+            panel.looks.full_screen_titles ?? true,
             panel.atBottom ? 0 : panel.height,
             panel.hideMotion.duration_ms ?? 220,
             panel.hideMotion.curve ?? "ease-in-out"
@@ -307,7 +311,7 @@ PanelWindow {
         Fill {
             id: background
             visible: !panel.isGlass
-            fill: panel.looks.background
+            fill: (panel.translucentMenuBar ? panel.looks.background_translucent : undefined) ?? panel.looks.background
             opacity: panel.translucentMenuBar
                      ? Math.max(0, Math.min(1, panel.choices?.value("blur", "panel_opacity")
                         ?? panel.settings.theme.blur?.panel_opacity ?? 1)) : 1
@@ -383,13 +387,28 @@ PanelWindow {
             id: rightItems
             anchors {
                 right: parent.right
-                rightMargin: panel.looks.edge_padding
+                rightMargin: panel.looks.edge_padding + (leaveFullScreen.item?.width ?? 0)
                 top: background.top
                 bottom: background.bottom
             }
             names: panel.itemsAt("right")
             panel: panel
             opacity: (panel.isActiveDisplay || panel.menuShowing || panel.openTitle !== null) ? 1.0 : 0.5
+        }
+    }
+
+    Loader {
+        id: leaveFullScreen
+        active: panel.looks.leave_full_screen !== undefined && panel.latchedFullscreenWindow !== null
+        parent: panelArea
+        anchors {
+            right: parent.right
+            top: parent.top
+            bottom: parent.bottom
+        }
+        sourceComponent: LeaveFullScreen {
+            bar: panel
+            application: panel.latchedFullscreenWindow
         }
     }
 
@@ -424,7 +443,14 @@ PanelWindow {
         function onActiveToplevelChanged() {
             panel.closeMenu()
             panel.updateFullscreenLatch()
+            // Each program has its own search.
+            const program = ToplevelManager.activeToplevel?.appId ?? ""
+            if (program !== searchedProgram && menuSearch.item !== null) {
+                menuSearch.item.text = ""
+            }
+            searchedProgram = program
         }
+        property string searchedProgram: ""
     }
 
     // Runs a config menu entry: one of the shell's actions (`action`, such as
@@ -562,8 +588,75 @@ PanelWindow {
         }
     }
 
+    // The title whose menu has the shortcut just pressed lights up for
+    // [panel] title_flash_ms, and the program does the rest.
+    property var flashedTitle: null
+    readonly property var menuShortcuts: (panel.looks.title_flash_ms ?? 0) <= 0 ? []
+        : MenuShortcuts.byTitle(panel.titles)
+    MenuKeys {
+        combinations: panel.menuShortcuts.map(one => one.keys)
+        onPressed: index => {
+            const title = panel.menuShortcuts[index]?.title
+            if (title !== undefined && !panel.menuShowing) {
+                panel.flashedTitle = title
+                titleFlash.restart()
+            }
+        }
+    }
+    Timer {
+        id: titleFlash
+        interval: panel.looks.title_flash_ms ?? 0
+        onTriggered: panel.flashedTitle = null
+    }
+
+    // The search of a program's menus, in the menus [panel.menu_search] names.
+    readonly property var menuSearchWords: layout.menu_search ?? null
+    function hasMenuSearch(title) {
+        return title !== null && title.ofProgram && menuSearch.item !== null
+            && (menuSearchWords?.titles ?? []).includes(title.text)
+    }
+    // The action "help_menu".
+    function toggleSearchedMenu() {
+        const title = titles.find(one => one.visible && one.ofProgram
+            && (menuSearchWords?.titles ?? []).includes(one.text))
+        if (title !== undefined) {
+            toggleMenu(title)
+        }
+    }
+    Loader {
+        id: menuSearch
+        active: panel.menuSearchWords !== null && panel.settings.theme.menu.search !== undefined
+        sourceComponent: MenuSearch {
+            looks: panel.settings.theme.menu.search
+            words: panel.menuSearchWords
+            shown: panel.hasMenuSearch(panel.openTitle)
+            // The program's other menus, in their order. They stay as they
+            // were while the menu fades.
+            onShownChanged: {
+                if (!shown) {
+                    menus = menus.slice()
+                    return
+                }
+                menus = Qt.binding(() => panel.titles
+                    .filter(title => title.ofProgram && title.visible && title !== panel.shownTitle)
+                    .sort((first, second) => first.mapToItem(null, 0, 0).x - second.mapToItem(null, 0, 0).x)
+                    .map(title => ({ title: title, label: title.text, items: title.menuItems })))
+                // Some programs fill a menu only as it opens.
+                menus.forEach(menu => menu.title.opening())
+            }
+        }
+    }
+
     MenuOverlay {
         id: titleMenu
+        search: panel.hasMenuSearch(panel.shownTitle) ? menuSearch.item : null
+        placeOfTitle: title => title.mapToItem(null, 0, 0).x - title.litOverhang[0]
+        onResultChosen: result => {
+            panel.closeMenu()
+            if (result.id !== null) {
+                result.title.chosen(result.id)
+            }
+        }
         screen: panel.screen
         settings: panel.settings
         open: panel.openTitle !== null
@@ -572,7 +665,7 @@ PanelWindow {
         popover: panel.shownTitle?.popover ?? null
 
         // Hangs from the panel's inner edge, aligned with the title's box.
-        menuX: panel.shownTitle ? panel.shownTitle.mapToItem(null, 0, 0).x - panel.shownTitle.boxOverhang : 0
+        menuX: panel.shownTitle ? panel.shownTitle.mapToItem(null, 0, 0).x - panel.shownTitle.litOverhang[0] : 0
         menuY: panel.atBottom ? screen.height - panel.height - menuHeight : panel.height
         squareTop: !panel.atBottom
 

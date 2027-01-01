@@ -15,7 +15,8 @@ class KeyboardLayouts : public QObject
 {
     Q_OBJECT
     Q_PROPERTY(QStringList names READ names NOTIFY changed)
-    // The layouts' short codes, such as "pl" for "Polish"; "" where unknown.
+    // The layouts as XKB names them, such as "pl" for "Polish" and
+    // "pl(dvorak)" for "Polish (Dvorak)"; "" where unknown.
     Q_PROPERTY(QStringList codes READ codes NOTIFY changed)
     Q_PROPERTY(int current READ current NOTIFY changed)
 

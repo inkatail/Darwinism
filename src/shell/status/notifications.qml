@@ -15,12 +15,29 @@ StatusItem {
     // The greyed picture's grey is its own.
     pictureTinted: iconName !== quietIcon || lit
 
+    // Lit only while the button is down, not for as long as the list is open.
+    held: pressed && !withOption
+
+    // Opened by a press held longer than this, the list goes as it is let go.
+    readonly property int longPress: 500
+    property bool openedByPress: false
+    property real pressedSince: 0
+
     // With Option held, a press turns Do Not Disturb on or off instead.
     onActivated: {
-        if ((pressModifiers & Qt.AltModifier) && banners !== null) {
+        openedByPress = false
+        if (withOption && banners !== null) {
             banners.switchQuiet(!banners.doNotDisturb)
         } else {
+            openedByPress = !panel.shell.notificationListOpen
+            pressedSince = Date.now()
             panel.shell.run("notification_list")
         }
+    }
+    onReleased: {
+        if (openedByPress && Date.now() - pressedSince > longPress) {
+            panel.shell.run("notification_list")
+        }
+        openedByPress = false
     }
 }

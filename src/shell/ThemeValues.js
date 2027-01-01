@@ -38,6 +38,18 @@ function gradientPositions(fill) {
     return positions
 }
 
+// A theme's curve as QML's easing.bezierCurve: four numbers as in CSS, or a
+// name, which then is the curve CSS and Core Animation know by it.
+function bezier(curve) {
+    const named = {
+        "linear": [0, 0, 1, 1], "ease": [0.25, 0.1, 0.25, 1], "ease-in": [0.42, 0, 1, 1],
+        "ease-out": [0, 0, 0.58, 1], "ease-in-out": [0.42, 0, 0.58, 1]
+    }
+    const points = typeof curve === "object" && curve !== null && curve.length === 4
+        ? Array.from(curve) : named[curve] ?? named["ease-in-out"]
+    return points.concat([1, 1])
+}
+
 // Maps "linear", "ease-in", "ease-out", "ease-in-out", and cubic/quart variants
 // to a QML easing type; anything else gets "ease-in-out".
 function easing(curve) {

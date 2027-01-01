@@ -1099,6 +1099,7 @@ class simple_decoration_node_t : public wf::scene::node_t, public wf::pointer_in
             view->damage();
             size = dims;
             layout.set_fixed_size(has_fixed_size(view));
+            layout.set_zoom_enabled(!is_at_largest_size(view));
             layout.set_fullscreen(view->toplevel()->current().fullscreen);
             layout.resize(size.width, size.height);
             update_decoration_size();
@@ -1120,6 +1121,17 @@ class simple_decoration_node_t : public wf::scene::node_t, public wf::pointer_in
         const wf::dimensions_t least   = view->toplevel()->get_min_size();
         const wf::dimensions_t largest = view->toplevel()->get_max_size();
         return (least.width > 0) && (least.height > 0) && (least == largest);
+    }
+
+    // Nothing to zoom: the window may only be made smaller (About This Mac's
+    // Storage page).
+    static bool is_at_largest_size(const std::shared_ptr<wf::toplevel_view_interface_t>& view)
+    {
+        const wf::dimensions_t largest = view->toplevel()->get_max_size();
+        const auto state = view->toplevel()->current();
+        const int width  = state.geometry.width - state.margins.left - state.margins.right;
+        const int height = state.geometry.height - state.margins.top - state.margins.bottom;
+        return (largest.width > 0) && (largest.height > 0) && (width >= largest.width) && (height >= largest.height);
     }
 
     void update_decoration_size()
@@ -1229,6 +1241,7 @@ wf::simple_decorator_t::simple_decorator_t(wayfire_toplevel_view view, bool tool
     this->view = view;
     view_while_alive = view->weak_from_this();
     deco = std::make_shared<simple_decoration_node_t>(view, style, std::move(hover_callback));
+    deco->theme.set_program(view->get_app_id());
     deco->theme.set_tool_bar_joined(tool_bar_joined);
     deco->theme.set_fullscreen_button_suppressed(fullscreen_suppressed);
     deco->theme.set_utility_window(utility_window);

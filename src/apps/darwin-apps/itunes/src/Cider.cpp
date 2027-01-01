@@ -103,7 +103,7 @@ QString Cider::command()
             return path;
     }
     for (const QString &dir : {QDir::homePath() + QStringLiteral("/Applications"), QDir::homePath() + QStringLiteral("/AppImages"),
-                               QDir::homePath() + QStringLiteral("/Downloads"), QDir::homePath() + QStringLiteral("/.local/bin")}) {
+                               QStandardPaths::writableLocation(QStandardPaths::DownloadLocation), QDir::homePath() + QStringLiteral("/.local/bin")}) {
         const QStringList images = QDir(dir).entryList({QStringLiteral("[Cc]ider*.AppImage")}, QDir::Files, QDir::Time);
         if (!images.isEmpty())
             return QDir(dir).filePath(images.first());

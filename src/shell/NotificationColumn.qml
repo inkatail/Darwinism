@@ -117,14 +117,6 @@ Item {
         elide: Text.ElideRight
     }
 
-    ListText {
-        visible: column.owner.sections.length === 0
-        anchors.horizontalCenter: parent.horizontalCenter
-        y: column.looks.empty_text_top ?? 280
-        text: column.words.none_label ?? "No notifications"
-        font.bold: true
-    }
-
     Flickable {
         id: entries
         y: column.looks.top ?? 0
@@ -164,6 +156,19 @@ Item {
             property: "contentY"
             duration: 200
             easing.type: Easing.OutQuad
+        }
+
+        ListText {
+            visible: column.owner.sections.length === 0
+            anchors.horizontalCenter: parent.horizontalCenter
+            role: column.fonts.notification_list_empty !== undefined ? "notification_list_empty" : "notification_list"
+            // In the middle of all that scrolls, the Do Not Disturb row
+            // included, or at the theme's height below the list's top.
+            y: column.looks.empty_text_centered ?? false
+                ? Math.round((entries.height + column.quietHeight - height) / 2)
+                : (column.looks.empty_text_top ?? 280) + column.quietHeight - entries.y
+            text: column.words.none_label ?? "No notifications"
+            font.bold: true
         }
 
         Column {

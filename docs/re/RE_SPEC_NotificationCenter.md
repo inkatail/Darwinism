@@ -35,6 +35,13 @@ Level 2 (see [PARITY.md](PARITY.md)). Not compared in Graphite.
   `max(40, dock + bar)`.
 - Times: "now", "%m ago", the time, "Yesterday, time", "%@ days ago", the short
   date; renewed each minute.
+- "No New Notifications": Helvetica Bold 15 (`NCNotificationTableController.nib`), its middle on the middle of
+  the table (constraint at `addSubview:` of `_noMessagesTF`), whose height includes the Do Not Disturb row
+  scrolled out of sight; so half of that row above the middle of what is seen.
+- **Status item** (`NCStatusButtonCell`): highlighted only while the button is down on it, and not with
+  Option (`isHighlighted` @0x10000b66c); never for the open list. The blue is 30 wide, from 2
+  left of the 27 wide picture (`drawInteriorWithFrame:inView:` @0x10000b34c). The list opens as the button goes down;
+  let go after more than 0.5 s, it closes again (`statusItemClicked:` @0x10001a243).
 - Five entries for each application [INFERRED from the preference's default].
 
 ## Banners and alerts
@@ -46,8 +53,14 @@ Level 2 (see [PARITY.md](PARITY.md)). Not compared in Graphite.
 - Arriving takes 0.7 s, ease in and out: turned 93° about the horizontal axis with
   its anchor 64 in front, perspective -1/1317, 15 lower. Leaving by itself or by a click:
   to the right, fading, 0.6 s. Closed or replaced: a fade of 0.25 s.
-- An alert stays until answered. Buttons 56 × 22, font 11, 8 from the top and right, 6
-  apart.
+- An alert stays until answered. Buttons 56 × 23, font 11, 7 from the top and right, 5
+  apart (`NCAlert.nib`, bezel style 11).
+- A button with more to choose from (`-[NCAlertButton mouseDown:]` 0x10004ec26): held for
+  0.25 s it opens a menu, a click is its first action. One that is only a menu opens it at
+  once and shows `popdownArrow` while the pointer is over the alert (0x100029a66). The menu
+  ends at the button's right edge (`_buildAndShowMenu` 0x10004f33c). In the port an alert's actions
+  after the first are that menu; the hint `x-darwinism-action-menu` makes
+  the button only a menu. Compared with a picture.
 - With a sender's picture, the application's icon appears small, at 16.
 - With Do Not Disturb on there is no banner and no sound.
 

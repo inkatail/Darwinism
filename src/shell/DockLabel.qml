@@ -45,7 +45,10 @@ Item {
 
         Text {
             id: name
-            anchors.centerIn: parent
+            anchors.horizontalCenter: parent.horizontalCenter
+            // On the theme's baseline, from the bubble's top; else centred.
+            y: label.looks.text_baseline !== undefined ? label.looks.text_baseline - baselineOffset
+                                                       : (parent.height - height) / 2
             text: label.text
             // A long name is cut in its middle.
             width: label.looks.max_text_width > 0 ? Math.min(implicitWidth, label.looks.max_text_width)

@@ -355,7 +355,7 @@ Ruler::Ruler(QTextEdit *editor, QWidget *parent)
         m_lists->setProperty("aquaArrowColor", dk ? QColor(200, 200, 202) : QColor(84, 84, 84));
         m_spacing->setProperty("aquaArrowColor", dk ? QColor(200, 200, 202) : QColor(64, 64, 64));
     }
-    m_lists->setMinimumTextWidth(mav ? 14 : 64);
+    m_lists->setMinimumTextWidth(mav ? 10 : 64);
     if (mav && !Theme::mojave()) {
         auto *pair = new QHBoxLayout;
         pair->setContentsMargins(0, 0, 0, 0);
@@ -547,14 +547,20 @@ qreal Ruler::originX() const
 {
     const QPoint vp = m_editor->viewport()->mapTo(window(), QPoint(0, 0));
     const QPoint me = mapTo(window(), QPoint(0, 0));
-    return vp.x() - me.x() + m_editor->document()->documentMargin() - m_editor->horizontalScrollBar()->value();
+    return vp.x() - me.x() + m_editor->document()->documentMargin() * m_scale - m_editor->horizontalScrollBar()->value();
 }
 
 qreal Ruler::textWidth() const
 {
     const QTextDocument *d = m_editor->document();
     const qreal w = d->textWidth() > 0 ? d->textWidth() : m_editor->viewport()->width();
-    return w - 2 * d->documentMargin();
+    return w - 2 * d->documentMargin() * m_scale;
+}
+
+void Ruler::setScale(qreal scale)
+{
+    m_scale = scale;
+    update();
 }
 
 void Ruler::paintEvent(QPaintEvent *)
@@ -565,7 +571,7 @@ void Ruler::paintEvent(QPaintEvent *)
     p.fillRect(QRect(0, height() - 1, width(), 1), c.mojave && !c.dark ? QColor(216, 216, 216) : c.dark ? QColor(14, 14, 14) : QColor(150, 150, 150));
 
     const qreal ox = originX();
-    const qreal inch = 72 * pxPerPt();
+    const qreal inch = 72 * pxPerPt() * m_scale;
     const qreal tw = textWidth();
     const QColor tick = c.mojave ? (c.dark ? QColor(110, 110, 112) : QColor(181, 181, 181)) : c.dark ? QColor(170, 170, 170) : QColor(76, 76, 76);
     const QColor figure = c.mojave ? (c.dark ? QColor(220, 220, 222) : QColor(37, 37, 37)) : c.dark ? QColor(150, 150, 150) : QColor(118, 118, 118);
@@ -611,7 +617,7 @@ void Ruler::paintEvent(QPaintEvent *)
             tabMark(ox + x, QTextOption::LeftTab);
     }
     for (int i = 0; i < tabs.size(); ++i) {
-        qreal x = ox + tabs[i].position;
+        qreal x = ox + tabs[i].position * m_scale;
         if (m_drag == TabStop && m_dragTab == i)
             x = m_dragX;
         if (m_drag == TabStop && m_dragTab == i && m_dragOff)
@@ -619,9 +625,9 @@ void Ruler::paintEvent(QPaintEvent *)
         tabMark(x, tabs[i].type);
     }
 
-    qreal left = ox + m_fmt.leftMargin();
-    qreal first = ox + m_fmt.leftMargin() + m_fmt.textIndent();
-    qreal right = ox + tw - m_fmt.rightMargin();
+    qreal left = ox + m_fmt.leftMargin() * m_scale;
+    qreal first = ox + (m_fmt.leftMargin() + m_fmt.textIndent()) * m_scale;
+    qreal right = ox + tw - m_fmt.rightMargin() * m_scale;
     if (m_drag == LeftIndent)
         left = m_dragX;
     else if (m_drag == FirstLine)
@@ -642,9 +648,9 @@ Ruler::Marker Ruler::markerAt(const QPoint &pt, int *tabIndex) const
 {
     const qreal ox = originX();
     const int base = rulerBase();
-    const qreal left = ox + m_fmt.leftMargin();
-    const qreal first = left + m_fmt.textIndent();
-    const qreal right = ox + textWidth() - m_fmt.rightMargin();
+    const qreal left = ox + m_fmt.leftMargin() * m_scale;
+    const qreal first = left + m_fmt.textIndent() * m_scale;
+    const qreal right = ox + textWidth() - m_fmt.rightMargin() * m_scale;
     if (pt.y() < stripTop())
         return None;
     if (pt.y() <= base - 8 && qAbs(pt.x() - first) <= 5)
@@ -655,7 +661,7 @@ Ruler::Marker Ruler::markerAt(const QPoint &pt, int *tabIndex) const
         return RightIndent;
     const QList<QTextOption::Tab> tabs = m_fmt.tabPositions();
     for (int i = 0; i < tabs.size(); ++i)
-        if (qAbs(pt.x() - (ox + tabs[i].position)) <= 5 && pt.y() >= base - 11 && pt.y() <= base) {
+        if (qAbs(pt.x() - (ox + tabs[i].position * m_scale)) <= 5 && pt.y() >= base - 11 && pt.y() <= base) {
             if (tabIndex)
                 *tabIndex = i;
             return TabStop;
@@ -673,8 +679,8 @@ void Ruler::mousePressEvent(QMouseEvent *e)
     m_dragOff = false;
     m_dragX = e->pos().x();
     if (m_drag == None) {
-        const qreal pos = e->pos().x() - originX();
-        if (pos > 0 && pos < textWidth()) {
+        const qreal pos = (e->pos().x() - originX()) / m_scale;
+        if (pos > 0 && pos < textWidth() / m_scale) {
             const QTextOption::TabType kind = m_tabType;
             mergeBlock([pos, kind](QTextBlockFormat &f) {
                 QList<QTextOption::Tab> tabs = f.tabPositions();
@@ -703,7 +709,7 @@ void Ruler::mouseMoveEvent(QMouseEvent *e)
         setCursor(markerAt(e->pos(), nullptr) != None ? Qt::SizeHorCursor : Qt::ArrowCursor);
         return;
     }
-    const qreal eighth = 9 * pxPerPt();
+    const qreal eighth = 9 * pxPerPt() * m_scale;
     const qreal ox = originX();
     m_dragX = ox + qRound((e->pos().x() - ox) / eighth) * eighth;
     m_dragOff = m_drag == TabStop && (e->pos().y() > height() + 12 || e->pos().y() < stripTop() - 16);
@@ -714,7 +720,7 @@ void Ruler::mouseReleaseEvent(QMouseEvent *)
 {
     const Marker m = m_drag;
     m_drag = None;
-    const qreal pos = qMax<qreal>(0, m_dragX - originX());
+    const qreal pos = qMax<qreal>(0, m_dragX - originX()) / m_scale;
     switch (m) {
     case LeftIndent: {
         mergeBlock([pos](QTextBlockFormat &f) {
@@ -728,7 +734,7 @@ void Ruler::mouseReleaseEvent(QMouseEvent *)
         mergeBlock([pos](QTextBlockFormat &f) { f.setTextIndent(pos - f.leftMargin()); });
         break;
     case RightIndent: {
-        const qreal right = qMax<qreal>(0, textWidth() - pos);
+        const qreal right = qMax<qreal>(0, textWidth() / m_scale - pos);
         mergeBlock([right](QTextBlockFormat &f) { f.setRightMargin(right); });
         break;
     }

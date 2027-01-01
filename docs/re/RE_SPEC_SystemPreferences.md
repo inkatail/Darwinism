@@ -16,6 +16,7 @@
 Level 2 (see [PARITY.md](PARITY.md)). This spec is the window; panes have their own.
 
 - Not built: opening a search result at its place inside a pane (6.6).
+- Panes have the original's names (`NSPrefPaneIconLabel` of each `.prefPane`: Dock, Mission Control, Desktop & Screen Saver, App Store) [VERIFIED]. The Dock's also holds the menu bar's settings. Bluetooth is always listed. App Icons & Names, App Style, Default Apps, Extensions, Login Items, Theme and Windows are the port's own; Dictation & Speech, iCloud, Ink, Internet Accounts, Parental Controls, Startup Disk and Time Machine are missing.
 - [UNKNOWN] The exact style mask, some constants of the overview's grid, the tool bar's height from the code (§11).
 
 What was found and done is in §10.

@@ -22,6 +22,7 @@
 #include "ToolbarSheet.h"
 #include "Views.h"
 #include "Volumes.h"
+#include "WindowOrigin.h"
 #ifdef HAVE_WAYLAND_APPMENU
 #include "WaylandAppMenu.h"
 #include "WaylandToplevels.h"
@@ -222,6 +223,9 @@ public:
 protected:
     void paintEvent(QPaintEvent *) override
     {
+        // Mavericks' flow draws its own lower edge.
+        if (orientation() == Qt::Vertical && Theme::mavericks())
+            return;
         QPainter p(this);
         p.fillRect(rect(), orientation() == Qt::Horizontal ? Theme::c().sidebarBorder : Theme::c().headerLine);
     }
@@ -505,7 +509,7 @@ FinderWindow::FinderWindow(const QString &path, const WindowOptions &opts, QWidg
         }
     });
     connect(m_fsAnim, &QVariantAnimation::finished, this, [this] {
-        if (isFullScreen() && m_fsTitleHidden && !m_fsBarShown)
+        if (isFullScreen() && m_fsTitleHidden && !m_fsBarShown && !fullscreenToolbarStays())
             m_toolbar->hide();
     });
 #ifdef HAVE_DBUS
@@ -616,12 +620,13 @@ void FinderWindow::buildUi()
     m_columns = new FinderColumnView;
     m_coverList = new FinderListView;
     m_coverPage = new LineSplitter(Qt::Vertical);
-    m_coverPage->setHandleWidth(1);
+    // Mavericks drags the flow's own grip (CoverFlow::gripRect).
+    m_coverPage->setHandleWidth(Theme::mavericks() ? 0 : 1);
     m_coverPage->setChildrenCollapsible(false);
     m_cover = new CoverFlow(m_coverList);
     m_coverPage->addWidget(m_cover);
     m_coverPage->addWidget(m_coverList);
-    m_coverPage->setSizes({280, 300});
+    m_coverPage->setSizes(Theme::mavericks() ? QList<int>{300, 300} : QList<int>{280, 300});
     m_stack->addWidget(m_icons);
     m_stack->addWidget(m_list);
     m_stack->addWidget(m_columns);
@@ -631,8 +636,7 @@ void FinderWindow::buildUi()
     m_stack->addWidget(m_airDrop);
 #endif
 
-    m_columns->setModel(m_model);
-    connect(m_columns->selectionModel(), &QItemSelectionModel::selectionChanged, this, &FinderWindow::scheduleStatus);
+    attachColumns(m_model);
     connect(m_columns, &FinderColumnView::columnCreated, this, [this](QAbstractItemView *col) {
         col->installEventFilter(this);
         col->setContextMenuPolicy(Qt::CustomContextMenu);
@@ -736,16 +740,17 @@ void FinderWindow::buildUi()
     for (FinderListView *lv : {m_list, m_coverList}) {
         QHeaderView *header = lv->header();
         header->setContextMenuPolicy(Qt::CustomContextMenu);
-        connect(header, &QWidget::customContextMenuRequested, this, [this, header](const QPoint &pos) {
+        connect(header, &QWidget::customContextMenuRequested, this, [this, lv, header](const QPoint &pos) {
+            const QString scope = lv->columnScope();
             QMenu menu(this);
             for (int column : {Col::Date, Col::Created, Col::LastOpened, Col::Added, Col::Size, Col::Kind, Col::Version,
                                Col::Comments, Col::Tags}) {
-                QAction *a = menu.addAction(columnTitle(column), this, [column] {
-                    QSettings().setValue(columnKey(column), !columnShown(column));
+                QAction *a = menu.addAction(columnTitle(column), this, [column, scope] {
+                    QSettings().setValue(columnKey(column, scope), !columnShown(column, scope));
                     PrefsNotifier::instance().notify();
                 });
                 a->setCheckable(true);
-                a->setChecked(columnShown(column));
+                a->setChecked(columnShown(column, scope));
             }
             menu.exec(header->mapToGlobal(pos));
         });
@@ -756,7 +761,7 @@ void FinderWindow::buildUi()
     connect(&m_statusDelay, &QTimer::timeout, this, &FinderWindow::updateStatus);
     m_smartTimer.setInterval(8000);
     connect(&m_smartTimer, &QTimer::timeout, this, &FinderWindow::refreshSmartFolder);
-    connect(m_scope, &ScopeBar::saveClicked, this, [this] { newSmartFolder(true); });
+    connect(m_scope, &ScopeBar::saveClicked, this, &FinderWindow::saveSearch);
     m_searchDelay.setSingleShot(true);
     m_searchDelay.setInterval(350);
     connect(&m_searchDelay, &QTimer::timeout, this, &FinderWindow::startSearch);
@@ -823,13 +828,16 @@ void FinderWindow::buildUi()
                 a->setCheckable(true);
                 a->setChecked(i == now);
             }
+            // Without its shortcut.
+            const QAction *hide = m_act.value(QStringLiteral("toolbar"));
+            menu.addAction(hide->text(), hide, &QAction::trigger);
             menu.addSeparator();
-            menu.addAction(tr("Remove Item"), this, [this, item] {
-                QStringList items = m_toolbar->items();
-                items.removeAt(item);
-                m_toolbar->setItems(items);
-            })->setEnabled(item >= 0);
-            menu.addSeparator();
+            if (item >= 0)
+                menu.addAction(tr("Remove Item"), this, [this, item] {
+                    QStringList items = m_toolbar->items();
+                    items.removeAt(item);
+                    m_toolbar->setItems(items);
+                });
             menu.addAction(m_act.value(QStringLiteral("customizeToolbar")));
             menu.exec(globalPos);
             return;
@@ -1143,7 +1151,7 @@ void FinderWindow::buildActions()
         w->show();
     });
     act(QStringLiteral("newFolder"), tr("New Folder"), key("Ctrl+Shift+N"), [this] { newFolder(); });
-    act(QStringLiteral("newSmartFolder"), tr("New Smart Folder"), key("Ctrl+Alt+N"), [this] { newSmartFolder(false); });
+    act(QStringLiteral("newSmartFolder"), tr("New Smart Folder"), key("Ctrl+Alt+N"), [this] { newSmartFolder(); });
     act(QStringLiteral("newBurnFolder"), tr("New Burn Folder"), K(), [this] { newBurnFolder(); });
     // MenuBar.nib: Command+Control+N. Keep the existing Darwinism Ctrl+Meta
     // convention for Command+Control (also used by QuickTime and TextEdit).
@@ -1226,6 +1234,7 @@ void FinderWindow::buildActions()
             loc.kind = Location::Search;
             loc.path = currentDir().isEmpty() ? QDir::homePath() : currentDir();
             loc.scope = FileUtil::searchScopePreference() == 1 ? 1 : 0;
+            loc.begun = Location::Found;
             navigate(loc);
         }
         m_toolbar->search->focusField();
@@ -1296,9 +1305,10 @@ void FinderWindow::buildActions()
     act(QStringLiteral("customizeToolbar"), tr("Customize Toolbar…"), K(), [this] {
         if (!m_toolbar->toolbarVisible())
             m_act.value(QStringLiteral("toolbar"))->trigger();
-        if (!m_toolbarSheet)
-            m_toolbarSheet = new ToolbarSheet(m_toolbar, m_frame);
-        m_toolbarSheet->show();
+        if (m_toolbarSheet)
+            return;
+        m_toolbarSheet = new ToolbarSheet(m_toolbar, m_frame);
+        m_toolbarSheet->comeOut();
     })->setEnabled(Theme::mavericks());
     act(QStringLiteral("fullScreen"), tr("Enter Full Screen"), key("Ctrl+Meta+F"), [this] {
         isFullScreen() ? showNormal() : showFullScreen();
@@ -1918,7 +1928,7 @@ void FinderWindow::updateMenus()
     a("redo")->setText(redo.isEmpty() ? tr("Redo") : redo);
     for (int i = 0; i < 4; ++i)
         m_act.value(QStringLiteral("view%1").arg(i))->setChecked(m_mode == i);
-    m_act.value(QStringLiteral("view2"))->setEnabled(folder);
+    m_act.value(QStringLiteral("view2"))->setEnabled(offersColumns(tab().loc));
     a("cleanUp")->setEnabled(m_mode == Icons && !isGrouped());
     a("tabBar")->setText(m_tabBar->isVisible() ? tr("Hide Tab Bar") : tr("Show Tab Bar"));
     a("pathBar")->setText(m_showPathBar ? tr("Hide Path Bar") : tr("Show Path Bar"));
@@ -1961,14 +1971,15 @@ void FinderWindow::reloadPrefs()
         m_status->setVisible(m_showStatusBar);
     }
     const QString key = locationViewKey(tab().loc);
-    m_iconSize = qBound(16, s.value(key + QStringLiteral("/IconSize"), s.value(QStringLiteral("View/IconSize"), m_iconSize)).toInt(), kMostIconPixels);
+    const ViewDefaults usual = viewDefaults(tab().loc);
+    m_iconSize = qBound(16, s.value(key + QStringLiteral("/IconSize"), usual.iconSize).toInt(), kMostIconPixels);
     m_icons->setIconPixels(m_iconSize);
     m_status->setSliderValue(m_iconSize);
-    const int col = qBound(0, s.value(key + QStringLiteral("/SortColumn"), s.value(QStringLiteral("View/SortColumn"), m_sortColumn)).toInt(), Col::Count - 1);
-    const auto order = Qt::SortOrder(s.value(key + QStringLiteral("/SortOrder"), s.value(QStringLiteral("View/SortOrder"), int(m_sortOrder))).toInt());
+    const int col = qBound(0, s.value(key + QStringLiteral("/SortColumn"), usual.sortColumn).toInt(), Col::Count - 1);
+    const auto order = Qt::SortOrder(s.value(key + QStringLiteral("/SortOrder"), int(usual.sortOrder)).toInt());
     if (Theme::mavericks())
         m_toolbar->reloadItems();
-    m_model->invalidate();
+    m_model->resort();
     applySort(col, order, false);
     for (FinderListView *lv : {m_list, m_coverList}) {
         lv->applyColumnLayout();
@@ -2000,6 +2011,16 @@ void FinderWindow::applyTheme()
     m_dynamicKeys.clear();
     refreshDynamicMenus();
     updateMenus();
+}
+
+void FinderWindow::attachColumns(QAbstractItemModel *m)
+{
+    if (m_columns->model() == m)
+        return;
+    QItemSelectionModel *old = m_columns->selectionModel();
+    m_columns->setModel(m);
+    delete old;
+    connect(m_columns->selectionModel(), &QItemSelectionModel::selectionChanged, this, &FinderWindow::scheduleStatus);
 }
 
 void FinderWindow::attachModel(QAbstractItemModel *m)
@@ -2082,7 +2103,7 @@ void FinderWindow::syncFolderRoot()
         m_icons->setRootIndex(idx);
     if (m_coverList->rootIndex() != idx)
         m_coverList->setRootIndex(idx);
-    if (m_columns->rootIndex() != idx)
+    if (m_columns->model() == m_model && m_columns->rootIndex() != idx)
         m_columns->setRootIndex(idx);
 }
 
@@ -2105,7 +2126,7 @@ void FinderWindow::applyLocation()
         m_smartTimer.stop();
     m_partial = false;
     applyFolderViewSettings(loc);
-    if (!folder && m_mode == Columns)
+    if (m_mode == Columns && !offersColumns(loc))
         m_mode = List;
     m_criteria->setVisible(loc.kind == Location::Search && m_showCriteria);
     if (loc.kind != Location::Search)
@@ -2114,7 +2135,7 @@ void FinderWindow::applyLocation()
     if (!folder || grouped)
         m_results->clear();
     m_results->setGroupBy(grouped ? m_groupBy : GroupBy::None);
-    m_model->setGroupBy(m_mode == Columns ? m_groupBy : GroupBy::None);
+    m_model->setGroupBy(folder && m_mode == Columns ? m_groupBy : GroupBy::None);
     m_columns->setGrouped(m_mode == Columns && m_groupBy != GroupBy::None);
     if (folder) {
         attachModel(grouped ? static_cast<QAbstractItemModel *>(m_results) : m_model);
@@ -2130,6 +2151,7 @@ void FinderWindow::applyLocation()
             v->setRootIndex(grouped ? QModelIndex() : idx);
         if (grouped)
             fillGroups();
+        attachColumns(m_model);
         if (m_columns->rootIndex() != idx)
             m_columns->setRootIndex(idx);
         if (!idx.isValid()) {
@@ -2143,6 +2165,8 @@ void FinderWindow::applyLocation()
             m_toolbar->search->clear();
     } else {
         attachModel(m_results);
+        if (m_mode == Columns)
+            attachColumns(m_results);
         if (loc.kind != Location::Search && !m_toolbar->search->text().isEmpty())
             m_toolbar->search->clear();
         for (QAbstractItemView *v : {static_cast<QAbstractItemView *>(m_list), static_cast<QAbstractItemView *>(m_icons),
@@ -2211,12 +2235,14 @@ void FinderWindow::applyLocation()
                 m_scope->hide();
                 m_sidebar->selectTag(loc.query);
             } else {
-                m_sidebar->selectPath(QString());
-                QStringList scopes{tr("This Mac"), QStringLiteral("“%1”").arg(FileUtil::displayName(QFileInfo(loc.path)))};
+                const bool everything = loc.path.isEmpty();
+                m_sidebar->selectPath(everything ? QString::fromLatin1(Sidebar::RecentsToken) : QString());
+                QStringList scopes{tr("This Mac"), everything ? searchPlace(loc) : QStringLiteral("“%1”").arg(searchPlace(loc))};
                 if (Theme::mavericks() && !sharedFolders().isEmpty())
                     scopes << tr("Shared");
                 m_scope->setScopes(scopes, loc.scope);
                 m_scope->setCriteriaShown(m_showCriteria);
+                m_scope->setCriteriaHidden(loc.begun == Location::Typed);
                 m_scope->show();
                 m_criteria->setCriteria(loc.onlyKind, loc.onlyDays);
                 if (m_toolbar->search->text() != loc.query) {
@@ -2277,6 +2303,25 @@ void FinderWindow::applyLocation()
     }
 }
 
+// Folders, and in Mavericks All My Files.
+bool FinderWindow::offersColumns(const Location &loc)
+{
+    return loc.kind == Location::Folder || (Theme::mavericks() && loc.kind == Location::Recents);
+}
+
+// What a place without settings of its own starts with.
+FinderWindow::ViewDefaults FinderWindow::viewDefaults(const Location &loc)
+{
+    // All My Files: large icons, the file opened last first (10.9.5's
+    // `sortBy` "dateLastOpened").
+    if (Theme::mavericks() && loc.kind == Location::Recents)
+        return {64, Col::LastOpened, Qt::DescendingOrder};
+    const QSettings s;
+    return {qBound(16, s.value(QStringLiteral("View/IconSize"), defaultIconSize()).toInt(), kMostIconPixels),
+            qBound(0, s.value(QStringLiteral("View/SortColumn"), int(Col::Name)).toInt(), Col::Count - 1),
+            Qt::SortOrder(s.value(QStringLiteral("View/SortOrder"), int(Qt::AscendingOrder)).toInt())};
+}
+
 QString FinderWindow::locationViewKey(const Location &loc)
 {
     QString raw;
@@ -2310,12 +2355,10 @@ void FinderWindow::applyFolderViewSettings(const Location &loc)
     const QString key = locationViewKey(loc);
     // Searches and All My Files have no folder's own look to go by.
     const int defMode = qBound(0, s.value(QStringLiteral("View/Mode"), defaultViewMode()).toInt(), 3);
-    const int defCol = qBound(0, s.value(QStringLiteral("View/SortColumn"), int(Col::Name)).toInt(), Col::Count - 1);
-    const int defOrder = s.value(QStringLiteral("View/SortOrder"), int(Qt::AscendingOrder)).toInt();
-    const int defIcon = qBound(16, s.value(QStringLiteral("View/IconSize"), defaultIconSize()).toInt(), kMostIconPixels);
+    const ViewDefaults usual = viewDefaults(loc);
 
     m_mode = ViewMode(qBound(0, s.value(key + QStringLiteral("/Mode"), defMode).toInt(), 3));
-    m_iconSize = qBound(16, s.value(key + QStringLiteral("/IconSize"), defIcon).toInt(), kMostIconPixels);
+    m_iconSize = qBound(16, s.value(key + QStringLiteral("/IconSize"), usual.iconSize).toInt(), kMostIconPixels);
     // -[TNodeViewSettings groupBy]: All My Files by kind, all else as it is.
     const QString byDefault = loc.kind == Location::Recents
                                   ? QStringLiteral("kind") : s.value(QStringLiteral("View/GroupBy"), QStringLiteral("none")).toString();
@@ -2323,11 +2366,17 @@ void FinderWindow::applyFolderViewSettings(const Location &loc)
     m_icons->setGrouped(isGrouped());
     m_list->setGrouped(isGrouped());
     m_coverList->setGrouped(isGrouped());
+    const QString columns = Theme::mavericks() && loc.kind == Location::Recents ? key : QString();
+    for (FinderListView *lv : {m_list, m_coverList})
+        if (lv->columnScope() != columns) {
+            lv->setColumnScope(columns);
+            lv->applyColumnLayout();
+        }
     applyBackground();
     m_icons->setIconPixels(m_iconSize);
     m_status->setSliderValue(m_iconSize);
-    const int col = qBound(0, s.value(key + QStringLiteral("/SortColumn"), defCol).toInt(), Col::Count - 1);
-    const auto order = Qt::SortOrder(s.value(key + QStringLiteral("/SortOrder"), defOrder).toInt());
+    const int col = qBound(0, s.value(key + QStringLiteral("/SortColumn"), usual.sortColumn).toInt(), Col::Count - 1);
+    const auto order = Qt::SortOrder(s.value(key + QStringLiteral("/SortOrder"), int(usual.sortOrder)).toInt());
     applySort(col, order, false);
 }
 
@@ -2353,6 +2402,14 @@ void FinderWindow::setViewMode(ViewMode mode)
         selectPathsSoon(keep, false);
 }
 
+// The place a search was begun in, its second scope.
+QString FinderWindow::searchPlace(const Location &loc) const
+{
+    if (!loc.path.isEmpty())
+        return FileUtil::displayName(QFileInfo(loc.path));
+    return Theme::mojave() ? tr("Recents") : tr("All My Files");
+}
+
 QString FinderWindow::locationTitle(const Location &loc) const
 {
     switch (loc.kind) {
@@ -2361,9 +2418,10 @@ QString FinderWindow::locationTitle(const Location &loc) const
     case Location::AirDrop: return tr("AirDrop");
     case Location::Tag: return QApplication::translate("Finder", loc.query.toUtf8().constData());
     case Location::Search:
+        if (loc.begun == Location::NewSmartFolder)
+            return tr("New Smart Folder");
         if (Theme::mavericks())
-            return tr("Searching “%1”").arg(loc.scope == 0   ? tr("This Mac")
-                                            : loc.scope == 2 ? tr("Shared") : FileUtil::displayName(QFileInfo(loc.path)));
+            return tr("Searching “%1”").arg(loc.scope == 0 ? tr("This Mac") : loc.scope == 2 ? tr("Shared") : searchPlace(loc));
         return tr("Searching “%1”").arg(loc.query);
     case Location::Smart: return SmartQuery::load(loc.path).name;
     }
@@ -2401,7 +2459,7 @@ void FinderWindow::updateChrome()
     }
     m_toolbar->nav->setSegmentEnabled(0, !t.back.isEmpty());
     m_toolbar->nav->setSegmentEnabled(1, !t.fwd.isEmpty());
-    m_toolbar->view->setSegmentEnabled(Columns, t.loc.kind == Location::Folder);
+    m_toolbar->view->setSegmentEnabled(Columns, offersColumns(t.loc));
     refreshTabBar();
 }
 
@@ -2648,6 +2706,7 @@ void FinderWindow::openAnother(const QString &path)
         addTab(path);
         return;
     }
+    opensFromIcon(selectedIconRectInWindow());
     auto *w = new FinderWindow(SmartQuery::isSmartFolder(path) ? QFileInfo(path).absolutePath() : path, m_opts);
     if (SmartQuery::isSmartFolder(path))
         w->navigate({Location::Smart, path, QString(), 1});
@@ -2896,8 +2955,10 @@ void FinderWindow::showInfo()
 
 void FinderWindow::showInfo(const QStringList &paths)
 {
-    for (const QString &p : paths.mid(0, 6))
+    for (const QString &p : paths.mid(0, 6)) {
+        opensFromIcon(selectedIconRectInWindow());
         (new InfoDialog(p, this))->show();
+    }
 }
 
 void FinderWindow::selectAll()
@@ -2915,7 +2976,7 @@ void FinderWindow::searchFor(const QString &text)
 void FinderWindow::startSearch()
 {
     const QString q = m_toolbar->search->text().trimmed();
-    if (q.isEmpty() && !(m_showCriteria && tab().loc.kind == Location::Search)) {
+    if (q.isEmpty() && !(tab().loc.kind == Location::Search && (m_showCriteria || tab().loc.begun == Location::NewSmartFolder))) {
         endSearch();
         return;
     }
@@ -2928,7 +2989,12 @@ void FinderWindow::startSearch()
         loc.scope = cur.scope;
         loc.onlyKind = cur.onlyKind;
         loc.onlyDays = cur.onlyDays;
+        loc.begun = cur.begun;
         navigate(loc, false);
+    } else if (cur.kind == Location::Recents) {
+        // Searched on their own, whatever Preferences say.
+        loc.scope = 1;
+        navigate(loc, true);
     } else {
         loc.path = cur.kind == Location::Folder ? cur.path : QDir::homePath();
         // Preferences: this Mac, the current folder, or whatever was searched last.
@@ -2950,36 +3016,70 @@ void FinderWindow::endSearch()
         return;
     if (!tab().back.isEmpty())
         goBack();
+    else if (loc.begun == Location::NewSmartFolder)
+        navigate({Location::Search, loc.path, QString(), loc.scope, QString(), 0, loc.begun}, false);
+    else if (loc.path.isEmpty())
+        navigate({Location::Recents, QString(), QString(), 1}, false);
     else
         openFolder(loc.path);
 }
 
-void FinderWindow::newSmartFolder(bool fromSearch)
+// A window of its own with an empty search of this Mac, to be saved.
+void FinderWindow::newSmartFolder()
 {
-    SmartQuery start;
-    const Location &loc = tab().loc;
-    if (fromSearch && loc.kind == Location::Search) {
-        start.text = loc.query;
-        start.name = loc.query;
-        start.root = loc.scope == 0 ? QString() : loc.path;
-        start.kind = loc.onlyKind;
-        start.modifiedDays = loc.onlyDays;
-    }
-    QString here = currentDir();
-    if (here.isEmpty() && loc.kind == Location::Search)
-        here = loc.path;
-    auto *dlg = new SmartFolderDialog(start, here, this);
+    auto *w = new FinderWindow(QDir::homePath(), m_opts);
+    w->beginSmartFolder();
+    w->show();
+    w->raise();
+    w->activateWindow();
+}
+
+void FinderWindow::beginSmartFolder()
+{
+    Location loc;
+    loc.kind = Location::Search;
+    loc.path = QDir::homePath();
+    loc.scope = 0;
+    loc.begun = Location::NewSmartFolder;
+    navigate(loc, false);
+    m_toolbar->search->focusField();
+}
+
+// NavSaveSearch.nib's panel: a name, a place, and whether the sidebar gets it.
+void FinderWindow::saveSearch()
+{
+    const Location loc = tab().loc;
+    if (loc.kind != Location::Search)
+        return;
+    SmartQuery query;
+    query.text = loc.query;
+    query.root = loc.scope == 0 ? QString() : loc.path;
+    query.kind = loc.onlyKind;
+    query.modifiedDays = loc.onlyDays;
+
+    QDir().mkpath(SmartQuery::folder());
+    FilePanel panel(FilePanel::Save, this);
+    panel.setTitle(tr("Specify a name and location for your Smart Folder"));
+    panel.setFolder(SmartQuery::folder());
+    panel.setFileName(locationTitle(loc));
+    panel.setFilters({});
+    panel.setChoices({{QStringLiteral("sidebar"), tr("Add To Sidebar"), {}, QStringLiteral("true")}});
+    panel.setTagsShown(false);
     QPointer<FinderWindow> self(this);
-    connect(dlg, &SmartFolderDialog::saved, this, [self](const QString &path, bool sidebar) {
-        if (!self)
-            return;
-        if (sidebar) {
-            self->m_sidebar->addFavorite(path);
-            Sidebar::refreshAll();
-        }
-        self->navigate({Location::Smart, path, QString(), 1});
-    });
-    dlg->show();
+    const int top = m_toolbar->mapTo(m_frame, QPoint(0, m_toolbar->height())).y();
+    if (panel.execAsSheet(m_frame, top) != QDialog::Accepted || !self || panel.selectedPaths().isEmpty())
+        return;
+    const QString path = query.saveAs(panel.selectedPaths().first());
+    if (path.isEmpty()) {
+        Alerts::warning(this, tr("The Smart Folder couldn’t be saved in “%1”.")
+                                  .arg(FileUtil::displayName(QFileInfo(QFileInfo(panel.selectedPaths().first()).absolutePath()))));
+        return;
+    }
+    if (panel.choices().value(0).value == QLatin1String("true")) {
+        m_sidebar->addFavorite(path);
+        Sidebar::refreshAll();
+    }
+    navigate({Location::Smart, path, QString(), 1});
 }
 
 void FinderWindow::refreshSmartFolder()
@@ -3222,8 +3322,8 @@ void FinderWindow::addTagRow(QMenu *menu, const QStringList &paths)
 
 bool FinderWindow::isGrouped() const
 {
-    // Columns are grouped by their own model.
-    return m_groupBy != GroupBy::None && m_mode != Columns;
+    // A folder's columns are grouped by their own model.
+    return m_groupBy != GroupBy::None && (m_mode != Columns || tab().loc.kind != Location::Folder);
 }
 
 void FinderWindow::setGroupBy(GroupBy by)
@@ -3253,7 +3353,7 @@ void FinderWindow::fillGroups()
 QStringList FinderWindow::searchRoots(const Location &loc) const
 {
     if (loc.kind == Location::Search && loc.scope == 1)
-        return {loc.path};
+        return {loc.path.isEmpty() ? QDir::homePath() : loc.path};
     if (loc.kind == Location::Search && loc.scope == 2)
         return sharedFolders();
     QStringList roots{QDir::homePath()};
@@ -3271,7 +3371,7 @@ QString FinderWindow::statusText(int total, int selected) const
 {
     if (m_search && total == 0)
         return tr("Searching “%1”…").arg(tab().loc.kind == Location::Search && tab().loc.scope == 1
-                                             ? FileUtil::displayName(QFileInfo(tab().loc.path)) : tr("This Mac"));
+                                             ? searchPlace(tab().loc) : tr("This Mac"));
     if (m_partial)
         return selected > 0 ? tr("%1 selected; more than %2 found").arg(selected).arg(total) : tr("More than %1 items").arg(total);
     return selected > 0 ? tr("%1 of %2 selected").arg(selected).arg(total) : itemsText(total);
@@ -3287,6 +3387,7 @@ void FinderWindow::openInWindow(bool closeThis)
         }
         auto *w = new FinderWindow(path, m_opts);
         w->move(pos() + QPoint(24, 24));
+        opensFromIcon(selectedIconRectInWindow());
         w->show();
     }
     if (closeThis && !paths.isEmpty())
@@ -3449,7 +3550,7 @@ void FinderWindow::populateMavericksMenu(QMenu *menu, const QStringList &paths, 
             QAction *a = view->addAction(names[i], this, [this, i] { setViewMode(ViewMode(i)); });
             a->setCheckable(true);
             a->setChecked(m_mode == i);
-            a->setEnabled(i != Columns || folderView);
+            a->setEnabled(i != Columns || offersColumns(tab().loc));
         }
     }
     if (m_mode == Icons && !isGrouped()) {
@@ -3467,7 +3568,7 @@ void FinderWindow::populateMavericksMenu(QMenu *menu, const QStringList &paths, 
     }
     menu->addAction(tr("Show View Options"), this, [this] { showViewOptions(); });
     if (fromToolbar && loc.kind == Location::Search)
-        menu->addAction(tr("Save Search As…"), this, [this] { newSmartFolder(true); });
+        menu->addAction(tr("Save Search As…"), this, &FinderWindow::saveSearch);
 
     if (items) {
         menu->addSeparator();
@@ -3672,7 +3773,7 @@ void FinderWindow::showViewOptions()
         return;
     }
     m_viewOptions = new ViewOptions(ViewOptions::Mode(m_mode), locationTitle(tab().loc), m_sortColumn, m_iconSize, this,
-                                    locationViewKey(tab().loc) + QStringLiteral("/Mode"), m_groupBy);
+                                    locationViewKey(tab().loc) + QStringLiteral("/Mode"), m_groupBy, m_list->columnScope());
     connect(m_viewOptions, &ViewOptions::groupChanged, this, &FinderWindow::setGroupBy);
     connect(m_viewOptions, &ViewOptions::backgroundChanged, this, &FinderWindow::applyBackground);
     connect(m_viewOptions, &ViewOptions::sortChanged, this, [this](int col, Qt::SortOrder order) {
@@ -3703,7 +3804,7 @@ void FinderWindow::showViewOptions()
     // The menus' shortcuts work while the panel is the key window.
     if (Theme::mavericks())
         m_viewOptions->addActions(m_act.values());
-    m_viewOptions->move(mapToGlobal(QPoint(width() - 280, 90)));
+    opensAt(ViewOptionsCorner, m_viewOptions->shadow());
     m_viewOptions->show();
 }
 
@@ -3831,16 +3932,35 @@ void FinderWindow::sendFullscreenTitlebarHover(bool hovered)
 #endif
 }
 
+// 10.9's Finder does not ask AppKit to hide its toolbar in full screen, only
+// the title above it goes.
+bool FinderWindow::fullscreenToolbarStays() const
+{
+    return Theme::mavericks() && m_toolbar->height() > m_toolbar->titleHeight();
+}
+
+int FinderWindow::fullscreenRestY() const
+{
+    return fullscreenToolbarStays() ? -m_toolbar->titleHeight() : -qMax(22, m_toolbar->height());
+}
+
 void FinderWindow::setFullscreenTitleShown(bool shown, int panelHeight, int durationMs, const QString &curve)
 {
     if (!isFullScreen() || !m_fsTitleHidden || m_toolbar->parent() != m_frame)
+        return;
+    const bool onlyToolbar = fullscreenToolbarStays();
+    if (Theme::mavericks() && !onlyToolbar)
         return;
     m_fsPanelHeight = qMax(0, panelHeight);
     m_fsDurationMs = qMax(0, durationMs);
     m_fsCurve = curve;
     const int barH = qMax(22, m_toolbar->height());
     const int startY = m_toolbar->isVisible() ? m_toolbar->y() : -barH;
-    const int endY = shown ? m_fsPanelHeight : -barH;
+    // The tool bar makes room for the menu bar; its title stays out of sight
+    // behind it.
+    const int endY = !shown ? fullscreenRestY()
+        : onlyToolbar       ? m_fsPanelHeight - m_toolbar->titleHeight()
+                            : m_fsPanelHeight;
     m_fsBarShown = shown;
     if (shown) {
         m_fsPendingHide = false;
@@ -3857,7 +3977,7 @@ void FinderWindow::setFullscreenTitleShown(bool shown, int panelHeight, int dura
     if (m_fsDurationMs <= 0 || startY == endY) {
         m_fsAnim->stop();
         m_toolbar->setGeometry(0, endY, m_frame->width(), barH);
-        if (!shown)
+        if (!shown && !fullscreenToolbarStays())
             m_toolbar->hide();
         return;
     }
@@ -3886,7 +4006,7 @@ void FinderWindow::onFullscreenBarChanged(const QString &output, bool shown, int
         return;
     if (shown && !isActiveWindow())
         return;
-    if (!shown && (m_toolbar->underMouse() || QApplication::activePopupWidget())) {
+    if (!shown && m_fsBarShown && (m_toolbar->underMouse() || QApplication::activePopupWidget())) {
         m_fsPendingHide = true;
         sendFullscreenTitlebarHover(true);
         return;
@@ -4048,6 +4168,7 @@ void FinderWindow::updateMargins()
         if (m_fsTitleHidden) {
             m_fsTitleHidden = false;
             if (frameLay && m_toolbar->parent() == m_frame) {
+                frameLay->setContentsMargins(0, 0, 0, 0);
                 frameLay->insertWidget(0, m_toolbar);
                 m_toolbar->show();
             }
@@ -4062,7 +4183,14 @@ void FinderWindow::updateMargins()
             m_fsBarShown = false;
             m_fsPendingHide = false;
             frameLay->removeWidget(m_toolbar);
-            m_toolbar->hide();
+            if (fullscreenToolbarStays()) {
+                const int barH = m_toolbar->height();
+                frameLay->setContentsMargins(0, barH - m_toolbar->titleHeight(), 0, 0);
+                m_toolbar->setGeometry(0, fullscreenRestY(), m_frame->width(), barH);
+                m_toolbar->raise();
+            } else {
+                m_toolbar->hide();
+            }
         }
     }
     const bool full = isMaximized() || fs;

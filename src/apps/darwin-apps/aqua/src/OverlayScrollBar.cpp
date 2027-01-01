@@ -2,10 +2,14 @@
 
 #include <QCoreApplication>
 #include <QEvent>
+#include <QFile>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QLinearGradient>
 #include <QPainter>
 #include <QProxyStyle>
 #include <QScrollBar>
+#include <QStandardPaths>
 #include <QStyleOption>
 #include <QTimerEvent>
 
@@ -291,4 +295,37 @@ void OverlayScrollBar::paint(QPainter &p) const
     p.setPen(QPen(QColor::fromRgbF(1 - shade, 1 - shade, 1 - shade, m_lightKnob ? 0.10 : 0.15), 1));
     p.setBrush(Qt::NoBrush);
     p.drawRoundedRect(knob.adjusted(0.5, 0.5, -0.5, -0.5), radius + 0.5, radius + 0.5);
+}
+
+bool OverlayScrollBar::listsMouse(const QByteArray &devices)
+{
+    constexpr quint64 relativeMovements = 1 << 2;
+    bool mouse = false;
+    for (const QByteArray &line : devices.split('\n')) {
+        if (line.startsWith("H:"))
+            mouse = line.contains("mouse");
+        else if (mouse && line.startsWith("B: EV=") && (line.mid(6).trimmed().toULongLong(nullptr, 16) & relativeMovements))
+            return true;
+    }
+    return false;
+}
+
+bool OverlayScrollBar::wanted()
+{
+    QFile plain(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + QStringLiteral("/darwinism/plain.json"));
+    if (plain.open(QIODevice::ReadOnly)) {
+        const QString mode = QJsonDocument::fromJson(plain.readAll()).object()
+                                 .value(QStringLiteral("interface")).toObject()
+                                 .value(QStringLiteral("scroll_bars")).toString();
+        if (mode == QLatin1String("always"))
+            return false;
+        if (mode == QLatin1String("when_scrolling"))
+            return true;
+    }
+    // Styles ask for every bar they draw.
+    static const bool mouse = [] {
+        QFile devices(QStringLiteral("/proc/bus/input/devices"));
+        return devices.open(QIODevice::ReadOnly) && listsMouse(devices.readAll());
+    }();
+    return !mouse;
 }

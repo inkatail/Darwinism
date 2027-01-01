@@ -18,6 +18,9 @@ class RunningApps : public QObject
 
     QVariantList apps() const;
     Q_INVOKABLE void refresh();
+    // The user's own processes of a program, by its file's name, for one that
+    // runs without a window.
+    Q_INVOKABLE QVariantList processes(const QString& program) const;
     Q_INVOKABLE bool forceQuit(const QVariantList& pids);
 
   signals:

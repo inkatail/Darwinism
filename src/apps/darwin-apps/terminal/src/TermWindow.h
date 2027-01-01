@@ -2,13 +2,13 @@
 
 #include "AquaWindow.h"
 #include "Profiles.h"
+#include "TermView.h"
 
 #include <QHash>
 #include <QPointer>
 
 class QAction;
 class QStackedWidget;
-class TermView;
 
 class TabStrip : public QWidget {
     Q_OBJECT
@@ -21,6 +21,8 @@ signals:
     void activated(int index);
     void closeRequested(int index);
     void newTabRequested();
+    // `index` is -1 beside the tabs.
+    void menuWanted(int index, const QPoint &globalPos);
 
 protected:
     void paintEvent(QPaintEvent *e) override;
@@ -29,6 +31,7 @@ protected:
     void mouseMoveEvent(QMouseEvent *e) override;
     void mouseDoubleClickEvent(QMouseEvent *e) override;
     void leaveEvent(QEvent *e) override;
+    void contextMenuEvent(QContextMenuEvent *e) override;
 
 private:
     QRectF tabRect(int i) const;
@@ -58,6 +61,11 @@ public:
     void selectTab(int index);
     void showTabBar(bool on);
     void fitToGrid();
+    // The context menus of TTWindow.nib, for the text, a tab and the empty
+    // part of the tab bar; the caller deletes them.
+    QMenu *textMenu(const TermView::Target &target);
+    QMenu *tabMenu(TermView *tab);
+    QMenu *edgeMenu();
 
 protected:
     void closeEvent(QCloseEvent *e) override;
@@ -74,14 +82,18 @@ private:
     void cycleThroughWindows();
     void saveText(bool selection);
     void printText(bool selectionOnly);
-    void openManPage(bool index);
+    static void openManPage(const QString &word, bool index);
     void editTitle();
+    void connectMenus(TermView *tab);
+    void addInspectorItem(QMenu *menu);
+    void showInspector();
     void newCommand();
     void newRemoteConnection();
 
     TabStrip *m_tabs;
     QStackedWidget *m_stack;
     bool m_tabBarForced = false;
+    QMenu *m_newTabMenu = nullptr;
     QHash<QString, QAction *> m_act;
 };
 

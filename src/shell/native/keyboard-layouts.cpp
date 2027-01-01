@@ -39,7 +39,8 @@ QHash<QString, QString> KeyboardLayouts::codesFrom(const QString& list)
         }
         else if (section == QLatin1String("variant") && rest.contains(QLatin1String(": ")))
         {
-            codes.insert(rest.section(QLatin1String(": "), 1), rest.section(QLatin1String(": "), 0, 0));
+            codes.insert(rest.section(QLatin1String(": "), 1),
+                         QStringLiteral("%1(%2)").arg(rest.section(QLatin1String(": "), 0, 0), first));
         }
     }
     return codes;

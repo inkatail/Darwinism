@@ -10,7 +10,6 @@
 
 #include <functional>
 
-class QCheckBox;
 class QComboBox;
 class QLabel;
 class QLineEdit;
@@ -32,35 +31,35 @@ struct SmartQuery {
     static QString folder();
     static bool isSmartFolder(const QString &path);
     static SmartQuery load(const QString &path);
-    QString saveNew() const;
+    // Saved under this name, with the smart folders' ending; gives its path.
+    QString saveAs(const QString &path);
     bool save(const QString &path) const;
 
     static QList<QPair<QString, QString>> kinds();
 };
 
+// Changes what a saved smart folder looks for.
 class SmartFolderDialog : public MacDialog {
     Q_OBJECT
 public:
-    SmartFolderDialog(const SmartQuery &start, const QString &here, QWidget *parent);
+    SmartFolderDialog(const QString &file, QWidget *parent);
     ~SmartFolderDialog() override;
-    void setFile(const QString &path) { m_file = path; }
 
 signals:
-    void saved(const QString &path, bool addedToSidebar);
+    void saved();
 
 private:
     SmartQuery query() const;
     void recount();
     void save();
 
-    QString m_here, m_file;
+    QString m_file;
     QLineEdit *m_name;
     QComboBox *m_where;
     QLineEdit *m_text;
     QComboBox *m_kind;
     QComboBox *m_tag;
     QComboBox *m_modified;
-    QCheckBox *m_sidebar;
     QLabel *m_count;
     QTimer m_delay;
     QPointer<SearchJob> m_job;

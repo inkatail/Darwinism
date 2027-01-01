@@ -19,8 +19,9 @@ import sys
 import tempfile
 from pathlib import Path
 
-from PIL import Image, ImageChops, ImageFilter
+from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
+import keyboard_pictures
 import rsrcfile
 from macho import MachO
 from make_app_assets import CORETYPES_RESOURCES, extract_icns_image
@@ -304,7 +305,9 @@ blink_back_ms = 50
 # The Dashboard: Dock's own numbers (docs/re/RE_SPEC_Dashboard.md).
 DASHBOARD_TABLE = """[dashboard]
 background = ["#5b5b5b", "#323232"]
-picker_background = ["#51525b", "#2d2d32"]
+picker_background = ["#5b5b5b", "#323232"]
+picker_blur = 2
+remove_ms = 500
 background_from = [0.5, 0.4]
 background_to = [1.2, -0.5]
 grid = "images/dashboard/dbgrid.png"
@@ -443,6 +446,10 @@ def load_json(path):
 # §6). For each state how dark the shape is, the shadow falling into it from
 # above, and the glow along its edge.
 FULLSCREEN_BUTTON_ENTRY = 329
+# "widget.progressSpinner": twelve spokes, each step turns it by one.
+SPINNER_ENTRY = 176
+# NSSecurity, the lock with two people of the authentication window.
+AUTHENTICATION_ENTRY = 297
 FULLSCREEN_BUTTON_EFFECTS = {
     "normal": (0.25, 0.30, 0.20), "hover": (0.40, 0.35, 0.25), "pressed": (0.55, 0.40, 0.30),
     "inactive": (0.15, 0.15, 0.20), "disabled": (0.15, 0.15, 0.20),
@@ -499,6 +506,79 @@ def engrave_fullscreen_button(shape, size, density, effects, face=0, edge=255):
     return engraved
 
 
+# The menu bar's button that leaves full screen: SArtFile 330, which CoreUI
+# colours. The blue from the shape's first to its last row in each state, and
+# how white the line under it is, measured in a recording of 10.9.5 [VERIFIED].
+LEAVE_FULL_SCREEN_ENTRY = 330
+LEAVE_FULL_SCREEN_BLUES = {
+    "": ((0x24, 0x57, 0xE4), (0x18, 0x84, 0xFC)),
+    "-hover": ((0x18, 0x7A, 0xF6), (0x26, 0xA8, 0xFF)),
+    "-pressed": ((0x52, 0xAE, 0xFA), (0x46, 0xB6, 0xFF)),
+}
+# How much darker the first point is, and how white the point around it.
+LEAVE_FULL_SCREEN_SHADE = 0.3
+LEAVE_FULL_SCREEN_LINE = 0.6
+
+
+def colour_leave_full_screen(shape, density, blues):
+    """The template `shape` in blue, with a point of light around it."""
+    alpha = Image.new("L", (shape.width + 2 * density, shape.height + 2 * density))
+    alpha.paste(shape.convert("RGBA").getchannel("A"), (density, density))
+    light = alpha.filter(ImageFilter.MaxFilter(2 * density + 1)).point(
+        lambda value: round(value * LEAVE_FULL_SCREEN_LINE))
+    picture = Image.new("RGBA", alpha.size, (255, 255, 255, 0))
+    picture.putalpha(light)
+    first, last = blues
+    colour = Image.new("RGBA", alpha.size)
+    draw = ImageDraw.Draw(colour)
+    for row in range(shape.height):
+        along = row / (shape.height - 1)
+        shade = 1 - LEAVE_FULL_SCREEN_SHADE if row < density else 1
+        blue = tuple(round((start + (end - start) * along) * shade) for start, end in zip(first, last))
+        draw.line([(0, row + density), (alpha.width, row + density)], fill=(*blue, 255))
+    colour.putalpha(alpha)
+    return Image.alpha_composite(picture, colour)
+
+
+def write_leave_full_screen_pictures(artwork_dir, images_dir):
+    """images/panel/leave-full-screen*.png, at both densities."""
+    folder = images_dir / "panel"
+    folder.mkdir(parents=True, exist_ok=True)
+    for density, suffix in ((1, "1x"), (2, "2x")):
+        source = artwork_dir / "sartfile" / f"{LEAVE_FULL_SCREEN_ENTRY:03d}-{suffix}.png"
+        if not source.is_file():
+            fail(f"{source} is missing. Decode SArtFile.bin first.")
+        with Image.open(source) as shape:
+            for state, blues in LEAVE_FULL_SCREEN_BLUES.items():
+                name = f"leave-full-screen{state}{'@2x' if density == 2 else ''}.png"
+                colour_leave_full_screen(shape, density, blues).save(folder / name)
+
+
+def write_spinner_pictures(artwork_dir, images_dir):
+    """images/spinner.png, the wheel of a small round progress indicator: 32
+    pixels, drawn at 16. CoreUI turns one drawing by 30 degrees a step."""
+    for density, suffix in (("1x", ""), ("2x", "@2x")):
+        source = artwork_dir / "sartfile" / f"{SPINNER_ENTRY:03d}-{density}.png"
+        if not source.is_file():
+            fail(f"{source} is missing. Decode SArtFile.bin first.")
+        shutil.copyfile(source, images_dir / f"spinner{suffix}.png")
+
+
+def write_authentication_picture(artwork_dir, images_dir):
+    """images/dialog/authentication.png, the lock of the window that asks for a
+    password, 64 points large. Its entry in the file may be larger."""
+    folder = images_dir / "dialog"
+    folder.mkdir(parents=True, exist_ok=True)
+    for density, suffix in ((1, ""), (2, "@2x")):
+        source = artwork_dir / "sartfile" / f"{AUTHENTICATION_ENTRY:03d}-{density}x.png"
+        if not source.is_file():
+            fail(f"{source} is missing. Decode SArtFile.bin first.")
+        with Image.open(source) as picture:
+            size = (64 * density, 64 * density)
+            (picture if picture.size == size else picture.resize(size, Image.LANCZOS)).save(
+                folder / f"authentication{suffix}.png")
+
+
 def write_fullscreen_button_pictures(artwork_dir, images_dir, picture_size, face=0, edge=255):
     """Writes images/fullscreen-STATE.png, as large as the other buttons."""
     for suffix, theme_suffix, density in (("1x", "", 1), ("2x", "@2x", 2)):
@@ -550,6 +630,9 @@ def copy_button_pictures(artwork_dir, images_dir):
         fail(f"the button pictures are not all the same size: {sorted(sizes)}")
     size = sizes.pop()
     write_fullscreen_button_pictures(artwork_dir, images_dir, size)
+    write_leave_full_screen_pictures(artwork_dir, images_dir)
+    write_spinner_pictures(artwork_dir, images_dir)
+    write_authentication_picture(artwork_dir, images_dir)
     copy_shared_art(artwork_dir, images_dir, TITLEBAR_NOISE_ENTRY, "titlebar-noise")
     return size
 
@@ -969,6 +1052,9 @@ BANNER_SLICE = [0, 22, 0, 22]
 APP_GRID_PICTURES = {
     "search-background": "ectl_search_background.png",
     "search-icon": "ectl_search_loupe.png",
+    "search-clear": "ectl_search_close.png",
+    "icon-shadow": "ecsb_shadow.png",
+    "drop-highlight": "ecsb_highlight.png",
 }
 # The search field stretches sideways between round ends 13 wide.
 APP_GRID_SEARCH_SLICE = [0, 13, 0, 13]
@@ -979,7 +1065,10 @@ WINDOW_OVERVIEW_PICTURES = {
     "desktop-close": "closebox.png",
     "desktop-close-pressed": "closebox_pressed.png",
     "desktop-add": "expose-plus.png",
+    "name-plate": "expose-window-label.png",
+    "document-selection": "expose-window-selection-small.png",
 }
+WINDOW_OVERVIEW_NAME_PLATE_SLICE = [11, 11, 11, 11]
 WINDOW_OVERVIEW_SELECTION_SLICE = [13, 13, 13, 13]
 
 
@@ -1005,6 +1094,13 @@ WIDGET_FONT_FILES = (
     "Library/Fonts/Arial Rounded Bold.ttf",
     "Library/Widgets/Unit Converter.wdgt/UC-LCD.ttf",
     "Library/Widgets/ESPN.wdgt/ESPNTicker.dfont",
+)
+# What the profiles of Terminal are set in.
+TERMINAL_FONT_FILES = (
+    "System/Library/Fonts/Menlo.ttc",
+    "System/Library/Fonts/Monaco.dfont",
+    "System/Library/Fonts/Courier.dfont",
+    "Library/Fonts/Andale Mono.ttf",
 )
 
 
@@ -1488,8 +1584,12 @@ header_line_color = "#3f4e5c"
 highlight = { gradient = ["#727b83", "#7e868e", "#68717c", "#54616c"], positions = [0.025, 0.075, 0.925, 0.975] }
 
 [lock.field]
-fill = { color = "#ffffff", border = { width = 2, color = "#707e8b78" } }
+fill = { gradient = ["#f1f1f1", "#ffffff"], positions = [0.07, 0.44], radius = 2, border = { width = 2, color = "#707e8b78" } }
 focus_rings = ["#707e8bd9", "#707e8b8c", "#707e8b3d"]
+
+[menu.search]
+bar = { gradient = ["#7e868e", "#7c848c", "#737b85", "#6b747e", "#68717c"], positions = [0.03, 0.2, 0.55, 0.78, 0.95] }
+bar_line_color = "#54616c"
 
 [controls]
 accent_color = "#738499"
@@ -1510,7 +1610,7 @@ def graphite_picture(folder, name):
     return matches[0]
 
 
-def make_graphite_appearance(artwork_dir, output_dir):
+def make_graphite_appearance(root, artwork_dir, output_dir):
     """Writes the pictures and the theme.toml of the Graphite appearance, once
     the theme's own pictures are there."""
     import make_app_assets
@@ -1533,6 +1633,7 @@ def make_graphite_appearance(artwork_dir, output_dir):
                 shutil.copyfile(twin, controls_dir / f"{name}{suffix}.png")
     for name, entry in GRAPHITE_SHARED_ART.items():
         copy_shared_art(artwork_dir, images_dir, entry, name)
+    write_menu_search_pictures(root, images_dir, tint="graphite")
     cut_button_boxes(images_dir, plain_dir=output_dir / "images")
     make_app_assets.copy_caption_buttons(images_dir, graphite_dir / "app-assets", False)
     (graphite_dir / "theme.toml").write_text(GRAPHITE_THEME_TEXT)
@@ -1874,6 +1975,9 @@ def convert_status_picture(pdf_file, target, density):
         fail(f"pdftocairo could not convert {pdf_file}: {result.stderr.strip()}")
 
 
+KEYBOARD_LAYOUTS = ("System/Library/Keyboard Layouts/AppleKeyboardLayouts.bundle/Contents/Resources/"
+                    "AppleKeyboardLayouts-L.dat")
+
 # The on-screen volume display's loudspeaker, white, as PDF.
 VOLUME_DISPLAY_DIR = "System/Library/LoginPlugins/BezelServices.loginPlugin/Contents/Resources/BezelUI/HiDPI"
 VOLUME_DISPLAY_PICTURES = {"volume": "Volume.pdf", "muted": "Mute.pdf"}
@@ -1952,6 +2056,49 @@ def make_dialog_pictures(root, images_dir, sources=DIALOG_PICTURES):
         dense.resize((DIALOG_ICON_SIZE, DIALOG_ICON_SIZE), Image.LANCZOS).save(dialog_dir / f"{icon_name}.png")
         icons[icon_name] = f"images/dialog/{icon_name}.png"
     return icons
+
+
+def copy_dock_window_icon(root, images_dir):
+    """Writes the small window the Dock's menus show before a window's title.
+
+    HIToolbox (_CreateWindowMenuForDock @0x239991) gives each of those items
+    the "system-icon" of a window, CoreTypes' GenericWindowIcon.
+    """
+    source = root / CORETYPES_RESOURCES / "GenericWindowIcon.icns"
+    for side, suffix in ((16, ""), (32, "@2x")):
+        picture = extract_icns_image(source, side)
+        if picture is None:
+            fail(f"{source} holds no readable picture")
+        if picture.size != (side, side):
+            picture = picture.resize((side, side), Image.LANCZOS)
+        picture.save(images_dir / f"dock-menu-window{suffix}.png")
+
+
+# The search in a program's Help menu. The arrow beside a found entry is a tip,
+# a middle one point wide and an end; the theme gets it whole.
+MENU_SEARCH_DIR = "System/Library/PrivateFrameworks/Shortcut.framework/Versions/A/Resources"
+MENU_SEARCH_POINTER_SIZE = (100, 32)
+
+
+def write_menu_search_pictures(root, images_dir, tint="aqua"):
+    source = root / MENU_SEARCH_DIR
+    for density, suffix in ((1, ""), (2, "@2x")):
+        parts = {}
+        for part, name in (("tip", "rightPointer_tip"), ("middle", "pointer_middle"), ("end", "rightPointer_end")):
+            file = source / f"{name}-{tint}{suffix}.png"
+            if not file.is_file():
+                fail(f"{file} is missing")
+            parts[part] = Image.open(file).convert("RGBA")
+        width, height = (density * side for side in MENU_SEARCH_POINTER_SIZE)
+        pointer = Image.new("RGBA", (width, height))
+        tip, end = parts["tip"], parts["end"]
+        middle = parts["middle"].resize((width - tip.width - end.width, height), Image.NEAREST)
+        pointer.paste(tip, (0, 0))
+        pointer.paste(middle, (tip.width, 0))
+        pointer.paste(end, (width - end.width, 0))
+        pointer.save(images_dir / f"menu-search-pointer{suffix}.png")
+        if tint == "aqua":
+            shutil.copyfile(source / f"menu_icon{suffix}.png", images_dir / f"menu-search-entry{suffix}.png")
 
 
 def copy_about_pictures(root, images_dir):
@@ -2182,6 +2329,7 @@ NOTIFICATION_LIST_PICTURES = {
     "list-status-lit": ("menuitemPressed.tiff", 27),
     "list-settings": ("NCprefs.tiff", 24),
     "list-divider": ("divider_lines.tiff", 1),
+    "alert-menu-arrow": ("popdownArrow.tiff", 6),
     # The Do Not Disturb switch: what slides (ON left, OFF right), the shape it
     # shows through, the inner shadow over it and the knob.
     "list-switch-words": ("switch_onOff.tiff", 108),
@@ -2234,7 +2382,6 @@ def copy_app_grid_pictures(resources_dir, images_dir):
 
         ecsb_drawer = {
             "ecsb_background_tile": "folder-tile",
-            "ecsb_background_gradient": "folder-gradient",
             "ecsb_border_top": "folder-border-top",
             "ecsb_border_bottom": "folder-border-bottom",
             "ecsb_arrow_top": "folder-arrow-top",
@@ -2426,6 +2573,18 @@ def copy_window_overview_pictures(resources_dir, images_dir):
             shutil.copyfile(source, target_dir / f"{theme_name}{suffix}.png")
 
 
+def make_input_pictures(root, images_dir):
+    """Writes the keyboard layouts' pictures for the input menu; returns {XKB layout: theme path}."""
+    source = root / KEYBOARD_LAYOUTS
+    if not source.is_file():
+        fail(f"{source} is missing")
+    try:
+        written = keyboard_pictures.write_pictures(source.read_bytes(), images_dir / "input")
+    except (ValueError, KeyError, struct.error) as error:
+        fail(f"{source} could not be read: {error}")
+    return {layout: f"images/input/{name}" for layout, name in written.items()}
+
+
 def status_icon_lines(icons):
     """The [panel.status.icons] table's lines."""
     return "\n".join(f'"{name}" = "{path}"' for name, path in sorted(icons.items()))
@@ -2546,7 +2705,8 @@ button_disabled_text_color = "#00000060"
 """
 
 
-def build_theme_text(picture_size, status_icons, dialog_icons, banner_backgrounds, display_picture_lines):
+def build_theme_text(picture_size, status_icons, dialog_icons, banner_backgrounds, display_picture_lines,
+                     input_pictures):
     picture_width, picture_height = picture_size
 
     # The pictures are centred on the button cells, so each begins half the
@@ -2588,10 +2748,13 @@ panel        = {{ family = "{UI_FONT_FAMILY}", size = {PANEL_FONT_SIZE} }}
 dock_label   = {{ family = "{UI_FONT_FAMILY}", size = 14, bold = true }}
 notification_list = {{ family = "Helvetica", size = 13 }}
 notification_list_heading = {{ family = "Helvetica", size = 14, bold = true }}
+notification_list_empty = {{ family = "Helvetica", size = 15, bold = true }}
 notification_list_time = {{ family = "Helvetica", size = 11, bold = true }}
-lock_name    = {{ family = "{UI_FONT_FAMILY}", size = 13, bold = true }}
+lock_name    = {{ family = "{UI_FONT_FAMILY}", size = 13 }}
 dock_folder  = {{ family = "{UI_FONT_FAMILY}", size = 12, bold = true }}
 window_overview_label = {{ family = "{UI_FONT_FAMILY}", size = 13, bold = true }}
+window_overview_desktop = {{ family = "{UI_FONT_FAMILY}", size = 16, bold = true }}
+window_overview_name = {{ family = "{UI_FONT_FAMILY}", size = 12, bold = true }}
 menu         = {{ family = "{UI_FONT_FAMILY}", size = {MENU_FONT_SIZE} }}
 search         = {{ family = "{UI_FONT_FAMILY}", size = 12 }}
 search_heading = {{ family = "{UI_FONT_FAMILY}", size = 11 }}
@@ -2622,7 +2785,8 @@ program_switcher = {{ family = "{UI_FONT_FAMILY}", size = 12, bold = true }}
 desktop_icon = {{ family = "{UI_FONT_FAMILY}", size = 12, bold = true }}
 banner_title = {{ family = "{UI_FONT_FAMILY}", size = 13, bold = true }}
 banner_text  = {{ family = "{UI_FONT_FAMILY}", size = 11 }}
-app_grid_label = {{ family = "{UI_FONT_FAMILY}", size = 13, bold = true }}
+app_grid_label = {{ family = "{UI_FONT_FAMILY}", size = 12, bold = true }}
+app_grid_nothing_found = {{ family = "Helvetica Neue", size = 40, bold = true }}
 
 [window.titlebar]
 height = {TITLEBAR_HEIGHT}
@@ -2669,6 +2833,14 @@ title_padding = 8
 # buttons. Verified against AppKit 10.9.5 NSThemeFrame and ArtFile.bin
 # (docs/re/RE_SPEC_Mavericks_Chrome.md).
 height_utility = {UTILITY_TITLEBAR_HEIGHT}
+
+# 10.9.5 draws one slope over the title bar and the tool bar, so the title
+# bar's part depends on how tall the two are: About This Mac's have 43 rows.
+[window.titlebar.background_joined_for]
+darwinism-about = {{ gradient = ["#eaeaea", "#cecece"] }}
+
+[window.titlebar.background_joined_inactive_for]
+darwinism-about = {{ gradient = ["#fafafa", "#ececec"] }}
 
 [window.buttons]
 size = [{picture_width}, {picture_height}]
@@ -2733,7 +2905,10 @@ most_saturation = 1.0
 [panel]
 height = {PANEL_HEIGHT}
 
-background = {{ image = "images/panel-background.png" }}
+# CoreUI's picture lets the desktop through. The solid bar, as it stands over a
+# full screen window, was measured in a recording.
+background = {{ gradient = ["#f8f8f8", "#dfdfdf", "#c1c1c1"], positions = [0, 0.48, 1] }}
+background_translucent = {{ image = "images/panel-background.png" }}
 
 separator = ["{PANEL_EDGE}"]
 
@@ -2762,12 +2937,23 @@ title_offset = 0.5
 shadow = {{ color = "#000000d9", blur = 16 }}
 
 title_highlight = {{ image = "images/panel-title-highlight.png" }}
+title_flash_ms = 100
+# Nothing but the menu bar comes down over a full screen window.
+full_screen_titles = false
 title_highlight_text_color = "#ffffff"
 logo_highlighted = "images/panel-logo-highlighted.png"
 logo_highlight_overhang = 7
 
 # The analog clock (AppleClockExtra's CLKAnalogView): the hands' lengths and
 # widths, and their middle, half a point left of and above the face's.
+[panel.leave_full_screen]
+width = 39
+picture_left = 0
+picture_top = 2
+picture = "images/panel/leave-full-screen.png"
+hover_picture = "images/panel/leave-full-screen-hover.png"
+pressed_picture = "images/panel/leave-full-screen-pressed.png"
+
 [panel.clock_face]
 image = "images/status/clock.png"
 size = 22
@@ -2806,12 +2992,20 @@ user_color = "#000000d0"
 "preferences-system-notifications" = "images/notifications/list-status-lit.png"
 "preferences-system-notifications-quiet" = "images/notifications/list-status-lit.png"
 
+[panel.status.lit_overhangs]
+"preferences-system-notifications" = [2, 1]
+"preferences-system-notifications-quiet" = [2, 1]
+"media-eject" = [8, 11]
+
 [panel.status.gaps]
 "preferences-system-notifications" = 9
 "preferences-system-notifications-quiet" = 9
 
 [panel.status.icons]
 {status_icon_lines(status_icons)}
+
+[panel.status.input_pictures]
+{status_icon_lines(input_pictures)}
 
 [dialog]
 width = 417
@@ -2836,36 +3030,81 @@ button_pressed = {{ image = "images/controls/button-pressed.png", slice = {CONTR
 button_default = {{ image = "images/controls/button-default.png", slice = {CONTROL_BUTTON_SLICE} }}
 button_default_pressed = {{ image = "images/controls/button-default-pressed.png", slice = {CONTROL_BUTTON_SLICE} }}
 button_default_pulse = {{ image = "images/controls/button-default-pulse.png", slice = {CONTROL_BUTTON_SLICE} }}
+button_disabled = {{ image = "images/controls/button-disabled.png", slice = {CONTROL_BUTTON_SLICE} }}
+button_disabled_text_color = "#00000060"
 button_pulse_ms = 1000
 button_text_baseline_row = 19
 top_share = 0.22
+
+# As their nibs in loginwindow.app lay them out.
+[dialog.layouts."system-log-out"]
+title_top = 16
+text_gap = 8
+text_left = 102
+text_width = 298
+button_widths = [91, 100]
+button_spacing = 1
+
+[dialog.layouts."system-reboot"]
+title_top = 21
+text_gap = 8
+button_widths = [105, 106]
+
+[dialog.layouts."system-shutdown"]
+title_top = 19
+text_gap = 8
+button_widths = [105, 106]
+
+# The Force Quit window, as ProcessPanel.nib lays it out.
+[dialog.force_quit]
+size = [346, 268]
+prompt = [22, 12, 302, 35]
+list = [20, 53, 306, 154]
+note = [22, 227, 198, 28]
+note_size = 10
+note_line_height = 13
+button = [221, 223, 111, 32]
+row_height = 22
+list_border_color = "#bebebe"
+list_border_top_color = "#8e8e8e"
+hung_color = "#9b0000"
+hung_note_color = "#999999"
+sheet = [422, 124]
+sheet_icon = [24, 15, 64, 64]
+sheet_title = [103, 15, 296, 37]
+sheet_text = [103, 60, 296, 14]
+sheet_cancel = [187, 80, 102, 32]
+sheet_button = [289, 80, 115, 32]
+sheet_ms = 195
+sheet_spread_ms = 78
 
 # A sheet: see docs/re/APPKIT_FACTS.md, "Sheets".
 [dialog.sheet]
 background = "#ececece6"
 background_blur = 4
+bulge = 75
+eye_distance = 500
 top_shadow = ["#00000044", "#0000003d", "#00000036", "#0000002d", "#00000020", "#00000017", "#0000000f", "#00000009", "#00000005", "#00000001"]
 shadow = {{ color = "#00000099", offset = [0, 4], blur = 4 }}
 
 [dialog.authentication]
-background = "#ededed"
-border_color = "#8c8c8c"
-rim_color = "#ffffff99"
-corner_radius = 5
-badge = false
-text_color = "#1d1d1f"
-detail_color = "#3a3a3c"
-error_color = "#c92a2a"
-detail_bold = false
-field_color = "#ffffff"
-field_border_color = "#00000040"
-field_radius = 3
-focus_color = "#007aff"
-button_text_color = "#1d1d1f"
-button_default = {{ gradient = ["#80b8f7", "#4495f2", "#3a89e8"], radius = 4, border = {{ color = "#2b67b5", width = 1 }} }}
-button_default_pressed = {{ gradient = ["#5ca0ee", "#307cd8", "#2a6fc2"], radius = 4, border = {{ color = "#2b67b5", width = 1 }} }}
-button = {{ gradient = ["#f7f7f7", "#d8d8d8"], radius = 4, border = {{ color = "#9a9a9a", width = 1 }} }}
-button_pressed = {{ gradient = ["#dcdcdc", "#c5c5c5"], radius = 4, border = {{ color = "#9a9a9a", width = 1 }} }}
+layout = "window"
+picture = "images/dialog/authentication.png"
+size = [443, 217]
+icon = [20, 14, 64, 64]
+badge_place = [52, 46, 32, 32]
+text = [99, 14, 315, 64]
+name = [174, 97, 240, 22]
+password = [174, 127, 240, 22]
+buttons = [13, 12]
+button_padding = 20
+button_min_width = 80
+field_text_size = 12
+shake_ms = 400
+shake_by = 14
+shake_swings = 3
+selection_color = "#b4d5fe"
+field = {{ fill = {{ image = "images/controls/text-field.png", slice = [3, 2, 1, 2] }}, focus_rings = ["#599bd799", "#4f93cfd0", "#599bd78c", "#599bd730"] }}
 
 [dialog.icons]
 {status_icon_lines(dialog_icons)}
@@ -2894,17 +3133,21 @@ link_arrow_right_selected = "images/about-arrow-right-selected.png"
 link_arrow_left = "images/about-arrow-left.png"
 link_arrow_left_selected = "images/about-arrow-left-selected.png"
 # 10.9.5's bar has 43 rows: the compositor's 22-row title bar and these. The
-# toolbar's gradient runs on from where background_joined ends to the bar's
+# toolbar's gradient runs on from where background_joined_for ends to the bar's
 # lowest grey (docs/re/RE_SPEC_Mavericks_Chrome.md section 7).
 toolbar_height = 21
 # Beside the tabs, at both ends of the bar.
 toolbar_left_margin = 4
-toolbar = {{ gradient = ["#d1d1d1", "#b0b0b0"] }}
-toolbar_inactive = {{ gradient = ["#eeeeee", "#dfdfdf"] }}
+toolbar = {{ gradient = ["#cecece", "#bfbfbf", "#b0b0b0"], positions = [0, 0.49, 1] }}
+toolbar_inactive = {{ gradient = ["#ececec", "#dfdfdf"] }}
 toolbar_border_light_color = "#ffffff1a"
 toolbar_border_light_color_inactive = "#ffffff33"
-# The labels stand on this row of the toolbar.
+# The labels stand on this row of the toolbar, this far into their tabs.
 tab_label_baseline = 12
+tab_label_left = 5
+# The selected tab's well ends above the bar's lowest rows: a label of 14 and
+# 2 at either side.
+tab_well_height = 18
 toolbar_border_color = "#6a6a6a"
 toolbar_border_color_inactive = "#a6a6a6"
 tab_selected_top = "#c4c4c4"
@@ -2925,23 +3168,29 @@ tab_selected = {{ image = "images/about-tab-selected.png", slice = [7, 7, 7, 7] 
 # The pressed tab's label shadow (AppKit's CGStyle text shadow, RE_SPEC
 # U5): the original draws no pressed background, only the label text
 # with a black shadow (alpha 1-0.3, 1pt down, blur 1.0); the port
-# approximates the blurred shadow with a hard 1pt-down label copy.
+# approximates the blurred shadow with a hard 1pt-down label copy. The letters
+# turn white, as in every highlighted cell.
+tab_label_pressed_color = "#ffffff"
 tab_label_shadow_color = "#00000066"
 # The tab labels themselves, drawn as the window's title. Themes without
 # these keys (plain) keep the table's text color and draw no emboss.
 tab_label_color = "{TAB_LABEL_COLOR}"
 tab_label_emboss_color = "{TAB_LABEL_EMBOSS_COLOR}"
+# A disk's partitions and the memory slots stand in AppKit's group box. The
+# border of Storage's list runs under and beside it.
+group_box = {{ image = "images/controls/group-box.png", slice = [12, 12, 12, 12] }}
+storage_line_color = "#bebebe"
 # Memory page: the blue capacity badge and the slot tiles (SPInfoMemoryView).
 # [VERIFIED] SPInfoMemoryBadgeView drawRect: @0x10000cccc — HSB(0.55, 0.8, 0.8)
 # at the top = #299bcc, HSB(0.55, 0.8, 0.5) at the bottom = #1a6180, angle 90.
 memory_badge_top = "#299bcc"
 memory_badge_bottom = "#1a6180"
-memory_badge_border = "#e6ffffff"
+memory_badge_border = "#ffffffe6"
 memory_badge_text = "#ffffff"
-memory_slot_fill = "#808080"
+memory_slot_fill = "#919191"
 memory_slot_text = "#ffffff"
 memory_slot_empty_fill = "#ffffff"
-memory_slot_empty_border = "#808080"
+memory_slot_empty_border = "#919191"
 # [VERIFIED] SPInfoMemoryModuleView drawRect: @0x10000cf39 — an empty slot's
 # label is lightGrayColor (#aaaaaa), not a lighter grey.
 memory_slot_empty_text = "#aaaaaa"
@@ -3297,7 +3546,7 @@ unread_image = "images/notifications/list-unread.png"
 time_right = 12
 divider_image = "images/notifications/list-divider.png"
 picture_size = 64
-empty_text_top = 289
+empty_text_centered = true
 settings_image = "images/notifications/list-settings.png"
 least_room_below = 40
 
@@ -3350,18 +3599,26 @@ small_icon_size = 16
 [notifications.banner.alert]
 height = 66
 button_width = 56
-button_height = 22
-button_top = 8
-button_right = 8
-button_gap = 6
+button_height = 23
+button_top = 7
+button_right = 7
+button_gap = 5
 button_padding = 8
 button_text_baseline_row = 15
-button = {{ image = "images/controls/button-box.png", slice = {CONTROL_BUTTON_BOX_SLICE} }}
-button_pressed = {{ image = "images/controls/button-pressed-box.png", slice = {CONTROL_BUTTON_BOX_SLICE} }}
+text_color = "#383838"
+button = {{ image = "images/controls/tool-button.png", slice = [0, 4, 0, 4] }}
+button_pressed = {{ image = "images/controls/tool-button-pressed.png", slice = [0, 4, 0, 4] }}
+menu_arrow = "images/notifications/alert-menu-arrow.png"
+menu_delay_ms = 250
+menu_gap = 2
+arrow_right = 7
+arrow_top = 9
+arrow_room = 19
 
 [app_grid]
 background_blur = 14
 background_veil = "#00000010"
+pressed_shade = 0.52
 columns = 7
 rows = 5
 column_pitch = 184
@@ -3372,7 +3629,46 @@ icon_size = 96
 label_baseline = 114
 label_color = "#ffffff"
 label_shadow_color = "#000000a0"
-icon_shadow = {{ color = "#00000075", blur = 10, offset = 4 }}
+icon_shadow = {{ image = "images/app_grid/icon-shadow.png", share = 2.609375, drop_share = 0.1875 }}
+
+[app_grid.dragged]
+scale = 1.1
+opacity = 0.9
+shadow_opacity = 0.7
+
+[app_grid.drop_highlight]
+image = "images/app_grid/drop-highlight.png"
+overhang = 0.744186
+scale = 1.1
+blink_after_ms = 650
+blink_ms = 110
+blinks = 2
+blink_opacity = 0.4
+opens_after_ms = 1000
+
+[app_grid.filling]
+top_space = 30
+top_share = 0.15
+least_top_margin = 35
+bottom_share = 0.25
+row_allowance = 40
+name_height = 26
+name_baseline = 14
+name_foot_share = 0.125
+most_name_foot = 20
+icon_room = 24
+icon_step = 8
+icon_sizes = [20, 128]
+
+[app_grid.nothing_found]
+color = "#ffffff"
+shadow = {{ color = "#000000", blur = 5, drop = 2 }}
+
+[app_grid.selection]
+background = {{ color = "#00000075", radius = 9, border = {{ width = 2, color = "#ffffff" }} }}
+side_reach = [15, 7]
+above = 15
+below = 31
 
 [app_grid.search]
 top = 25
@@ -3380,9 +3676,11 @@ width = 250
 height = 27
 background = {{ image = "images/app_grid/search-background.png", slice = {APP_GRID_SEARCH_SLICE} }}
 icon = "images/app_grid/search-icon.png"
-icon_inset = [8, 5]
+icon_inset = [7, 5]
 text_left = 28
-text_color = "#ffffff"
+text_size = 16
+text_color = "#ffffff99"
+clear_button = {{ image = "images/app_grid/search-clear.png", right = 6, opacity = 0.6 }}
 
 [app_grid.page_dots]
 size = 8
@@ -3395,22 +3693,28 @@ other_color = "#ffffff30"
 image = "images/app_grid/folder-icon.png"
 
 [app_grid.folder_drawer]
-color = "#00000048"
-others_opacity = 0.22
-duration_ms = 240
-curve = "ease-out"
+color = "#00000040"
+others_opacity = 0.2
+duration_ms = 250
+curve = "ease"
 title_size = 18
-pictures = {{ band = "images/app_grid/folder-gradient.png", upper_edge = "images/app_grid/folder-border-top.png", arrow = "images/app_grid/folder-arrow-top.png", lower_edge = "images/app_grid/folder-border-bottom.png", notch = 22, foot = 22 }}
+covers_rows = true
+overlap = 20
+title_height = 30
+title_bold = true
+others_grey = 1.0
+others_darker = 0.2
+pictures = {{ upper_edge = "images/app_grid/folder-border-top.png", arrow = "images/app_grid/folder-arrow-top.png", lower_edge = "images/app_grid/folder-border-bottom.png", notch = 22, foot = 22 }}
 
 [window_overview]
 drawn_by = "shell"
 drag_shrinks_on_the_way = true
-backdrop = {{ gradient = ["#46464e", "#37373d"] }}
-stage_scale = 0.697
-stage_top_share = 0.1775
+backdrop = {{ gradient = ["#51525b", "#2d2d32"], radial = {{ from = [0.5, 0.4], to = [1.2, -0.5] }} }}
+stage_inset_share = 0.055
+stage_strip_room = 28
+stage_dock_overlap = 8
 stage_shadow = {{ color = "#00000080", blur = 14 }}
-windows_top_share = 0.206
-windows_bottom_share = 0.769
+windows_stage_insets = [22, 85]
 windows_side_margin = 28
 most_window_scale = 0.85
 group_gap = 50
@@ -3421,10 +3725,46 @@ group_name_gap = 0
 label_color = "#ffffff"
 label_shadow_color = "#000000b0"
 selection = {{ image = "images/window_overview/selection.png", slice = {WINDOW_OVERVIEW_SELECTION_SLICE} }}
-selection_reach = 7
+selection_reach = 10
+selection_opacity = 0.8
+close_button = false
+window_shadows = true
+
+# Screens wider than 1280.
+[window_overview.wide_screen]
+from = 1281
+group_icon_size = 64
+group_icon_rise = 7
+group_name_size = 18
+
+# One program's windows and recent documents, from its Dock menu
+# (docs/re/RE_SPEC_Dock_MenuBar.md).
+[window_overview.programs_only]
+veil = "#00000084"
+inset_share = 0.055
+dock_overlap = 8
+cell_padding = 8
+least_named_width = 110
+name_plate = {{ image = "images/window_overview/name-plate.png", slice = {WINDOW_OVERVIEW_NAME_PLATE_SLICE} }}
+name_height = 23
+name_padding = 8
+name_gap = 12
+name_shadow_color = "#000000"
+documents_share = 0.15
+documents_height = [128, 200]
+documents_foot = 25
+document_foot = 20
+document_selection = {{ image = "images/window_overview/document-selection.png", slice = {WINDOW_OVERVIEW_SELECTION_SLICE} }}
+document_selection_reach = 6
+line_colors = ["#00000033", "#ffffff33"]
+stacked_count = 3
+stacked_step = 20
+stacked_angle = 0.79
+stacked_eye_distance = 420
+scroll_ms = 250
 
 [window_overview.strip]
-top = 22
+top = 21
 picture_scale = 0.1
 mark_width = 2
 mark_color = "#c8c8c8"
@@ -3434,6 +3774,12 @@ picture_gap = 80
 close_button = {{ image = "images/window_overview/desktop-close.png", pressed = "images/window_overview/desktop-close-pressed.png", size = 30 }}
 close_delay_ms = 800
 add_tile = {{ image = "images/window_overview/desktop-add.png", image_size = [24, 23], shown_share = 0.5, opacity = 0.6, slide_ms = 150 }}
+picture_shadow = {{ color = "#0000008c", blur = 32, drop = 10 }}
+name_shadow = {{ color = "#000000", blur = 3, drop = 2 }}
+dashboard_as_seen = true
+spaces_zoom = true
+program_icon_size = 48
+program_icon_rise = 16
 
 [menu]
 background = "#fffffff2"
@@ -3479,6 +3825,50 @@ Down = "\u2193"
 Backspace = "\u232b"
 Escape = "\u238b"
 
+# The search in the Help menu (docs/re/RE_SPEC_Dock_MenuBar.md, "The Help
+# menu's search"). Shortcut.framework draws it.
+[menu.search]
+width = 350
+items = {{ text_size = 12, item_height = 17, text_baseline_row = 13, text_inset = 58, shortcut_end_inset = 14 }}
+bar_height = 31
+bar = {{ gradient = ["#6389f8", "#5d85f7", "#3d6ff7", "#2c66f6", "#2160f6"], positions = [0.03, 0.2, 0.55, 0.78, 0.95] }}
+bar_line_color = "#0d52eb"
+label_left = 58
+label_baseline = 19
+label_size = 12
+label_color = "#ffffff"
+label_shadow_color = "#00000060"
+field = [109, 4, 235, 22]
+field_edge = {{ gradient = ["#00000059", "#0000003b"], radius = 11 }}
+field_fill = {{ gradient = ["#e3e3e3", "#f5f5f5", "#ffffff"], positions = [0.02, 0.07, 0.12], radius = 10 }}
+field_text_insets = [9, 9]
+field_text_size = 12
+text_color = "#000000"
+selection_color = "#a8d1ff"
+most_results = 10
+forget_ms = 480000
+kind_share = 0.3
+kind_size = 11
+kind_color = "#4d4d4d"
+name_size = 12
+row_height = 20
+first_row_height = 24
+foot = 4
+names_tint = "#00000005"
+line_color = "#d6d6d6"
+entry_icon = "images/menu-search-entry.png"
+
+[menu.search.pointer]
+image = "images/menu-search-pointer.png"
+width = 100
+height = 32
+overlap = 54
+pop_scale = 1.1
+pop_ms = 200
+circle_radius = 2
+circle_ms = 833
+shadow = {{ color = "#00000080", blur = 18, drop = 5 }}
+
 {MENU_CLOSE_TABLE}
 [dock]
 icon_size = {DOCK_ICON_SIZE}
@@ -3510,9 +3900,10 @@ separator_color = "#ffffff33"
 rim = ["#151515e6", "#c8c8c859", "#c8c8c859", "#0000005c"]
 pointer = {{ width = 25, height = 13 }}
 tile_gap = 4
-# White on the dark box, where the menus' own are dark.
-submenu_arrow_shape = {{ width = 8, height = 10, color = "#ffffff", end_inset = 13 }}
-check_mark_shape = {{ width = 10, height = 11, left_inset = 6, stroke = 2, color = "#ffffff", start = [0.5, 5.0], bend = [4.5, 9.5], end = [9.2, 0.3], middle_above_baseline = 4 }}
+window_icon = "images/dock-menu-window.png"
+# Light grey on the dark box, where the menus' own are dark.
+submenu_arrow_shape = {{ width = 8, height = 10, color = "#b2b2b2", end_inset = 13 }}
+check_mark_shape = {{ width = 10, height = 11, left_inset = 6, stroke = 2, color = "#b2b2b2", start = [0.5, 5.0], bend = [4.5, 9.5], end = [9.2, 0.3], middle_above_baseline = 4 }}
 # A folder's list: 16 icons before the names, rows of 21, and when it is
 # taller than the room above the dock it ends 5 below the menu bar and
 # scrolls by an arrow strip one row high.
@@ -3550,33 +3941,49 @@ fade_out_ms = 700
 [lock]
 text_color = "#000000"
 backdrop_veil = {{ gradient = ["#00000099", "#000000c2"] }}
-name_baseline = 145
+name_baseline = 146
+banner_opacity = 0.5
 
 [lock.box]
 width = 238
 height = 238
-center_y = 0.393
-fill = {{ gradient = ["#f2f4f3", "#e2e3e3"], radius = 4 }}
+middle_above = 81
+fill = {{ gradient = ["#f2f4f3", "#e2e3e3"], radius = 4, border = {{ width = 1, color = "#ffffff99" }} }}
 shadow = {{ color = "#00000080", offset = [0, 6], blur = 12 }}
 
 [lock.picture]
 size = 84
 top = 38
 round = true
+overlay = "images/login/avatarOverlay.png"
 
 [lock.field]
-top = 184
+top = 177
 width = 162
-height = 20
-fill = {{ color = "#ffffff", border = {{ width = 2, color = "#599bd778" }} }}
+height = 27
+fill = {{ gradient = ["#f1f1f1", "#ffffff"], positions = [0.07, 0.44], radius = 2, border = {{ width = 2, color = "#599bd778" }} }}
 focus_rings = ["#599bd7d9", "#599bd78c", "#599bd73d"]
-text_inset = 5
-placeholder_color = "#a0a0a0"
+text_inset = 4
+text_size = 12
+placeholder_color = "#808080"
 
 [lock.clock]
-right = 24
-baseline = 18
+right = 21
+baseline = 20
+size = 14
 color = "#ffffff8c"
+shadow_color = "#00000066"
+
+[lock.cancel]
+picture = "images/login/cancel.png"
+pressed_picture = "images/login/cancelPressed.png"
+bottom = 37
+height = 60
+title_baseline = 56
+text_size = 13
+text_color = "#ffffff8c"
+pressed_text_color = "#f0f0f0"
+shadow_color = "#00000066"
 
 [animation.lock_wrong]
 kind = "shake"
@@ -3760,6 +4167,7 @@ full_image = "images/dock-trash-full.png"
 background = "#1e1e1e99"
 text_color = "#ffffff"
 height = 20
+text_baseline = 14
 padding = 10
 pointer_width = 11
 pointer_height = 6
@@ -3908,6 +4316,14 @@ scale_duration_ms = 250
 kind = "pop"
 duration_ms = 200
 curve = "ease-out"
+programs = ["darwinism-textedit", "darwinism-preview", "darwinism-quicktime"]
+fading_programs = ["darwinism-about-classic"]
+from_icon_ms = [150, 270]
+
+[animation.window_close]
+kind = "return"
+duration_ms = 150
+curve = "linear"
 
 [animation.window_resize]
 kind = "blend"
@@ -3917,6 +4333,7 @@ curve = "ease-in-out"
 [desktops]
 gap = 64
 gap_color = "#000000"
+full_screen_backdrop = {{ gradient = ["#51525b", "#2d2d32"], radial = {{ from = [0.5, 0.4], to = [1.2, -0.5] }} }}
 
 [animation.desktop_switch]
 duration_ms = 517
@@ -3937,9 +4354,16 @@ hide_delay_near_ms = 500
 hide_delay_ms = 150
 hide_delay_reach = 100
 
+[animation.session_start]
+duration_ms = 800
+scale = 0.8
+curve = [0.42, 0.0, 0.58, 1.0]
+dock_ms = 370
+
 [animation.fullscreen]
-duration_ms = 500
+duration_ms = 1000
 curve = [0.25, 0.1, 0.25, 1.0]
+slide_curve = [0.3642, 0.0, 0.6358, 1.0]
 
 [animation.window_overview]
 duration_ms = 240
@@ -3947,8 +4371,11 @@ curve = "ease-in-out"
 
 [animation.app_grid]
 kind = "zoom"
-duration_ms = 150
-close_duration_ms = 220
+duration_ms = 250
+close_duration_ms = 250
+away_scale = 1.05
+curve = "ease-in"
+close_curve = "ease-out"
 
 [animation.dock_folder]
 kind = "grow"
@@ -3986,7 +4413,9 @@ edge_to_icon_middle = 62
 bottom_room = 110
 picked = {{ color = "#0000004f", radius = 3, border = {{ color = "#ffffff3b", width = 2 }} }}
 picked_reach = 4
-name = {{ color = "#ffffff", shadow_color = "#000000a0", height = 18, padding = 7, gap = 5, most_width = 110, picked_background = {{ color = "#3875d7", radius = 9 }} }}
+grid_spacing = 54
+arrange_ms = 250
+name = {{ color = "#ffffff", info_color = "#b6d7ff", shadow_color = "#000000a0", height = 18, padding = 7, gap = 5, most_width = 110, lines = 2, one_line_up_to_spacing = 25, picked_background = {{ color = "#3875d7", radius = 9 }} }}
 preview_frame = {{ color = "#ffffff", width = 3, share = 0.86, shadow_color = "#00000080", shadow_blur = 4, shadow_drop = 1 }}
 band = {{ color = "#ffffff26", border_color = "#ffffff91", border_width = 1 }}
 """
@@ -4018,14 +4447,13 @@ LOGIN_PICTURES_DIR = ("System/Library/PrivateFrameworks/LoginUIKit.framework/Ver
 # "_s1" is the login window's own set; without it the files are the grey
 # startup screen's.
 LOGIN_PICTURES = [
-    "apple_s1", "avatarOverlay", "avatarSelection-1line", "avatarSelection-2lines",
+    "apple_s1", "avatarOverlay", "cancel", "cancelPressed", "avatarSelection-1line", "avatarSelection-2lines",
     "exit", "exitPressed", "go_s4", "goPressed_s4",
     "magicPocketShadowLeft", "magicPocketShadowRight", "OtherUser",
     "shiftLeft", "shiftLeftPressed", "shiftRight", "shiftRightPressed",
     *(f"{name}{state}_s1" for name in ("sleep", "restart", "shutDown") for state in ("", "Pressed")),
     *(f"{field}-{part}" for field in ("textfield", "textfieldSelection")
       for part in ("LeftCap", "Tile", "RightCap")),
-    *(f"SpinnerRegular{frame}" for frame in range(24)),
 ]
 
 
@@ -4176,6 +4604,7 @@ def main():
     copy_shared_art(artwork_dir, images_dir, PANEL_TITLE_HIGHLIGHT_ENTRY, "panel-title-highlight")
     copy_shared_art(artwork_dir, images_dir, PANEL_LOGO_HIGHLIGHTED_ENTRY, "panel-logo-highlighted")
     copy_shared_art(artwork_dir, images_dir, MENU_HIGHLIGHT_ENTRY, "menu-highlight")
+    write_menu_search_pictures(root, images_dir)
 
     copy_dock_pictures(root / DOCK_RESOURCES, images_dir)
     join_scroll_thumb(root / DOCK_RESOURCES, images_dir)
@@ -4202,10 +4631,15 @@ def main():
     copy_desktop_pictures(root / DESKTOP_PICTURES,
         arguments.output / THEME_DESKTOP_PICTURES)
     copy_typeface(root, arguments.output / THEME_FONTS)
+    for name in TERMINAL_FONT_FILES:
+        if (root / name).is_file():
+            shutil.copyfile(root / name, arguments.output / THEME_FONTS / Path(name).name)
     status_icons = make_status_pictures(root, images_dir)
+    input_pictures = make_input_pictures(root, images_dir)
     make_volume_display_pictures(root, images_dir)
     dialog_icons = make_dialog_pictures(root, images_dir)
     copy_about_pictures(root, images_dir)
+    copy_dock_window_icon(root, images_dir)
     display_picture_lines = make_display_pane_pictures(root, images_dir)
     copy_toolbar_selection_picture(root, images_dir)
     banner_backgrounds = copy_notification_pictures(root, images_dir)
@@ -4221,10 +4655,11 @@ def main():
         convert_pdf_fn=convert_status_picture,
     )
     print(f"wrote {app_asset_count} app-assets into {arguments.output / 'app-assets'}")
-    make_graphite_appearance(artwork_dir, arguments.output)
+    make_graphite_appearance(root, artwork_dir, arguments.output)
     status_icons["preferences-system-notifications"] = "images/notifications/list-status.png"
     status_icons["preferences-system-notifications-quiet"] = "images/notifications/list-status-quiet.png"
-    theme_text = build_theme_text(picture_size, status_icons, dialog_icons, banner_backgrounds, display_picture_lines)
+    theme_text = build_theme_text(picture_size, status_icons, dialog_icons, banner_backgrounds, display_picture_lines,
+                                  input_pictures)
     if "[apps.names]" not in theme_text:
         theme_text = theme_text.rstrip() + """
 

@@ -28,6 +28,7 @@ from features import load_features, without_switched_off
 from paths import SESSION_DIR, SHELL_DIR
 from themes import find_theme
 from user_choices import borrowed_parts, load_desktop_config, settings_home, with_user_choices
+from user_folders import user_folders, with_user_folders
 
 # Plugins every session loads; the order has no meaning to Wayfire.
 BASE_PLUGINS = [
@@ -49,6 +50,7 @@ BASE_PLUGINS = [
     "reachable-title-bars",
     "shortcut-capture",
     "held-modifiers",
+    "menu-keys",
     "program-rules",
     "screen-edges",
     "screen-modes",
@@ -218,10 +220,10 @@ WAYFIRE_CURVES = {
 }
 
 # Minimise effects from our plugin; open/close effects from Wayfire's animate,
-# and one ("pop") from our plugin.
+# and two ("pop" and "return") from our plugin.
 OUR_MINIMIZE_KINDS = ("genie", "scale")
 WAYFIRE_WINDOW_KINDS = ("fade", "zoom")
-OUR_WINDOW_KINDS = ("pop",)
+OUR_WINDOW_KINDS = ("pop", "return")
 # Theme name -> Wayfire grid plugin name, for maximise and tiling.
 WAYFIRE_RESIZE_KINDS = {"blend": "crossfade", "none": "none"}
 
@@ -295,6 +297,13 @@ def animation_sections(theme):
     for kind, duration in durations.items():
         (ours if kind in OUR_WINDOW_KINDS else animate).append(f"{kind}_duration = {duration}")
     if len(ours) > 1:
+        opening = animations.get("window_open", {})
+        for key, option in (("programs", "popping"), ("fading_programs", "fading")):
+            if opening.get(key):
+                ours.append(f"{option} = {' '.join(opening[key])}")
+        if "from_icon_ms" in opening:
+            nearest, farthest = opening["from_icon_ms"]
+            ours += [f"from_icon_ms = {nearest}", f"from_far_icon_ms = {farthest - nearest}"]
         plugins.append("themed-open-close")
         sections.append(ours)
 
@@ -337,7 +346,8 @@ def resize_animation_section(animations):
 # Actions of the shell's run() (shell.qml).
 SHELL_ACTIONS = ["app_grid", "volume_up", "volume_down", "volume_mute", "brightness_up", "brightness_down",
                  "media_play_pause", "media_next", "media_previous", "lock", "notification_list", "search",
-                 "switch_program", "switch_program_back", "quit_app", "force_quit"]
+                 "switch_program", "switch_program_back", "quit_app", "force_quit",
+                 "log_out", "log_out_without_asking", "help_menu"]
 # Repeated while the key is held.
 REPEATING_ACTIONS = ["volume_up", "volume_down", "brightness_up", "brightness_down"]
 
@@ -1017,7 +1027,8 @@ def compositor_key_sections(config):
 
 def game_keys_section(config):
     """The function keys among the shortcuts, alone and without a modifier,
-    which the game-keys plugin hands to games instead: full-screen windows,
+    which the game-keys plugin hands to games instead: full-screen windows
+    (only those of X11 programs with full_screen = "x11"),
     and those [game_keys] games names (or every X11 program, with all_x11).
 
     Not the full screen key: a window put full screen by the compositor
@@ -1042,8 +1053,11 @@ def game_keys_section(config):
         fail("[game_keys] games must be a list of app IDs or patterns without spaces, such as \"steam_app_*\"")
     if not isinstance(all_x11, bool):
         fail("[game_keys] all_x11 must be true or false")
+    full_screen = wishes.get("full_screen", "all")
+    if full_screen not in ("all", "x11"):
+        fail("[game_keys] full_screen must be \"all\" or \"x11\"")
     return ["[game-keys]", f"keys = {' '.join(keys)}", f"programs = {' '.join(games)}",
-            f"all_x11 = {yes_or_no(all_x11)}"]
+            f"all_x11 = {yes_or_no(all_x11)}", f"full_screen = {full_screen}"]
 
 
 def shell_actions(theme):
@@ -1263,7 +1277,14 @@ def desktop_sections(config, theme, key_lines):
         zoom = theme.get("animation", {}).get("fullscreen", {})
         if zoom:
             curve = wayfire_curve(zoom.get("curve", "linear"), "animation.fullscreen.curve")
-            sections.append(["[fullscreen-spaces]", f"zoom = {zoom['duration_ms']}ms {curve}"])
+            slide = wayfire_curve(zoom.get("slide_curve", zoom.get("curve", "linear")),
+                                  "animation.fullscreen.slide_curve")
+            sections.append([
+                "[fullscreen-spaces]",
+                f"zoom = {zoom['duration_ms']}ms {curve}",
+                f"slide = {zoom['duration_ms']}ms {slide}",
+                f"backdrop = {glow_numbers(looks.get('full_screen_backdrop'))}",
+            ])
 
     # still-surfaces keeps shell parts still while desktops slide, or slides
     # them "as two": the old desktop keeps a snapshot, the new one the live part.
@@ -1325,6 +1346,41 @@ def wayfire_color(text):
     if len(digits) == 6:
         digits += "ff"
     return " ".join(f"{int(digits[index:index + 2], 16) / 255:.3f}" for index in (0, 2, 4, 6))
+
+
+def glow_numbers(fill):
+    """A radial gradient of two colours as the compositor reads it: inner and
+    outer colour, middle, reach. Empty without one."""
+    if not fill:
+        return ""
+    if len(fill.get("gradient", [])) != 2 or "radial" not in fill:
+        fail("[desktops] full_screen_backdrop must be a radial gradient of two colours")
+    middle, far = fill["radial"]["from"], fill["radial"]["to"]
+    reach = [abs(end - start) for start, end in zip(middle, far)]
+    return " ".join([wayfire_color(color) for color in fill["gradient"]]
+                    + [f"{number:g}" for number in [*middle, *(round(part, 4) for part in reach)]])
+
+
+def session_start_section(config, theme):
+    """How the desktop first appears (the session-start plugin), or None when
+    the theme has no [animation.session_start]."""
+    motion = theme.get("animation", {}).get("session_start")
+    if not motion:
+        return None
+    scale = motion.get("scale", 1.0)
+    if isinstance(scale, bool) or not isinstance(scale, (int, float)) or not 0 < scale <= 1:
+        fail("animation.session_start.scale must be between 0 and 1")
+    curve = wayfire_curve(motion.get("curve", "linear"), "animation.session_start.curve")
+    return [
+        "[session-start]",
+        f"motion = {motion['duration_ms']}ms {curve}",
+        f"scale = {scale}",
+        "rising = darwinism-dock darwinism-dock-shelf",
+        f"rise_motion = {motion.get('dock_ms', 0)}ms linear",
+        # The Dashboard is the first of them.
+        f"desktop = {1 if dashboard_enabled(config) else 0}",
+        f"backdrop = {glow_numbers(theme.get('desktops', {}).get('full_screen_backdrop'))}",
+    ]
 
 
 def window_overview_section(config, theme):
@@ -1398,7 +1454,8 @@ def main():
     )
     arguments = parser.parse_args()
 
-    config = with_user_choices(load_desktop_config(arguments.config), arguments.config)
+    config = with_user_folders(load_desktop_config(arguments.config), user_folders())
+    config = with_user_choices(config, arguments.config)
     config = with_quit_closing_app(with_snap_keys(without_switched_off(config, load_features())))
     if "theme" not in config:
         fail(f"{arguments.config} does not name a theme")
@@ -1465,6 +1522,11 @@ def main():
     # with a window loses its connection (the closed-programs plugin).
     if config.get("session", {}).get("note_closed_programs", True):
         plugins.append("closed-programs")
+    # Without programs of the session to wait for there is no start to show.
+    start = session_start_section(config, theme)
+    if start and arguments.autostart:
+        plugins.append("session-start")
+        sections.append(start)
     plugins += arguments.extra_plugins.split()
 
     own = settings_home() / "wayfire.ini"

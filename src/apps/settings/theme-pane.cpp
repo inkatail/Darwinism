@@ -155,7 +155,12 @@ ThemePane::ThemePane(Choices& choices, QWidget* parent) : QWidget(parent)
 
     auto* sync_sddm = new QPushButton(word("theme_login_screen", "Use This Look on Login Screen"));
     sync_sddm->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
-    connect(sync_sddm, &QPushButton::clicked, this, [&choices, desktop, problem]() {
+    auto* login_note = new QLabel;
+    login_note->setObjectName(QStringLiteral("theme_login_screen_note"));
+    login_note->hide();
+    login_note->setText(word("theme_login_screen_done", "The login screen now uses this look."));
+    const QString login_failed = word("theme_login_screen_failed", "The login screen could not be changed.");
+    connect(sync_sddm, &QPushButton::clicked, this, [this, &choices, desktop, problem, sync_sddm, login_note, login_failed]() {
         const QString name = desktop->currentData().toString();
         const bool seaLion = name.startsWith(QLatin1String("sea-lion"));
         const QString sddmTheme = seaLion ? QStringLiteral("darwinism-sea-lion") : QStringLiteral("darwinism");
@@ -189,6 +194,12 @@ ThemePane::ThemePane(Choices& choices, QWidget* parent) : QWidget(parent)
             const QDir loginPictures(themeDir + QStringLiteral("/images/login"));
             if (!loginPictures.entryList({QStringLiteral("*.png")}, QDir::Files).isEmpty())
                 copyCmds << QStringLiteral("cp -f %1/*.png %2/").arg(quoted(loginPictures.path()), quoted(pictures));
+            for (const char* name : {"spinner.png", "spinner@2x.png"})
+            {
+                const QString wheel = themeDir + QStringLiteral("/images/") + QLatin1String(name);
+                if (QFileInfo::exists(wheel))
+                    copyCmds << QStringLiteral("cp -f %1 %2/").arg(quoted(wheel), quoted(pictures));
+            }
             const QString face = themeDir + QStringLiteral("/fonts/LucidaGrandeUI.ttf");
             if (QFileInfo::exists(face))
                 copyCmds << QStringLiteral("cp -f %1 %2/").arg(quoted(face), quoted(pictures));
@@ -233,12 +244,26 @@ ThemePane::ThemePane(Choices& choices, QWidget* parent) : QWidget(parent)
             .arg(sddmTheme,
                  copyCmds.isEmpty() ? QString() : QStringLiteral(" && ") + copyCmds.join(QStringLiteral(" && ")),
                  confUpdate);
-        QProcess proc;
-        proc.start(QStringLiteral("pkexec"), {QStringLiteral("sh"), QStringLiteral("-c"), script});
-        if (proc.waitForFinished(30000) && proc.exitCode() == 0)
-            problem->clear();
-        else
-            problem->setText(QStringLiteral("Could not update /etc/sddm.conf.d/darwinism.conf."));
+        problem->clear();
+        login_note->hide();
+        // Typing the password may take any time.
+        sync_sddm->setEnabled(false);
+        auto* copying = new QProcess(this);
+        const auto done = [problem, sync_sddm, login_note, login_failed, copying](bool worked) {
+            sync_sddm->setEnabled(true);
+            login_note->setVisible(worked);
+            if (!worked)
+                problem->setText(login_failed);
+            copying->deleteLater();
+        };
+        connect(copying, &QProcess::finished, this, [done](int code, QProcess::ExitStatus status) {
+            done(status == QProcess::NormalExit && code == 0);
+        });
+        connect(copying, &QProcess::errorOccurred, this, [done](QProcess::ProcessError error) {
+            if (error == QProcess::FailedToStart)
+                done(false);
+        });
+        copying->start(QStringLiteral("pkexec"), {QStringLiteral("sh"), QStringLiteral("-c"), script});
     });
 
     auto* font_choice = new QComboBox;
@@ -278,6 +303,7 @@ ThemePane::ThemePane(Choices& choices, QWidget* parent) : QWidget(parent)
     form->addRow(word("theme_font", "System font:"), font_choice);
     form->addRow(QString(), note);
     form->addRow(QString(), sync_sddm);
+    form->addRow(QString(), login_note);
     form->addRow(QString(), problem);
 
     auto* at_night = new QCheckBox(word("theme_night", "At night, use"));
@@ -384,10 +410,11 @@ ThemePane::ThemePane(Choices& choices, QWidget* parent) : QWidget(parent)
     form->addRow(QString(), night_note);
 
     auto* scroll_bars = new QComboBox;
+    scroll_bars->addItem(word("scroll_bars_automatic", "Automatically"), QStringLiteral("automatic"));
     scroll_bars->addItem(word("scroll_bars_when_scrolling", "When scrolling"), QStringLiteral("when_scrolling"));
     scroll_bars->addItem(word("scroll_bars_always", "Always"), QStringLiteral("always"));
     const QString cur_scroll = choices.value(QStringLiteral("interface"), QStringLiteral("scroll_bars")).toString();
-    scroll_bars->setCurrentIndex(cur_scroll == QLatin1String("always") ? 1 : 0);
+    scroll_bars->setCurrentIndex(qMax(0, scroll_bars->findData(cur_scroll)));
     connect(scroll_bars, QOverload<int>::of(&QComboBox::activated), this,
         [&choices, scroll_bars](int index) {
             choices.set(QStringLiteral("interface"), QStringLiteral("scroll_bars"),
@@ -395,7 +422,7 @@ ThemePane::ThemePane(Choices& choices, QWidget* parent) : QWidget(parent)
         });
     auto* scroll_note = new QLabel;
     scroll_note->setText(in_lines_of(
-        word("scroll_bars_note", "When scrolling hides scroll bars until you scroll or hover over them. Applies to newly opened windows."),
+        word("scroll_bars_note", "Automatically shows them while a mouse is connected, When scrolling only while you scroll. Applies to newly opened windows."),
         scroll_note->fontMetrics(), note_width));
     form->addRow(word("scroll_bars", "Show scroll bars:"), scroll_bars);
     form->addRow(QString(), scroll_note);

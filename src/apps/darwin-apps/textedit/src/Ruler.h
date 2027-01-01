@@ -25,9 +25,12 @@ public:
     void refresh();
     void setVisible(bool visible) override;
     QWidget *formatBar() const { return m_formatBar; }
+    int formatBarHeight() const { return m_formatBar ? m_formatBar->height() : 0; }
     QTextBlockFormat currentRuler() const;
     void applyRuler(const QTextBlockFormat &f);
     static qreal pxPerPt();
+    // As large as the text is shown.
+    void setScale(qreal scale);
 
 signals:
     void listRequested(int style);
@@ -50,6 +53,7 @@ private:
     void mergeBlock(const std::function<void(QTextBlockFormat &)> &fn);
 
     QTextEdit *m_editor;
+    qreal m_scale = 1;
     Aqua::PopUp *m_styles;
     Aqua::Segmented *m_align;
     Aqua::Segmented *m_tabWell;

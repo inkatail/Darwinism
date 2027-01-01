@@ -14,6 +14,7 @@
 #include <QStandardPaths>
 #include <QStringDecoder>
 #include <QStringEncoder>
+#include <QStringEncoder>
 #include <QTemporaryDir>
 #include <QTextBlock>
 #include <QTextCursor>
@@ -1796,7 +1797,48 @@ static void bakeSizeAdjustments(QTextDocument *doc)
         ch.first.setCharFormat(ch.second);
 }
 
-LoadResult load(const QString &path, QTextDocument *doc, const QString &plainFamily, qreal plainSize)
+QList<Encoding> encodings()
+{
+    static const QList<Encoding> usable = [] {
+        // The ones TextEdit's list has checked at first and Qt can write.
+        const QList<Encoding> wanted = {
+            {QStringLiteral("Unicode (UTF-8)"), "UTF-8"},
+            {QStringLiteral("Unicode (UTF-16)"), "UTF-16"},
+            {QStringLiteral("Western (Mac OS Roman)"), "macintosh"},
+            {QStringLiteral("Western (ISO Latin 1)"), "ISO-8859-1"},
+            {QStringLiteral("Western (Windows Latin 1)"), "windows-1252"},
+            {QStringLiteral("Japanese (Shift JIS)"), "Shift_JIS"},
+            {QStringLiteral("Traditional Chinese (Big 5)"), "Big5"},
+            {QStringLiteral("Korean (EUC)"), "EUC-KR"},
+            {QStringLiteral("Cyrillic (Windows)"), "windows-1251"},
+            {QStringLiteral("Central European (Windows Latin 2)"), "windows-1250"},
+            {QStringLiteral("Chinese (GB 18030)"), "GB18030"},
+        };
+        QList<Encoding> found;
+        for (const Encoding &encoding : wanted)
+            if (QStringEncoder(encoding.codec.constData()).isValid())
+                found << encoding;
+        return found;
+    }();
+    return usable;
+}
+
+QString decode(const QByteArray &data, const QString &encoding, QString *found)
+{
+    for (const Encoding &known : encodings()) {
+        if (encoding != QLatin1String(known.codec))
+            continue;
+        QStringDecoder decoder(known.codec.constData(), QStringDecoder::Flag::Stateless);
+        const QString text = decoder.decode(data);
+        if (decoder.hasError())
+            break;
+        *found = known.name;
+        return text;
+    }
+    return decodeText(data, found);
+}
+
+LoadResult load(const QString &path, QTextDocument *doc, const QString &plainFamily, qreal plainSize, const QString &encoding)
 {
     LoadResult res;
     Kind kind = kindForPath(path);
@@ -1851,7 +1893,7 @@ LoadResult load(const QString &path, QTextDocument *doc, const QString &plainFam
     }
 #endif
     QString enc;
-    const QString text = decodeText(data, &enc);
+    const QString text = decode(data, kind == Kind::Plain || kind == Kind::Unknown ? encoding : QString(), &enc);
     if (kind == Kind::Html) {
         doc->setBaseUrl(QUrl::fromLocalFile(fi.absolutePath() + QLatin1Char('/')));
         doc->setHtml(text);
@@ -1876,7 +1918,7 @@ LoadResult load(const QString &path, QTextDocument *doc, const QString &plainFam
     return res;
 }
 
-bool save(const QTextDocument *doc, const QString &path, Kind kind, QString *error)
+bool save(const QTextDocument *doc, const QString &path, Kind kind, QString *error, const QString &encoding)
 {
     auto writeFile = [&](const QString &p, const QByteArray &data) {
         QFile f(p);
@@ -1942,6 +1984,15 @@ bool save(const QTextDocument *doc, const QString &path, Kind kind, QString *err
         QString text = doc->toPlainText();
         text.replace(QChar(0x2028), QLatin1Char('\n'));
         text.replace(QChar(0x2029), QLatin1Char('\n'));
+        if (!encoding.isEmpty() && encoding != QLatin1String("UTF-8")) {
+            QStringEncoder encoder(encoding.toLatin1().constData());
+            const QByteArray bytes = encoder.encode(text);
+            if (!encoder.hasError())
+                return writeFile(path, bytes);
+            if (error)
+                *error = QStringLiteral("The text has characters the chosen encoding does not have. Choose another one in Preferences.");
+            return false;
+        }
         return writeFile(path, text.toUtf8());
     }
     }

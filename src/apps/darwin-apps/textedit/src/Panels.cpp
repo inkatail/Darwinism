@@ -17,6 +17,7 @@
 #include <QGridLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
+#include <QIntValidator>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
@@ -545,64 +546,80 @@ PrefsWindow::PrefsWindow()
     setAttribute(Qt::WA_DeleteOnClose);
     setTitle(tr("Preferences"));
     Prefs &p = Prefs::get();
-    auto *tabs = new QTabWidget;
 
-    auto *nd = new QWidget;
-    auto *nv = new QVBoxLayout(nd);
-    nv->setContentsMargins(24, 12, 24, 12);
-    nv->setSpacing(6);
-    auto heading = [](const QString &t) {
-        auto *l = new QLabel(t);
-        l->setFont(Theme::font(13, true));
-        return l;
+    // Every frame is the one in TextEdit's Preferences.nib.
+    constexpr int height = 575;
+    constexpr int pageHeight = 477;
+    auto *pane = new FramedPane(height);
+    pane->setFixedSize(440, height);
+    auto *tabs = new QTabWidget(pane);
+    tabs->setGeometry(20, 21, 400, height - 46 - 21);
+    auto page = [&](const QString &title, int x) {
+        auto *w = new FramedPane(pageHeight);
+        w->setOrigin(QPoint(x - 21, 5));
+        tabs->addTab(w, title);
+        return w;
     };
-    nv->addWidget(heading(tr("Format")));
+    auto check = [](FramedPane *on, const QString &text, const QRect &frame, bool checked) {
+        auto *box = new QCheckBox(text);
+        box->setFont(Theme::font(11));
+        box->setChecked(checked);
+        on->place(box, frame);
+        return box;
+    };
+    // What this TextEdit cannot do yet stays where it was, but greyed out.
+    auto missing = [&](FramedPane *on, const QString &text, const QRect &frame) { check(on, text, frame, false)->setEnabled(false); };
+    auto field = [](FramedPane *on, const QString &text, const QRect &frame) {
+        auto *edit = new QLineEdit(text);
+        edit->setFont(Theme::font(11));
+        on->place(edit, frame);
+        return edit;
+    };
+    auto button = [](FramedPane *on, const QString &text, const QRect &frame, int size) {
+        auto *b = new QPushButton(text);
+        b->setFont(Theme::font(size));
+        b->setFocusPolicy(Qt::NoFocus);
+        on->place(b, frame);
+        return b;
+    };
+
+    FramedPane *doc = page(tr("New Document"), 23);
+    doc->label(tr("Format"), {20, 460, 357, 14}, 11, true);
+    doc->label(tr("Use the Format menu to choose settings for an open document."), {20, 441, 380, 14});
     auto *rich = new QRadioButton(tr("Rich text"));
     auto *plain = new QRadioButton(tr("Plain text"));
+    for (QRadioButton *r : {rich, plain})
+        r->setFont(Theme::font(11));
+    doc->place(rich, {21, 422, 156, 18});
+    doc->place(plain, {21, 404, 156, 18});
     (p.richText ? rich : plain)->setChecked(true);
-    auto *wrap = new QCheckBox(tr("Wrap to page"));
-    wrap->setChecked(p.wrapToPage);
-    auto *fmtRow = new QHBoxLayout;
-    fmtRow->addSpacing(18);
-    auto *fmtCol = new QVBoxLayout;
-    fmtCol->addWidget(rich);
-    fmtCol->addWidget(plain);
-    fmtRow->addLayout(fmtCol);
-    fmtRow->addSpacing(30);
-    fmtRow->addWidget(wrap, 0, Qt::AlignTop);
-    fmtRow->addStretch();
-    nv->addLayout(fmtRow);
-    nv->addWidget(heading(tr("Window Size")));
-    auto *sizeRow = new QHBoxLayout;
-    sizeRow->addSpacing(18);
-    auto *wSpin = new QSpinBox;
-    wSpin->setRange(20, 400);
-    wSpin->setValue(p.widthChars);
-    auto *hSpin = new QSpinBox;
-    hSpin->setRange(5, 200);
-    hSpin->setValue(p.heightLines);
-    sizeRow->addWidget(new QLabel(tr("Width:")));
-    sizeRow->addWidget(wSpin);
-    sizeRow->addWidget(smallLabel(tr("characters")));
-    sizeRow->addSpacing(20);
-    sizeRow->addWidget(new QLabel(tr("Height:")));
-    sizeRow->addWidget(hSpin);
-    sizeRow->addWidget(smallLabel(tr("lines")));
-    sizeRow->addStretch();
-    nv->addLayout(sizeRow);
-    nv->addWidget(heading(tr("Font")));
-    auto fontRow = [&](const QString &label, QString *family, qreal *size) {
-        auto *row = new QHBoxLayout;
-        row->addSpacing(18);
-        auto *name = new QLabel(label);
-        name->setMinimumWidth(110);
-        row->addWidget(name);
-        auto *shown = new QLabel(QStringLiteral("%1 %2").arg(*family).arg(*size));
-        shown->setMinimumWidth(180);
-        row->addWidget(shown, 1);
-        auto *change = new QPushButton(tr("Change…"));
-        row->addWidget(change);
-        connect(change, &QPushButton::clicked, this, [this, family, size, shown] {
+    auto *wrap = check(doc, tr("Wrap to page"), {184, 421, 195, 18}, p.wrapToPage);
+
+    doc->label(tr("Window Size"), {20, 378, 100, 14}, 11, true);
+    doc->label(tr("Width:"), {20, 356, 43, 14});
+    auto *columns = field(doc, QString::number(p.widthChars), {68, 354, 39, 19});
+    columns->setValidator(new QIntValidator(1, 9999, columns));
+    doc->label(tr("characters"), {112, 356, 80, 14});
+    doc->label(tr("Height:"), {20, 331, 43, 14});
+    auto *lines = field(doc, QString::number(p.heightLines), {68, 329, 39, 19});
+    lines->setValidator(new QIntValidator(1, 9999, lines));
+    doc->label(tr("lines"), {112, 329, 60, 14});
+
+    doc->label(tr("Font"), {20, 304, 60, 14}, 11, true);
+    auto fontRow = [&](const QString &label, int y, QString *family, qreal *size) {
+        doc->label(label, {20, y + 6, 83, 14});
+        const auto named = [family, size] {
+            QFont f(*family);
+            f.setPointSizeF(*size);
+            QString style = QFontInfo(f).styleName();
+            // Helvetica's plain face goes by the family's name alone.
+            if (style.isEmpty() || !QFontInfo(f).fixedPitch())
+                style.clear();
+            return QStringLiteral("%1 %2%3").arg(*family, style.isEmpty() ? QString() : style + QLatin1Char(' ')).arg(*size);
+        };
+        QLabel *shown = doc->label(named(), {182, y + 6, 198, 14});
+        auto *change = button(doc, tr("Change..."), {103, y, 77, 24}, 11);
+        connect(change, &QPushButton::clicked, this, [this, family, size, shown, named] {
             bool ok = false;
             QFont f(*family);
             f.setPointSizeF(*size);
@@ -610,94 +627,103 @@ PrefsWindow::PrefsWindow()
             if (ok) {
                 *family = chosen.family();
                 *size = chosen.pointSizeF();
-                shown->setText(QStringLiteral("%1 %2").arg(*family).arg(*size));
+                shown->setText(named());
                 Prefs::get().save();
             }
         });
-        nv->addLayout(row);
     };
-    fontRow(tr("Plain text font:"), &p.plainFamily, &p.plainSize);
-    fontRow(tr("Rich text font:"), &p.richFamily, &p.richSize);
-    nv->addWidget(heading(tr("Properties")));
-    auto *props = new QFormLayout;
-    props->setContentsMargins(18, 0, 0, 0);
-    auto *author = new QLineEdit(p.author);
-    auto *company = new QLineEdit(p.company);
-    auto *copyright = new QLineEdit(p.copyright);
-    props->addRow(tr("Author:"), author);
-    props->addRow(tr("Organization:"), company);
-    props->addRow(tr("Copyright:"), copyright);
-    nv->addLayout(props);
-    nv->addWidget(heading(tr("Options")));
-    auto *ruler = new QCheckBox(tr("Show ruler"));
-    ruler->setChecked(p.showRuler);
-    auto *quotes = new QCheckBox(tr("Smart quotes"));
-    quotes->setChecked(p.smartQuotes);
-    auto *dashes = new QCheckBox(tr("Smart dashes"));
-    dashes->setChecked(p.smartDashes);
-    auto *optGrid = new QGridLayout;
-    optGrid->setContentsMargins(18, 0, 0, 0);
-    optGrid->addWidget(ruler, 0, 0);
-    optGrid->addWidget(quotes, 0, 1);
-    optGrid->addWidget(dashes, 1, 1);
-    nv->addLayout(optGrid);
-    nv->addStretch();
-    auto *restore = new QPushButton(tr("Restore All Defaults"));
-    nv->addWidget(restore, 0, Qt::AlignHCenter);
-    tabs->addTab(nd, tr("New Document"));
+    fontRow(tr("Plain text font:"), 276, &p.plainFamily, &p.plainSize);
+    fontRow(tr("Rich text font:"), 252, &p.richFamily, &p.richSize);
 
-    auto *os = new QWidget;
-    auto *ov = new QVBoxLayout(os);
-    ov->setContentsMargins(24, 12, 24, 12);
-    ov->addWidget(heading(tr("When Opening a File:")));
-    auto *ignore = new QCheckBox(tr("Ignore rich text commands in HTML and RTF files"));
-    ignore->setChecked(p.ignoreRichCommands);
-    ov->addWidget(ignore);
-    ov->addWidget(heading(tr("When Saving a File:")));
-    auto *addTxt = new QCheckBox(tr("Add \".txt\" extension to plain text files"));
-    addTxt->setChecked(p.addTxtExtension);
-    ov->addWidget(addTxt);
-    ov->addWidget(heading(tr("Plain Text File Encoding")));
-    auto *encForm = new QFormLayout;
-    auto *openEnc = new PopUp;
-    openEnc->setItems({tr("Automatic"), tr("Unicode (UTF-8)"), tr("Western (Windows Latin 1)")});
-    auto *saveEnc = new PopUp;
-    saveEnc->setItems({tr("Unicode (UTF-8)")});
-    encForm->addRow(tr("Opening files:"), openEnc);
-    encForm->addRow(tr("Saving files:"), saveEnc);
-    ov->addLayout(encForm);
-    ov->addStretch();
-    tabs->addTab(os, tr("Open and Save"));
+    doc->label(tr("Properties"), {20, 234, 90, 14}, 11, true);
+    doc->label(tr("Document properties are saved only with rich text files. Choose File > Show Properties to change the properties "
+                  "for an open document."),
+               {20, 189, 360, 42});
+    doc->label(tr("Author:"), {20, 167, 78, 14});
+    auto *author = field(doc, p.author, {103, 163, 271, 19});
+    doc->label(tr("Organization:"), {20, 145, 78, 14});
+    auto *company = field(doc, p.company, {103, 141, 271, 19});
+    doc->label(tr("Copyright:"), {20, 122, 78, 14});
+    auto *copyright = field(doc, p.copyright, {103, 119, 271, 19});
 
-    setCentralWidget(tabs);
-    resize(520, 600);
+    doc->label(tr("Options"), {20, 97, 90, 14}, 11, true);
+    missing(doc, tr("Check spelling as you type"), {20, 74, 240, 18});
+    missing(doc, tr("Check grammar with spelling"), {20, 56, 240, 18});
+    missing(doc, tr("Correct spelling automatically"), {20, 38, 240, 18});
+    auto *ruler = check(doc, tr("Show ruler"), {20, 20, 240, 18}, p.showRuler);
+    missing(doc, tr("Data detectors"), {20, 2, 240, 18});
+    missing(doc, tr("Smart copy/paste"), {263, 74, 116, 18});
+    auto *quotes = check(doc, tr("Smart quotes"), {263, 56, 116, 18}, p.smartQuotes);
+    auto *dashes = check(doc, tr("Smart dashes"), {263, 38, 116, 18}, p.smartDashes);
+    missing(doc, tr("Smart links"), {263, 20, 116, 18});
+    missing(doc, tr("Text replacement"), {263, 2, 116, 18});
+
+    FramedPane *files = page(tr("Open and Save"), 23);
+    files->label(tr("When Opening a File:"), {17, 463, 200, 14}, 11, true);
+    auto *html = check(files, tr("Display HTML files as HTML code instead of formatted text"), {17, 440, 365, 18}, p.ignoreHtml);
+    auto *rtf = check(files, tr("Display RTF files as RTF code instead of formatted text"), {17, 421, 365, 18}, p.ignoreRtf);
+    files->label(tr("When Saving a File:"), {17, 391, 200, 14}, 11, true);
+    auto *addTxt = check(files, tr("Add \".txt\" extension to plain text files"), {17, 368, 365, 18}, p.addTxtExtension);
+    files->label(tr("Plain Text File Encoding"), {17, 339, 200, 14}, 11, true);
+    auto popUp = [&](const QString &label, int y, const QStringList &items) {
+        files->label(label, {17, y + 5, 89, 14});
+        auto *choice = new PopUp(nullptr, PopUp::Small);
+        choice->setItems(items);
+        files->place(choice, {108, y, 275, 22});
+        return choice;
+    };
+    auto encodingPopUp = [&](const QString &label, int y, const QString &current) {
+        PopUp *choice = popUp(label, y, {});
+        choice->addItem(tr("Automatic"), QString());
+        choice->addSeparator();
+        for (const Formats::Encoding &encoding : Formats::encodings())
+            choice->addItem(encoding.name, QString::fromLatin1(encoding.codec));
+        choice->setCurrentIndex(qMax(0, choice->findData(current)));
+        return choice;
+    };
+    PopUp *opening = encodingPopUp(tr("Opening files:"), 310, p.openEncoding);
+    PopUp *saving = encodingPopUp(tr("Saving files:"), 284, p.saveEncoding);
+    files->label(tr("HTML Saving Options"), {17, 255, 200, 14}, 11, true);
+    popUp(tr("Document type:"), 227, {tr("HTML 4.01 Transitional")})->setEnabled(false);
+    popUp(tr("Styling:"), 201, {tr("Embedded CSS")})->setEnabled(false);
+    popUp(tr("Encoding:"), 175, {tr("Unicode (UTF-8)")})->setEnabled(false);
+    missing(files, tr("Preserve white space"), {17, 155, 200, 18});
+
+    auto *restore = button(pane, tr("Restore All Defaults"), {14, 8, 164, 32}, 13);
+    setCentralWidget(pane);
+    setFixedSize(sizeHint());
+    columns->setFocus();
+    columns->selectAll();
 
     auto commit = [=] {
         Prefs &q = Prefs::get();
         q.richText = rich->isChecked();
         q.wrapToPage = wrap->isChecked();
-        q.widthChars = wSpin->value();
-        q.heightLines = hSpin->value();
+        q.widthChars = qMax(1, columns->text().toInt());
+        q.heightLines = qMax(1, lines->text().toInt());
         q.author = author->text();
         q.company = company->text();
         q.copyright = copyright->text();
         q.showRuler = ruler->isChecked();
         q.smartQuotes = quotes->isChecked();
         q.smartDashes = dashes->isChecked();
-        q.ignoreRichCommands = ignore->isChecked();
+        q.ignoreHtml = html->isChecked();
+        q.ignoreRtf = rtf->isChecked();
         q.addTxtExtension = addTxt->isChecked();
+        q.openEncoding = opening->currentData().toString();
+        q.saveEncoding = saving->currentData().toString();
         q.save();
     };
-    for (QAbstractButton *b : std::initializer_list<QAbstractButton *>{rich, plain, wrap, ruler, quotes, dashes, ignore, addTxt})
+    for (QAbstractButton *b : std::initializer_list<QAbstractButton *>{rich, plain, wrap, ruler, quotes, dashes, html, rtf, addTxt})
         connect(b, &QAbstractButton::toggled, this, commit);
-    connect(wSpin, &QSpinBox::valueChanged, this, commit);
-    connect(hSpin, &QSpinBox::valueChanged, this, commit);
-    for (QLineEdit *e : {author, company, copyright})
+    for (PopUp *choice : {opening, saving})
+        connect(choice, &PopUp::activated, this, commit);
+    for (QLineEdit *e : {columns, lines, author, company, copyright})
         connect(e, &QLineEdit::editingFinished, this, commit);
     connect(restore, &QPushButton::clicked, this, [this] {
         QSettings s;
         for (const QString &g : {QStringLiteral("NewDoc"), QStringLiteral("Fonts"), QStringLiteral("Options"), QStringLiteral("Open"),
-                                 QStringLiteral("Save")})
+                                 QStringLiteral("Save"), QStringLiteral("Properties")})
             s.remove(g);
         Prefs::get().load();
         close();

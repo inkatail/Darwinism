@@ -5,11 +5,14 @@
 
 #include <QApplication>
 #include <QClipboard>
+#include <QContextMenuEvent>
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QFontMetricsF>
+#include <QHelpEvent>
+#include <QIcon>
 #include <QKeyEvent>
 #include <QMimeData>
 #include <QDropEvent>
@@ -17,7 +20,9 @@
 #include <QPainter>
 #include <QPaintEvent>
 #include <QProcessEnvironment>
+#include <QRegularExpression>
 #include <QScrollBar>
+#include <QSysInfo>
 #include <QSettings>
 #include <QSocketNotifier>
 #include <QStandardPaths>
@@ -27,6 +32,7 @@
 
 #include <cerrno>
 #include <functional>
+#include <utility>
 #include <cmath>
 #include <csignal>
 #include <fcntl.h>
@@ -37,10 +43,103 @@
 #include <termios.h>
 #include <unistd.h>
 
+constexpr int BlinkMs = 500;
+
 static VTermScreenCallbacks makeCallbacks()
 {
     VTermScreenCallbacks cb{};
     return cb;
+}
+
+// A pane's buttons above its scroll bar: split, and below it close.
+class PaneButtons : public QWidget {
+public:
+    PaneButtons(std::function<void()> split, std::function<void()> close, QWidget *parent)
+        : QWidget(parent), m_split(std::move(split)), m_close(std::move(close))
+    {
+        setCursor(Qt::ArrowCursor);
+    }
+    void show(bool split, bool close)
+    {
+        m_shown.clear();
+        if (split)
+            m_shown << true;
+        if (close)
+            m_shown << false;
+        setVisible(!m_shown.isEmpty());
+        update();
+    }
+    int count() const { return int(m_shown.size()); }
+
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter p(this);
+        for (int i = 0; i < count(); ++i) {
+            const QRect box(0, i * width(), width(), width());
+            const QString file = Aqua::Theme::assetPath(m_shown[i] ? QStringLiteral("terminal/split-open.png")
+                                                                   : QStringLiteral("terminal/split-close.png"));
+            if (!file.isEmpty()) {
+                QIcon(file).paint(&p, box);
+            } else {
+                const auto &c = Aqua::Theme::c();
+                p.fillRect(box, c.trackBottom);
+                p.fillRect(QRect(box.left(), box.bottom(), box.width(), 1), c.trackEdge);
+                p.setPen(c.arrowGlyph);
+                p.drawRect(box.adjusted(4, 4, -5, -5));
+                if (m_shown[i])
+                    p.drawLine(box.left() + 4, box.center().y(), box.right() - 4, box.center().y());
+            }
+            if (i == m_pressed)
+                p.fillRect(box, QColor(0, 0, 0, 80));
+        }
+    }
+    void mousePressEvent(QMouseEvent *e) override
+    {
+        m_pressed = e->button() == Qt::LeftButton ? e->pos().y() / qMax(1, width()) : -1;
+        update();
+    }
+    void mouseReleaseEvent(QMouseEvent *e) override
+    {
+        const int pressed = std::exchange(m_pressed, -1);
+        update();
+        if (pressed < 0 || pressed >= count() || !rect().contains(e->pos()) || e->pos().y() / qMax(1, width()) != pressed)
+            return;
+        // Later: it may take this button's pane away.
+        QMetaObject::invokeMethod(parentWidget(), m_shown[pressed] ? m_split : m_close, Qt::QueuedConnection);
+    }
+    bool event(QEvent *e) override
+    {
+        if (e->type() == QEvent::ToolTip) {
+            const int at = static_cast<QHelpEvent *>(e)->pos().y() / qMax(1, width());
+            if (at >= 0 && at < count())
+                setToolTip(m_shown[at] ? TermView::tr("Split pane") : TermView::tr("Close split-pane"));
+        }
+        return QWidget::event(e);
+    }
+
+private:
+    std::function<void()> m_split, m_close;
+    QList<bool> m_shown; // true to split
+    int m_pressed = -1;
+};
+
+// Returns the height they take. Scroll bars over the text leave no place for them.
+static int placeButtons(QWidget *buttons, bool overlay, bool split, bool close, int x, int y, int width)
+{
+    auto *shown = static_cast<PaneButtons *>(buttons);
+    shown->show(split && !overlay, close && !overlay);
+    shown->setGeometry(x, y, width, shown->count() * width);
+    shown->raise();
+    return shown->count() * width;
+}
+
+static void paintDivider(QPainter &p, const QRect &r)
+{
+    const auto &c = Aqua::Theme::c();
+    p.fillRect(r, c.trackBottom);
+    p.fillRect(QRect(r.left(), r.top(), r.width(), 1), c.trackEdge);
+    p.fillRect(QRect(r.left(), r.bottom(), r.width(), 1), c.trackEdge);
 }
 
 TermView::TermView(const Profile &profile, QWidget *parent)
@@ -65,12 +164,24 @@ TermView::TermView(const Profile &profile, QWidget *parent)
         }
     });
 
+    m_buttons = new PaneButtons([this] { splitPane(); }, [this] { closePane(); }, this);
+
     m_blink = new QTimer(this);
-    m_blink->setInterval(530);
+    m_blink->setInterval(BlinkMs);
     connect(m_blink, &QTimer::timeout, this, [this] {
         m_cursorBlinkOn = !m_cursorBlinkOn;
         if (m_cursorVisible && m_focused && m_scroll == 0)
             update(cellPixelRect(m_cursor.row, m_cursor.col, m_cursor.col + 2));
+    });
+    // Runs only while blinking text was last seen.
+    m_textBlink = new QTimer(this);
+    m_textBlink->setInterval(BlinkMs);
+    connect(m_textBlink, &QTimer::timeout, this, [this] {
+        m_textBlinkOn = !m_textBlinkOn || !m_sawBlinkingText;
+        if (!m_sawBlinkingText)
+            m_textBlink->stop();
+        m_sawBlinkingText = false;
+        update();
     });
     m_paintTimer = new QTimer(this);
     m_paintTimer->setSingleShot(true);
@@ -320,6 +431,7 @@ void TermView::cbOutput(const char *s, size_t len, void *u)
 
 bool TermView::start(const QString &dir, const QString &command)
 {
+    m_command = command;
     struct passwd *pw = getpwuid(getuid());
     QString shell = qEnvironmentVariable("SHELL");
     if (shell.isEmpty() && pw && pw->pw_shell)
@@ -346,7 +458,7 @@ bool TermView::start(const QString &dir, const QString &command)
     env.remove(QStringLiteral("LINES"));
     env.remove(QStringLiteral("DESKTOP_STARTUP_ID"));
     env.remove(QStringLiteral("XDG_ACTIVATION_TOKEN"));
-    if (!env.contains(QStringLiteral("LANG")))
+    if (m_profile.setLocale && !env.contains(QStringLiteral("LANG")))
         env.insert(QStringLiteral("LANG"), QStringLiteral("C.UTF-8"));
     QList<QByteArray> envStore;
     for (const QString &k : env.keys())
@@ -471,7 +583,12 @@ void TermView::readPty()
     while (total < (1 << 20)) {
         const ssize_t n = ::read(m_fd, buf, sizeof buf);
         if (n > 0) {
-            vterm_input_write(m_vt, buf, size_t(n));
+            if (m_decoder.isValid()) {
+                const QByteArray text = QString(m_decoder.decode(QByteArrayView(buf, n))).toUtf8();
+                vterm_input_write(m_vt, text.constData(), size_t(text.size()));
+            } else {
+                vterm_input_write(m_vt, buf, size_t(n));
+            }
             total += int(n);
             continue;
         }
@@ -492,7 +609,28 @@ void TermView::readPty()
     scheduleUpdate();
 }
 
-void TermView::writePty(const QByteArray &data)
+QByteArray TermView::encoded(const QByteArray &typed)
+{
+    return m_encoder.isValid() ? QByteArray(m_encoder.encode(QString::fromUtf8(typed))) : typed;
+}
+
+void TermView::writePty(const QByteArray &typed)
+{
+    writeBytes(encoded(typed));
+}
+
+QByteArray TermView::escapeEightBit(const QByteArray &data)
+{
+    QByteArray out;
+    for (const char byte : data) {
+        if (uchar(byte) >= 128)
+            out += '\x16';
+        out += byte;
+    }
+    return out;
+}
+
+void TermView::writeBytes(const QByteArray &data)
 {
     if (m_fd < 0 || m_pid <= 0)
         return;
@@ -592,19 +730,29 @@ void TermView::setCustomTitle(const QString &t)
     emit titleChanged();
 }
 
+// Linux systems set the title to "user@host:folder" before each prompt, as OS X
+// does not. On this computer that only repeats the folder the title begins with.
+static bool repeatsTheFolder(const QString &title)
+{
+    static const QRegularExpression prompt(QStringLiteral("^[^@\\s]+@([^:\\s]+): ?[~/]"));
+    const QRegularExpressionMatch match = prompt.match(title);
+    return match.hasMatch() && match.captured(1).section(QLatin1Char('.'), 0, 0)
+        == QSysInfo::machineHostName().section(QLatin1Char('.'), 0, 0);
+}
+
+// The folder, the title a program or the user gave, and what the profile adds.
 QString TermView::title() const
 {
     QStringList parts;
-    QString custom = !m_customTitle.isEmpty() ? m_customTitle : m_vtTitle;
-    QString cwdName;
     if (m_pid > 0) {
-        const QString cwd = QFileInfo(QStringLiteral("/proc/%1/cwd").arg(m_pid)).symLinkTarget();
-        if (!cwd.isEmpty())
-            cwdName = cwd == QLatin1String("/") ? cwd : QFileInfo(cwd).fileName();
+        const QString folder = workingDirectory();
+        parts << (folder == QLatin1String("/") ? folder : QFileInfo(folder).fileName());
     }
-    if (custom.isEmpty())
-        custom = !cwdName.isEmpty() ? cwdName : m_profile.customTitle;
-    if (!custom.isEmpty())
+    const QString custom = !m_customTitle.isEmpty() ? m_customTitle
+        : !m_vtTitle.isEmpty() ? (repeatsTheFolder(m_vtTitle) ? QString() : m_vtTitle)
+        : m_profile.customTitle;
+    // The title every profile begins with says nothing.
+    if (!custom.isEmpty() && custom != QLatin1String("Terminal"))
         parts << custom;
     if (m_profile.titleProcess && m_pid > 0)
         parts << processName();
@@ -612,9 +760,13 @@ QString TermView::title() const
         parts << m_shellName;
     if (m_profile.titleTty && !m_tty.isEmpty())
         parts << QFileInfo(m_tty).fileName();
+    if (m_profile.titleSettings)
+        parts << m_profile.name;
     if (m_profile.titleSize)
         parts << QStringLiteral("%1×%2").arg(m_cols).arg(m_rows);
     parts.removeDuplicates();
+    if (parts.isEmpty())
+        return tr("Terminal");
     return parts.join(QStringLiteral(" — "));
 }
 
@@ -634,6 +786,13 @@ void TermView::setProfile(const Profile &p)
     m_profile = p;
     m_shown = p.resolved();
     m_contrastCache.clear();
+    if (m_codec != p.encoding) {
+        m_codec = p.encoding;
+        // The emulator speaks UTF-8 itself.
+        const bool other = m_codec != QLatin1String("UTF-8");
+        m_decoder = other ? QStringDecoder(m_codec.toLatin1().constData()) : QStringDecoder();
+        m_encoder = other ? QStringEncoder(m_codec.toLatin1().constData(), QStringConverter::Flag::Stateless) : QStringEncoder();
+    }
     if (m_profile.blinkCursor)
         m_blink->start();
     else
@@ -654,9 +813,17 @@ void TermView::applyFont()
     if (m_profile.boldFonts)
         m_boldFont.setBold(true);
     const QFontMetricsF fm(m_font);
-    m_cw = fm.horizontalAdvance(QLatin1Char('M'));
-    m_ch = qCeil(fm.height());
-    m_ascent = qRound(fm.ascent());
+    // The character cell is whole pixels, and narrower margins stay below and
+    // beside it than one would expect (docs/re/RE_SPEC_Terminal.md, "The text").
+    const qreal advance = fm.horizontalAdvance(QLatin1Char('W'));
+    m_cw = qMax(1, qRound(m_profile.antialias ? advance : advance + 0.15));
+    m_ascent = qCeil(fm.ascent());
+    const int descent = qCeil(fm.descent());
+    m_ch = qMax(1, m_ascent + descent + qCeil(qMax(0.0, fm.leading())));
+    m_padTop = qMax(0, 5 - descent);
+    // Runs of letters keep to the cells.
+    m_font.setLetterSpacing(QFont::AbsoluteSpacing, m_cw - advance);
+    m_boldFont.setLetterSpacing(QFont::AbsoluteSpacing, m_cw - QFontMetricsF(m_boldFont).horizontalAdvance(QLatin1Char('W')));
     resizeGrid();
     update();
 }
@@ -664,8 +831,8 @@ void TermView::applyFont()
 QSize TermView::sizeForGrid(int cols, int rows) const
 {
     const bool overlayBar = m_bar->style()->styleHint(QStyle::SH_ScrollBar_Transient, nullptr, m_bar) != 0;
-    const int barReserve = overlayBar ? 0 : (m_bar->sizeHint().width() + 2);
-    return QSize(qCeil(cols * m_cw) + 2 * m_pad + barReserve, rows * m_ch + 2 * m_pad);
+    const int barReserve = overlayBar ? 0 : m_bar->sizeHint().width();
+    return QSize(cols * m_cw + 2 * m_pad + barReserve, rows * m_ch + m_padTop + m_pad);
 }
 
 void TermView::setGrid(int cols, int rows)
@@ -691,18 +858,19 @@ void TermView::setGrid(int cols, int rows)
 void TermView::resizeGrid()
 {
     const int barW = m_bar->sizeHint().width();
-    m_bar->setGeometry(width() - barW, 0, barW, height());
     const bool overlayBar = m_bar->style()->styleHint(QStyle::SH_ScrollBar_Transient, nullptr, m_bar) != 0;
-    const int barReserve = overlayBar ? 0 : (barW + 2);
+    const int buttons = placeButtons(m_buttons, overlayBar, canBeSplit(), isSplit(), width() - barW, m_paneTop, barW);
+    m_bar->setGeometry(width() - barW, m_paneTop + buttons, barW, height() - m_paneTop - buttons);
+    const int barReserve = overlayBar ? 0 : barW;
     const int cols = int((width() - 2 * m_pad - barReserve) / m_cw);
-    const int rows = (height() - 2 * m_pad) / m_ch;
+    const int rows = (height() - m_paneTop - m_padTop - m_pad) / m_ch;
     if (cols > 1 && rows > 0 && (cols != m_cols || rows != m_rows))
         setGrid(cols, rows);
 }
 
 void TermView::resizeEvent(QResizeEvent *)
 {
-    resizeGrid();
+    layoutPanes();
 }
 
 void TermView::zoomFont(int delta)
@@ -734,6 +902,206 @@ void TermView::updateScrollBar()
     m_bar->setPageStep(m_rows);
     m_bar->setSingleStep(1);
     m_bar->setValue(n - m_scroll);
+    for (TermPane *pane : std::as_const(m_panes))
+        pane->linesChanged();
+}
+
+int TermView::panesHeight() const
+{
+    int height = 0;
+    for (const TermPane *pane : m_panes)
+        height += pane->heightWanted() + DividerHeight;
+    return height;
+}
+
+// The live pane keeps room for one line at least; the last pane above gives
+// way first when the window gets lower.
+void TermView::layoutPanes()
+{
+    const int least = m_padTop + m_pad + m_ch;
+    for (qsizetype i = m_panes.size() - 1; i >= 0 && panesHeight() > height() - least; --i)
+        m_panes[i]->setHeightWanted(qMax(least, m_panes[i]->heightWanted() - (panesHeight() - height() + least)));
+    int y = 0;
+    for (TermPane *pane : std::as_const(m_panes)) {
+        pane->setGeometry(0, y, width(), pane->heightWanted());
+        y += pane->heightWanted() + DividerHeight;
+    }
+    m_paneTop = y;
+    resizeGrid();
+    updateScrollBar();
+    update();
+}
+
+bool TermView::canBeSplit(const TermPane *pane) const
+{
+    const int space = pane ? pane->heightWanted() : height() - panesHeight();
+    return space >= 2 * (m_padTop + m_pad + 2 * m_ch) + DividerHeight;
+}
+
+void TermView::splitPane(TermPane *above)
+{
+    if (!canBeSplit(above))
+        return;
+    const int space = above ? above->heightWanted() : height() - panesHeight();
+    const int upper = (space - DividerHeight + 1) / 2;
+    auto *pane = new TermPane(this);
+    pane->setHeightWanted(upper);
+    if (above)
+        above->setHeightWanted(space - DividerHeight - upper);
+    m_panes.insert(above ? m_panes.indexOf(above) : m_panes.size(), pane);
+    layoutPanes();
+    pane->show();
+    setFocus();
+    emit panesChanged();
+}
+
+void TermView::closePane(TermPane *pane)
+{
+    if (m_panes.isEmpty())
+        return;
+    const qsizetype at = pane ? m_panes.indexOf(pane) : m_panes.size() - 1;
+    if (at < 0)
+        return;
+    TermPane *closed = m_panes.takeAt(at);
+    if (m_chosenPane == closed) {
+        m_selecting = false;
+        choosePane(at < m_panes.size() ? m_panes[at] : nullptr);
+    }
+    // Its room goes to the pane below it.
+    if (at < m_panes.size())
+        m_panes[at]->setHeightWanted(m_panes[at]->heightWanted() + closed->heightWanted() + DividerHeight);
+    closed->hide();
+    closed->deleteLater();
+    layoutPanes();
+    setFocus();
+    emit panesChanged();
+}
+
+void TermView::updateAll()
+{
+    update();
+    for (TermPane *pane : std::as_const(m_panes))
+        pane->update();
+}
+
+void TermView::choosePane(TermPane *pane)
+{
+    if (m_chosenPane == pane)
+        return;
+    m_chosenPane = pane;
+    m_doubleAt = 0;
+    updateAll();
+    emit panesChanged();
+    emit selectionChanged();
+}
+
+TermPane *TermView::dividerAt(const QPoint &pos) const
+{
+    for (TermPane *pane : m_panes)
+        if (pos.y() > pane->geometry().bottom() && pos.y() <= pane->geometry().bottom() + DividerHeight)
+            return pane;
+    return nullptr;
+}
+
+TermPane::TermPane(TermView *view)
+    : QWidget(view), m_view(view)
+{
+    setAttribute(Qt::WA_OpaquePaintEvent);
+    setCursor(Qt::IBeamCursor);
+    m_bar = new QScrollBar(Qt::Vertical, this);
+    m_bar->setCursor(Qt::ArrowCursor);
+    m_bar->setFocusPolicy(Qt::NoFocus);
+    connect(m_bar, &QScrollBar::valueChanged, this, [this](int value) {
+        m_atEnd = value == m_bar->maximum();
+        update();
+    });
+    m_buttons = new PaneButtons([this] { m_view->splitPane(this); }, [this] { m_view->closePane(this); }, this);
+}
+
+qint64 TermPane::top() const
+{
+    return m_view->firstAbs() + m_bar->value();
+}
+
+// Stays where it is as lines come in, and at the end if it is there.
+void TermPane::linesChanged()
+{
+    const QSignalBlocker blocker(m_bar);
+    const int lines = int(m_view->m_scrollback.size()) + m_view->m_rows;
+    m_bar->setRange(0, qMax(0, lines - rows()));
+    m_bar->setPageStep(rows());
+    if (m_atEnd)
+        m_bar->setValue(m_bar->maximum());
+    update();
+}
+
+void TermPane::resizeEvent(QResizeEvent *)
+{
+    const bool overlay = m_bar->style()->styleHint(QStyle::SH_ScrollBar_Transient, nullptr, m_bar) != 0;
+    const int barW = m_bar->sizeHint().width();
+    const int buttons = placeButtons(m_buttons, overlay, m_view->canBeSplit(this), true, width() - barW, 0, barW);
+    m_bar->setGeometry(width() - barW, buttons, barW, height() - buttons);
+    linesChanged();
+}
+
+void TermPane::paintEvent(QPaintEvent *e)
+{
+    QPainter p(this);
+    const bool overlay = m_bar->style()->styleHint(QStyle::SH_ScrollBar_Transient, nullptr, m_bar) != 0;
+    const int textWidth = overlay ? width() : width() - m_bar->width();
+    p.fillRect(e->rect(), m_view->m_reverse ? m_view->m_shown.text : m_view->m_shown.background);
+    m_view->paintText(p, e->rect(), textWidth, m_view->m_padTop,
+                      (height() - m_view->m_padTop) / m_view->m_ch + 1, top(), selection,
+                      m_view->chosenPane() == this);
+}
+
+void TermPane::wheelEvent(QWheelEvent *e)
+{
+    m_bar->setValue(m_bar->value() - e->angleDelta().y() / 40);
+}
+
+void TermPane::contextMenuEvent(QContextMenuEvent *e)
+{
+    m_view->choosePane(this);
+    m_view->askForMenu(e, m_bar);
+}
+
+void TermPane::mousePressEvent(QMouseEvent *e)
+{
+    m_view->setFocus();
+    m_view->choosePane(this);
+    m_view->startSelecting(e);
+}
+
+void TermPane::mouseMoveEvent(QMouseEvent *e)
+{
+    m_view->goOnSelecting(e, height());
+}
+
+void TermPane::mouseReleaseEvent(QMouseEvent *)
+{
+    m_view->endSelecting();
+}
+
+void TermPane::mouseDoubleClickEvent(QMouseEvent *e)
+{
+    m_view->choosePane(this);
+    m_view->selectWordAt(e);
+}
+
+int TermPane::rows() const
+{
+    return qMax(1, (height() - m_view->m_padTop - m_view->m_pad) / m_view->m_ch);
+}
+
+void TermPane::scrollLines(int lines)
+{
+    m_bar->setValue(m_bar->value() + lines);
+}
+
+void TermPane::scrollTo(qint64 line)
+{
+    m_bar->setValue(int(qBound<qint64>(0, line - m_view->firstAbs(), qint64(m_bar->maximum()))));
 }
 
 QRect TermView::cellPixelRect(int screenRow, int startCol, int endCol) const
@@ -741,8 +1109,8 @@ QRect TermView::cellPixelRect(int screenRow, int startCol, int endCol) const
     const int row = screenRow + m_scroll;
     const int x0 = qMax(0, int(std::floor(m_pad + startCol * m_cw)) - 2);
     const int x1 = qMin(width(), int(std::ceil(m_pad + qMax(startCol + 1, endCol) * m_cw)) + 2);
-    const int y0 = qMax(0, m_pad + row * m_ch - 2);
-    const int y1 = qMin(height(), m_pad + (row + 1) * m_ch + 2);
+    const int y0 = qMax(m_paneTop, textTop() + row * m_ch - 2);
+    const int y1 = qMin(height(), textTop() + (row + 1) * m_ch + 2);
     if (x1 <= x0 || y1 <= y0)
         return QRect();
     return QRect(x0, y0, x1 - x0, y1 - y0);
@@ -777,6 +1145,8 @@ QColor TermView::resolve(const VTermColor &c, bool fg, bool bold) const
         return m_shown.background;
     if (VTERM_COLOR_IS_INDEXED(&c)) {
         int i = c.indexed.idx;
+        if (!m_profile.ansiColors)
+            return fg ? (bold ? m_shown.boldText : m_shown.text) : m_shown.background;
         if (i < 16) {
             if (fg && bold && i < 8 && m_profile.brightBold)
                 i += 8;
@@ -875,103 +1245,18 @@ void TermView::paintEvent(QPaintEvent *e)
     const bool overlayBar = m_bar->style()->styleHint(QStyle::SH_ScrollBar_Transient, nullptr, m_bar) != 0;
     const int textW = overlayBar ? width() : (width() - m_bar->width());
     const QRect clip = e ? e->rect() : rect();
-    p.fillRect(clip.intersected(QRect(0, 0, textW, height())), pageBg);
-    const bool selActive = hasSelection();
-    QColor selColor = m_shown.selection;
-    if (!m_focused || !window()->isActiveWindow())
-        selColor = QColor::fromHslF(selColor.hslHueF() < 0 ? 0 : selColor.hslHueF(), selColor.hslSaturationF() * 0.15f,
-                                    selColor.lightnessF());
+    for (const TermPane *pane : std::as_const(m_panes))
+        paintDivider(p, QRect(0, pane->geometry().bottom() + 1, width(), DividerHeight));
+    p.fillRect(clip.intersected(QRect(0, m_paneTop, textW, height() - m_paneTop)), pageBg);
     const qint64 top = topAbs();
     const qint64 cursorAbs = screenAbs() + m_cursor.row;
-    const int firstRow = qMax(0, (clip.top() - m_pad) / m_ch);
-    const int lastRow = qMin(m_rows - 1, (clip.bottom() - m_pad) / m_ch);
-
-    for (int row = firstRow; row <= lastRow; ++row) {
-        const qint64 abs = top + row;
-        const Line &line = lineRef(abs);
-        const int y = m_pad + row * m_ch;
-        int col = 0;
-        while (col < m_cols) {
-            QColor bg = pageBg;
-            int w = 1;
-            if (col < line.size()) {
-                const Cell &c = line[col];
-                const bool rev = ((c.attrs & 16) != 0) != m_reverse;
-                bg = rev ? resolve(c.fg, true, c.attrs & 1) : resolve(c.bg, false, false);
-                if (m_reverse && !rev && VTERM_COLOR_IS_DEFAULT_BG(&c.bg))
-                    bg = m_shown.text;
-                w = c.width;
-            }
-            if (selActive && inSel(m_selStart, m_selEnd, abs, col))
-                bg = selColor;
-            if (bg != pageBg)
-                p.fillRect(QRectF(m_pad + col * m_cw, y, m_cw * w + 0.5, m_ch), bg);
-            col += w;
-        }
-        col = 0;
-        while (col < line.size() && col < m_cols) {
-            const Cell &c = line[col];
-            const int w = c.width;
-            if (c.ch == 0 || c.ch == ' ' || (c.attrs & 64)) {
-                if (c.attrs & 6) {
-                    const bool rev = ((c.attrs & 16) != 0) != m_reverse;
-                    QColor fg = rev ? resolve(c.bg, false, false) : resolve(c.fg, true, c.attrs & 1);
-                    p.fillRect(QRectF(m_pad + col * m_cw, y + m_ascent + 1, m_cw * w, 1), fg);
-                }
-                col += w;
-                continue;
-            }
-            const bool bold = c.attrs & 1;
-            const bool rev = ((c.attrs & 16) != 0) != m_reverse;
-            QColor fg = rev ? resolve(c.bg, false, false) : resolve(c.fg, true, bold);
-            QColor bg = rev ? resolve(c.fg, true, bold) : resolve(c.bg, false, false);
-            if (m_reverse && !rev && VTERM_COLOR_IS_DEFAULT_FG(&c.fg))
-                fg = m_shown.background;
-            if (selActive && inSel(m_selStart, m_selEnd, abs, col))
-                bg = selColor;
-            fg = readable(fg, bg);
-            const bool atCursor = m_focused && m_cursorVisible && m_scroll == 0 && abs == cursorAbs && col == m_cursor.col &&
-                                  m_cursorBlinkOn && m_pid > 0 && (m_cursorShape == 0 ? m_profile.cursorShape == Profile::Block : m_cursorShape == 1);
-            if (atCursor)
-                fg = readable(m_shown.background, m_shown.cursor);
-            QString run;
-            run.append(QString::fromUcs4(&c.ch, 1));
-            int end = col + w;
-            if (c.ch < 128 && !atCursor) {
-                while (end < line.size() && end < m_cols) {
-                    const Cell &d = line[end];
-                    if (d.ch < 33 || d.ch > 126 || d.attrs != c.attrs || memcmp(&d.fg, &c.fg, sizeof d.fg) != 0 ||
-                        memcmp(&d.bg, &c.bg, sizeof d.bg) != 0)
-                        break;
-                    if (selActive && inSel(m_selStart, m_selEnd, abs, end) != inSel(m_selStart, m_selEnd, abs, col))
-                        break;
-                    if (abs == cursorAbs && end == m_cursor.col)
-                        break;
-                    run.append(QChar(char16_t(d.ch)));
-                    ++end;
-                }
-            }
-            QFont f = bold ? m_boldFont : m_font;
-            if (c.attrs & 8)
-                f.setItalic(true);
-            if (c.attrs & 6)
-                f.setUnderline(true);
-            if (c.attrs & 32)
-                f.setStrikeOut(true);
-            p.setFont(f);
-            p.setPen(fg);
-            if (run.size() == 1 || c.ch >= 128) {
-                p.drawText(QRectF(m_pad + col * m_cw, y, m_cw * w, m_ch), Qt::AlignLeft | Qt::AlignVCenter | Qt::TextDontClip, run);
-            } else {
-                p.drawText(QPointF(m_pad + col * m_cw, y + m_ascent), run);
-            }
-            col = end;
-        }
-    }
+    const int firstRow = qMax(0, (clip.top() - textTop()) / m_ch);
+    const int lastRow = qMin(m_rows - 1, (clip.bottom() - textTop()) / m_ch);
+    paintText(p, clip, textW, textTop(), m_rows, top, m_selection, !m_chosenPane);
 
     const int crow = int(cursorAbs - top);
     if (m_cursorVisible && m_pid > 0 && crow >= firstRow && crow <= lastRow && m_cursorBlinkOn) {
-        const QRectF cell(m_pad + m_cursor.col * m_cw, m_pad + crow * m_ch, m_cw, m_ch);
+        const QRectF cell(m_pad + m_cursor.col * m_cw, textTop() + crow * m_ch, m_cw, m_ch);
         int shape = m_cursorShape == 0 ? int(m_profile.cursorShape) + 1 : m_cursorShape;
         p.setRenderHint(QPainter::Antialiasing, false);
         if (!m_focused || !window()->isActiveWindow()) {
@@ -997,7 +1282,7 @@ void TermView::paintEvent(QPaintEvent *e)
         QFont f = m_font;
         f.setUnderline(true);
         p.setFont(f);
-        const QRectF r(m_pad + m_cursor.col * m_cw, m_pad + crow * m_ch, QFontMetricsF(f).horizontalAdvance(m_preedit), m_ch);
+        const QRectF r(m_pad + m_cursor.col * m_cw, textTop() + crow * m_ch, QFontMetricsF(f).horizontalAdvance(m_preedit), m_ch);
         p.fillRect(r, m_shown.background);
         p.setPen(m_shown.text);
         p.drawText(r, Qt::AlignLeft | Qt::AlignVCenter, m_preedit);
@@ -1006,10 +1291,117 @@ void TermView::paintEvent(QPaintEvent *e)
     if (m_flash > 0) {
         QColor c = lum(m_shown.background) > 0.5 ? QColor(0, 0, 0) : QColor(255, 255, 255);
         c.setAlphaF(float(0.25 * m_flash));
-        p.fillRect(clip.intersected(QRect(0, 0, textW, height())), c);
+        p.fillRect(clip.intersected(QRect(0, m_paneTop, textW, height() - m_paneTop)), c);
     }
-    if (clip.right() >= textW - 1)
-        p.fillRect(QRect(textW - 1, clip.top(), 1, clip.height()), Aqua::Theme::c().hairline);
+    // Mavericks' scroll bar has an edge of its own.
+    if (clip.right() >= textW - 1 && !Aqua::Theme::mavericks())
+        p.fillRect(QRect(textW - 1, qMax(clip.top(), m_paneTop), 1, clip.height()), Aqua::Theme::c().hairline);
+}
+
+void TermView::paintText(QPainter &p, const QRect &clip, int width, int originY, int rows, qint64 top,
+                         const TermSelection &selection, bool chosen)
+{
+    const QColor pageBg = m_reverse ? m_shown.text : m_shown.background;
+    const bool selActive = selection.start != selection.end;
+    QColor selColor = m_shown.selection;
+    if (!chosen || !m_focused || !window()->isActiveWindow())
+        selColor = QColor::fromHslF(selColor.hslHueF() < 0 ? 0 : selColor.hslHueF(), selColor.hslSaturationF() * 0.15f,
+                                    selColor.lightnessF());
+    const qint64 cursorAbs = screenAbs() + m_cursor.row;
+    const int firstRow = qMax(0, (clip.top() - originY) / m_ch);
+    const int lastRow = qMin(rows - 1, (clip.bottom() - originY) / m_ch);
+    p.save();
+    p.setClipRect(QRect(0, clip.top(), width, clip.height()), Qt::IntersectClip);
+
+    for (int row = firstRow; row <= lastRow; ++row) {
+        const qint64 abs = top + row;
+        const Line &line = lineRef(abs);
+        const int y = originY + row * m_ch;
+        int col = 0;
+        while (col < m_cols) {
+            QColor bg = pageBg;
+            int w = 1;
+            if (col < line.size()) {
+                const Cell &c = line[col];
+                const bool rev = ((c.attrs & 16) != 0) != m_reverse;
+                bg = rev ? resolve(c.fg, true, c.attrs & 1) : resolve(c.bg, false, false);
+                if (m_reverse && !rev && VTERM_COLOR_IS_DEFAULT_BG(&c.bg))
+                    bg = m_shown.text;
+                w = c.width;
+            }
+            if (selActive && inSel(selection.start, selection.end, abs, col))
+                bg = selColor;
+            if (bg != pageBg)
+                p.fillRect(QRectF(m_pad + col * m_cw, y, m_cw * w, m_ch), bg);
+            col += w;
+        }
+        col = 0;
+        while (col < line.size() && col < m_cols) {
+            const Cell &c = line[col];
+            const int w = c.width;
+            const bool blinks = (c.attrs & 128) && m_profile.blinkText;
+            if (blinks) {
+                m_sawBlinkingText = true;
+                if (!m_textBlink->isActive())
+                    m_textBlink->start();
+            }
+            if (c.ch == 0 || c.ch == ' ' || (c.attrs & 64) || (blinks && !m_textBlinkOn)) {
+                if (c.attrs & 6) {
+                    const bool rev = ((c.attrs & 16) != 0) != m_reverse;
+                    QColor fg = rev ? resolve(c.bg, false, false) : resolve(c.fg, true, c.attrs & 1);
+                    p.fillRect(QRectF(m_pad + col * m_cw, y + m_ascent + 1, m_cw * w, 1), fg);
+                }
+                col += w;
+                continue;
+            }
+            const bool bold = c.attrs & 1;
+            const bool rev = ((c.attrs & 16) != 0) != m_reverse;
+            QColor fg = rev ? resolve(c.bg, false, false) : resolve(c.fg, true, bold);
+            QColor bg = rev ? resolve(c.fg, true, bold) : resolve(c.bg, false, false);
+            if (m_reverse && !rev && VTERM_COLOR_IS_DEFAULT_FG(&c.fg))
+                fg = m_shown.background;
+            if (selActive && inSel(selection.start, selection.end, abs, col))
+                bg = selColor;
+            fg = readable(fg, bg);
+            const bool atCursor = m_focused && m_cursorVisible && originY == textTop() && m_scroll == 0 && abs == cursorAbs && col == m_cursor.col &&
+                                  m_cursorBlinkOn && m_pid > 0 && (m_cursorShape == 0 ? m_profile.cursorShape == Profile::Block : m_cursorShape == 1);
+            if (atCursor)
+                fg = readable(m_shown.background, m_shown.cursor);
+            QString run;
+            run.append(QString::fromUcs4(&c.ch, 1));
+            int end = col + w;
+            if (c.ch < 128 && !atCursor) {
+                while (end < line.size() && end < m_cols) {
+                    const Cell &d = line[end];
+                    if (d.ch < 33 || d.ch > 126 || d.attrs != c.attrs || memcmp(&d.fg, &c.fg, sizeof d.fg) != 0 ||
+                        memcmp(&d.bg, &c.bg, sizeof d.bg) != 0)
+                        break;
+                    if (selActive && inSel(selection.start, selection.end, abs, end) != inSel(selection.start, selection.end, abs, col))
+                        break;
+                    if (abs == cursorAbs && end == m_cursor.col)
+                        break;
+                    run.append(QChar(char16_t(d.ch)));
+                    ++end;
+                }
+            }
+            QFont f = bold ? m_boldFont : m_font;
+            if (c.attrs & 8)
+                f.setItalic(true);
+            if (c.attrs & 6)
+                f.setUnderline(true);
+            if (c.attrs & 32)
+                f.setStrikeOut(true);
+            p.setFont(f);
+            p.setPen(fg);
+            if (run.size() == 1 || c.ch >= 128) {
+                p.drawText(QRectF(m_pad + col * m_cw, y, m_cw * w, m_ch), Qt::AlignLeft | Qt::AlignVCenter | Qt::TextDontClip, run);
+            } else {
+                p.drawText(QPointF(m_pad + col * m_cw, y + m_ascent), run);
+            }
+            col = end;
+        }
+    }
+    p.restore();
 }
 
 void TermView::flashBell()
@@ -1066,6 +1458,32 @@ bool TermView::event(QEvent *e)
     return QWidget::event(e);
 }
 
+static VTermKey keypadKey(int key)
+{
+    if (key >= Qt::Key_0 && key <= Qt::Key_9)
+        return VTermKey(VTERM_KEY_KP_0 + key - Qt::Key_0);
+    switch (key) {
+    case Qt::Key_Asterisk: return VTERM_KEY_KP_MULT;
+    case Qt::Key_Plus: return VTERM_KEY_KP_PLUS;
+    case Qt::Key_Comma: return VTERM_KEY_KP_COMMA;
+    case Qt::Key_Minus: return VTERM_KEY_KP_MINUS;
+    case Qt::Key_Period: return VTERM_KEY_KP_PERIOD;
+    case Qt::Key_Slash: return VTERM_KEY_KP_DIVIDE;
+    case Qt::Key_Equal: return VTERM_KEY_KP_EQUAL;
+    default: return VTERM_KEY_NONE;
+    }
+}
+
+void TermView::sendCharacter(uint ch, int modifiers)
+{
+    if (ch < 128 || !m_profile.escapeNonAscii) {
+        vterm_keyboard_unichar(m_vt, ch, VTermModifier(modifiers));
+        return;
+    }
+    const char32_t character = ch;
+    writeBytes(escapeEightBit(encoded(QString::fromUcs4(&character, 1).toUtf8())));
+}
+
 void TermView::keyPressEvent(QKeyEvent *e)
 {
     const Qt::KeyboardModifiers qm = e->modifiers();
@@ -1086,6 +1504,12 @@ void TermView::keyPressEvent(QKeyEvent *e)
         vk = VTERM_KEY_TAB;
         break;
     case Qt::Key_Backspace:
+        if (m_profile.deleteSendsControlH && qm == Qt::NoModifier) {
+            if (m_scroll && m_profile.scrollOnInput)
+                followOutput();
+            writePty(QByteArrayLiteral("\b"));
+            return;
+        }
         vk = VTERM_KEY_BACKSPACE;
         break;
     case Qt::Key_Escape:
@@ -1126,6 +1550,8 @@ void TermView::keyPressEvent(QKeyEvent *e)
             vk = VTermKey(VTERM_KEY_FUNCTION(key - Qt::Key_F1 + 1));
         break;
     }
+    if (vk == VTERM_KEY_NONE && m_profile.keypadMode && (qm & Qt::KeypadModifier))
+        vk = keypadKey(key);
     if (vk != VTERM_KEY_NONE) {
         VTermModifier m = mod;
         if (key == Qt::Key_Backtab)
@@ -1153,11 +1579,11 @@ void TermView::keyPressEvent(QKeyEvent *e)
                 writePty(QByteArray(1, char(ch)));
                 continue;
             }
-            vterm_keyboard_unichar(m_vt, ch, m);
+            sendCharacter(ch, m);
         }
     }
-    if (m_scroll != 0)
-        scrollToBottom();
+    if (m_scroll != 0 && m_profile.scrollOnInput)
+        followOutput();
     m_cursorBlinkOn = true;
     if (m_profile.blinkCursor)
         m_blink->start();
@@ -1176,7 +1602,7 @@ QVariant TermView::inputMethodQuery(Qt::InputMethodQuery q) const
 {
     if (q == Qt::ImCursorRectangle) {
         const int crow = int(screenAbs() + m_cursor.row - topAbs());
-        return QRect(qRound(m_pad + m_cursor.col * m_cw), m_pad + crow * m_ch, qCeil(m_cw), m_ch);
+        return QRect(m_pad + m_cursor.col * m_cw, textTop() + crow * m_ch, m_cw, m_ch);
     }
     if (q == Qt::ImFont)
         return m_font;
@@ -1186,9 +1612,9 @@ QVariant TermView::inputMethodQuery(Qt::InputMethodQuery q) const
 void TermView::sendText(const QString &text)
 {
     for (uint ch : text.toUcs4())
-        vterm_keyboard_unichar(m_vt, ch, VTERM_MOD_NONE);
-    if (m_scroll)
-        scrollToBottom();
+        sendCharacter(ch, VTERM_MOD_NONE);
+    if (m_scroll && m_profile.scrollOnInput)
+        followOutput();
 }
 
 void TermView::focusInEvent(QFocusEvent *)
@@ -1209,7 +1635,7 @@ void TermView::focusOutEvent(QFocusEvent *)
 QPoint TermView::cellAt(const QPoint &pos, bool clamp) const
 {
     int col = int((pos.x() - m_pad) / m_cw);
-    int row = (pos.y() - m_pad) / m_ch;
+    int row = (pos.y() - textTop()) / m_ch;
     if (clamp) {
         col = qBound(0, col, m_cols - 1);
         row = qBound(0, row, m_rows - 1);
@@ -1219,11 +1645,11 @@ QPoint TermView::cellAt(const QPoint &pos, bool clamp) const
 
 QPair<qint64, int> TermView::absAt(const QPoint &pos) const
 {
-    const int row = qBound(0, (pos.y() - m_pad) / m_ch, m_rows - 1);
-    const int col = qBound(0, int(std::lround((pos.x() - m_pad) / m_cw)), m_cols);
+    const int row = qBound(0, (pos.y() - chosenTextTop()) / m_ch, chosenRows() - 1);
+    const int col = qBound(0, int(std::lround(qreal(pos.x() - m_pad) / m_cw)), m_cols);
     if (pos.y() < 0)
-        return {topAbs() + row, 0};
-    return {topAbs() + row, col};
+        return {chosenTop() + row, 0};
+    return {chosenTop() + row, col};
 }
 
 bool TermView::mouseReporting() const
@@ -1239,12 +1665,21 @@ static int vtermButton(Qt::MouseButton b)
 void TermView::mousePressEvent(QMouseEvent *e)
 {
     setFocus();
+    m_draggedDivider = e->button() == Qt::LeftButton ? dividerAt(e->pos()) : nullptr;
+    if (m_draggedDivider)
+        return;
+    choosePane(nullptr);
     if (mouseReporting() && m_scroll == 0) {
         const QPoint c = cellAt(e->position().toPoint());
         vterm_mouse_move(m_vt, c.y(), c.x(), mods(e->modifiers()));
         vterm_mouse_button(m_vt, vtermButton(e->button()), true, mods(e->modifiers()));
         return;
     }
+    startSelecting(e);
+}
+
+void TermView::startSelecting(QMouseEvent *e)
+{
     if (e->button() == Qt::MiddleButton) {
         pasteSelection();
         return;
@@ -1254,28 +1689,43 @@ void TermView::mousePressEvent(QMouseEvent *e)
     const auto at = absAt(e->position().toPoint());
     if (QDateTime::currentMSecsSinceEpoch() - m_doubleAt < QApplication::doubleClickInterval() && at.first == m_doubleLine) {
         m_doubleAt = 0;
-        m_selStart = {at.first, 0};
-        m_selEnd = {at.first, m_cols};
-        m_selAnchor = at;
-        m_selMode = 2;
+        sel().start = {at.first, 0};
+        sel().end = {at.first, m_cols};
+        sel().anchor = at;
+        sel().mode = 2;
         m_selecting = true;
         QApplication::clipboard()->setText(selectedText(), QClipboard::Selection);
-        update();
+        updateAll();
         return;
     }
     if (e->modifiers() & Qt::ShiftModifier && hasSelection()) {
-        m_selEnd = at;
+        sel().end = at;
     } else {
-        m_selAnchor = at;
-        m_selStart = m_selEnd = at;
-        m_selMode = 0;
+        sel().anchor = at;
+        sel().start = sel().end = at;
+        sel().mode = 0;
     }
     m_selecting = true;
-    update();
+    updateAll();
 }
 
 void TermView::mouseMoveEvent(QMouseEvent *e)
 {
+    if (m_draggedDivider) {
+        // What one side gains, the other loses.
+        const qsizetype at = m_panes.indexOf(m_draggedDivider);
+        TermPane *below = at + 1 < m_panes.size() ? m_panes[at + 1] : nullptr;
+        const int least = m_padTop + m_pad + m_ch;
+        const int both = m_draggedDivider->heightWanted() + (below ? below->heightWanted() : height() - panesHeight());
+        const int wanted = qBound(least, e->pos().y() - DividerHeight / 2 - m_draggedDivider->y(), qMax(least, both - least));
+        m_draggedDivider->setHeightWanted(wanted);
+        if (below)
+            below->setHeightWanted(both - wanted);
+        layoutPanes();
+        return;
+    }
+    if (!e->buttons())
+        setCursor(dividerAt(e->pos()) ? Qt::SplitVCursor : Qt::IBeamCursor);
     if (mouseReporting() && m_scroll == 0) {
         if (m_mouseMode == VTERM_PROP_MOUSE_MOVE || (m_mouseMode == VTERM_PROP_MOUSE_DRAG && e->buttons())) {
             const QPoint c = cellAt(e->position().toPoint());
@@ -1283,40 +1733,52 @@ void TermView::mouseMoveEvent(QMouseEvent *e)
         }
         return;
     }
+    goOnSelecting(e, height());
+}
+
+void TermView::goOnSelecting(QMouseEvent *e, int height)
+{
     if (!m_selecting || !(e->buttons() & Qt::LeftButton))
         return;
-    if (e->position().y() < 0)
+    if (e->position().y() < (m_chosenPane ? 0 : m_paneTop))
         scrollLines(-1);
-    else if (e->position().y() > height())
+    else if (e->position().y() > height)
         scrollLines(1);
     auto at = absAt(e->position().toPoint());
-    if (m_selMode == 2) {
-        if (at < m_selAnchor) {
-            m_selStart = {at.first, 0};
-            m_selEnd = {m_selAnchor.first, m_cols};
+    if (sel().mode == 2) {
+        if (at < sel().anchor) {
+            sel().start = {at.first, 0};
+            sel().end = {sel().anchor.first, m_cols};
         } else {
-            m_selStart = {m_selAnchor.first, 0};
-            m_selEnd = {at.first, m_cols};
+            sel().start = {sel().anchor.first, 0};
+            sel().end = {at.first, m_cols};
         }
     } else {
-        m_selStart = m_selAnchor;
-        m_selEnd = at;
+        sel().start = sel().anchor;
+        sel().end = at;
     }
-    update();
+    updateAll();
 }
 
 void TermView::mouseReleaseEvent(QMouseEvent *e)
 {
+    if (std::exchange(m_draggedDivider, nullptr))
+        return;
     if (mouseReporting() && m_scroll == 0) {
         const QPoint c = cellAt(e->position().toPoint());
         vterm_mouse_move(m_vt, c.y(), c.x(), mods(e->modifiers()));
         vterm_mouse_button(m_vt, vtermButton(e->button()), false, mods(e->modifiers()));
         return;
     }
+    endSelecting();
+}
+
+void TermView::endSelecting()
+{
     if (m_selecting) {
         m_selecting = false;
-        if (m_selStart > m_selEnd)
-            std::swap(m_selStart, m_selEnd);
+        if (sel().start > sel().end)
+            std::swap(sel().start, sel().end);
         if (hasSelection())
             QApplication::clipboard()->setText(selectedText(), QClipboard::Selection);
         emit selectionChanged();
@@ -1329,6 +1791,69 @@ void TermView::mouseDoubleClickEvent(QMouseEvent *e)
         mousePressEvent(e);
         return;
     }
+    if (dividerAt(e->position().toPoint()))
+        return;
+    choosePane(nullptr);
+    selectWordAt(e);
+}
+
+void TermView::contextMenuEvent(QContextMenuEvent *e)
+{
+    // The program inside got the click.
+    if (mouseReporting() && m_scroll == 0)
+        return;
+    choosePane(nullptr);
+    askForMenu(e, m_bar);
+}
+
+void TermView::askForMenu(QContextMenuEvent *e, const QScrollBar *bar)
+{
+    const bool overlay = bar->style()->styleHint(QStyle::SH_ScrollBar_Transient, nullptr, bar) != 0;
+    if (!overlay && e->pos().x() >= bar->x())
+        emit edgeMenuWanted(e->globalPos());
+    else
+        emit textMenuWanted(e->globalPos(), targetAt(e->pos()));
+}
+
+TermView::Target TermView::targetFor(const QString &text, const QString &folder)
+{
+    Target target;
+    target.text = text.trimmed();
+    static const QRegularExpression address(QStringLiteral("^[a-z][a-z0-9+.-]*://\\S+$"), QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression ending(QStringLiteral("[.,:;]+$"));
+    QString bare = target.text;
+    bare.remove(ending);
+    if (address.match(bare).hasMatch()) {
+        target.url = QUrl(bare);
+        if (!target.url.isLocalFile())
+            return target;
+        bare = target.url.toLocalFile();
+    }
+    if (bare == QLatin1String("~") || bare.startsWith(QLatin1String("~/")))
+        bare.replace(0, 1, QDir::homePath());
+    if (bare.contains(QLatin1Char('/'))) {
+        const QFileInfo file(QDir(folder), bare);
+        if (file.exists())
+            target.folder = file.isDir() ? file.absoluteFilePath() : file.absolutePath();
+    }
+    return target;
+}
+
+TermView::Target TermView::targetAt(const QPoint &pos)
+{
+    const qint64 line = absAt(pos).first;
+    const int col = qBound(0, int(std::floor(qreal(pos.x() - m_pad) / m_cw)), m_cols - 1);
+    const QPair<qint64, int> at{line, col};
+    auto from = sel().start, to = sel().end;
+    if (from > to)
+        std::swap(from, to);
+    if (!hasSelection() || at < from || at >= to)
+        selectWord(line, col);
+    return targetFor(selectedText(), workingDirectory());
+}
+
+void TermView::selectWordAt(QMouseEvent *e)
+{
     if (e->button() != Qt::LeftButton)
         return;
     const auto at = absAt(e->position().toPoint());
@@ -1349,21 +1874,21 @@ void TermView::selectWord(qint64 line, int col)
         return ch > ' ' && (QChar::isLetterOrNumber(ch) || QStringLiteral("-_./~:@%+#=?&").contains(QChar(char16_t(ch))));
     };
     if (!isWord(col)) {
-        m_selStart = {line, col};
-        m_selEnd = {line, col + 1};
+        sel().start = {line, col};
+        sel().end = {line, col + 1};
     } else {
         int a = col, b = col;
         while (isWord(a - 1))
             --a;
         while (isWord(b + 1))
             ++b;
-        m_selStart = {line, a};
-        m_selEnd = {line, b + 1};
+        sel().start = {line, a};
+        sel().end = {line, b + 1};
     }
-    m_selAnchor = m_selStart;
-    m_selMode = 1;
+    sel().anchor = sel().start;
+    sel().mode = 1;
     QApplication::clipboard()->setText(selectedText(), QClipboard::Selection);
-    update();
+    updateAll();
     emit selectionChanged();
 }
 
@@ -1385,18 +1910,20 @@ void TermView::wheelEvent(QWheelEvent *e)
             vterm_keyboard_key(m_vt, steps > 0 ? VTERM_KEY_UP : VTERM_KEY_DOWN, VTERM_MOD_NONE);
         return;
     }
-    scrollLines(-steps);
+    scrollText(-steps);
 }
 
-void TermView::clearSelection()
+void TermView::clearSelections()
 {
-    m_selStart = m_selEnd = {0, 0};
-    update();
+    m_selection = {};
+    for (TermPane *pane : std::as_const(m_panes))
+        pane->selection = {};
+    updateAll();
 }
 
 QString TermView::selectedText() const
 {
-    auto a = m_selStart, b = m_selEnd;
+    auto a = sel().start, b = sel().end;
     if (a > b)
         std::swap(a, b);
     QStringList lines;
@@ -1445,10 +1972,11 @@ void TermView::copy()
 
 static void pasteInto(TermView *v, VTerm *vt, const QString &text, const std::function<void(const QByteArray &)> &write)
 {
-    Q_UNUSED(v);
     QString t = text;
-    t.replace(QStringLiteral("\r\n"), QStringLiteral("\r"));
-    t.replace(QLatin1Char('\n'), QLatin1Char('\r'));
+    if (v->profile().pasteNewlinesAsReturns) {
+        t.replace(QStringLiteral("\r\n"), QStringLiteral("\r"));
+        t.replace(QLatin1Char('\n'), QLatin1Char('\r'));
+    }
     vterm_keyboard_start_paste(vt);
     write(t.toUtf8());
     vterm_keyboard_end_paste(vt);
@@ -1510,7 +2038,7 @@ void TermView::dropEvent(QDropEvent *e)
         pasteInto(this, m_vt, t, [this](const QByteArray &b) { writePty(b); });
     activateWindow();
     setFocus();
-    scrollToBottom();
+    followOutput();
 }
 
 void TermView::paste()
@@ -1518,7 +2046,7 @@ void TermView::paste()
     const QString t = QApplication::clipboard()->text();
     if (!t.isEmpty() && m_pid > 0)
         pasteInto(this, m_vt, t, [this](const QByteArray &b) { writePty(b); });
-    scrollToBottom();
+    followOutput();
 }
 
 void TermView::pasteSelection()
@@ -1528,7 +2056,7 @@ void TermView::pasteSelection()
         t = selectedText();
     if (!t.isEmpty() && m_pid > 0)
         pasteInto(this, m_vt, t, [this](const QByteArray &b) { writePty(b); });
-    scrollToBottom();
+    followOutput();
 }
 
 // -[TTView pasteEscaped:] / pasteSelectionEscaped:: the pasteboard text goes
@@ -1544,14 +2072,14 @@ void TermView::pasteEscaped(bool selection)
     if (t.isEmpty() || m_pid <= 0)
         return;
     writePty(escapePath(t, true).toUtf8());
-    scrollToBottom();
+    followOutput();
 }
 
 void TermView::selectAll()
 {
-    m_selStart = {firstAbs(), 0};
-    m_selEnd = {screenAbs() + m_rows - 1, m_cols};
-    update();
+    sel().start = {firstAbs(), 0};
+    sel().end = {screenAbs() + m_rows - 1, m_cols};
+    updateAll();
     emit selectionChanged();
 }
 
@@ -1560,7 +2088,7 @@ void TermView::clearScrollback()
     m_dropped += qint64(m_scrollback.size());
     m_scrollback.clear();
     m_scroll = 0;
-    clearSelection();
+    clearSelections();
     updateScrollBar();
     update();
 }
@@ -1572,7 +2100,7 @@ void TermView::clearScrollback()
 // redraws it (the original keeps the line's attributes).
 void TermView::clearAll()
 {
-    clearSelection();
+    clearSelections();
     QString cursorLine;
     if (m_pid > 0) {
         const Line &line = lineRef(screenAbs() + m_cursor.row);
@@ -1606,18 +2134,15 @@ void TermView::centerSelectionInVisibleArea()
 {
     qint64 first, last;
     if (hasSelection()) {
-        first = qMin(m_selStart.first, m_selEnd.first);
-        last = qMax(m_selStart.first, m_selEnd.first);
+        first = qMin(sel().start.first, sel().end.first);
+        last = qMax(sel().start.first, sel().end.first);
     } else {
         first = last = screenAbs() + m_cursor.row;
     }
-    const qint64 top = topAbs();
-    if (first >= top && last < top + m_rows)
+    const qint64 top = chosenTop();
+    if (first >= top && last < top + chosenRows())
         return;
-    const qint64 mid = (first + last) / 2;
-    m_scroll = qBound(0, int(screenAbs() - (mid - m_rows / 2)), int(m_scrollback.size()));
-    updateScrollBar();
-    update();
+    scrollChosenTo((first + last) / 2 - chosenRows() / 2);
 }
 
 void TermView::reset(bool hard)
@@ -1635,14 +2160,28 @@ void TermView::reset(bool hard)
     update();
 }
 
-void TermView::scrollToTop()
+void TermView::scrollChosenTo(qint64 line)
 {
-    m_scroll = int(m_scrollback.size());
+    if (m_chosenPane) {
+        m_chosenPane->scrollTo(line);
+        return;
+    }
+    m_scroll = int(qBound<qint64>(0, screenAbs() - line, qint64(m_scrollback.size())));
     updateScrollBar();
     update();
 }
 
+void TermView::scrollToTop()
+{
+    scrollChosenTo(firstAbs());
+}
+
 void TermView::scrollToBottom()
+{
+    scrollChosenTo(screenAbs() + m_rows);
+}
+
+void TermView::followOutput()
 {
     m_scroll = 0;
     updateScrollBar();
@@ -1651,6 +2190,15 @@ void TermView::scrollToBottom()
 
 void TermView::scrollLines(int n)
 {
+    if (m_chosenPane) {
+        m_chosenPane->scrollLines(n);
+        return;
+    }
+    scrollText(n);
+}
+
+void TermView::scrollText(int n)
+{
     m_scroll = qBound(0, m_scroll - n, int(m_scrollback.size()));
     updateScrollBar();
     update();
@@ -1658,7 +2206,7 @@ void TermView::scrollLines(int n)
 
 void TermView::scrollPages(int n)
 {
-    scrollLines(n * qMax(1, m_rows - 1));
+    scrollLines(n * qMax(1, chosenRows() - 1));
 }
 
 bool TermView::find(const QString &needle, bool backwards, bool caseSensitive)
@@ -1667,7 +2215,7 @@ bool TermView::find(const QString &needle, bool backwards, bool caseSensitive)
         return false;
     const Qt::CaseSensitivity cs = caseSensitive ? Qt::CaseSensitive : Qt::CaseInsensitive;
     const qint64 first = firstAbs(), last = screenAbs() + m_rows - 1;
-    auto from = hasSelection() ? (backwards ? qMin(m_selStart, m_selEnd) : qMax(m_selStart, m_selEnd))
+    auto from = hasSelection() ? (backwards ? qMin(sel().start, sel().end) : qMax(sel().start, sel().end))
                                : QPair<qint64, int>{backwards ? last + 1 : first, 0};
     auto text = [&](qint64 l) {
         QString s;
@@ -1691,14 +2239,12 @@ bool TermView::find(const QString &needle, bool backwards, bool caseSensitive)
         if (i == 0 && backwards && from.second == 0)
             idx = -1;
         if (idx >= 0) {
-            m_selStart = {l, idx};
-            m_selEnd = {l, idx + int(needle.size())};
-            if (l < topAbs() || l >= topAbs() + m_rows)
-                m_scroll = qBound(0, int(screenAbs() - l + m_rows / 2 - m_rows), int(m_scrollback.size()));
-            if (l >= screenAbs())
-                m_scroll = 0;
+            sel().start = {l, idx};
+            sel().end = {l, idx + int(needle.size())};
+            if (l < chosenTop() || l >= chosenTop() + chosenRows())
+                scrollChosenTo(l - chosenRows() / 2);
             updateScrollBar();
-            update();
+            updateAll();
             emit selectionChanged();
             return true;
         }

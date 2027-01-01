@@ -2274,7 +2274,7 @@ Report::Report(const Session& session)
     ReportItem overview;
     overview.name = word("hardware_overview", "Hardware Overview");
     const QString model = computer_name();
-    machine_name = model.isEmpty() ? QSysInfo::machineHostName() : model;
+    machine_name = model.isEmpty() ? word("computer", "Computer") : model;
     add_row(overview.rows, word("model_name", "Model Name"),
         model.isEmpty() ? word("computer", "Computer") : model);
     add_row(overview.rows, word("model_identifier", "Model Identifier"), board_fact("product_version"));
@@ -3280,6 +3280,15 @@ QList<ReportSection> Report::sections(int detail_level) const
 QString Report::computerName() const
 {
     return machine_name;
+}
+
+bool Report::isPortable() const
+{
+    // SMBIOS's chassis types of computers with a display of their own that
+    // are carried about: portable, laptop, notebook, hand held, sub notebook,
+    // tablet, convertible and detachable.
+    static const QSet<int> portable = {8, 9, 10, 11, 14, 30, 31, 32};
+    return portable.contains(file_text(QStringLiteral("/sys/class/dmi/id/chassis_type")).toInt());
 }
 
 QString Report::serialNumber() const

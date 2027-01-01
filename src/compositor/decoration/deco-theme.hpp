@@ -13,7 +13,7 @@ namespace wf
 namespace decor
 {
 /**
- * Drops every cached theme, so the next decoration re-reads its theme.toml
+ * Drops every cached theme and picture, so the next decoration re-reads them
  * from disk. The Theme Installer's import calls this through the
  * "themed-decoration/reload-theme" IPC method after it replaces a theme.
  */
@@ -55,6 +55,7 @@ class decoration_theme_t
     void set_buttons(button_type_t flags);
     button_type_t button_flags;
     bool tool_bar_joined = false;
+    std::string program;
     /** No fullscreen button for this window, though it stays resizable. */
     bool fullscreen_button_suppressed = false;
     /** Utility window (NSPanel/NSUtilityWindowMask): compact title bar + smaller buttons. */
@@ -89,6 +90,8 @@ class decoration_theme_t
     int get_rim_corner_height() const;
     /** A tool bar right under the title bar takes the theme's "joined" look. */
     void set_tool_bar_joined(bool joined);
+    // The window's app id, for what the theme gives single programs.
+    void set_program(const std::string& app_id);
     /** Suppress the fullscreen button: the window cannot go full screen. */
     void set_fullscreen_button_suppressed(bool suppressed);
     /** Mark this window as a utility panel (NSUtilityWindowMask). */
@@ -134,6 +137,7 @@ class decoration_theme_t
         double scale) const;
 
   private:
+    const themed::fill_t& joined_background(bool active) const;
     // Order matters: `theme` is loaded from `theme_directory`, so that
     // option must be constructed first.
     wf::option_wrapper_t<std::string> theme_directory{"themed-decoration/theme"};

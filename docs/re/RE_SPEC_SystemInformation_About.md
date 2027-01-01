@@ -8,9 +8,11 @@ Two windows and the menu that opens them: the **classic panel** (loginwindow's, 
 
 Level 2 (see [PARITY.md](PARITY.md)).
 
+All six pages, the bar and a pressed tab were measured against the recording `2026-12-31 18-06-12` (1x, Aqua, active): places of texts, pictures, boxes and lines agree within a pixel, greys within 3 of 255. Small white text on the memory badge and tiles looks bolder there (font smoothing).
+
 | Gap | Original | Port |
 |---|---|---|
-| Overview's picture | `imageNamed:@"NSComputer"`, fitted and centred | A Cinema Display (`ABOUT_PICTURE`). Which file `NSComputer` is on a stock system is `[UNKNOWN]`; probably the Mac's model `[INFERRED]` |
+| Overview's picture | `imageNamed:@"NSComputer"`, fitted and centred | A Cinema Display (`ABOUT_PICTURE`). `NSComputer` is the Mac's model: a Mac Pro shows its tower `[VERIFIED — recording]`; a PC has none |
 | Classic panel while a program starts | Progress bar and "Opening %@…" instead of the button; the panel closes | Nothing |
 | Classic panel's tooltips, disabled buttons without the program | `AboutThisMac.strings` | Not shown |
 | Classic panel, third click on the version | Serial Number | Version and Build only |
@@ -20,8 +22,8 @@ Level 2 (see [PARITY.md](PARITY.md)).
 | Storage's scroll bar | Classic 15 pt bar when bars are always shown | Only the overlay state |
 | Storage's resize indicator | AppKit's own at the bottom right | Not drawn |
 | Zoom | Animated | Geometry only; timing not recovered |
-| Tab labels' and joined title's grey | `[UNKNOWN]` | `#4d4d4d` with `#ffffffcc` below, by eye `[INFERRED]` |
-| Data Linux does not have | Built-in and Retina display, video memory, disk protocol, coverage | General wording, never invented |
+| Tab labels' grey | Darkest 44 to 52 in the recording | `#3e3e3e` with `#ffffff8c` below `[INFERRED]` |
+| Data Linux does not have | Built-in and Retina display, video memory, coverage | General wording, never invented |
 | Not compared | Tabbed window beside a reference in inactive and Graphite | Reference pictures |
 
 ## Artifacts
@@ -154,9 +156,10 @@ What the port does with these items is in [RE_SPEC_Dock_MenuBar.md](RE_SPEC_Dock
 ## Window, tabs and zoom [VERIFIED]
 
 - `SPInfoWindow.nib`: 586×502, title "About This Mac", style mask 4103 (titled, closable, miniaturizable, unified title and toolbar). Never a full screen button. Not in the Window menu. Its application menu is "System Information".
-- Toolbar `AboutThisMacToolbar`: labels only, regular size, order Overview, Displays, Storage, Memory, flexible space, Support, Service.
+- Toolbar `AboutThisMacToolbar`: labels only in the system's own face (`.LucidaGrandeUI` 11, narrower than Lucida Grande; the tabs' places in the recording fit only it), regular size, order Overview, Displays, Storage, Memory, flexible space, Support, Service.
 - `viewForCategory:` 0x100002506: Support is `SPInfoDiagnosticView`, Service is `SPInfoAppleCareView`.
-- Heights of the pages: Overview 290, Displays 387, Storage 494 at first, Memory 167 + 58 × rows, Support 310, Service 372.
+- From the recording (1x): the well has 18 rows from the toolbar's top, darkest between the 9th and 10th, and ends above the bar's last three; labels begin 5 from their tab's left edge; a tab held down has white letters over the dark shadow, without emboss, and no well. `[VERIFIED — recording]`
+- Heights of the pages: Overview 290, Displays 387, Storage by its disks (see Storage, Heights), Memory 167 + 58 × rows, Support 310, Service 372.
 - **Only Storage can be resized, and only in height** (`showCategory:animateResize:` 0x100002352 gives it `NSResizableWindowMask` and the resize indicator; `windowDidLoad` 0x100001c3b sets equal smallest and largest widths). Smallest height 226.0 (constant at 0x100018bf8).
 - The only `setEnabled:` in the program turns the minimize button off in the installer.
 - On Wayland, `showMaximized()` ignores the fixed width and `QWindow::resize()` does not reach the compositor. The port zooms with the compositor's `window-rules/configure-view`, keeps the width, restores the earlier frame, and gives each request a number and a time limit.
@@ -387,9 +390,8 @@ colorIndex]` (`FUN_10000b975`); `NSInsetRect(bounds, 0.5, 0.5)`;
 `+[NSBezierPath setDefaultLineWidth:0.5]`; `fillRect:` then `strokeRect:`
 on the inset rect; restoreGraphicsState. So each 10×10 swatch is the
 category color with a **0.5pt black-50% hairline border** — in the port
-`storage_swatch_border_color` = `#80000000` (QML borders are
-integer-width and inside the rect; the 0.5pt hairline is approximated by
-a 1pt half-black edge).
+`storage_swatch_border_color` = `#00000080`, drawn as a 1pt edge half
+covered by the color and by the line.
 
 **Capacity bar re-verified line-by-line** (`SPInfoCapacityBarView
 drawRect:` @`0x10000aeb7`; `isFlipped` @`0x1000085c5` returns **NO** —
@@ -419,19 +421,19 @@ are never set by `scanDone:` and unused by the loop.
 
 ## Title and toolbar as one ramp (U9) [VERIFIED — running session]
 
-The original draws both with one gradient of CoreUI (`_drawUnifiedToolbarWithState:inFrame:` 0x264b30), without a line between them; see [Chrome](RE_SPEC_Mavericks_Chrome.md) §7. The bar has 43 rows, its line included, so the toolbar has 21 under the title bar's 22. In the port they are two gradients that meet at `#d1d1d1`; compared with a screenshot of a running 10.9.5 (Graphite, 1x) the 43 rows differ by 2 of 255 on average and by 6 at most.
+The original draws both with one gradient of CoreUI (`_drawUnifiedToolbarWithState:inFrame:` 0x264b30), without a line between them; see [Chrome](RE_SPEC_Mavericks_Chrome.md) §7. The bar has 43 rows, its line included, so the toolbar has 21 under the title bar's 22. In the port they are two gradients that meet at `#cecece` (inactive `#ececec`): Chrome §7's greys (234, 207, 191, 176 at 0, .5, .75, 1) over this window's 43 rows. The recording `2026-12-31 18-06-12` has the same ramp.
 
 On that screenshot the first tab starts 4 from the window's left edge and the last ends 4 from its right one. The labels stand on row 12 of the toolbar.
 
 ## Separators [VERIFIED — `SPInfoSeparator drawRect:` 0x100006775]
 
-One pixel at the top of the view (at the left of a vertical one), calibrated white 0.6: the middle third with alpha 0.5, the outer thirds fading to alpha 0. In the port `InfoSeparator.qml`.
+One pixel at the top of the view (at the left of a vertical one), calibrated white 0.6 (`#aaaaaa` in sRGB; the recording agrees): the middle third with alpha 0.5, the outer thirds fading to alpha 0. In the port `InfoSeparator.qml`.
 
 ## Overview (U7) [VERIFIED — `SPInfoSystemView.nib`, 586×290]
 
 From the top left:
 - Picture (30, 21) 248×248, fitted up or down and centred.
-- Heading (305, 25), model (305, 56), rows at y 97, 123, 149, 175, 201, each 14 high from x 306.
+- Heading (305, 25), model (305, 56), rows at y 97, 123, 149, 175, 201, each 14 high from x 306. On every page a text field's letters begin 2 in from its frame; the heading's stand one higher than Qt puts them (recording).
 - `System Report…` (303, 238) 114×28 and `Software Update…` (419, 238) 125×28, 11 pt, with the ellipsis character.
 
 ## Displays [VERIFIED — `SPInfoDisplayView.nib`, `SPInfoDisplayCell.nib`, disassembly]
@@ -549,7 +551,14 @@ The first that applies: `_isHybrid` → `DISK_SIZE_FUSION`; `_isOnboardFlash` �
 
 ## Heights [VERIFIED — IDA]
 
-`SPInfoDiskCell layoutSubviews` 0x10000a7a9: the box is as high as its partition cells together; without any it is 92, and at least 126 when the title needs more than its field. The cell is the box plus 30. The page is the sum of the cells plus 3 (`SPInfoDisksView`), and the largest window height that plus 50.
+- A disk's box (`SPInfoDiskCell layoutSubviews` 0x10000a7a9) is as high as its partition cells together; without any it is 92, and at least 126 when the title needs more than its field. The cell is the box plus 30.
+- The document (`SPInfoDisksView layoutSubviews` 0x100013d5c) is the cells' sum + 3. The **first disk starts at y = −5 and has no line above it** (`hideSeparator:`); the others follow.
+- The page (`SPInfoHardDiskView loadData` 0x100006b27) is the document + 71, 494 at most: 358 with two disks, as in the recording of 10.9.5. The largest height (`maxHeight` 0x10000bb76) is the document + 50, so with few disks there is nothing to zoom: the zoom button is grey (recording).
+- The list's scroll view has a one-pixel border. Its bottom (60 above the page's end) and right sides (x 585) are on the page: `#bebebe` in the recording.
+
+## Which disks [VERIFIED — `+[SPInfoDisk diskListWithDocument:]` 0x100006c3d, `partionForDiskRef:` 0x100007bcc]
+
+Every physical disk that is neither optical nor an image and has a partition that is a user's volume and mounted; the title has the whole disk's size, a partition its own. Optical drives follow in cells of their own (not in the port). One scan runs at a time (`_scanLock`). In the port: `Machine::disks()`, the startup disk first, without `/boot` and `/efi`; the protocol comes from the disk's place in `/sys` (SATA, USB, PCI; else none) `[INFERRED]`.
 
 ## The picture of a disk [VERIFIED — disassembly]
 
@@ -594,7 +603,7 @@ The first that applies: `_isHybrid` → `DISK_SIZE_FUSION`; `_isOnboardFlash` �
   `needed-files.txt`.
 
 ## A partition [VERIFIED — `SPInfoPartitionCell.nib`, 426×112]
-`SPInfoPartitionCell` 426×112 → **outer NSBox #59 {{10,2},{407,107}},
+The box is a group box (type 0): drawn 3 in from its frame with round corners of 4, filled black at 3.5 %, edge black at 12 %. It is AppKit's picture (`group-box`), whose inner shadow is darkest at the top; the port draws that one (`group_box`). Text fields hold their text 2 in from the frame; the capacity is right-aligned (recording). `SPInfoPartitionCell` 426×112 → **outer NSBox #59 {{10,2},{407,107}},
 NSBoxType 0, NSBorderType 3 (groove)**, content view {{2,2},{403,103}} →
 title {{16,77},{171,16}} 12pt regular, capacity field {{185,77},{203,16}},
 capacity bar {{31,49},{348,20}}, spinner {{13,51},{16,16}}, infoBox NSBox
@@ -726,12 +735,12 @@ controlColor background (1pt at 569..570 in classic-scroller mode, or
 
 - Trigger: when the Storage tab appears (`activeTab === 2`, including
   `--tab storage` at launch) — mirroring `setDisk:` → `startProfiler:`.
-- `Machine::startStorageScan()` runs `scan_storage_tree("/")` on a
+- `Machine::startStorageScan(volumes)` runs `scan_storage_tree` for one volume after the other on a
   QtConcurrent worker (10.9.5: dispatch global queue) and emits
-  `storageScanFinished(categories)` on the main thread (10.9.5:
+  `storageScanFinished(volume, categories)` on the main thread (10.9.5:
   DiskScanCompleted → `scanDone:`); `aboutToQuit` sets a cancel flag so a
   quit during the walk stops it instead of delaying the exit.
-- Walk rules: strictly the same `st_dev` as the root (skips /proc, /sys,
+- Walk rules: the file system of the root only (skips /proc, /sys,
   /dev, /run and every other mount without a hardcoded list); symlinks
   neither followed nor counted; sizes are `st_size` (logical bytes,
   matching Spotlight's accumulation); unreadable entries skipped.
@@ -750,8 +759,8 @@ controlColor background (1pt at 569..570 in classic-scroller mode, or
 - The spinner (`storage_spinner_picture`) shows and rotates while the scan
   runs — the verified `startAnimation:`/`setHidden:NO` →
   `stopAnimation:`/`setHidden:YES` lifecycle.
-- Performance: ~12 s for this host's root filesystem, one time per window,
-  fully async — comparable to Spotlight's own multi-second scan.
+- Performance: 0.2 s (warm) for 70 GB here; a few threads share the folders, and only files that count are asked for their size. The last result is kept in `~/.cache/darwinism/storage-sizes.json` and shown at once, as Spotlight's index is. Btrfs subvolumes mounted from the same disk are counted too.
+  Fully async, one time per window.
 - Tests: `tests/test_about_storage.cpp` (mocked tmp trees only — never the
   real root): extension classification, app-bundle and backup-directory
   whole-subtree counting, AppImage, symlink skipping, nested walks,
@@ -798,7 +807,10 @@ initWithStartingColor:**HSB(0.55, 0.8, 0.5) = #1a6180** (bottom)
 endingColor:**HSB(0.55, 0.8, 0.8) = #299bcc** (top),
 drawInBezierPath:angle:**90** in roundedRect(bounds, radius **5.0**);
 then inset **3.0**, roundedRect radius **3.0**, stroke white alpha **0.9**
-(#e6ffffff), lineWidth 1.
+in the default line width. That is 1, but 0.5 once Storage's labels were drawn
+(they set it for the whole program); the recording shows 0.5, and the port
+draws that. In the recording the box is the group box picture, texts begin 2 in
+from their frames, and `grayColor` is `#919191` on the screen.
 
 SPInfoStrings [VERIFIED]: MEM_INFO_1="Your Mac contains a single memory
 slot which accepts\na %@ memory module."; MEM_INFO_N="Your Mac contains
@@ -812,7 +824,7 @@ MEM_SLOTS_N_1="%@ memory slots in use, 1 available";
 MEM_SLOTS_N_N="%@ memory slots in use, %@ available"; MEM_EMPTY="Empty".
 Port wording matches all of these.
 
-## Support tab (SPInfoDiagnosticView.nib 586×310) [VERIFIED — port matches 1:1]
+## Support tab (SPInfoDiagnosticView.nib 586×310) [VERIFIED]
 
 "OS X Resources" header (60,67) 92×14, .LucidaGrandeUI-Bold 11
 (NSfFlags 3357); _osIcon 'MacOSX' (211,26) 128×96; SPInfoSeparator (47,142)
@@ -821,11 +833,12 @@ Port wording matches all of these.
 x=367, h=20: Help Center y=46 (osHelpPressed:), OS X Support y=82
 (osSupportPressed:), User Manual y=182 (manualPressed:), Specifications
 y=218 (specsPressed:), Hardware Support y=253 (supportPressed: →
-SPInfoData openSupportURL). Port matches all geometry, titles, fonts.
+SPInfoData openSupportURL). 'MacOSX' is drawn at its own size, not enlarged
+to its frame (recording).
 
 ## Service tab (SPInfoAppleCareView.nib 586×372) [VERIFIED]
 
-Main text (161,27) 398×112, 11pt black, nib content (verbatim): "Every Mac comes with a one-year limited warranty and up
+Main text (161,27) 398×112, 11pt black, lines 14 apart (recording), nib content (verbatim): "Every Mac comes with a one-year limited warranty and up
 to 90 days of complimentary telephone technical support.\n\nIf you have
 purchased an AppleCare Protection Plan, your coverage is extended to three
 years from your computer's original purchase date.\n\nEven if your
@@ -933,3 +946,6 @@ pow base 10.0 @0x2e0610; adaptive range [1e-20, 100.0) @0x2ea620/0x2e0528.
 ## Highlight color [VERIFIED — AppKit, CoreUI, HIToolbox]
 
 The system's named colors do not come from `System.clr`; that file has grey values from NeXT. `NSDynamicSystemColor` maps `selectedTextBackgroundColor` and `selectedControlColor` to the preference `AppleHighlightColor` ("r g b"), and without it CoreUI (`__CUIGetSystemHighlightColor` 0x39fce) and HIToolbox (`gHiliteRGB` 0x2d1240) both have **#b5d5ff** built in. The rest is in [General pane](RE_SPEC_GeneralPane.md) §7.
+
+## The small window goes
+More Info… (`-[AboutThisMacController moreInfoClicked:]` 0x10003ee39 in `loginwindow`) starts System Information and the small window, an `NSPanel`, fades in about 0.15 s, before the other appears (recording of 10.9.5: 0.6 s later) [INFERRED: the time]. While the program starts slowly the original shows a turning sign in place of the button (`launchingProfilerProgress`); the port does not.

@@ -11,6 +11,7 @@
 #include <QDir>
 #include <QFile>
 #include <QSignalSpy>
+#include <QStandardPaths>
 #include <QTemporaryDir>
 
 #include <atomic>
@@ -189,20 +190,25 @@ class TestAboutStorage : public QObject
         QVERIFY(QDir().mkpath(entry_path(dir, "Tool.app")));
         make_file(entry_path(dir, "Tool.app/tool"), 400);
 
+        QStandardPaths::setTestModeEnabled(true);
         Machine machine;
+        QVERIFY(machine.rememberedStorage(dir.path()).isEmpty());
         QSignalSpy spy(&machine, &Machine::storageScanFinished);
-        machine.startStorageScan(dir.path());
+        machine.startStorageScan({dir.path()});
         QTRY_VERIFY_WITH_TIMEOUT(spy.count() == 1, 10000);
 
-        const QVariantMap categories = spy.takeFirst().at(0).toMap();
+        const QVariantMap categories = spy.takeFirst().at(1).toMap();
         QCOMPARE(categories.value(QStringLiteral("music_bytes")).toLongLong(), 100);
         QCOMPARE(categories.value(QStringLiteral("movies_bytes")).toLongLong(), 200);
         QCOMPARE(categories.value(QStringLiteral("photos_bytes")).toLongLong(), 300);
         QCOMPARE(categories.value(QStringLiteral("apps_bytes")).toLongLong(), 400);
         QCOMPARE(categories.value(QStringLiteral("backups_bytes")).toLongLong(), 0);
 
+        // The next window knows the sizes before its own scan ends.
+        QCOMPARE(Machine().rememberedStorage(dir.path()).value(QStringLiteral("apps_bytes")).toLongLong(), 400);
+
         // A second call is a no-op: the profiler runs once per window.
-        machine.startStorageScan(dir.path());
+        machine.startStorageScan({dir.path()});
         QTest::qWait(200);
         QCOMPARE(spy.count(), 0);
     }

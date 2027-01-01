@@ -7,6 +7,8 @@
 #include <QTextBlockFormat>
 #include <QTextEdit>
 
+#include <memory>
+
 class Ruler;
 class QAction;
 class QLabel;
@@ -15,17 +17,20 @@ class QMenu;
 struct Prefs {
     bool richText = true;
     bool wrapToPage = false;
-    int widthChars = 75;
+    int widthChars = 90;
     int heightLines = 30;
     QString plainFamily;
-    qreal plainSize = 10;
+    qreal plainSize = 11;
     QString richFamily;
     qreal richSize = 12;
     bool showRuler = true;
     bool smartQuotes = true;
     bool smartDashes = true;
     bool smartLinks = false;
-    bool ignoreRichCommands = false;
+    bool ignoreHtml = false;
+    bool ignoreRtf = false;
+    // Codecs from Formats::encodings(); empty is Automatic.
+    QString openEncoding, saveEncoding;
     bool addTxtExtension = true;
     bool darkBackground = true;
     QString author, company, copyright;
@@ -43,6 +48,13 @@ public:
     bool isRich() const { return m_rich; }
     void setWrapToPage(bool page);
     bool wrapToPage() const { return m_page; }
+    // How much larger the text is shown than it is; the document keeps its sizes.
+    qreal scaleFactor() const { return m_scale; }
+    void setScaleFactor(qreal scale);
+    // What View > Zoom In and Zoom Out go to: twice and half as large, but
+    // never past the actual size when about there.
+    static qreal zoomedIn(qreal scale) { return scale > 0.4 && scale < 0.6 ? 1 : scale * 2; }
+    static qreal zoomedOut(qreal scale) { return scale > 1.8 && scale < 2.2 ? 1 : scale / 2; }
     void pasteAndMatchStyle();
     void setEditable(bool on);
     void applyAppearance();
@@ -62,6 +74,8 @@ protected:
 
 private:
     void layoutPage();
+    std::unique_ptr<QPaintDevice> m_scaled;
+    qreal m_scale = 1;
     bool m_rich = true;
     bool m_page = false;
     bool m_adaptQueued = false;
@@ -94,7 +108,7 @@ protected:
 
 private:
     bool load(const QString &path);
-    bool writeTo(const QString &path, Formats::Kind kind);
+    bool writeTo(const QString &path, Formats::Kind kind, const QString &encoding = QString());
     void buildMenus();
     void updateTitle();
     void updateMenus();

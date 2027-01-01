@@ -409,6 +409,7 @@ toml::table window_in_style(const toml::table& window, const std::string& style)
                     if (changed.contains(std::string(name) + state))
                     {
                         looks->erase(std::string(name) + "_joined" + state);
+                        looks->erase(std::string(name) + "_joined" + state + "_for");
                     }
                 }
             }
@@ -597,7 +598,8 @@ window_theme_t load_window_theme(const std::string& theme_directory, const std::
         {"height", "height_utility", "background", "background_inactive",
             "background_utility", "background_utility_inactive", "separator",
             "separator_inactive", "highlight", "highlight_inactive", "highlight_hairline",
-            "background_joined", "background_joined_inactive", "separator_joined",
+            "background_joined", "background_joined_inactive",
+            "background_joined_for", "background_joined_inactive_for", "separator_joined",
             "separator_joined_inactive", "title_color",
             "title_color_inactive", "title_color_bottom", "title_color_inactive_bottom",
             "title_emboss_color", "title_emboss_color_inactive",
@@ -636,6 +638,21 @@ window_theme_t load_window_theme(const std::string& theme_directory, const std::
     theme.titlebar_background_joined_inactive = titlebar.contains("background_joined_inactive") ?
         read_fill(titlebar, "background_joined_inactive", "window.titlebar", theme_directory) :
         theme.titlebar_background_inactive;
+    for (const auto& [key, fills] : {
+            std::pair{"background_joined_for", &theme.titlebar_background_joined_for},
+            std::pair{"background_joined_inactive_for", &theme.titlebar_background_joined_inactive_for}})
+    {
+        if (!titlebar.contains(key))
+        {
+            continue;
+        }
+        const toml::table& programs = require_table(titlebar, key, "window.titlebar");
+        for (const auto& [program, fill] : programs)
+        {
+            fills->emplace(program.str(), read_fill(programs, std::string(program.str()),
+                std::string("window.titlebar.") + key, theme_directory));
+        }
+    }
     theme.titlebar_separator_joined = titlebar.contains("separator_joined") ?
         read_color_list(titlebar, "separator_joined", "window.titlebar") :
         theme.titlebar_separator;

@@ -17,6 +17,11 @@ tests = {
         'include': test_sources / 'apps/darwin-apps/aqua/src',
         'dependencies': [qt_widgets],
     },
+    'menu-keys': {
+        'sources': [test_sources / 'compositor/menu-keys/key-combination.cpp'],
+        'include': test_sources / 'compositor/menu-keys',
+        'dependencies': [dependency('xkbcommon')],
+    },
     'snap-keys': {
         'sources': [test_sources / 'compositor/snap-keys/snap-steps.cpp'],
         'include': test_sources / 'compositor/snap-keys',
@@ -127,6 +132,8 @@ endforeach
 node = find_program('node', required: false)
 if node.found()
     test('app-grid-order', node, args: [files('test_app_grid_order.js', '../src/shell/AppGridOrder.js')])
+    test('authentication-requests', node,
+        args: [files('test_authentication_requests.js', '../src/shell/AuthenticationRequests.js')])
 endif
 
 python = find_program('python3')
@@ -155,6 +162,8 @@ test(
     },
 )
 
+test('asking-program', python, args: [files('test_asking_program.py')])
+
 test(
     'dev-tools',
     python,
@@ -168,6 +177,7 @@ test(
 pytest = import('python').find_installation('python3', modules: ['pytest'], required: false)
 if pytest.found()
     test('today-events', pytest, args: ['-m', 'pytest', '-q', '-p', 'no:cacheprovider', files('test_today_events.py')])
+    test('search-contents', pytest, args: ['-m', 'pytest', '-q', '-p', 'no:cacheprovider', files('test_search_contents.py')])
 endif
 
 test(
@@ -300,6 +310,22 @@ if qmltestrunner.found()
         env: {'QT_QPA_PLATFORM': 'offscreen'},
         timeout: 120,
     )
+    # The shortcuts that light up a menu's title.
+    test(
+        'menu-key-lists',
+        qmltestrunner,
+        args: ['-input', files('tst_menu_keys.qml')],
+        env: {'QT_QPA_PLATFORM': 'offscreen'},
+        timeout: 120,
+    )
+    # The search of the menus in the Help menu.
+    test(
+        'menu-search',
+        qmltestrunner,
+        args: ['-input', files('tst_menu_search.qml')],
+        env: {'QT_QPA_PLATFORM': 'offscreen'},
+        timeout: 120,
+    )
     # The one Quit in the application's menu.
     test(
         'quit-item',
@@ -313,6 +339,22 @@ if qmltestrunner.found()
         'dashboard-widgets',
         qmltestrunner,
         args: ['-input', files('tst_dashboard_widgets.qml')],
+        env: {'QT_QPA_PLATFORM': 'offscreen'},
+        timeout: 120,
+    )
+    # The stacks at the ends of the overview's row of documents.
+    test(
+        'overview-documents',
+        qmltestrunner,
+        args: ['-input', files('tst_overview_documents.qml')],
+        env: {'QT_QPA_PLATFORM': 'offscreen'},
+        timeout: 120,
+    )
+    # Where Launchpad's icons and one program's windows stand.
+    test(
+        'overlay-places',
+        qmltestrunner,
+        args: ['-input', files('tst_overlay_places.qml')],
         env: {'QT_QPA_PLATFORM': 'offscreen'},
         timeout: 120,
     )

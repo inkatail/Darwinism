@@ -17,6 +17,7 @@ add_executable(darwinism-finder
     src/Theme.cpp
     src/Glyphs.cpp
     src/FileUtil.cpp
+    src/FolderReader.cpp
     src/Models.cpp
     resources/menus.qrc
     src/Groups.cpp
@@ -29,6 +30,7 @@ add_executable(darwinism-finder
     src/Chrome.cpp
     src/Sidebar.cpp
     src/Dialogs.cpp
+    src/InfoWindow.cpp
     src/FinderWindow.cpp
     src/Panels.cpp
     src/Preferences.cpp
@@ -36,6 +38,7 @@ add_executable(darwinism-finder
     src/CopyProgress.cpp
     src/DesktopMenu.cpp
     src/Volumes.cpp
+    src/WindowOrigin.cpp
     src/SmartFolders.cpp
     src/AlbumArt.cpp
     src/Alert.cpp
@@ -45,6 +48,8 @@ add_executable(darwinism-finder
     src/Services.cpp
     ../darwin-apps/aqua/src/OverlayScrollBar.cpp
     ../darwin-apps/aqua/src/OverlayScrollBar.h
+    ../darwin-apps/aqua/src/SheetMotion.cpp
+    ../darwin-apps/aqua/src/SheetMotion.h
 )
 target_compile_definitions(darwinism-finder PRIVATE
     DARWINISM_FINDER_VERSION="${PROJECT_VERSION}"
@@ -119,6 +124,14 @@ if(BUILD_TESTING)
     target_include_directories(finder-computer-kind-tests PRIVATE src)
     target_link_libraries(finder-computer-kind-tests PRIVATE Qt${QT_VERSION_MAJOR}::Gui)
     add_test(NAME finder-computer-kind COMMAND finder-computer-kind-tests)
+
+    # Finder's own objects without its main().
+    add_executable(finder-models-tests tests/ModelsTests.cpp
+        "$<FILTER:$<TARGET_OBJECTS:darwinism-finder>,EXCLUDE,/main\\.cpp>")
+    target_include_directories(finder-models-tests PRIVATE src)
+    target_link_libraries(finder-models-tests PRIVATE $<TARGET_PROPERTY:darwinism-finder,LINK_LIBRARIES>)
+    add_test(NAME finder-models COMMAND finder-models-tests)
+    set_tests_properties(finder-models PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endif()
 
 include(GNUInstallDirs)

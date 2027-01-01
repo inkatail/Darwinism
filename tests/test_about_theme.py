@@ -1,5 +1,6 @@
 """The Mavericks About window's artwork, made only from installer files."""
 
+import io
 import json
 import os
 import re
@@ -238,12 +239,12 @@ class AboutThemeTest(unittest.TestCase):
     def test_overview_values_follow_their_own_labels(self):
         qml = (BACKEND.parents[3] / "src/apps/about/qml/Mavericks.qml").read_text()
         overview = qml.split("{ top: 97", 1)[1].split("Shell.PushButton", 1)[0]
-        self.assertIn("x: 306", overview)
-        self.assertIn("width: 263", overview)
+        self.assertIn("x: 308", overview)
+        self.assertIn("width: 259", overview)
         self.assertIn("spacing: 8", overview)
         self.assertIn("width: implicitWidth", overview)
         self.assertIn("horizontalAlignment: Text.AlignLeft", overview)
-        self.assertIn("263 - labelText.implicitWidth - 8", overview)
+        self.assertIn("259 - labelText.implicitWidth - 8", overview)
         self.assertNotIn("Text.AlignRight", overview)
 
     def test_mavericks_runtime_layout_regressions(self):
@@ -281,7 +282,7 @@ class AboutThemeTest(unittest.TestCase):
             'source: root.picture("resources_picture", "images/about-resources.png")',
             "component LinkButton: Item",
             "InfoSeparator {",
-            "height: Math.max(0, parent.height - 59)",
+            "height: Math.max(0, parent.height - 61)",
             "y: Math.max(0, parent.height - 44)",
             # The selected tab paints CoreUI's procedural ToolbarItemWell
             # (RE_SPEC U2b, resolved) when the theme carries the tab_well_*
@@ -301,7 +302,7 @@ class AboutThemeTest(unittest.TestCase):
             # Storage: SPInfoDiskCell/SPInfoPartitionCell/SPInfoCapacityBarView
             # runtime layout and wording (RE_SPEC, "Storage runtime logic
             # fully decoded").
-            "height: 30 + root.storageBoxHeight(modelData, storageTitleMetrics)",
+            "height: 30 + root.storageBoxHeight(modelData)",
             "return (126 > stack && measured > 121 - 8) ? 126 : stack",
             "function diskTitle(disk)",
             "text: root.diskTitle(storageDelegate.modelData)",
@@ -336,10 +337,10 @@ class AboutThemeTest(unittest.TestCase):
             'g2.addColorStop(0.0, "rgba(0,0,0,0.33)")',
             'g3.addColorStop(1.0, "rgba(0,0,0,0.2)")',
             'g4.addColorStop(0.0, "rgba(0,0,0,0.33)")',
-            'root.looks.storage_disk_cell_background ?? "#f2f2f2"',
+            'root.looks.storage_disk_cell_background ?? "#f4f4f4"',
             # SPInfoCapacityBarLabel drawRect: @0x10000b9fd: category-color
             # fill inset 0.5pt, stroked black at alpha 0.5, line width 0.5.
-            'root.looks.storage_swatch_border_color ?? "#80000000"',
+            'root.looks.storage_swatch_border_color ?? "#00000080"',
             # SPInfoDisk displayName @0x100009696: the size argument uses
             # flags 0x440000 (adaptive ~3 significant digits) and the key
             # tree checks _isHybrid (fusion) before _isOnboardFlash before
@@ -355,12 +356,12 @@ class AboutThemeTest(unittest.TestCase):
             # looks keys with the Mavericks values as plain fallbacks.
             'root.looks.memory_badge_top ?? "#299bcc"',
             'root.looks.memory_badge_bottom ?? "#1a6180"',
-            'root.looks.memory_badge_border ?? "#e6ffffff"',
+            'root.looks.memory_badge_border ?? "#ffffffe6"',
             'root.looks.memory_badge_text ?? "#ffffff"',
             'root.looks.memory_slot_empty_fill ?? "#ffffff"',
-            'root.looks.memory_slot_empty_border ?? "#808080"',
+            'root.looks.memory_slot_empty_border ?? "#919191"',
             'root.looks.memory_slot_empty_text ?? "#aaaaaa"',
-            'root.looks.memory_slot_fill ?? "#808080"',
+            'root.looks.memory_slot_fill ?? "#919191"',
             'root.looks.memory_slot_text ?? "#ffffff"',
             'root.looks.link_hover_background ?? "#d3d3d3"',
             'root.looks.link_pressed_background ?? "#808080"',
@@ -387,13 +388,18 @@ class AboutThemeTest(unittest.TestCase):
         self.assertIn("disk.internal === false && !disk.fusion && !disk.flash && !disk.raid", title)
         self.assertIn("readonly property bool mavericksStorageResizable: mavericks && activeTab === 2", main)
         self.assertIn("minimumHeight: mavericksStorageResizable ? 226 : wantedHeight", main)
-        self.assertIn("maximumHeight: mavericksStorageResizable ? 10000 : wantedHeight", main)
+        # As high as the disks need: SPInfoHardDiskView loadData and maxHeight.
+        self.assertIn("Math.min(494, mavericksStorageDocument + 71)", main)
+        self.assertIn("Math.max(mavericksStorageHeight, mavericksStorageDocument + 50)", main)
+        # SPInfoDisksView layoutSubviews: the first disk 5 up and without a line.
+        self.assertIn("header: Item { height: -5 }", qml)
+        self.assertIn("visible: storageDelegate.index > 0", qml)
         self.assertIn("property real mavericksStorageZoomHeight: 0", main)
         self.assertIn("? mavericksStorageZoomHeight", main)
         self.assertIn("height = Qt.binding(function() { return wantedHeight })", main)
         separator = (repository / "src/apps/about/qml/InfoSeparator.qml").read_text()
         self.assertIn("orientation: separator.vertical ? Gradient.Vertical : Gradient.Horizontal", separator)
-        self.assertIn("Qt.rgba(0.6, 0.6, 0.6, 0.5)", separator)
+        self.assertIn("Qt.rgba(0.667, 0.667, 0.667, 0.5)", separator)
         self.assertNotIn("images/app_store/tab-selected.png", qml)
         # The port-invented Service texts are replaced by the nib's own.
         self.assertNotIn("Service and support coverage information is not available", qml)
@@ -769,26 +775,27 @@ button_text_baseline_row = 16
         (RE_SPEC_Mavericks_Chrome.md section 7)."""
         source = (BACKEND / "make_theme.py").read_text()
 
-        def pair(marker):
-            """The two hex colours of the gradient on the line starting with
-            marker (the About table's lines use doubled braces, the App
-            Store's single ones, so the marker picks the right table)."""
-            line = next(l for l in source.splitlines()
-                        if l.strip().startswith(marker))
-            colours = re.findall(r"#[0-9a-f]{6}", line)
-            self.assertEqual(len(colours), 2, line)
-            return (int(colours[0][1:3], 16), int(colours[1][1:3], 16))  # grey level
+        def greys(line):
+            return [int(colour[1:3], 16) for colour in re.findall(r"#[0-9a-f]{6}", line)]
 
-        bar_top, bar_bottom = pair("background_joined = {{")
-        tool_top, tool_bottom = pair("toolbar = {{")
-        bar_top_in, bar_bottom_in = pair("background_joined_inactive = {{")
-        tool_top_in, tool_bottom_in = pair("toolbar_inactive = {{")
+        def line_after(marker, heading=""):
+            """The greys of the first line beginning with marker, under
+            heading if given (the About table's lines use doubled braces, the
+            App Store's single ones, so the marker picks the right table)."""
+            lines = source[source.index(heading):].splitlines()
+            return greys(next(line for line in lines if line.strip().startswith(marker)))
 
-        self.assertLess(bar_bottom, bar_top)
-        self.assertEqual(tool_top, bar_bottom)
-        self.assertEqual(tool_top_in, bar_bottom_in)
-        # The averaged greys at the bottom of the original's bar.
-        self.assertEqual((tool_bottom, tool_bottom_in), (176, 223))
+        for state, in_original in (("", (234, 207, 191, 176)), ("_inactive", (250, 236.5, 229.75, 223))):
+            bar = line_after("darwinism-about = {{", f"[window.titlebar.background_joined{state}_for]")
+            tool = line_after(f"toolbar{state} = {{{{")
+            self.assertEqual(tool[0], bar[-1])
+            # Both together are the original's slope (averaged greys at 0, .5,
+            # .75 and 1) over the 43 rows of this window's bar.
+            self.assertEqual(bar[0], in_original[0])
+            self.assertEqual(tool[-1], in_original[-1])
+            self.assertAlmostEqual(tool[0], in_original[1], delta=1)
+            if len(tool) == 3:
+                self.assertEqual(tool[1], in_original[2])
 
         with open(BACKEND / "looks" / "sea-lion" / "updates.toml", "rb") as file:
             updates = tomllib.load(file)["update"]
@@ -891,7 +898,7 @@ button_text_baseline_row = 16
         self.assertIn('submenu_arrow_shape = {{ width = 8, height = 10, '
                       'color = "#404040", end_inset = 13 }}', source)
         self.assertIn('submenu_arrow_shape = {{ width = 8, height = 10, '
-                      'color = "#ffffff", end_inset = 13 }}', source)
+                      'color = "#b2b2b2", end_inset = 13 }}', source)
         self.assertNotIn("middle_above_baseline = 5 }}", source)
 
         with open(BACKEND / "looks" / "sea-lion" / "updates.toml", "rb") as file:
@@ -1145,6 +1152,42 @@ button_text_baseline_row = 16
             for suffix in ("", "@2x"):
                 self.assertIn(f"\t{make_theme.SETTINGS_RESOURCES}/{stem}{suffix}.png\n", listed)
 
+    def test_input_menu_has_the_layouts_pictures(self):
+        import keyboard_pictures
+        names = sorted(set(keyboard_pictures.LAYOUTS.values()))
+        # An .icns as a layout's picture is: 16 pixels of packed colours and a
+        # mask, 32 pixels as PNG.
+        held = io.BytesIO()
+        Image.new("RGBA", (32, 32), "red").save(held, "PNG")
+        # Runs of 128 equal bytes, for red, green and blue.
+        packed = b"".join(bytes([0xfd, level, 0xfd, level]) for level in (255, 0, 0))
+        elements = b"".join(kind + struct.pack(">I", 8 + len(held_by)) + held_by for kind, held_by in (
+            (b"icp4", packed), (b"s8mk", b"\xff" * 256), (b"ic11", held.getvalue())))
+        picture = b"icns" + struct.pack(">I", 8 + len(elements)) + elements
+        # The last layout has no picture.
+        names.append("KANA")
+        table, rest, rest_at = b"", b"", 36 + 48 * len(names)
+        for name in names:
+            own = b"" if name == "KANA" else picture
+            words = [0] * 12
+            words[0], words[9] = rest_at + len(rest), len(own)
+            rest += name.encode() + b"\0"
+            words[10] = rest_at + len(rest)
+            rest += own
+            table += struct.pack("<12I", *words)
+        data = struct.pack("<9I", 0xabcdef02, len(names), *[0] * 7) + table + rest
+        self.assertNotIn("KANA", keyboard_pictures.read_pictures(data))
+        with tempfile.TemporaryDirectory() as temporary:
+            written = keyboard_pictures.write_pictures(data, Path(temporary))
+            self.assertEqual(written["us(dvorak-l)"], "us-dvorak-l.png")
+            for suffix, side in (("", 16), ("@2x", 32)):
+                with Image.open(Path(temporary) / f"pl{suffix}.png") as flag:
+                    self.assertEqual(flag.size, (side, side))
+                    self.assertEqual(flag.getpixel((8, 8)), (255, 0, 0, 255))
+        self.assertEqual(keyboard_pictures.LAYOUTS["pl"], "Polish Pro")
+        listed = (BACKEND / "looks" / "sea-lion" / "needed-files.txt").read_text()
+        self.assertIn(f"\t{make_theme.KEYBOARD_LAYOUTS}\n", listed)
+
     def test_general_pane_pictures_are_made_and_listed(self):
         with tempfile.TemporaryDirectory() as temporary:
             source, images = Path(temporary) / "source", Path(temporary) / "images"
@@ -1318,6 +1361,10 @@ button_text_baseline_row = 16
             for correction, value in zip(updates[revision]["corrections"], values):
                 if (correction["table"], correction["key"]) == ("search", "field"):
                     continue  # a new import writes a picture instead (revision 40)
+                if (correction["table"], correction["key"]) == ("lock.field", "fill"):
+                    continue  # corrected once more in revisions 80 and 81
+                if (correction["table"], correction["key"]) == ("desktop.icons", "name"):
+                    continue  # corrected once more in revision 80
                 with self.subTest(revision=revision, key=correction["key"]):
                     self.assertIn(f"\n{correction['key']} = {value}\n", made)
         self.assertIn('\nfield = { image = "images/controls/search-field.png", slice = [0, 11, 0, 11] }\n', source)
@@ -1370,6 +1417,24 @@ button_text_baseline_row = 16
         self.assertGreater(normal.getpixel((8, 1))[3], normal.getpixel((14, 8))[3])
         self.assertEqual(normal.getpixel((8, 15)), (255, 255, 255, 128))
         self.assertEqual(normal.getpixel((0, 8))[3], 0)
+
+    def test_button_that_leaves_full_screen_is_coloured(self):
+        """A shape of CoreUI's SArtFile, in three states at both densities."""
+        with tempfile.TemporaryDirectory() as folder:
+            artwork, images = Path(folder, "artwork"), Path(folder, "images")
+            (artwork / "sartfile").mkdir(parents=True)
+            for density in (1, 2):
+                shape = Image.new("RGBA", (21 * density, 15 * density), (0, 0, 0, 255))
+                shape.save(artwork / "sartfile" / f"330-{density}x.png")
+            make_theme.write_leave_full_screen_pictures(artwork, images)
+            written = sorted(path.name for path in (images / "panel").iterdir())
+            self.assertEqual(written, sorted(
+                f"leave-full-screen{state}{density}.png"
+                for state in ("", "-hover", "-pressed") for density in ("", "@2x")))
+            normal = Image.open(images / "panel/leave-full-screen.png").convert("RGBA")
+            red, _, blue, alpha = normal.getpixel((normal.width // 2, normal.height // 2))
+        self.assertGreater(alpha, 0)
+        self.assertGreater(blue, red)
 
     def test_window_buttons_are_twenty_apart(self):
         with open(BACKEND / "looks/sea-lion/updates.toml", "rb") as file:
@@ -1794,13 +1859,14 @@ tab_label_emboss_color = "#ffffffcc"
             self.assertEqual(make_app_assets._extract_finder_preferences(missing, None, nothing, read_icns), 0)
             self.assertFalse((nothing / "finder/preferences").exists())
 
-    def test_finder_menu_pictures(self):
+    def test_finder_small_icons(self):
+        icons = {**make_app_assets.FINDER_MENU_ICNS, **make_app_assets.FINDER_INFO_ICNS}
         needed = (BACKEND / "looks/sea-lion/needed-files.txt").read_text()
         with tempfile.TemporaryDirectory() as temporary:
-            root, output = Path(temporary) / "root", Path(temporary) / "app-assets"
-            self.assertEqual(make_app_assets._extract_finder_menu(root, output), 0)
-            self.assertFalse((output / "finder/menu").exists())
-            for path in make_app_assets.FINDER_MENU_ICNS.values():
+            root, output = Path(temporary) / "root", Path(temporary) / "menu"
+            self.assertEqual(make_app_assets._extract_small_icons(root, output, icons), 0)
+            self.assertFalse(output.exists())
+            for path in icons.values():
                 with self.subTest(path=path):
                     self.assertIn(f"\t{path}\n", needed)
                 source = root / path
@@ -1809,8 +1875,15 @@ tab_label_emboss_color = "#ffffffcc"
                     source, "ICNS", append_images=[Image.new("RGBA", (16, 16), (9, 8, 7, 255))])
             # Pillow leaves out the 16 pixel drawing of a synthetic icon, and a
             # picture without both sizes is left to the icon theme.
-            written = make_app_assets._extract_finder_menu(root, output)
-            self.assertIn(written, (0, 2 * len(make_app_assets.FINDER_MENU_ICNS)))
+            written = make_app_assets._extract_small_icons(root, output, icons)
+            self.assertIn(written, (0, 2 * len(icons)))
+
+    def test_finder_grid_pictures_are_imported(self):
+        needed = (BACKEND / "looks/sea-lion/needed-files.txt").read_text()
+        for path in make_app_assets.FINDER_GRID_PICTURES.values():
+            self.assertIn(f"\t{path}\n", needed)
+        with tempfile.TemporaryDirectory() as temporary:
+            self.assertEqual(make_app_assets._extract_finder_grid_pictures(Path(temporary), Path(temporary) / "out"), 0)
 
     def test_finder_preferences_update_offers_a_new_import(self):
         needed = (BACKEND / "looks/sea-lion/needed-files.txt").read_text().splitlines()

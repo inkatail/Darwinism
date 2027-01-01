@@ -57,6 +57,8 @@ class DBusMenuExporter : public QObject {
 
 public:
     DBusMenuExporter(const QList<QMenu *> &menus, QObject *parent = nullptr);
+    // Asked before a chosen item is triggered; true if it has been dealt with.
+    static inline bool (*takesInstead)(const QAction *action) = nullptr;
     bool publish(const QString &objectPath);
     bool publish(const QString &objectPath, QDBusConnection bus);
 

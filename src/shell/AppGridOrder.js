@@ -121,6 +121,11 @@ function gathered(order, id, target, name) {
     return result
 }
 
+// The folder that program `id` is in; "" for none.
+function folderOf(order, id) {
+    return order.find(one => typeof one !== "string" && one.apps.includes(id))?.folder ?? ""
+}
+
 function renamed(order, folder, name) {
     const result = copied(order)
     const one = result.find(one => idOf(one) === folder)

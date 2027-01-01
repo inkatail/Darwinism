@@ -120,6 +120,8 @@ QVariantMap readItem(const QDBusArgument& argument)
         {"checked", properties.value("toggle-state", 0).toInt() == 1},
         {"shortcut", firstShortcut(properties.value("shortcut"))},
         {"hasSubmenu", hasSubmenu},
+        // Darwinism's programs name shortcuts as on a Mac (MenuShortcuts.js).
+        {"controlIsCommand", properties.value("x-darwinism-control-is-command", false).toBool()},
         {"raises", properties.value("x-darwinism-raises", false).toBool()},
         {"icon", iconSource(properties)},
         {"alternates", optionAlternates(properties)},

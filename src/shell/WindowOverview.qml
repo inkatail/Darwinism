@@ -20,6 +20,7 @@ import "ApplicationEntry.js" as ApplicationEntry
 import "ApplicationName.js" as ApplicationName
 import "ThemeValues.js" as ThemeValues
 import "WindowOverviewLayout.js" as Layout
+import "WindowTitle.js" as WindowTitle
 
 PanelWindow {
     id: overview
@@ -34,6 +35,10 @@ PanelWindow {
     property var desktopFill: settings.theme.desktop.background
     // For reading and changing the number of desktops.
     required property var userChoices
+    // The dock's `restingHeight`, `sideways` and `atRight`; null without one.
+    property var dock: null
+    // The Dashboard's `lastPicture`; null without one.
+    property var dashboard: null
 
     readonly property var theme: settings.theme
     readonly property var looks: theme.window_overview ?? ({})
@@ -172,6 +177,7 @@ PanelWindow {
     onOpenChanged: {
         overviewGesture.setOpen(open)
         if (!open) {
+            chooseWayOut()
             pendingScrub = false
             pendingScrubEnded = false
             draggedSpace = -1
@@ -186,8 +192,58 @@ PanelWindow {
     onShowingChanged: {
         if (!showing) {
             onlyAppIds = null
+            documents = []
             allWindows = []
+            zoomedSpace = -1
+            originalSpace = -1
+            chosenSpace = -1
         }
+    }
+
+    // --- Going to and from another space -------------------------------------------
+    //
+    // A space other than the one on the stage grows out of its picture in the strip
+    // when it is chosen. One without a desktop (the dashboard, a full-screen window)
+    // shrinks into its picture when the overview opens from it, and the first desktop
+    // takes the stage.
+
+    readonly property bool spacesZoom: (looks.strip?.spaces_zoom ?? false) && !programsOnly
+    // -1 for none: the one between its picture and the full screen, the one the
+    // overview was opened from when it is not on the stage, and the one to go to.
+    property int zoomedSpace: -1
+    property int originalSpace: -1
+    property int chosenSpace: -1
+    readonly property int markedSpace: chosenSpace >= 0 ? chosenSpace : originalSpace >= 0 ? originalSpace : currentDesktop
+    // How far the stage and the strip are in place: they stand still while a space moves.
+    readonly property real settled: zoomedSpace >= 0 ? 1 : shown
+
+    // On the way to a space where the dock is out of sight.
+    readonly property bool leavingDock: !open && zoomedSpace >= 0 && !hasDesktop(zoomedSpace)
+
+    function hasDesktop(index) {
+        return index >= firstMovableSpace && !isFullscreenSpace(index)
+    }
+    // Puts the first desktop on the stage in place of a space without one.
+    function leaveStageToDesktop() {
+        originalSpace = -1
+        if (!spacesZoom || hasDesktop(currentDesktop)) {
+            return
+        }
+        for (let index = firstMovableSpace; index < desktopCount; index++) {
+            if (hasDesktop(index)) {
+                originalSpace = currentDesktop
+                followDesktop(index)
+                return
+            }
+        }
+    }
+    function chooseWayOut() {
+        if (!spacesZoom) {
+            return
+        }
+        const target = markedSpace
+        zoomedSpace = target !== currentDesktop ? target : -1
+        desktops.showAtOnce(target)
     }
 
     OverviewGesture {
@@ -232,12 +288,47 @@ PanelWindow {
     // The app IDs whose windows alone are shown, from every desktop; null
     // for all windows. Lasts until the overview has closed.
     property var onlyAppIds: null
-    function showOnly(appIds) {
-        if (open || scrubbing) {
+    // What those programs had open lately, in a row under the windows:
+    // [{ name, icon, command }].
+    property var documents: []
+    function showOnly(appIds, recentDocuments) {
+        if (scrubbing || (open && !programsOnly)) {
+            return
+        }
+        if (open && String(onlyAppIds) === String(appIds)) {
+            open = false
             return
         }
         onlyAppIds = appIds
-        toggle()
+        documents = recentDocuments ?? []
+        if (open) {
+            pictures.takeOverview(pictureSide, "", programsOnly)
+        } else {
+            toggle()
+        }
+    }
+    // How a theme shows one program's windows apart from the others: on the
+    // darkened desktop, side by side. Without it, as all windows are shown.
+    readonly property var programLooks: looks.programs_only ?? ({})
+    readonly property bool programsOnly: onlyAppIds !== null && looks.programs_only !== undefined
+    readonly property var minimizedWindows: programsOnly ? allWindows.filter(window => window.minimized) : []
+    // The part of the screen for the windows and the row of documents. It
+    // reaches a little under the dock's upper edge.
+    readonly property rect programStage: besideDock(programLooks.dock_overlap ?? 0)
+    // The screen without the dock, except for `overlap` of it.
+    function besideDock(overlap) {
+        const room = Math.max(0, Math.round((dock?.restingHeight ?? 0) - overlap))
+        if (dock?.sideways ?? false) {
+            return Qt.rect(dock.atRight ? 0 : room, 0, stageWidth - room, stageHeight)
+        }
+        return Qt.rect(0, 0, stageWidth, stageHeight - room)
+    }
+    readonly property real programRowHeight: {
+        if (!programsOnly || documents.length + minimizedWindows.length === 0) {
+            return 0
+        }
+        const [least, most] = programLooks.documents_height ?? [128, 200]
+        return Math.max(least, Math.min(most, Math.trunc(stageHeight * (programLooks.documents_share ?? 0.15))))
     }
     function toggle() {
         pendingScrub = false
@@ -257,7 +348,7 @@ PanelWindow {
             }
             // The settings window may have changed the count, unannounced.
             desktops.refresh()
-            pictures.takeOverview(pictureSide)
+            pictures.takeOverview(pictureSide, "", programsOnly)
         }
     }
 
@@ -282,8 +373,17 @@ PanelWindow {
 
     readonly property real stageWidth: width > 0 ? width : (screen?.width ?? 0)
     readonly property real stageHeight: height > 0 ? height : (screen?.height ?? 0)
-    readonly property var windows: onlyAppIds !== null ? allWindows : windowsOn(overview.currentDesktop)
-    readonly property var placement: Layout.place(windows, windowsArea,
+    readonly property var windows: programsOnly ? allWindows.filter(window => !window.minimized)
+        : onlyAppIds !== null ? allWindows : windowsOn(overview.currentDesktop)
+    // Where a window is on its own desktop.
+    function xOnOwnDesktop(window) {
+        return window.x - (desktopOf(window) - currentDesktop) * screenWidth
+    }
+    readonly property var placement: programsOnly
+        ? Layout.placeInCells(windows.map(window => Object.assign({}, window, { x: xOnOwnDesktop(window) })),
+            Qt.rect(programStage.x, programStage.y, programStage.width, programStage.height - programRowHeight),
+            Qt.size(stageWidth, stageHeight), programLooks)
+        : Layout.place(windows, windowsArea,
         looks.most_window_scale ?? 0.85, looks.group_gap ?? 50,
         Qt.rect(0, 0, overview.stageWidth, overview.stageHeight))
 
@@ -293,6 +393,12 @@ PanelWindow {
     readonly property int pictureSide: Math.min(1280, Math.round(
         Math.max(screen?.width ?? 0, screen?.height ?? 0)
         * (looks.most_window_scale ?? 0.85) * (screen?.devicePixelRatio ?? 1)))
+
+    // Without the program's name at its end.
+    function titleOf(window) {
+        const entry = ApplicationEntry.of(DesktopEntries, window.appId)
+        return WindowTitle.of(window.title, [ApplicationName.of(entry, userChoices, window.appId), entry?.name, window.appId])
+    }
 
     // Falls back to the generic program icon.
     function iconFor(entry) {
@@ -319,6 +425,10 @@ PanelWindow {
             overview.allWindows = overview.onlyAppIds === null ? taken
                 : taken.filter(window => overview.onlyAppIds.includes(window.appId))
             overview.hoveredId = -1
+            overview.leaveStageToDesktop()
+            if (!overview.open) {
+                overview.zoomedSpace = overview.originalSpace
+            }
             if (overview.pendingScrub) {
                 overview.pendingScrub = false
                 overview.scrubbing = true
@@ -346,8 +456,11 @@ PanelWindow {
         target: desktops
         function onChanged() {
             overview.fullscreenSpaceIndices = desktops.fullscreenSpaces.map(v => Number(v))
-            if (overview.open && desktops.current !== overview.currentDesktop) {
+            const under = overview.originalSpace >= 0 ? overview.originalSpace : overview.currentDesktop
+            if (overview.open && desktops.current !== under) {
+                overview.originalSpace = -1
                 overview.followDesktop(desktops.current)
+                overview.leaveStageToDesktop()
             }
         }
     }
@@ -387,7 +500,7 @@ PanelWindow {
         onTriggered: {
             desktops.refresh()
             if (overview.open) {
-                pictures.takeOverview(overview.pictureSide)
+                pictures.takeOverview(overview.pictureSide, "", overview.programsOnly)
             }
         }
     }
@@ -430,7 +543,11 @@ PanelWindow {
     }
 
     function goToDesktop(index) {
-        desktops.show(index)
+        if (spacesZoom) {
+            chosenSpace = index
+        } else {
+            desktops.show(index)
+        }
         open = false
     }
 
@@ -478,12 +595,15 @@ PanelWindow {
         if (desktopsAway === 0) {
             return
         }
-        desktops.placeWindow(window.id, window.x + desktopsAway * overview.screenWidth, window.y,
+        // The compositor counts from the desktop it shows.
+        const stageAside = originalSpace >= 0 ? currentDesktop - originalSpace : 0
+        desktops.placeWindow(window.id, window.x + (desktopsAway + stageAside) * overview.screenWidth, window.y,
                              window.width, window.height)
         afterCountChange.restart()
     }
 
     function choose(id) {
+        chosenSpace = spacesZoom ? currentDesktop : -1
         pictures.focusWindow(id)
         open = false
     }
@@ -517,24 +637,39 @@ PanelWindow {
 
     // --- Backdrop and stage -----------------------------------------------------
 
-    // The shrunk desktop, placed by shares of the screen size.
-    readonly property real stageScale: looks.stage_scale ?? 0.7
-    readonly property rect stage: Qt.rect(
+    // The shrunk desktop, placed by shares of the screen size; or, with
+    // stage_inset_share, in what the strip and the dock leave free.
+    readonly property bool stageFits: looks.stage_inset_share !== undefined && !programsOnly
+    readonly property rect stageRoom: {
+        const free = besideDock(looks.stage_dock_overlap ?? 0)
+        const above = stageHeight * baseStripScale + (looks.stage_strip_room ?? 0)
+        return Qt.rect(free.x, free.y + above, free.width, Math.max(1, free.height - above))
+    }
+    readonly property real stageScale: programsOnly ? 1
+        : stageFits ? stageRoom.height / Math.max(1, stageHeight) * (1 - 2 * looks.stage_inset_share)
+        : (looks.stage_scale ?? 0.7)
+    readonly property rect stage: stageFits ? Qt.rect(
+        stageRoom.x + (stageRoom.width - stageWidth * stageScale) / 2,
+        Math.floor(stageRoom.y + (stageRoom.height - stageHeight * stageScale) / 2),
+        stageWidth * stageScale, stageHeight * stageScale) : Qt.rect(
         (stageWidth - stageWidth * stageScale) / 2,
-        stageHeight * (looks.stage_top_share ?? ((1 - stageScale) / 2)),
+        programsOnly ? 0 : stageHeight * (looks.stage_top_share ?? ((1 - stageScale) / 2)),
         stageWidth * stageScale, stageHeight * stageScale)
 
     // Where the windows may lie: between the desktop strip and the dock.
     readonly property rect windowsArea: {
         const side = looks.windows_side_margin ?? 30
-        const top = stageHeight * (looks.windows_top_share ?? 0.2)
-        const bottom = stageHeight * (looks.windows_bottom_share ?? 0.78)
+        const [fromTop, fromFoot] = looks.windows_stage_insets ?? [0, 0]
+        const top = stageFits ? stage.y + fromTop : stageHeight * (looks.windows_top_share ?? 0.2)
+        const lowest = stageFits ? stage.y + stage.height - fromFoot
+            : stageHeight * (looks.windows_bottom_share ?? 0.78)
+        const bottom = documents.length > 0 ? documentRow.y - 24 : lowest
         return Qt.rect(side, top, stageWidth - 2 * side, bottom - top)
     }
 
     // Interpolates between the on-screen value and the overview value.
     function between(onScreen, inOverview) {
-        return onScreen + (inOverview - onScreen) * shown
+        return onScreen + (inOverview - onScreen) * settled
     }
 
     MouseArea {
@@ -564,7 +699,7 @@ PanelWindow {
             anchors.fill: parent
             color: ThemeValues.color(overview.looks.stage_shadow?.color ?? "#00000000")
             blur: (overview.looks.stage_shadow?.blur ?? 0) / overview.stageScale
-            opacity: overview.shown
+            opacity: overview.settled
         }
         Fill {
             id: desktopFill
@@ -607,19 +742,25 @@ PanelWindow {
             layer.enabled: visible
             layer.textureSize: Qt.size(Math.max(1, Math.round(overview.stageWidth / 2)),
                                        Math.max(1, Math.round(overview.stageHeight / 2)))
-            opacity: overview.shown
+            opacity: overview.settled
+        }
+        Rectangle {
+            visible: overview.programsOnly
+            anchors.fill: parent
+            color: ThemeValues.color(overview.programLooks.veil ?? "#00000080")
+            opacity: overview.settled
         }
         Rectangle {
             visible: overview.looks.stage_veil !== undefined && overview.looks.stage_veil_edge === undefined
             anchors.fill: parent
             color: ThemeValues.color(overview.looks.stage_veil ?? "#00000000")
-            opacity: overview.shown
+            opacity: overview.settled
         }
         // The same, from the middle to stage_veil_edge at the stage's sides.
         Canvas {
             visible: overview.looks.stage_veil !== undefined && overview.looks.stage_veil_edge !== undefined
             anchors.fill: parent
-            opacity: overview.shown
+            opacity: overview.settled
             readonly property var colors: [overview.looks.stage_veil, overview.looks.stage_veil_edge]
             onColorsChanged: requestPaint()
             onWidthChanged: requestPaint()
@@ -687,13 +828,97 @@ PanelWindow {
         }
     }
 
+    // A space with what is on it, at any size.
+    component SpacePicture: Item {
+        id: spacePicture
+        required property int space
+
+        SmallDesktop {
+            anchors.fill: parent
+        }
+        Rectangle {
+            visible: overview.dashboardEnabled && spacePicture.space === 0
+            anchors.fill: parent
+            color: ThemeValues.color("#18181ccc")
+            DashboardBackdrop {
+                visible: overview.settings.theme.dashboard !== undefined
+                // As large as it is, so that its texture shrinks with it.
+                width: overview.stageWidth
+                height: overview.stageHeight
+                transformOrigin: Item.TopLeft
+                scale: overview.stageWidth > 0 ? parent.width / overview.stageWidth : 1
+                layer.enabled: true
+                layer.mipmap: true
+                layer.smooth: true
+                looks: overview.settings.theme.dashboard ?? ({})
+                themeDirectory: overview.themeDirectory
+            }
+
+            // Its widgets as it was last seen.
+            Image {
+                anchors.fill: parent
+                source: overview.dashboard?.lastPicture ?? ""
+                cache: false
+                smooth: true
+                mipmap: true
+            }
+            // Miniature widget silhouettes so Dashboard is recognizable in the strip
+            Row {
+                visible: overview.stripLooks.dashboard_as_seen !== true
+                anchors.centerIn: parent
+                spacing: Math.max(2, parent.width * 0.04)
+                Rectangle {
+                    width: Math.max(6, spacePicture.width * 0.16)
+                    height: width
+                    radius: width / 2
+                    color: ThemeValues.color("#ffffff2e")
+                }
+                Rectangle {
+                    width: Math.max(8, spacePicture.width * 0.22)
+                    height: Math.max(6, spacePicture.height * 0.22)
+                    radius: 2
+                    color: ThemeValues.color("#275b9c99")
+                }
+                Rectangle {
+                    width: Math.max(6, spacePicture.width * 0.16)
+                    height: Math.max(6, spacePicture.height * 0.24)
+                    radius: 2
+                    color: ThemeValues.color("#fef08a88")
+                }
+            }
+        }
+        Item {
+            visible: !(overview.dashboardEnabled && spacePicture.space === 0)
+            anchors.fill: parent
+            clip: true
+
+            Repeater {
+                model: overview.windowsOn(spacePicture.space)
+
+                Image {
+                    required property var modelData
+                    readonly property real scaleDown: overview.stageWidth > 0 ? spacePicture.width / overview.stageWidth : 0
+                    // Positions are relative to the shown desktop; here, to its own.
+                    x: (modelData.x - (spacePicture.space - overview.currentDesktop) * overview.screenWidth) * scaleDown
+                    y: modelData.y * scaleDown
+                    width: modelData.width * scaleDown
+                    height: modelData.height * scaleDown
+                    source: modelData.picture
+                    cache: true
+                    smooth: true
+                    mipmap: true
+                }
+            }
+        }
+    }
+
     Item {
         id: strip
-        visible: overview.looks.strip !== undefined
-        opacity: overview.shown
+        visible: overview.looks.strip !== undefined && !overview.programsOnly
+        opacity: overview.settled
         width: parent.width
         height: overview.stripBackdropHeight
-        y: (overview.shown - 1) * (overview.stripLooks.slide ?? 30)
+        y: (overview.settled - 1) * (overview.stripLooks.slide ?? 30)
         clip: overview.stripCollapses
 
         HoverHandler {
@@ -818,70 +1043,22 @@ PanelWindow {
                     }
                 }
 
-                SmallDesktop {
+                RectangularShadow {
+                    readonly property var looks: overview.stripLooks.picture_shadow ?? ({})
+                    visible: overview.stripLooks.picture_shadow !== undefined
+                    z: -1
                     anchors.fill: parent
+                    color: ThemeValues.color(looks.color ?? "#00000000")
+                    blur: looks.blur ?? 0
+                    offset: Qt.vector2d(0, looks.drop ?? 0)
                 }
-                Rectangle {
-                    visible: overview.dashboardEnabled && desktopItem.index === 0
+                SpacePicture {
                     anchors.fill: parent
-                    color: ThemeValues.color("#18181ccc")
-                    DashboardBackdrop {
-                        visible: overview.settings.theme.dashboard !== undefined
-                        anchors.fill: parent
-                        looks: overview.settings.theme.dashboard ?? ({})
-                        themeDirectory: overview.themeDirectory
-                    }
-
-                    // Miniature widget silhouettes so Dashboard is recognizable in the strip
-                    Row {
-                        anchors.centerIn: parent
-                        spacing: Math.max(2, parent.width * 0.04)
-                        Rectangle {
-                            width: Math.max(6, desktopItem.width * 0.16)
-                            height: width
-                            radius: width / 2
-                            color: ThemeValues.color("#ffffff2e")
-                        }
-                        Rectangle {
-                            width: Math.max(8, desktopItem.width * 0.22)
-                            height: Math.max(6, desktopItem.height * 0.22)
-                            radius: 2
-                            color: ThemeValues.color("#275b9c99")
-                        }
-                        Rectangle {
-                            width: Math.max(6, desktopItem.width * 0.16)
-                            height: Math.max(6, desktopItem.height * 0.24)
-                            radius: 2
-                            color: ThemeValues.color("#fef08a88")
-                        }
-                    }
-                }
-                Item {
-                    visible: !(overview.dashboardEnabled && desktopItem.index === 0)
-                    anchors.fill: parent
-                    clip: true
-
-                    Repeater {
-                        model: overview.windowsOn(desktopItem.index)
-
-                        Image {
-                            required property var modelData
-                            readonly property real scaleDown: overview.stripLooks.picture_scale ?? 0.1
-                            // Positions are relative to the shown desktop; here, to its own.
-                            x: (modelData.x - (desktopItem.index - overview.currentDesktop) * overview.screenWidth) * scaleDown
-                            y: modelData.y * scaleDown
-                            width: modelData.width * scaleDown
-                            height: modelData.height * scaleDown
-                            source: modelData.picture
-                            cache: true
-                            smooth: true
-                            mipmap: true
-                        }
-                    }
+                    space: desktopItem.index
                 }
                 Rectangle {
                     readonly property real lineWidth: overview.stripLooks.mark_width ?? 2
-                    visible: desktopItem.index === overview.currentDesktop || desktopItem.index === overview.dragTarget
+                    visible: desktopItem.index === overview.markedSpace || desktopItem.index === overview.dragTarget
                     anchors.fill: parent
                     anchors.margins: -lineWidth
                     color: "transparent"
@@ -891,7 +1068,23 @@ PanelWindow {
                 OverviewLabel {
                     anchors.horizontalCenter: parent.horizontalCenter
                     y: parent.height + (overview.stripLooks.name_gap ?? 12)
+                    face: overview.theme.fonts.window_overview_desktop ?? overview.labelFace
+                    blurredShadow: overview.stripLooks.name_shadow ?? null
                     text: overview.spaceLabel(desktopItem.index)
+                }
+
+                // On a full-screen window's desktop, its program's icon.
+                GroupIcon {
+                    visible: overview.stripLooks.program_icon_size !== undefined
+                        && overview.isFullscreenSpace(desktopItem.index) && source.toString() !== ""
+                    size: overview.stripLooks.program_icon_size ?? 0
+                    x: (parent.width - width) / 2
+                    y: parent.height - height / 2 - (overview.stripLooks.program_icon_rise ?? 0)
+                    source: {
+                        const window = overview.windowsOn(desktopItem.index)[0]
+                        return window === undefined ? ""
+                            : overview.iconFor(ApplicationEntry.of(DesktopEntries, window.appId))
+                    }
                 }
 
                 MouseArea {
@@ -1060,27 +1253,67 @@ PanelWindow {
     }
 
     // Bold light text, with an optional dark shadow one row lower.
+    readonly property var labelFace: theme.fonts.window_overview_label ?? theme.fonts.interface
+    // An icon, over the theme's soft shadow picture if it has one: at its own
+    // size, centred a little below the icon.
+    component GroupIcon: Item {
+        id: groupPicture
+        property real size: 32
+        property url source
+        width: size
+        height: size
+        Image {
+            readonly property var shadow: overview.looks.group_icon_shadow ?? ({})
+            visible: overview.looks.group_icon_shadow?.image !== undefined
+            source: visible ? "file://" + overview.themeDirectory + "/" + shadow.image : ""
+            width: shadow.size ?? 0
+            height: shadow.size ?? 0
+            x: (parent.width - width) / 2
+            y: (parent.height - height) / 2 + (shadow.drop ?? 0)
+        }
+        Image {
+            anchors.fill: parent
+            sourceSize: Qt.size(width * Screen.devicePixelRatio, height * Screen.devicePixelRatio)
+            source: groupPicture.source
+        }
+    }
     component OverviewLabel: Item {
         id: label
         property string text: ""
-        readonly property var face: overview.theme.fonts.window_overview_label ?? overview.theme.fonts.interface
-        width: front.implicitWidth
+        // Longer text is cut in its middle; 0 for no limit.
+        property real mostWidth: 0
+        property var face: overview.labelFace
+        // { color, blur, drop } instead of the plain shadow; null for that.
+        property var blurredShadow: null
+        width: mostWidth > 0 ? Math.min(mostWidth, front.implicitWidth) : front.implicitWidth
         height: front.implicitHeight
 
         Text {
-            visible: overview.looks.label_shadow_color !== undefined
+            visible: overview.looks.label_shadow_color !== undefined && label.blurredShadow === null
             y: 1
+            width: parent.width
+            elide: Text.ElideMiddle
             text: label.text
             color: ThemeValues.color(overview.looks.label_shadow_color ?? "#00000000")
             font: front.font
         }
         Text {
             id: front
+            width: parent.width
+            elide: Text.ElideMiddle
             text: label.text
             color: ThemeValues.color(overview.looks.label_color ?? "#ffffff")
             font.family: label.face.family
             font.pixelSize: label.face.size
             font.bold: label.face.bold ?? true
+            layer.enabled: label.blurredShadow !== null
+            layer.effect: MultiEffect {
+                shadowEnabled: true
+                shadowColor: ThemeValues.color(label.blurredShadow?.color ?? "#000000")
+                shadowVerticalOffset: label.blurredShadow?.drop ?? 0
+                blurMax: 8
+                shadowBlur: Math.min(1, 2 * (label.blurredShadow?.blur ?? 0) / blurMax)
+            }
         }
     }
 
@@ -1088,6 +1321,8 @@ PanelWindow {
 
     // -1 for none.
     property int hoveredId: -1
+    // The window that was in front; the last one is the most recently used.
+    readonly property int frontId: windows.length > 0 ? windows[windows.length - 1].id : -1
 
     Repeater {
         model: overview.windows
@@ -1149,7 +1384,7 @@ PanelWindow {
             }
             x: dragged
                 ? overview.dragCursor.x - overview.dragAnchor.x * shownDragScale
-                : overview.between(modelData.x, place.x)
+                : overview.between(overview.programsOnly ? overview.xOnOwnDesktop(modelData) : modelData.x, place.x)
             y: dragged
                 ? overview.dragCursor.y - overview.dragAnchor.y * shownDragScale
                 : overview.between(modelData.y, place.y)
@@ -1158,15 +1393,34 @@ PanelWindow {
             transformOrigin: Item.TopLeft
             scale: dragged ? shownDragScale : targetScale
             z: dragged ? 10 : (hovered ? 1 : 0)
+            // One from another desktop comes into view where it is there.
+            opacity: overview.programsOnly && overview.desktopOf(modelData) !== overview.currentDesktop
+                ? overview.settled : 1
 
+            // The shadow it has on the desktop, as much smaller as itself.
+            RectangularShadow {
+                readonly property var looks: overview.theme.window?.shadow ?? ({})
+                readonly property string state: windowItem.modelData.id === overview.frontId ? "" : "_inactive"
+                readonly property real share: windowItem.modelData.width > 0
+                    ? windowItem.width / windowItem.modelData.width : 1
+                visible: overview.looks.window_shadows === true && !(windowItem.modelData.fullscreen ?? false)
+                anchors.fill: parent
+                color: ThemeValues.color(looks["color" + state] ?? looks.color ?? "#00000000")
+                blur: (looks["blur_radius" + state] ?? looks.blur_radius ?? 0) * share
+                offset: {
+                    const [x, y] = looks["offset" + state] ?? looks.offset ?? [0, 0]
+                    return Qt.vector2d(x * share, y * share)
+                }
+            }
             Fill {
                 readonly property real reach: overview.looks.selection_reach ?? 4
-                visible: overview.hoveredId === windowItem.modelData.id && overview.open
+                visible: overview.hoveredId === windowItem.modelData.id && overview.open && overview.shown === 1
                     && overview.looks.selection !== undefined
                 anchors.fill: parent
                 anchors.margins: -reach
                 fill: overview.looks.selection ?? ({ color: "#00000000" })
                 themeDirectory: overview.themeDirectory
+                opacity: overview.looks.selection_opacity ?? 1
             }
             Image {
                 anchors.fill: parent
@@ -1201,7 +1455,7 @@ PanelWindow {
                     maxMoved = 0
                 }
                 onPositionChanged: mouse => {
-                    if (!pressed) {
+                    if (!pressed || overview.programsOnly) {
                         return
                     }
                     const now = mapToItem(null, mouse.x, mouse.y)
@@ -1290,6 +1544,57 @@ PanelWindow {
         }
     }
 
+    // --- One program's windows: their names, and its documents ---------------------
+
+    Repeater {
+        model: overview.programsOnly ? overview.windows : []
+
+        WindowNamePlate {
+            id: windowName
+            required property var modelData
+            readonly property var place: overview.placement.places[modelData.id] ?? null
+            readonly property bool roomForIt: place !== null && place.cellWidth >= (overview.programLooks.least_named_width ?? 110)
+            visible: text !== "" && roomForIt
+            opacity: overview.settled
+            x: place === null ? 0 : place.cellX + Math.floor((place.cellWidth - width) / 2)
+            y: place?.nameY ?? 0
+            mostWidth: (place?.cellWidth ?? 0) - 2 * (overview.programLooks.cell_padding ?? 8) - 8
+            text: overview.titleOf(modelData)
+            looks: overview.programLooks
+            face: overview.theme.fonts.window_overview_name ?? overview.labelFace
+            color: overview.looks.label_color ?? "#ffffff"
+            shadowColor: overview.programLooks.name_shadow_color ?? "#000000"
+            themeDirectory: overview.themeDirectory
+            plated: overview.hoveredId !== modelData.id
+        }
+    }
+    Loader {
+        active: overview.programRowHeight > 0
+        opacity: overview.settled
+        x: overview.programStage.x
+        y: overview.programStage.y + overview.programStage.height
+            - (overview.programLooks.documents_foot ?? 25) - overview.programRowHeight
+        width: overview.programStage.width
+        height: overview.programRowHeight
+        sourceComponent: WindowOverviewDocuments {
+            items: overview.minimizedWindows.map(window => ({ name: overview.titleOf(window), picture: window.picture, window: window.id }))
+                .concat(overview.documents)
+            looks: overview.programLooks
+            face: overview.theme.fonts.window_overview_name ?? overview.labelFace
+            labelColor: overview.looks.label_color ?? "#ffffff"
+            labelShadowColor: overview.programLooks.name_shadow_color ?? "#000000"
+            themeDirectory: overview.themeDirectory
+            onChosen: item => {
+                if (item.window !== undefined) {
+                    overview.choose(item.window)
+                } else {
+                    Quickshell.execDetached(item.command)
+                    overview.open = false
+                }
+            }
+        }
+    }
+
     // A round close button drawn without the theme: dark, with a light cross.
     component CloseCircle: Rectangle {
         id: circle
@@ -1316,7 +1621,69 @@ PanelWindow {
         }
     }
 
+    // --- Documents to choose from -------------------------------------------------
+
+    Row {
+        id: documentRow
+        readonly property var row: overview.looks.documents ?? ({})
+        readonly property real rowHeight: row.height ?? 128
+        readonly property real itemWidth: Math.min(rowHeight * 1.25,
+            overview.windowsArea.width / Math.max(1, overview.documents.length))
+
+        visible: overview.documents.length > 0 && !overview.programsOnly
+        opacity: overview.settled
+        anchors.horizontalCenter: parent.horizontalCenter
+        y: overview.stageHeight * (overview.looks.windows_bottom_share ?? 0.78) - rowHeight - (row.bottom_margin ?? 25)
+
+        Repeater {
+            model: overview.documents
+
+            Item {
+                id: documentItem
+                required property var modelData
+                width: documentRow.itemWidth
+                height: documentRow.rowHeight
+
+                Image {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    width: Math.min(parent.width, parent.height - documentName.height)
+                    height: width
+                    sourceSize: Qt.size(width * Screen.devicePixelRatio, height * Screen.devicePixelRatio)
+                    fillMode: Image.PreserveAspectFit
+                    source: documentItem.modelData.icon
+                }
+                OverviewLabel {
+                    id: documentName
+                    anchors.bottom: parent.bottom
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    mostWidth: documentItem.width - 8
+                    text: documentItem.modelData.name
+                }
+                MouseArea {
+                    anchors.fill: parent
+                    onClicked: {
+                        Quickshell.execDetached(documentItem.modelData.command)
+                        overview.open = false
+                    }
+                }
+            }
+        }
+    }
+    Rectangle {
+        visible: documentRow.visible
+        opacity: overview.settled
+        x: overview.windowsArea.x
+        y: documentRow.y - 12
+        width: overview.windowsArea.width
+        height: 1
+        color: ThemeValues.color(documentRow.row.line_color ?? "#40ffffff")
+    }
+
     // --- Each program's icon and name, under its windows ------------------------
+
+    // [window_overview], with what `wide_screen` changes from its width on.
+    readonly property var groupLooks: looks.wide_screen !== undefined && stageWidth >= (looks.wide_screen.from ?? 0)
+        ? Object.assign({}, looks, looks.wide_screen) : looks
 
     Repeater {
         model: overview.placement.groups
@@ -1325,40 +1692,44 @@ PanelWindow {
             id: groupItem
             required property var modelData
             readonly property var entry: ApplicationEntry.of(DesktopEntries, modelData.appId)
-            readonly property real iconSize: overview.looks.group_icon_size ?? 32
+            readonly property real iconSize: overview.groupLooks.group_icon_size ?? 32
 
             visible: overview.showGroupIcons
-            opacity: overview.shown
+            // In front of the windows, also of the one under the pointer.
+            z: 2
+            opacity: overview.settled
             x: modelData.x
             y: modelData.y
             width: modelData.width
             height: modelData.height
 
-            // An optional soft shadow picture, at its own size, centred a little below
-            // the icon.
-            Image {
-                readonly property var shadow: overview.looks.group_icon_shadow ?? ({})
-                visible: overview.looks.group_icon_shadow?.image !== undefined
-                source: visible ? "file://" + overview.themeDirectory + "/" + shadow.image : ""
-                width: shadow.size ?? 0
-                height: shadow.size ?? 0
-                x: groupIcon.x + (groupIcon.width - width) / 2
-                y: groupIcon.y + (groupIcon.height - height) / 2 + (shadow.drop ?? 0)
-            }
-            Image {
+            GroupIcon {
                 id: groupIcon
                 anchors.horizontalCenter: parent.horizontalCenter
-                y: parent.height - height / 2 - (overview.looks.group_icon_rise ?? 5)
-                width: groupItem.iconSize
-                height: groupItem.iconSize
-                sourceSize: Qt.size(width * Screen.devicePixelRatio, height * Screen.devicePixelRatio)
+                size: groupItem.iconSize
+                y: parent.height - height / 2 - (overview.groupLooks.group_icon_rise ?? 5)
                 source: overview.iconFor(groupItem.entry)
             }
             OverviewLabel {
                 anchors.horizontalCenter: parent.horizontalCenter
-                y: groupIcon.y + groupIcon.height + (overview.looks.group_name_gap ?? 4)
+                y: groupIcon.y + groupIcon.height + (overview.groupLooks.group_name_gap ?? 4)
+                face: Object.assign({}, overview.labelFace, { size: overview.groupLooks.group_name_size ?? overview.labelFace.size })
                 text: ApplicationName.of(groupItem.entry, overview.userChoices) ?? groupItem.modelData.appId
             }
         }
+    }
+
+    // --- The space on its way ------------------------------------------------------
+
+    SpacePicture {
+        readonly property real grown: 1 - overview.shown
+        visible: overview.zoomedSpace >= 0 && overview.shown < 1
+        // In front of the program icons.
+        z: 20
+        space: Math.max(0, overview.zoomedSpace)
+        x: overview.stripPictureX(space) * (1 - grown)
+        y: (overview.stripLooks.top ?? 22) * (1 - grown)
+        width: overview.stripPictureWidth + (overview.stageWidth - overview.stripPictureWidth) * grown
+        height: overview.stripPictureHeight + (overview.stageHeight - overview.stripPictureHeight) * grown
     }
 }

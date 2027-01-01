@@ -30,6 +30,8 @@ bool hasSidebarArt(Id id);
 enum Light { CloseLight, MinimizeLight, ZoomLight };
 void trafficLight(QPainter &p, const QRectF &r, Light which, bool active, bool showSymbol, bool pressed,
                   bool disabled = false);
+/** The only button of a panel's low title bar. */
+void utilityClose(QPainter &p, const QRectF &r, bool active, bool hover, bool pressed);
 
 /** A bar's shading from `top` over `height`; `share` of it is above the edge of the whole bar. */
 QLinearGradient barShading(qreal top, qreal height, bool active, qreal share = 1);

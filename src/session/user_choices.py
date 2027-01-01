@@ -22,6 +22,7 @@ from pathlib import Path
 from paths import CONFIG_DIR
 from themes import theme_available, theme_values
 from toml_text import read_toml
+from user_folders import user_folders, with_user_folders
 
 # What every setup has in common: whole tables, and single keys of others.
 # The computer, and the person's habits; what a desktop looks like, and what
@@ -306,4 +307,4 @@ def with_user_choices(config, config_path):
             file=sys.stderr,
         )
         return config
-    return laid_over(config, changes)
+    return laid_over(config, with_user_folders(changes, user_folders(), only_missing=True))

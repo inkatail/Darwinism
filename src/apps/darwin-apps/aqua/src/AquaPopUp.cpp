@@ -16,7 +16,8 @@ PopUp::PopUp(QWidget *parent, Size size)
     : QWidget(parent)
     , m_size(size)
 {
-    setFocusPolicy(Qt::TabFocus);
+    // As every button, see Style::polish().
+    setFocusPolicy(Theme::c().mavericks && !Theme::c().mojave ? Qt::NoFocus : Qt::TabFocus);
     setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
 }
 

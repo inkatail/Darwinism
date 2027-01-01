@@ -191,6 +191,34 @@ def start_users_programs():
     start([dex, "--autostart", "--environment", desktop])
 
 
+def programs_to_reopen_path():
+    """Written by darwinism-end-session: the programs that had a window."""
+    state_home = os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state")
+    return os.path.join(state_home, "darwinism", "reopen-programs.json")
+
+
+def reopen_programs():
+    """Starts the programs that were open when the last session ended, if the
+    user wished so then. The list is used once."""
+    path = programs_to_reopen_path()
+    try:
+        with open(path) as file:
+            programs = json.load(file)
+    except FileNotFoundError:
+        return
+    except (OSError, ValueError) as error:
+        say(f"cannot read the programs to open again: {error}")
+        programs = []
+    try:
+        os.remove(path)
+    except OSError as error:
+        say(f"not opening programs again, or it would be at every login: {error}")
+        return
+    for program in programs:
+        folder = ["--in", program["folder"]] if program.get("folder") else []
+        start(["darwinism-start-program", *folder, program["id"], *program["command"]])
+
+
 def placed_launchers_path():
     """Lists the launchers placed on the user's desktop so far."""
     config_home = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
@@ -357,6 +385,7 @@ def main():
     hand_login_to_wallet()
     tell_services(config, os.path.dirname(os.path.abspath(sys.argv[1])))
     start_listed_programs(config)
+    reopen_programs()
     if config.get("session", {}).get("users_autostart", True):
         start_users_programs()
     offer_new_theme_imports()

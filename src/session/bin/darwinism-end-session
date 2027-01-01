@@ -1,0 +1,34 @@
+#!/usr/bin/env python3
+"""Notes the programs to open again at the next login, then ends the session
+with the command given.
+
+    darwinism-end-session PROGRAMS COMMAND...
+
+PROGRAMS is a JSON list of { id, folder, command }, as darwinism-start-program
+takes them; at_login.py starts them and takes the list away.
+"""
+
+import json
+import os
+import sys
+
+
+def main():
+    if len(sys.argv) < 3:
+        sys.exit(__doc__)
+    programs = json.loads(sys.argv[1])
+    state_home = os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state")
+    path = os.path.join(state_home, "darwinism", "reopen-programs.json")
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path + ".new", "w") as file:
+            json.dump(programs, file, indent=1)
+        os.replace(path + ".new", path)
+    except OSError as error:
+        # Still ends the session, which is what was asked for.
+        print(f"darwinism-end-session: the open programs were not noted: {error}", file=sys.stderr)
+    os.execvp(sys.argv[2], sys.argv[2:])
+
+
+if __name__ == "__main__":
+    main()

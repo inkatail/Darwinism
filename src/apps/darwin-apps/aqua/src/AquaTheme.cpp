@@ -401,8 +401,9 @@ static Colors mavericksLight()
     c.trackBottom = g(250);
     c.trackEdge = g(234);
 
-    c.groupFill = QColor(0, 0, 0, 20);
-    c.groupBorder = QColor(0, 0, 0, 70);
+    // A box: 229 on the window's 237, its rim 209, darkest (187) along the top.
+    c.groupFill = QColor(0, 0, 0, 9);
+    c.groupBorder = QColor(0, 0, 0, 30);
     c.groupTopShade = QColor(0, 0, 0, 26);
     return c;
 }

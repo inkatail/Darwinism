@@ -152,7 +152,8 @@ Item {
     // Until the first window appears or bounce.longest_ms has passed.
     property bool launching: false
     property bool externallyLaunching: false
-    readonly property bool isLaunching: launching || externallyLaunching
+    // A program that always runs only comes to the front, without a bounce.
+    readonly property bool isLaunching: !alwaysRunning && (launching || externallyLaunching)
     onIsLaunchingChanged: {
         if (isLaunching && !running) {
             bounceAnimation.start()
@@ -504,6 +505,9 @@ Item {
     }
 
     function startBouncing() {
+        if (alwaysRunning) {
+            return
+        }
         launching = true
         bounceAnimation.start()
     }
