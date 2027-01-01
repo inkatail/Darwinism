@@ -1,6 +1,7 @@
 #include "AquaWindow.h"
 #include "AquaPaint.h"
 #include "AquaTheme.h"
+#include "PathParts.h"
 
 #ifdef HAVE_DBUS
 #include "DBusMenuExporter.h"
@@ -349,27 +350,62 @@ void TitleBar::setBackground(const Background &paint, const QColor &text)
     update();
 }
 
-// The file with every folder above it, the disk and the computer.
+// Shows `path` selected in its folder.
+static void revealFile(const QString &path)
+{
+#ifdef HAVE_DBUS
+    QDBusMessage show = QDBusMessage::createMethodCall(QStringLiteral("org.freedesktop.FileManager1"), QStringLiteral("/org/freedesktop/FileManager1"),
+                                                       QStringLiteral("org.freedesktop.FileManager1"), QStringLiteral("ShowItems"));
+    show << QStringList{QUrl::fromLocalFile(path).toString()} << QString();
+    if (QDBusConnection::sessionBus().send(show))
+        return;
+#endif
+    QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(path).absolutePath()));
+}
+
+bool TitleBar::hasPathMenu() const
+{
+    return m_fillPathMenu || QDir::isAbsolutePath(m_proxyPath);
+}
+
+// The file with every folder above it, the disk and the computer. Choosing one
+// opens it with the entry above it in the menu selected; the first does nothing.
 QMenu *TitleBar::pathMenu()
 {
+    if (!hasPathMenu())
+        return nullptr;
     auto *menu = new QMenu(this);
-    const auto open = [](const QString &folder) { QDesktopServices::openUrl(QUrl::fromLocalFile(folder)); };
-    const QSettings finder(QStringLiteral("Darwinism"), QStringLiteral("Finder"));
-    const QString diskName = finder.value(QStringLiteral("Sidebar/RootDiskName"), QStringLiteral("Macintosh HD")).toString();
-    const QFileIconProvider icons;
-    for (QString path = QDir::cleanPath(m_proxyPath);; path = QFileInfo(path).absolutePath()) {
-        const bool disk = path == QLatin1String("/");
-        QIcon icon = disk ? QIcon::fromTheme(QStringLiteral("drive-harddisk"))
-            : path == QDir::homePath() ? QIcon::fromTheme(QStringLiteral("user-home"), icons.icon(QFileInfo(path)))
-                                       : icons.icon(QFileInfo(path));
-        QString name = disk ? diskName : QFileInfo(path).fileName();
-        menu->addAction(icon, name.replace(QLatin1Char('&'), QLatin1String("&&")), this, [open, path] {
-            open(QFileInfo(path).isDir() ? path : QFileInfo(path).absolutePath());
-        });
-        if (disk)
-            break;
+    if (m_fillPathMenu) {
+        m_fillPathMenu(menu);
+    } else {
+        const QSettings finder(QStringLiteral("Darwinism"), QStringLiteral("Finder"));
+        const QFileIconProvider icons;
+        QString inside;
+        for (const PathPart &part : pathParts(m_proxyPath)) {
+            const QFileInfo file(part.path);
+            QString name = file.fileName();
+            QIcon icon;
+            if (part.kind == PathPart::Computer) {
+                name = QSysInfo::machineHostName();
+                icon = QIcon::fromTheme(QStringLiteral("computer"));
+            } else if (part.kind == PathPart::Disk) {
+                if (file.isRoot())
+                    name = finder.value(QStringLiteral("Sidebar/RootDiskName"), QStringLiteral("Macintosh HD")).toString();
+                icon = QIcon::fromTheme(part.path.contains(QLatin1String("/media/")) ? QStringLiteral("drive-removable-media")
+                                                                                     : QStringLiteral("drive-harddisk"));
+            } else {
+                icon = icons.icon(file);
+                if (part.path == QDir::homePath())
+                    icon = QIcon::fromTheme(QStringLiteral("user-home"), icon);
+            }
+            QAction *item = menu->addAction(icon, name.replace(QLatin1Char('&'), QLatin1String("&&")));
+            if (part.kind == PathPart::Computer)
+                connect(item, &QAction::triggered, this, [] { QDesktopServices::openUrl(QUrl::fromLocalFile(QStringLiteral("/"))); });
+            else if (!inside.isEmpty())
+                connect(item, &QAction::triggered, this, [inside] { revealFile(inside); });
+            inside = part.path;
+        }
     }
-    menu->addAction(QIcon::fromTheme(QStringLiteral("computer")), QSysInfo::machineHostName(), this, [open] { open(QStringLiteral("/")); });
     for (QAction *item : menu->actions())
         item->setIconVisibleInMenu(true);
     return menu;
@@ -379,9 +415,9 @@ void TitleBar::mousePressEvent(QMouseEvent *e)
 {
     const bool withCommand = e->button() == Qt::RightButton
         || (e->button() == Qt::LeftButton && (e->modifiers() & (Qt::ControlModifier | Qt::MetaModifier)));
-    if (withCommand && QDir::isAbsolutePath(m_proxyPath) && m_titleRect.adjusted(-6, 0, 6, 0).contains(e->pos())) {
+    if (withCommand && hasPathMenu() && m_titleRect.adjusted(-6, 0, 6, 0).contains(e->pos())) {
         const std::unique_ptr<QMenu> menu(pathMenu());
-        menu->exec(mapToGlobal(QPoint(m_titleRect.left() - 22, 0)), menu->actions().constFirst());
+        menu->exec(mapToGlobal(QPoint(m_titleRect.left() - 22, 0)), menu->actions().value(0));
         return;
     }
     if (e->button() != Qt::LeftButton)

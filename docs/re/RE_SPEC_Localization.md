@@ -1,6 +1,8 @@
 # Localization (Polish as the first language): research
 
-Status: researched 2026-12-30, nothing implemented. Counts are of the working tree that day.
+## Status and gaps
+
+Researched 2026-12-30, nothing implemented. Counts are of the working tree that day.
 Scripts and extracted files: `/mnt/ziom2/re-workspace/l10n-rea/` (outside git): `pairs.py` builds the English-Polish pairs, `match.py` measures coverage.
 
 ## What 10.9.5 ships

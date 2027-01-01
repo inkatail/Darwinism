@@ -19,6 +19,7 @@ Search all of 10.9.5:
 Read one thing:
   dev/re-tool nib APP               the nibs of APP
   dev/re-tool nib APP/NAME...       a nib's menus, views, frames and actions; also a path
+  dev/re-tool nib 'APP/*'           the same of every nib
   dev/re-tool plist APP...          its Info.plist; also the path of a .plist or .strings file
   dev/re-tool decompile APP NAME... functions whose name contains NAME, or at 0xADDRESS, from
                                     APP's IDA database (a copy is opened)
@@ -1221,6 +1222,25 @@ def names_part(stem, plain):
     return any("".join(words[at:]).lower().startswith(plain) for at in range(len(words)))
 
 
+# The panes of System Preferences whose names here are others.
+PANE_PORTS = {
+    "Accounts": ("users", "startup"), "Appearance": ("general",), "AppStore": ("update",),
+    "DateAndTime": ("datetime",), "DesktopScreenEffectsPref": ("desktop",), "Displays": ("display",),
+    "EnergySaver": ("energy",), "Expose": ("desktops",), "Keyboard": ("keyboard", "input-sources"),
+    "Localization": ("locale",), "PrintAndScan": ("printers",), "SharingPref": ("sharing",),
+    "UniversalAccessPref": ("accessibility",),
+}
+
+
+def pane_ports(app):
+    """The files of a pane's port; none for what is no pane."""
+    name, _, kind = app.partition(".")
+    if kind != "prefPane":
+        return []
+    files = [f"src/apps/settings/{port}-pane.cpp" for port in PANE_PORTS.get(name, (name.lower(),))]
+    return [file for file in files if (REPOSITORY / file).exists()]
+
+
 def inventory(app):
     """What a port has to cover, as Markdown to start the spec's lists from."""
     program = bundle_program(app)[1]
@@ -1286,7 +1306,7 @@ def inventory(app):
                 if plain in re.sub(r"[^a-z0-9]", "", path.stem.lower())] if SCREENSHOTS.is_dir() else []
     ports = [str(path.relative_to(REPOSITORY)) for folder in ("src/apps", "src/apps/darwin-apps", "src/shell")
              for path in sorted((REPOSITORY / folder).glob("*"))
-             if path.is_dir() and re.sub(r"[^a-z0-9]", "", path.name.lower()) == plain]
+             if path.is_dir() and re.sub(r"[^a-z0-9]", "", path.name.lower()) == plain] + pane_ports(app)
     sounds = [path for path in bundle.rglob("*") if path.suffix.lower() in (".aif", ".aiff", ".caf", ".wav", ".m4a")]
     print(f"- spec: {', '.join(pages) or 'none, copy docs/re/SPEC_TEMPLATE.md'}")
     print(f"- port: {', '.join(ports) or 'none found by its name'}")
@@ -1490,6 +1510,10 @@ def run(command, words):
         for name in words:
             if Path(name).suffix != ".nib" and "/" not in name:
                 list_nibs(name)
+                continue
+            if name.endswith("/*"):
+                for path in nibs_of(bundle_of(name[:-2])):
+                    print_nib(path)
                 continue
             for path in nib_paths(name):
                 print_nib(path)

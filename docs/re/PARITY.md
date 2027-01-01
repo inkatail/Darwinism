@@ -27,7 +27,7 @@ Raise a level only with evidence recorded in the spec (test names, comparison da
 | Finder side bar | 2 | Hover and pressed Eject; whether Trash has artwork of its own | [Sidebar](RE_SPEC_FinderSidebar.md) |
 | Finder Preferences | 2 | No capture of Sidebar and Advanced to compare with | [Preferences](RE_SPEC_FinderPreferences.md) |
 | System Preferences window | 2 | Opening a result at its place inside a pane; exact style mask and grid constants | [System Preferences](RE_SPEC_SystemPreferences.md) |
-| General pane | 1 | Scroll bars, asking to keep changes, closing windows, recent items, font smoothing and Help change nothing | [Spec](RE_SPEC_GeneralPane.md) |
+| General pane | 1 | Where a click in the scroll bar jumps, asking to keep changes, closing windows, recent items, font smoothing and Help change nothing | [Spec](RE_SPEC_GeneralPane.md) |
 | Displays pane | 2 | Calibrate… has no program behind it, AirPlay only says Off. Not built: a window for each display, the composed Retina picture, low resolution modes and other groups for special hardware, red frames and Option-drag in Arrangement. Compared with a recording of 10.9.5 at 1x and a picture at 2x, both in Aqua; Graphite and dark looked at | [Spec](RE_SPEC_DisplaysPane.md) |
 | About This Mac | 2 | All tabs compared with a recording (2027-01-01). Which picture Overview shows (the recording has the Mac's own model); optical drives in Storage; the classic panel's progress, tooltips and serial number; Zoom's animation; not compared in inactive and Graphite | [Spec](RE_SPEC_SystemInformation_About.md) |
 | System Information (report) | 2 | Opening and saving `.spx`, RTF, Help, Spelling, Network Utility; paging on paper not compared | [Spec](RE_SPEC_SystemReport.md) |
@@ -39,7 +39,7 @@ Raise a level only with evidence recorded in the spec (test names, comparison da
 | Spotlight | 2 | No Look Up; the preview is not Quick Look | [Spotlight](RE_SPEC_Spotlight.md) |
 | Authentication window | 2 | Compared with a recording. Who asks is known only for `pkexec`; Graphite not compared | [Authentication](RE_SPEC_Authentication.md) |
 | Login window | 2 | Typing and checking the password, and how the menu bar and the Dock come in, compared with a recording (2027-01-01). Name and password panel for "Other…" and Option-Return: check the port against the spec; no fade from the grey startup screen, which Linux does not have | [Login window](RE_SPEC_LoginWindow.md) |
-| Force Quit | 2 | Compared with a recording (2027-01-01). Its sheet slides down instead of opening as a trapezoid | [Dock and menu bar](RE_SPEC_Dock_MenuBar.md) |
+| Force Quit | 2 | Compared with a recording (2027-01-01). Its sheet bends as it comes out; the shadow in motion is not compared | [Dock and menu bar](RE_SPEC_Dock_MenuBar.md) |
 | TextEdit | 1 | Only Preferences and a new document's window compared. | [TextEdit](RE_SPEC_TextEdit.md) |
 | Terminal | 1 | Menus, shortcuts, the ten profiles with their defaults and Preferences are done. Open: tabs in the title bar, compact Inspector, key mappings, window groups, `.terminal` files, the emulator's details | [Spec](RE_SPEC_Terminal.md) |
 

@@ -649,6 +649,14 @@ def change_window(theme, prokit):
         for bar in ("background", "background_utility", "background_joined"):
             if theme.has_key(table, bar + state):
                 theme.set(table, bar + state, fill, note)
+    # These programs' title bars are cut from the light gradient; in the dark
+    # every joined bar is the same.
+    for bars in ("background_joined_for", "background_joined_inactive_for"):
+        if f"{table}.{bars}" not in theme.table_names():
+            continue
+        for program in ("darwinism-about", "darwinism-app-store"):
+            if theme.has_key(f"{table}.{bars}", program):
+                theme.remove(f"{table}.{bars}", program, "As above.")
     # ProKit's titles have one color all over.
     for key in ("title_color_bottom", "title_color_inactive_bottom"):
         if theme.has_key(table, key):

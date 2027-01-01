@@ -10,7 +10,7 @@ Level 1 (see [PARITY.md](PARITY.md)). **Appearance, Highlight color and Sidebar 
 
 | Open | Where to start |
 |---|---|
-| These change and keep nothing: scroll bars (two), ask to keep changes, close windows, recent items, font smoothing; Help | `src/apps/settings/general-pane.cpp`; keys and values in §6 |
+| These change and keep nothing: where a click in the scroll bar jumps, ask to keep changes, close windows, recent items, font smoothing; Help | `src/apps/settings/general-pane.cpp`; keys and values in §6 |
 | The bar and the Dock restart when Appearance or Highlight color changes | `GeneralPane::applyLook`, `src/session/bin/darwinism-reconfigure`, `src/session/configure-desktop` |
 | Other Qt and GTK programs show a new color only after a restart | `src/session/make_app_theme.py` |
 | Side bars of other Qt programs follow Highlight color; Kvantum has one look for a selected row | the same; needs a Qt style of our own |

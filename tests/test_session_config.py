@@ -1871,6 +1871,11 @@ class TestSeaLionUpdates(unittest.TestCase):
         self.assertEqual(self.updates[2]["themes"], ["sea-lion"])
         # The Updates page's buttons came later.
         given = self.updates[2]["settings"]["app_store"] | self.updates[39]["settings"]["app_store"]
+        # So did the one slope of its bar. What an update corrects was there.
+        for correction in self.updates[82]["corrections"]:
+            if correction["table"] == "app_store":
+                self.assertEqual(given[correction["key"]], correction["was"])
+                given[correction["key"]] = correction["now"]
         self.assertEqual(given, made["app_store"])
 
     def test_the_dark_table_has_the_same_keys(self):

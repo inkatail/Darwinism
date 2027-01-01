@@ -640,6 +640,7 @@ void PlayerWindow::updateTitle()
     if (t.isEmpty() || !m_url.isLocalFile())
         t = m_engine->title().isEmpty() ? m_url.toString() : m_engine->title();
     setTitle(t);
+    setProxyPath(m_url.toLocalFile());
     if (m_url.isLocalFile())
         setProxyIcon(QIcon::fromTheme(m_audioOnly ? QStringLiteral("audio-x-generic") : QStringLiteral("video-x-generic")));
 }

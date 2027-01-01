@@ -3163,9 +3163,11 @@ now = 195
 
 [update.settings."window.titlebar.background_joined_for"]
 darwinism-about = { gradient = ["#eaeaea", "#cecece"] }
+darwinism-app-store = { gradient = ["#eaeaea", "#dbdbdb"] }
 
 [update.settings."window.titlebar.background_joined_inactive_for"]
 darwinism-about = { gradient = ["#fafafa", "#ececec"] }
+darwinism-app-store = { gradient = ["#fafafa", "#f2f2f2"] }
 
 [update.settings.about]
 group_box = { image = "images/controls/group-box.png", slice = [12, 12, 12, 12] }
@@ -3203,3 +3205,15 @@ table = "about"
 key = "memory_slot_empty_border"
 was = "#808080"
 now = "#919191"
+
+[[update.corrections]]
+table = "app_store"
+key = "toolbar"
+was = { gradient = ["#d1d1d1", "#afafaf"] }
+now = { gradient = ["#dbdbdb", "#cfcfcf", "#bfbfbf", "#b0b0b0"], positions = [0, 0.3, 0.65, 1] }
+
+[[update.corrections]]
+table = "app_store"
+key = "toolbar_inactive"
+was = { gradient = ["#ededed", "#dfdfdf"] }
+now = { gradient = ["#f2f2f2", "#dfdfdf"] }

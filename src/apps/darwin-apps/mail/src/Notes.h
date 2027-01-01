@@ -38,6 +38,7 @@ public:
     void importFiles(const QStringList &files);
     void openInWindow(const QString &id);
     void selectNote(const QString &id);
+    void selectSource(const QString &id);
     void newMessage();
     void getMail();
     void showAccounts();
@@ -54,7 +55,6 @@ private:
     void addSearch(QHBoxLayout *tl, const QString &label, int width);
     void buildToolbarMavericks();
     void fillFavorites();
-    void selectSource(const QString &id);
     void setSidebarShown(bool on);
     void buildMenus();
     void fillSources();

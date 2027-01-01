@@ -235,6 +235,7 @@ program = ["{build}/src/apps/settings/darwinism-settings", "keyboard"]
 reference = "System-Preferences-Mouse"
 shell = true
 program = ["{build}/src/apps/settings/darwinism-settings", "mouse"]
+differs = "the reference has a Magic Mouse; ours is RegularMouse.nib's page"
 
 [settings-trackpad]
 reference = "System-Preferences-Trackpad"

@@ -191,8 +191,8 @@ secondary_text_color = "#787878"
 failure_text_color = "#c03030"
 separator_color = "#d7d7d7"
 side_margin = 20
-toolbar = { gradient = ["#d1d1d1", "#afafaf"] }
-toolbar_inactive = { gradient = ["#ededed", "#dfdfdf"] }
+toolbar = { gradient = ["#dbdbdb", "#cfcfcf", "#bfbfbf", "#b0b0b0"], positions = [0, 0.3, 0.65, 1] }
+toolbar_inactive = { gradient = ["#f2f2f2", "#dfdfdf"] }
 toolbar_border_color = "#6b6b6b"
 toolbar_border_color_inactive = "#a7a7a7"
 toolbar_margin = 8
@@ -2838,9 +2838,11 @@ height_utility = {UTILITY_TITLEBAR_HEIGHT}
 # bar's part depends on how tall the two are: About This Mac's have 43 rows.
 [window.titlebar.background_joined_for]
 darwinism-about = {{ gradient = ["#eaeaea", "#cecece"] }}
+darwinism-app-store = {{ gradient = ["#eaeaea", "#dbdbdb"] }}
 
 [window.titlebar.background_joined_inactive_for]
 darwinism-about = {{ gradient = ["#fafafa", "#ececec"] }}
+darwinism-app-store = {{ gradient = ["#fafafa", "#f2f2f2"] }}
 
 [window.buttons]
 size = [{picture_width}, {picture_height}]

@@ -1,6 +1,7 @@
 """The Mavericks About window's artwork, made only from installer files."""
 
 import io
+import itertools
 import json
 import os
 import re
@@ -769,6 +770,34 @@ button_text_baseline_row = 16
         self.assertNotIn("overlay", background["now"])
         self.assertEqual(background["now"]["gradient"][0], "#f9f9f9")
         self.assertEqual(background["now"]["gradient"][-1], "#8c8c8c")
+
+    def test_app_store_bar_is_one_slope(self):
+        """Its title bar and toolbar, 22 + 56 rows, are one gradient
+        (RE_SPEC_Mavericks_Chrome.md section 7)."""
+        with open(BACKEND / "looks" / "sea-lion" / "updates.toml", "rb") as file:
+            newest = tomllib.load(file)["update"][-1]
+        store = tomllib.loads(make_theme.APP_STORE_TABLE)["app_store"]
+
+        def grey(places, greys, at):
+            """Of a gradient, at a part of its height."""
+            for (low, high), (first, last) in zip(itertools.pairwise(places), itertools.pairwise(greys)):
+                if at <= high:
+                    return first + (last - first) * (at - low) / (high - low)
+            return greys[-1]
+
+        for state, places, greys in (("", (0, 0.5, 0.75, 1), (234, 207, 191, 176)), ("_inactive", (0, 1), (250, 223))):
+            title = newest["settings"][f"window.titlebar.background_joined{state}_for"]["darwinism-app-store"]
+            title = [int(colour[1:3], 16) for colour in title["gradient"]]
+            fill = store[f"toolbar{state}"]
+            tool = [int(colour[1:3], 16) for colour in fill["gradient"]]
+            self.assertEqual(title[0], greys[0])
+            self.assertEqual(title[-1], tool[0])
+            for row in range(56):
+                ours = grey(fill.get("positions", (0, 1)), tool, row / 56)
+                self.assertAlmostEqual(ours, grey(places, greys, (22 + row) / 78), delta=1.5)
+            now = [fix["now"] for fix in newest["corrections"]
+                   if fix["table"] == "app_store" and fix["key"] == f"toolbar{state}"]
+            self.assertEqual(now, [fill])
 
     def test_joined_toolbar_continues_the_titlebar_slope(self):
         """The About toolbar runs on from where the joined title bar ends

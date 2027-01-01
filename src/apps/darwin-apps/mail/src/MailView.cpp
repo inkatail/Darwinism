@@ -363,11 +363,32 @@ ComposeWindow::Draft fromDraft(const Mime::Message &m, Account *account)
 
 class MessageWindow : public Window {
 public:
-    MessageWindow(const Mime::Message &m, const QString &account, bool sent)
+    // `places`: the mailbox the message is in and those above it, as the
+    // source list's IDs and names.
+    MessageWindow(const Mime::Message &m, const QString &account, bool sent, const QList<QPair<QString, QString>> &places)
         : m_msg(m), m_account(account), m_sent(sent)
     {
         setAttribute(Qt::WA_DeleteOnClose);
-        setTitle(m.subject.isEmpty() ? MailWindow::tr("(No Subject)") : m.subject);
+        const QString subject = m.subject.isEmpty() ? MailWindow::tr("(No Subject)") : m.subject;
+        setTitle(subject);
+        setProxyIcon(QIcon::fromTheme(QStringLiteral("text-x-generic")));
+        titleBar()->setPathMenu([subject, places](QMenu *menu) {
+            const auto add = [menu](const QIcon &icon, QString name) {
+                return menu->addAction(icon, name.replace(QLatin1Char('&'), QLatin1String("&&")));
+            };
+            add(QIcon::fromTheme(QStringLiteral("text-x-generic")), subject);
+            for (const auto &place : places) {
+                const bool standard = place.first.startsWith(QLatin1String("box:"));
+                const QString icon = standard ? QStringLiteral("box-") + place.first.mid(4) : QStringLiteral("folder");
+                connect(add(NotesUi::icon(icon), place.second), &QAction::triggered, menu, [id = place.first] {
+                    MailWindow *mail = MailWindow::instance();
+                    mail->selectSource(id);
+                    mail->show();
+                    mail->raise();
+                    mail->activateWindow();
+                });
+            }
+        });
         QHBoxLayout *tl = titleBar()->toolbarLayout();
         tl->addWidget(NotesUi::toolGroup({QStringLiteral("reply"), QStringLiteral("replyall"), QStringLiteral("forward")},
                                          {MailWindow::tr("Reply"), MailWindow::tr("Reply All"), MailWindow::tr("Forward")}, this,
@@ -410,6 +431,19 @@ private:
     QString m_account;
     bool m_sent;
 };
+}
+
+// A mailbox and those it is in, as the source list has them.
+static QList<QPair<QString, QString>> placesOf(Account *account, const Mailbox *box)
+{
+    if (isStandardRole(box->role))
+        return {{QStringLiteral("box:") + box->role, roleTitle(box->role)}};
+    QList<QPair<QString, QString>> places;
+    for (QString name = box->name; !name.isEmpty(); name = box->delimiter.isNull() ? QString() : name.section(box->delimiter, 0, -2))
+        for (const Mailbox *m : account->mailboxes())
+            if (m->name == name)
+                places << qMakePair(QStringLiteral("mbox:") + account->id() + QLatin1Char('\n') + QString::fromLatin1(m->raw), m->leafName());
+    return places;
 }
 
 void MailWindow::buildMailPage()
@@ -498,15 +532,16 @@ void MailWindow::buildMailPage()
             return;
         const QString role = m->role;
         const QString id = a->id();
+        const QList<QPair<QString, QString>> places = placesOf(a, m);
         QPointer<MailWindow> self(this);
-        a->fetchBody(raw, uid, [self, role, id](const QByteArray &data) {
+        a->fetchBody(raw, uid, [self, role, id, places](const QByteArray &data) {
             if (data.isEmpty() || !self)
                 return;
             const Mime::Message msg = Mime::parse(data);
             if (role == QLatin1String("drafts"))
                 ComposeWindow::open(fromDraft(msg, Accounts::instance().find(id)));
             else
-                (new MessageWindow(msg, id, role == QLatin1String("sent")))->show();
+                (new MessageWindow(msg, id, role == QLatin1String("sent"), places))->show();
         });
     });
 

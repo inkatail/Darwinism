@@ -392,8 +392,33 @@ PanelWindow {
         pointY: dock.dragged !== null ? dock.dragScreenY : landing.y
     }
 
+    // The installed programs, once their list has come to rest. When entries
+    // change on disk they leave it and come back one by one, and each step
+    // would make the row anew: the dock stood still, and the tiles of those
+    // programs went and grew in again.
+    property var installedEntries: []
+    function readInstalledEntries() {
+        installedEntries = [...DesktopEntries.applications.values]
+    }
+    Timer {
+        id: entriesRest
+        interval: 100
+        onTriggered: dock.readInstalledEntries()
+    }
+    Connections {
+        target: DesktopEntries.applications
+        function onValuesChanged() {
+            entriesRest.restart()
+        }
+    }
+
     readonly property var places: {
-        const installed = DesktopEntries.applications.values
+        // An entry taken off the disk is null until the list is read again.
+        const installed = installedEntries.filter(entry => entry !== null)
+        const entries = {
+            applications: { values: installed },
+            heuristicLookup: appId => DesktopEntries.heuristicLookup(appId)
+        }
 
         // `kept` tells a place kept in the dock from one there only while its
         // program runs; `listedAs` is how the groups name it.
@@ -433,7 +458,7 @@ PanelWindow {
             if (PanelWindows.isPanel(settings.config, window.appId)) {
                 continue
             }
-            const entry = ApplicationEntry.of(DesktopEntries, window.appId)
+            const entry = ApplicationEntry.of(entries, window.appId)
             if (entry !== null && !listed.includes(entry)) {
                 groups[0].push({ isSeparator: false, entry: entry, window: null, isTrash: false,
                                  kept: false, listedAs: entry.id })
@@ -479,7 +504,7 @@ PanelWindow {
             for (const window of minimizedWindows) {
                 lastGroup.push({
                     isSeparator: false,
-                    entry: ApplicationEntry.of(DesktopEntries, window.appId),
+                    entry: ApplicationEntry.of(entries, window.appId),
                     window: window,
                     isTrash: false
                 })
@@ -536,6 +561,7 @@ PanelWindow {
     }
     onMinimizedWindowsChanged: keepMinimizeOrder()
     Component.onCompleted: {
+        readInstalledEntries()
         keepMinimizeOrder()
         StartProgram.onStarted(launchListener)
     }

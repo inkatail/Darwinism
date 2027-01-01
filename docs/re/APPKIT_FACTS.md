@@ -203,6 +203,17 @@ Legacy ones light up 0.05 s after the pointer enters and fade over 0.125 s. Addr
 - Modifier glyphs are U+2303, U+2325, U+21E7 and U+2318, never ASCII `^`. Command is Ctrl in Darwinism's programs. [Menu shortcuts](../mavericks-porting.md#menu-shortcuts)
 - A text view that cannot be edited still allows Show Fonts, Show Colors and Show Spelling and Grammar, but not Show Substitutions. [Text views](../mavericks-porting.md#text-views-context-menu)
 
+### The title's menu
+`[VERIFIED]` AppKit, `NSThemeDocumentButton` and `NSPathCell`:
+- Who has it: a window with a represented file. In 10.9.5 Finder, Terminal, TextEdit, Preview, QuickTime Player and Font Book's preview window; Mail's single message window has one of its own. iTunes, Calendar, Notes, Stickies, Calculator, Activity Monitor, App Store and System Preferences have none.
+- It opens on a press with Command or Control alone (0x73e8e8) or with the right button (0x746ac7), over the title, 21 to its left and 1 up (0x7ded2a), with the first entry chosen and in the title's font (0x7ded40).
+- Entries (0x806637): the file, its folders, the disk, the computer's name. For a path in `/Volumes` the disk is followed by the computer, without `Volumes` and `/`; on a network disk the computer is left out.
+- Choosing one shows the entry above it in the menu selected in the Finder (0x7deea3). The first one does nothing.
+- Mail (0x100220648): the message's subject, then its mailbox and each one that is in. Choosing a mailbox opens it. Not for conversations.
+- Terminal lists a remote folder (ssh) too, all greyed (0x1000480c5); ours lists local ones only.
+
+Here: `TitleBar::pathMenu()` in `aqua/src/AquaWindow.cpp`, `pathParts()` in `aqua/src/PathParts.cpp`, also used by the Finder. Disks mounted in `/mnt`, `/media` and `/run/media` stand for `/Volumes`. Open: the computer is listed for network disks too; Font Book's preview window does not exist here.
+
 ## Not known yet
 
 - How CoreGraphics draws the focus ring from its radius and alpha (above).

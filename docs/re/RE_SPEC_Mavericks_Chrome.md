@@ -443,7 +443,7 @@ without tool bar the rows are alike.
 - `background_joined*` is one slope that the tool bar carries on. The
   original's slope depends on the height of the tool bar. For a program whose
   tool bar's height is known, `background_joined_for` gives the title bar's
-  part of it (About This Mac); others differ by up to 6 of 255 or more.
+  part of it (About This Mac, App Store); others differ by up to 6 of 255 or more.
 - A title that does not divide evenly stands half a pixel to the left
   `[INFERRED — About This Mac in the recording]`.
 - Utility windows never count as joined, whatever color their page has.

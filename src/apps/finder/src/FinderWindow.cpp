@@ -9,6 +9,7 @@
 #include "Chrome.h"
 #include "Dialogs.h"
 #include "FileOps.h"
+#include "PathParts.h"
 #include "CopyProgress.h"
 #include "FilePanel.h"
 #include "FileUtil.h"
@@ -1083,32 +1084,26 @@ QAction *FinderWindow::populatePathMenu(QMenu *menu)
     if (loc.kind != Location::Folder)
         return nullptr;
     QAction *first = nullptr;
-    QString cur = QDir::cleanPath(loc.path);
     const QString home = QDir::cleanPath(QDir::homePath());
-    while (true) {
-        const QFileInfo fi(cur);
-        const QString label = (cur == QLatin1String("/"))
-            ? FileUtil::rootDiskName()
-            : FileUtil::displayName(fi);
-        const QIcon icon = (cur == QLatin1String("/"))
-            ? FileUtil::themeIcon(QStringLiteral("drive-harddisk"), QStringLiteral("drive-harddisk"))
-            : (cur == home
-                   ? FileUtil::themeIcon(QStringLiteral("user-home"), QStringLiteral("folder"))
-                   : FileUtil::icon(fi));
-        QAction *act = menu->addAction(icon, label, this, [this, cur] { openFolder(cur); });
+    for (const PathPart &part : pathParts(loc.path)) {
+        const QFileInfo file(part.path);
+        QString label = file.isRoot() ? FileUtil::rootDiskName() : FileUtil::displayName(file);
+        QIcon icon;
+        if (part.kind == PathPart::Computer) {
+            label = QSysInfo::machineHostName();
+            if (label.isEmpty())
+                continue;
+            icon = FileUtil::themeIcon(QStringLiteral("computer"), QStringLiteral("drive-harddisk"));
+        } else if (part.kind == PathPart::Disk) {
+            icon = FileUtil::themeIcon(part.path.contains(QLatin1String("/media/")) ? QStringLiteral("drive-removable-media")
+                                                                                   : QStringLiteral("drive-harddisk"),
+                                       QStringLiteral("drive-harddisk"));
+        } else {
+            icon = part.path == home ? FileUtil::themeIcon(QStringLiteral("user-home"), QStringLiteral("folder")) : FileUtil::icon(file);
+        }
+        QAction *act = menu->addAction(icon, label, this, [this, path = part.path] { openFolder(path); });
         if (!first)
             first = act;
-        if (cur == QLatin1String("/"))
-            break;
-        const QString parent = QDir::cleanPath(fi.absolutePath());
-        if (parent == cur)
-            break;
-        cur = parent;
-    }
-    const QString host = QSysInfo::machineHostName();
-    if (!host.isEmpty()) {
-        menu->addAction(FileUtil::themeIcon(QStringLiteral("computer"), QStringLiteral("drive-harddisk")),
-                       host, this, [this] { openFolder(QStringLiteral("/")); });
     }
     return first;
 }

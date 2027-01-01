@@ -9,6 +9,7 @@ add_library(darwinism-aqua STATIC
     src/AquaApp.cpp
     src/AquaPopUp.cpp
     src/AquaArt.cpp
+    src/PathParts.cpp
     src/AquaFileDialog.cpp
     src/RecentDocuments.cpp
 )
@@ -51,6 +52,10 @@ if(BUILD_TESTING)
     target_link_libraries(aqua-overlay-scroll-bar-tests PRIVATE darwinism-aqua Qt6::Widgets)
     add_test(NAME aqua-overlay-scroll-bar COMMAND aqua-overlay-scroll-bar-tests)
     set_tests_properties(aqua-overlay-scroll-bar PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    add_executable(aqua-path-parts-tests tests/PathPartsTests.cpp)
+    target_link_libraries(aqua-path-parts-tests PRIVATE darwinism-aqua Qt6::Widgets)
+    add_test(NAME aqua-path-parts COMMAND aqua-path-parts-tests)
+    set_tests_properties(aqua-path-parts PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     add_executable(aqua-sheet-motion-tests tests/SheetMotionTests.cpp)
     target_link_libraries(aqua-sheet-motion-tests PRIVATE darwinism-aqua Qt6::Widgets)
     add_test(NAME aqua-sheet-motion COMMAND aqua-sheet-motion-tests)

@@ -27,6 +27,10 @@ public:
     // The file or folder the window is about: a click on the title with Command
     // lists the folders it is in.
     void setProxyPath(const QString &path) { m_proxyPath = path; }
+    // For what is no file: fills that menu instead.
+    void setPathMenu(const std::function<void(QMenu *)> &fill) { m_fillPathMenu = fill; }
+    bool hasPathMenu() const;
+    // Null if there is nothing to list.
     QMenu *pathMenu();
     void setDocumentEdited(bool edited);
     void setButtonsEnabled(bool close, bool minimise, bool zoom);
@@ -83,6 +87,7 @@ private:
     QString m_title;
     QIcon m_proxy;
     QString m_proxyPath;
+    std::function<void(QMenu *)> m_fillPathMenu;
     QRect m_titleRect;
     bool m_edited = false;
     bool m_enabled[3] = {true, true, true};

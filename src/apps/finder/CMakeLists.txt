@@ -48,6 +48,8 @@ add_executable(darwinism-finder
     src/Services.cpp
     ../darwin-apps/aqua/src/OverlayScrollBar.cpp
     ../darwin-apps/aqua/src/OverlayScrollBar.h
+    ../darwin-apps/aqua/src/PathParts.cpp
+    ../darwin-apps/aqua/src/PathParts.h
     ../darwin-apps/aqua/src/SheetMotion.cpp
     ../darwin-apps/aqua/src/SheetMotion.h
 )
