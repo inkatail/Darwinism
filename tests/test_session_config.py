@@ -3123,5 +3123,12 @@ class TestMojaveTheme(SessionTestCase):
         self.assertIn("binding_media_previous = KEY_PREVIOUSSONG", lines)
 
 
+def load_tests(loader, tests, pattern):
+    """With TEST_PART=2/4, every fourth test from the second on."""
+    part, _, parts = os.environ.get("TEST_PART", "1/1").partition("/")
+    every = [test for group in tests for test in group]
+    return unittest.TestSuite(every[int(part) - 1::int(parts)])
+
+
 if __name__ == "__main__":
     unittest.main()

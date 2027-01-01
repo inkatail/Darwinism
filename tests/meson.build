@@ -137,21 +137,25 @@ if node.found()
 endif
 
 python = find_program('python3')
-test(
-    'session-config',
-    python,
-    args: [files('test_session_config.py')],
-    env: {
-        'SESSION_SOURCE_DIR': meson.project_source_root() / 'src' / 'session',
-        'SHELL_SOURCE_DIR': meson.project_source_root() / 'src' / 'shell',
-        'CONFIG_SOURCE_DIR': meson.project_source_root() / 'data' / 'config',
-        'THEMES_SOURCE_DIR': meson.project_source_root() / 'data' / 'themes',
-        'THEME_DOCS_DIR': meson.project_source_root() / 'docs' / 'themes',
-        'LOOKS_SOURCE_DIR': meson.project_source_root() / 'src' / 'apps' / 'theme-installer' / 'backend' / 'looks',
-    },
-    # Half a minute on a fast machine, which is meson's default limit.
-    timeout: 180,
-)
+foreach part : [1, 2, 3, 4]
+    test(
+        'session-config-' + part.to_string(),
+        python,
+        args: [files('test_session_config.py')],
+        env: {
+            # Every fourth test, so that they run side by side.
+            'TEST_PART': '@0@/4'.format(part),
+            'SESSION_SOURCE_DIR': meson.project_source_root() / 'src' / 'session',
+            'SHELL_SOURCE_DIR': meson.project_source_root() / 'src' / 'shell',
+            'CONFIG_SOURCE_DIR': meson.project_source_root() / 'data' / 'config',
+            'THEMES_SOURCE_DIR': meson.project_source_root() / 'data' / 'themes',
+            'THEME_DOCS_DIR': meson.project_source_root() / 'docs' / 'themes',
+            'LOOKS_SOURCE_DIR': meson.project_source_root() / 'src' / 'apps' / 'theme-installer' / 'backend' / 'looks',
+        },
+        # Near meson's default limit on a slow machine.
+        timeout: 180,
+    )
+endforeach
 
 test(
     'about-theme',
@@ -299,6 +303,14 @@ if qmltestrunner.found()
         'dock-menus',
         qmltestrunner,
         args: ['-input', files('tst_dock_menus.qml')],
+        env: {'QT_QPA_PLATFORM': 'offscreen'},
+        timeout: 120,
+    )
+    # The programs' list, read once it has come to rest.
+    test(
+        'settled-list',
+        qmltestrunner,
+        args: ['-input', files('tst_settled_list.qml')],
         env: {'QT_QPA_PLATFORM': 'offscreen'},
         timeout: 120,
     )

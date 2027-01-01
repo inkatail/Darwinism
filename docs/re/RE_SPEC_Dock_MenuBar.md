@@ -19,6 +19,11 @@ Level 2 (see [PARITY.md](PARITY.md)). Not audited: Graphite.
 | An icon dragged off the bar goes up in smoke; Escape puts it back | Neither |
 | Volume with Shift and Option; Quit and Keep Windows | Missing |
 
+- The Dock reads the installed programs once their list has come to rest
+  (`SettledList.qml`, 0.1 s). Quickshell takes entries that change on disk out
+  and puts them back one by one; the row was made anew at each step, and those
+  programs' tiles went and grew in again. Launchpad, search and the menu bar
+  still read the list directly.
 - An X11 program is only known to hang if it knows `_NET_WM_PING`; Mavericks asks the window server, which knows of every program.
 - While files are held, a program's windows spring open, but a window in that
   view doesn't take them.

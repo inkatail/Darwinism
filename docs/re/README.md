@@ -14,6 +14,7 @@ What is known about OS X 10.9.5, and the tools to find out more. The rules (labe
 | Which program has this class or method? | `dev/re-tool objc NAME` |
 | Where does this text on the screen come from? | `dev/re-tool text "WORDS"` |
 | What does a port of a program have to cover? | `dev/re-tool inventory APP` |
+| Which texts of its windows does our port lack? | `dev/re-tool missing APP` (also `.prefPane`) |
 | Is there a picture of it in the system's files? | `dev/re-tool art WORD` |
 | Method, checklists, and how Cocoa behaves | [mavericks-porting.md](../mavericks-porting.md) |
 | Translations | [RE_SPEC_Localization.md](RE_SPEC_Localization.md) |
@@ -56,6 +57,8 @@ dev/re-tool find TextEdit.app            # databases, specs, screenshots
 dev/re-tool inventory TextEdit.app       # all windows, menus, settings, document types, parts
 dev/re-tool menus TextEdit.app
 dev/re-tool nib TextEdit.app/Edit
+dev/re-tool nib 'Dock.prefPane/*'        # every nib of it
+dev/re-tool missing Dock.prefPane        # its texts that our port has not
 dev/re-tool decompile TextEdit.app validateMenuItem
 grep -n 'NSUserDefaults' "../re-workspace/ida/TextEdit.app.c.txt"
 ```

@@ -29,6 +29,7 @@ read-only for it. Build first; an installed copy is not used. Needs
 dev/test-session -- build/src/apps/settings/darwinism-settings
 # Menu bar and Dock, driven by a script, in Graphite
 dev/test-session --shell --choice appearance.color=graphite drive.py
+dev/test-session --shell --refresh-look drive.py    # the look as the repository has it now, without importing again
 dev/test-session --shell --locale pl_PL.UTF-8 --user-folder DESKTOP=Pulpit --user-folder DOWNLOAD=Pobrane drive.py
 # As a login starts it, with the session's first animation
 dev/test-session --shell --autostart shell='…' drive.py

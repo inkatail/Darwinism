@@ -28,6 +28,7 @@ import time
 from pathlib import Path
 
 REPOSITORY = Path(__file__).resolve().parent.parent
+THEME_INSTALLER = REPOSITORY / "src/apps/theme-installer/backend"
 WORKSPACE = Path(os.environ.get("DARWINISM_RE_WORKSPACE", REPOSITORY.parent / "re-workspace"))
 SESSION = REPOSITORY / "src/session"
 
@@ -57,6 +58,9 @@ def parse_arguments():
     parser.add_argument("--look", default="sea-lion", help="installed look, e.g. sea-lion, sea-lion-dark, plain")
     parser.add_argument("--looks-from", type=Path, default=Path(os.environ.get("DARWINISM_LOOKS_FROM") or Path.home() / ".local/share/darwinism"),
                         help="folder with the config/ and themes/ the Theme Installer made (only read)")
+    parser.add_argument("--refresh-look", action="store_true",
+                        help="bring a copy of the look up to date with the repository's updates.toml and config first; "
+                             "pictures that only a new import brings are still missing")
     parser.add_argument("--choice", action="append", default=[], metavar="TABLE.KEY=VALUE",
                         help="a user's setting, e.g. appearance.color=graphite; VALUE may be JSON")
     parser.add_argument("--size", default="1440x900", help="screen in points (default 1440x900, as the references)")
@@ -212,8 +216,15 @@ class Session:
         # Looks: the settings are copied, the big theme folders only linked.
         looks = self.home / ".local/share/darwinism"
         if (self.arguments.looks_from / "themes").is_dir():
-            link(self.arguments.looks_from / "themes", looks / "themes")
+            if self.arguments.refresh_look:
+                self.link_themes_with_a_copy(looks / "themes")
+            else:
+                link(self.arguments.looks_from / "themes", looks / "themes")
             shutil.copytree(self.arguments.looks_from / "config", looks / "config")
+            if self.arguments.refresh_look:
+                newest = THEME_INSTALLER / "looks" / self.arguments.look / f"{self.arguments.look}.toml"
+                if newest.is_file():
+                    shutil.copy(newest, looks / "config")
             # Where the Theme Installer registers a look's fonts.
             for fonts in (self.arguments.looks_from / "themes").glob("*/fonts"):
                 link(fonts.resolve(), self.home / ".local/share/fonts" / fonts.parent.name)
@@ -228,6 +239,22 @@ class Session:
                 "".join(f'XDG_{key}_DIR="$HOME/{name}"\n' for key, _, name in places))
         # The programs learn from it, as after a login, which look they are under and whether it is dark.
         (self.home / ".config/darwinism/desktop").write_text(self.arguments.look + "\n")
+
+    def link_themes_with_a_copy(self, themes):
+        """The themes, but of the look's own a copy of theme.toml with the updates it lacks."""
+        sys.path.insert(0, str(THEME_INSTALLER))
+        import updates
+        for theme in (self.arguments.looks_from / "themes").iterdir():
+            if theme.name != self.arguments.look:
+                link(theme, themes / theme.name)
+                continue
+            for part in theme.iterdir():
+                if part.name != "theme.toml":
+                    link(part, themes / theme.name / part.name)
+            own = themes / theme.name / "theme.toml"
+            own.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(theme / "theme.toml", own)
+            updates.refresh_theme(own, updates.read_updates(THEME_INSTALLER / "looks" / theme.name))
 
     def set_environment(self):
         plugins = sorted({str(path.parent) for path in (self.build / "src/compositor").rglob("*.so")})

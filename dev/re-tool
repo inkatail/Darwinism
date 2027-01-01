@@ -20,6 +20,8 @@ Read one thing:
   dev/re-tool nib APP               the nibs of APP
   dev/re-tool nib APP/NAME...       a nib's menus, views, frames and actions; also a path
   dev/re-tool nib 'APP/*'           the same of every nib
+  dev/re-tool missing APP [FILE...] the texts of its nibs, with frames and actions, that our port
+                                    (or the files and folders named) has not
   dev/re-tool plist APP...          its Info.plist; also the path of a .plist or .strings file
   dev/re-tool decompile APP NAME... functions whose name contains NAME, or at 0xADDRESS, from
                                     APP's IDA database (a copy is opened)
@@ -38,7 +40,9 @@ analyze makes is in ida/. The RE workspace is ../re-workspace beside the reposit
 $DARWINISM_RE_WORKSPACE. IDA is ~/ida-pro-9.3, or $IDA_DIR.
 """
 
+import contextlib
 import hashlib
+import io
 import json
 import multiprocessing
 import os
@@ -49,6 +53,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import tomllib
 from pathlib import Path
 
 REPOSITORY = Path(__file__).resolve().parent.parent
@@ -1241,6 +1246,67 @@ def pane_ports(app):
     return [file for file in files if (REPOSITORY / file).exists()]
 
 
+def ports_of(app):
+    """Where its port is, by its name."""
+    plain = re.sub(r"[^a-z0-9]", "", app.split(".")[0].lower())
+    return [str(path.relative_to(REPOSITORY)) for folder in ("src/apps", "src/apps/darwin-apps", "src/shell")
+            for path in sorted((REPOSITORY / folder).glob("*"))
+            if path.is_dir() and re.sub(r"[^a-z0-9]", "", path.name.lower()) == plain] + pane_ports(app)
+
+
+def plain_text(text):
+    """Without what the same words may differ in between a nib and our code."""
+    text = text.replace("\\n", " ").replace("’", "'").replace("&", "")
+    return re.sub(r"[\s:.…]+$", "", text).strip().lower()
+
+
+def our_texts(places):
+    """Every quoted text of the code, and what the looks call it by its key."""
+    files = []
+    for place in places:
+        path = REPOSITORY / place
+        if not path.exists():
+            raise ValueError(f"no {place} in the repository")
+        files += [file for file in path.rglob("*") if file.suffix in (".cpp", ".h", ".hpp", ".qml", ".js", ".py")
+                  and "tests" not in file.parts] if path.is_dir() else [path]
+    quoted = {text for file in files for text in re.findall(r'"((?:[^"\\\n]|\\.)*)"', file.read_text(errors="replace"))}
+    look = REPOSITORY / "src/apps/theme-installer/backend/looks/sea-lion/sea-lion.toml"
+    words = tomllib.loads(look.read_text()).get("settings", {}).get("words", {})
+    return {plain_text(text) for text in quoted | {str(words[key]) for key in quoted & words.keys()}}
+
+
+def missing(app, places):
+    """The texts of its nibs that are nowhere in the port: what it may lack."""
+    places = places or ports_of(app)
+    if not places:
+        raise ValueError(f"no port of {app} by its name: give its files or folders after it")
+    ours = our_texts(places)
+    print(f"# Texts of {app} that are not in {', '.join(places)}\n"
+          "# Only texts: a text that is there may still be in the wrong place or do nothing.")
+    total = lacking = 0
+    for path in nibs_of(bundle_of(app)):
+        with contextlib.redirect_stdout(io.StringIO()) as printed:
+            try:
+                print_nib(path)
+            except (ValueError, KeyError, TypeError) as problem:
+                print(f"== {path}: cannot be read: {problem}", file=sys.stderr)
+        seen = set()
+        rows = []
+        for line in printed.getvalue().splitlines()[1:]:
+            text = re.match(r"""\s+(?:\S+ \{.*?\} |column \S+ |tab )?('(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")""", line)
+            plain = plain_text(text[1][1:-1]) if text else ""
+            if len(plain) < 2 or plain in seen or re.search(r"do not local|no ?loc|<<", plain):
+                continue
+            seen.add(plain)
+            if plain not in ours:
+                rows.append(line)
+        total += len(seen)
+        lacking += len(rows)
+        if rows:
+            print("\n".join([f"== {path.stem}", *rows]))
+    print(f"# {lacking} of {total}")
+
+
 def inventory(app):
     """What a port has to cover, as Markdown to start the spec's lists from."""
     program = bundle_program(app)[1]
@@ -1304,9 +1370,7 @@ def inventory(app):
              if names_part(path.stem, plain)]
     pictures = [path.name for path in sorted(SCREENSHOTS.glob("*"))
                 if plain in re.sub(r"[^a-z0-9]", "", path.stem.lower())] if SCREENSHOTS.is_dir() else []
-    ports = [str(path.relative_to(REPOSITORY)) for folder in ("src/apps", "src/apps/darwin-apps", "src/shell")
-             for path in sorted((REPOSITORY / folder).glob("*"))
-             if path.is_dir() and re.sub(r"[^a-z0-9]", "", path.name.lower()) == plain] + pane_ports(app)
+    ports = ports_of(app)
     sounds = [path for path in bundle.rglob("*") if path.suffix.lower() in (".aif", ".aiff", ".caf", ".wav", ".m4a")]
     print(f"- spec: {', '.join(pages) or 'none, copy docs/re/SPEC_TEMPLATE.md'}")
     print(f"- port: {', '.join(ports) or 'none found by its name'}")
@@ -1506,6 +1570,8 @@ def run(command, words):
             print_plist(path)
     elif command in ("decompile", "asm", "callers") and len(words) >= 2:
         ask_database(command, words[0], words[1:])
+    elif command == "missing" and words:
+        missing(words[0], words[1:])
     elif command == "nib" and words:
         for name in words:
             if Path(name).suffix != ".nib" and "/" not in name:

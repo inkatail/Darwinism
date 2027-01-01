@@ -396,25 +396,14 @@ PanelWindow {
     // change on disk they leave it and come back one by one, and each step
     // would make the row anew: the dock stood still, and the tiles of those
     // programs went and grew in again.
-    property var installedEntries: []
-    function readInstalledEntries() {
-        installedEntries = [...DesktopEntries.applications.values]
-    }
-    Timer {
-        id: entriesRest
-        interval: 100
-        onTriggered: dock.readInstalledEntries()
-    }
-    Connections {
-        target: DesktopEntries.applications
-        function onValuesChanged() {
-            entriesRest.restart()
-        }
+    SettledList {
+        id: installedEntries
+        source: DesktopEntries.applications
     }
 
     readonly property var places: {
         // An entry taken off the disk is null until the list is read again.
-        const installed = installedEntries.filter(entry => entry !== null)
+        const installed = installedEntries.list.filter(entry => entry !== null)
         const entries = {
             applications: { values: installed },
             heuristicLookup: appId => DesktopEntries.heuristicLookup(appId)
@@ -561,7 +550,6 @@ PanelWindow {
     }
     onMinimizedWindowsChanged: keepMinimizeOrder()
     Component.onCompleted: {
-        readInstalledEntries()
         keepMinimizeOrder()
         StartProgram.onStarted(launchListener)
     }

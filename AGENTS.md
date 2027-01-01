@@ -40,7 +40,8 @@ Enforce strict separation:
   |---|---|
   | What exists about X already? | `dev/re-tool find X` |
   | What does a port of X have to cover? | `dev/re-tool inventory X.app` |
-  | Its menus with shortcuts and actions; one of its windows | `dev/re-tool menus X.app`, `dev/re-tool nib X.app/NAME` |
+  | Its menus with shortcuts and actions; one of its windows, or all | `dev/re-tool menus X.app`, `dev/re-tool nib X.app/NAME`, `dev/re-tool nib 'X.app/*'` |
+  | Which of its texts and controls does our port lack? | `dev/re-tool missing X.app` |
   | Who has this class, method, text or picture? | `dev/re-tool objc`, `text`, `art --sheet OUT.png` |
   | What does this function do, with which numbers, who calls it? | `dev/re-tool decompile`, `asm`, `callers` with `X.app NAME` |
   | Settings and document types; open questions | `dev/re-tool plist X.app`, `dev/re-tool unknowns X` |
